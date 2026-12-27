@@ -15,7 +15,11 @@ fn main() {
             .map(|is| format!("given, and it belongs to {}", is.uid())),
         ["there", path] => Ok(std::path::Path::new(path).exists().to_string()),
         ["env", name] => Ok(std::env::var(name).unwrap_or_else(|_| "not set".into())),
-        _ => Err(std::io::Error::other("id, write PATH TEXT, read PATH, give PATH USER, there PATH or env NAME")),
+        ["wait", seconds] => {
+            std::thread::sleep(std::time::Duration::from_secs(seconds.parse().unwrap_or(0)));
+            Ok("waited".to_string())
+        }
+        _ => Err(std::io::Error::other("id, write PATH TEXT, read PATH, give PATH USER, there PATH, env NAME or wait SECONDS")),
     };
     match said {
         Ok(said) => println!("{said}"),

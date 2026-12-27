@@ -249,3 +249,82 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     let _ = server.kill();
     let _ = server.wait();
 }
+
+/// Starts a command in a box and does not wait for it.
+fn started(dir: &Path, name: &str, options: &[&str], command: &[&str]) -> std::process::Child {
+    let mut c = Command::new(&built().0);
+    c.args([&["in", name][..], options, &["--"], command].concat());
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap()
+}
+
+fn until(what: &str, mut holds: impl FnMut() -> bool) {
+    let began = std::time::Instant::now();
+    while !holds() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(20), "waited 20 s for {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_second_command_joins_a_running_box_and_a_value_stays_outside() {
+    let dir = base("joined");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+
+    // While root's command runs, a second one joins its sandbox: it is root too, sees what the first wrote, and is
+    // answered as root is.
+    let mut first = started(&dir, "a", &["--as-root"], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "id"]), ("0".to_string(), Some(0)));
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "write", "/usr/bin/joined", "by the second"]).0, "written");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "give", "/usr/bin/joined", "33"]).0, "given, and it belongs to 0");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/work/said"]).0, "from the folder");
+    // It takes a variable of its own, and nothing that shapes the sandbox, which is the first command's.
+    assert_eq!(inside(&dir, "a", &["--env", "MINE=1"], &["/bin/probe", "env", "MINE"]).0, "1");
+    let (said, code) = inside(&dir, "a", &["--memory", "64"], &["/bin/probe", "id"]);
+    assert!(
+        code == Some(4) && said.contains("another one joins its sandbox") && said.contains("leave out --memory"),
+        "{said}"
+    );
+    // A box that is running is not taken apart.
+    let o = cardboard(&dir, &["drop", "a"]);
+    assert!(
+        o.status.code() == Some(4) && err(&o).contains("a is running a command, so nothing was taken apart"),
+        "{}",
+        err(&o)
+    );
+    // Ended as Ctrl-C or `kill` ends it: the sandbox goes with it, and the box is idle again.
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/usr/bin/joined"]).0, "by the second");
+
+    // A value that is named as a secret is not in the box: the command finds a stand-in, the same one every time.
+    let secret = |name: &str| {
+        let mut c = Command::new(&built().0);
+        c.args(["in", name, "--secret", "TOKEN@api.example.com", "--", "/bin/probe", "env", "TOKEN"]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("TOKEN", "the real value").output().unwrap()
+    };
+    let (once, again) = (out(&secret("a")), out(&secret("a")));
+    assert!(once.starts_with("shaketable-stand-in-") && once == again && !once.contains("real"), "{once}{again}");
+    // What does not go together is said before anything runs.
+    for (options, why) in [
+        (vec!["--secret", "TOKEN@api.example.com", "--network"], "with the whole network open nothing stands on that way"),
+        (
+            vec!["--request", "GET api.example.com/x", "--allow", "api.example.com"],
+            "on the list of hosts as a whole and under --request",
+        ),
+        (vec!["--secret", "MISSING@api.example.com"], "this shell has no variable MISSING"),
+        (vec!["--cpus", "none"], "give a number above 0"),
+    ] {
+        let mut c = Command::new(&built().0);
+        c.args([&["in", "a"][..], &options, &["--", "/bin/probe", "id"]].concat());
+        let o = c.env("XDG_DATA_HOME", dir.join("data")).env("TOKEN", "the real value").output().unwrap();
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{options:?}: {}", err(&o));
+        assert!(!err(&o).contains("the real value"));
+    }
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}

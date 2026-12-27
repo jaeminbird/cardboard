@@ -2,6 +2,7 @@
 //! what the box's commands write and belongs to the box alone. Putting one up writes down what it stands on and
 //! copies nothing. Taking it apart deletes its tops.
 
+use crate::sandbox::secret::{Rules, Secrets};
 use crate::sandbox::{self, Allow, Cgroups, Limits, Means, Place, System};
 use crate::{image, store};
 use serde::{Deserialize, Serialize};
@@ -86,9 +87,47 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>) -> Result<(), St
 pub struct Room {
     pub as_root: bool,
     pub limits: Limits,
+    /// How many processors' worth of time, when that is limited.
+    pub cpus: Option<f64>,
+    /// How many megabytes the box may hold on disk, when that is limited.
+    pub disk_mb: Option<u64>,
     pub network: bool,
     pub allow: Option<Allow>,
+    /// Values the command is to use and never to hold.
+    pub secrets: Secrets,
+    /// The requests it may make to the hosts that are named with them.
+    pub requests: Rules,
     pub env: Vec<(String, String)>,
+    /// Folders of this machine that the command sees at the same path, read-only.
+    pub tools: Vec<PathBuf>,
+    /// The options that were given and that shape the sandbox. A command that joins a running one has none.
+    pub shaping: Vec<String>,
+}
+
+/// The list of hosts a command may reach, with the hosts of its values and of its rules on it: a value is put in,
+/// and a request held against its rules, on the way to its host, so the way has to lead through this program.
+pub fn way_out(room: &Room) -> Result<Option<Allow>, String> {
+    if room.secrets.is_empty() && room.requests.is_empty() {
+        return Ok(room.allow.clone());
+    }
+    if room.network {
+        return Err("a secret is put in, and a request held against --request, on the way to its host, and with the \
+                    whole network open nothing stands on that way: name the hosts in place of opening the network"
+            .into());
+    }
+    if let Some(both) = room.requests.names().find(|host| room.allow.as_ref().is_some_and(|allow| allow.names(host))) {
+        return Err(format!(
+            "{both} is on the list of hosts as a whole and under --request; to a host under --request only the \
+             requests that are named go, so take it off --allow"
+        ));
+    }
+    if let Some(twice) = room.secrets.names().find(|name| room.env.iter().any(|(given, _)| given == name)) {
+        return Err(format!(
+            "{twice} is handed in as a variable and named as a secret; as a variable the box holds its value, as a \
+             secret it never does, so give one of the two"
+        ));
+    }
+    Ok(Some(room.allow.clone().unwrap_or_default().and(&room.secrets.hosts()).and(&room.requests.hosts())))
 }
 
 /// Runs a command in a box and waits for it. Gives its exit code.
@@ -99,13 +138,34 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             "{name} has no system of its own, and root in a box is root over the box's own system: put it up with --image"
         ));
     }
+    let allow = way_out(room)?;
     let cg = Cgroups::claim()?;
     sandbox::check()?;
-    // One command at a time: two would both mount the tops.
+    // One sandbox for a box: two would both mount its tops. While a command runs in it, another one joins that
+    // command's sandbox, with its files, its network and its limits.
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let began = std::time::Instant::now();
     // SAFETY: an open file of this function's own, which is closed when it returns.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(format!("{name} is running a command; one at a time"));
+    while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
+        if let Some(cgroup) = running {
+            if let Some(option) = room.shaping.first() {
+                return Err(format!(
+                    "{name} is running a command, and another one joins its sandbox: who it is, its limits and its \
+                     network are the first one's, so leave out {option}"
+                ));
+            }
+            let joined = sandbox::join(&cgroup, &room.env, command).map_err(|e| format!("joining {name}: {e}"))?;
+            if let Some(mb) = joined.over_memory {
+                eprintln!("{name} went over its {mb} MB of memory");
+            }
+            return Ok(joined.code);
+        }
+        // Neither idle nor running: its command is only just starting or ending.
+        if began.elapsed() > std::time::Duration::from_secs(3) {
+            return Err(format!("{name} is in use by something that is not a command in it; try again in a moment"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let system = match &made.image {
         Some(image) => {
@@ -116,16 +176,19 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         None => None,
     };
     let layers: Vec<&PathBuf> = made.of.iter().collect();
-    let place = Place { layers: &layers, tools: &[], env: &room.env, root: None, system: system.as_ref() };
+    let place = Place { layers: &layers, tools: &room.tools, env: &room.env, root: None, system: system.as_ref() };
+    // Each value's stand-in is the box's own and the same for every command in it.
+    let mut secrets = room.secrets.clone();
+    secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;
     let means = Means {
         limits: &room.limits,
-        cpus: None,
-        disk_mb: None,
+        cpus: room.cpus,
+        disk_mb: room.disk_mb,
         network: room.network,
-        allow: room.allow.as_ref(),
+        allow: allow.as_ref(),
         log: None,
-        secrets: None,
-        rules: None,
+        secrets: Some(&secrets),
+        rules: Some(&room.requests),
         asked: None,
     };
     let done = sandbox::stay(&cg, &place, &dir, &means, command)?;
@@ -135,8 +198,14 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     if done.over_processes {
         eprintln!("{name} went over its {}", crate::count::of(room.limits.processes as usize, "process"));
     }
+    if let Some(mb) = room.disk_mb.filter(|_| done.over_disk) {
+        eprintln!("{name} went over its {mb} MB of disk");
+    }
     if !done.refused.is_empty() {
         eprintln!("{name} asked for hosts it may not reach: {}", done.refused.join(", "));
+    }
+    for line in &done.told {
+        eprintln!("{name}: {line}");
     }
     Ok(done.code)
 }

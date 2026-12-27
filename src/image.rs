@@ -97,8 +97,8 @@ pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> 
     take(name, as_given, |files| {
         let parts = files.with_file_name("parts");
         let fetched = crate::fetch::parts(reference, &parts).and_then(|(layers, checksum)| {
-            for layer in &layers {
-                lay(layer, files)?;
+            for (n, layer) in layers.iter().enumerate() {
+                lay(layer, files, n == 0, n + 1 == layers.len())?;
             }
             Ok(Some(checksum))
         });
@@ -137,11 +137,20 @@ fn within(files: &Path) -> Result<Command, String> {
 
 /// Lays one part of an image over what is there. A part says what it deletes of the parts below by files named
 /// `.wh.NAME`, and that a folder starts empty by a file named `.wh..wh..opq` in it.
-fn lay(part: &Path, files: &Path) -> Result<(), String> {
-    let o = within(files)?.args(["tar", "-t", "-f"]).arg(part).output().map_err(|e| format!("bwrap: {e}"))?;
-    said(&o, "reading a part of the image")?;
+///
+/// The first part has nothing below it to delete, so it is not read through for that. After the last, the write bit
+/// is given once for the whole image.
+fn lay(part: &Path, files: &Path, first: bool, last: bool) -> Result<(), String> {
+    let listed = match first {
+        true => String::new(),
+        false => {
+            let o = within(files)?.args(["tar", "-t", "-f"]).arg(part).output().map_err(|e| format!("bwrap: {e}"))?;
+            said(&o, "reading a part of the image")?;
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        }
+    };
     let (mut gone, mut emptied) = (vec![], vec![]);
-    for name in String::from_utf8_lossy(&o.stdout).lines() {
+    for name in listed.lines() {
         let name = name.trim_start_matches("./").trim_end_matches('/');
         let (folder, last) = name.rsplit_once('/').unwrap_or(("", name));
         // Only what lies in the folder itself is named: a name that climbs out of it deletes nothing.
@@ -166,8 +175,9 @@ fn lay(part: &Path, files: &Path) -> Result<(), String> {
     }
     let o = within(files)?.args(UNPACK).arg("-f").arg(part).output().map_err(|e| format!("bwrap: {e}"))?;
     said(&o, "unpacking a part of the image")?;
-    // The next part is laid into these folders, some of which came without a write bit.
-    writable(files)
+    // The next part is laid into these folders, some of which came without a write bit. After the last part the
+    // whole image is given it anyway.
+    if last { Ok(()) } else { writable(files) }
 }
 
 /// The images that are whole, by name.

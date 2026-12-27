@@ -1,6 +1,7 @@
 //! `cardboard`: boxes for coding agents.
 #![cfg_attr(not(test), deny(clippy::print_stdout))]
 
+use cardboard::sandbox::secret::{Rules, Secrets};
 use cardboard::sandbox::{self, Allow, Limits};
 use cardboard::{boxes, image};
 use std::io::Write as _;
@@ -28,9 +29,19 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       and what it changes is the box's own. Needs a box with an image
     --network         a way out to the network. Without it there is none
     --allow HOST      a way out to this host alone: HOST, HOST:PORT or *.HOST. May be given more than once
+    --secret NAME@HOST  a value the command is to use and never to hold: this shell's variable NAME, for this
+                      host. In the box NAME holds a stand-in, which is changed for the value on the way to
+                      the host and nowhere else
+    --request 'METHODS HOST/PATH'  the requests it may make to a host, in place of everything on it:
+                      'GET api.example.com/v1/*'. Any other request to that host is answered with 403
     --memory MB       what it may hold before it is stopped. 1024 unless given
     --processes N     how many processes it may have. 256 unless given
+    --cpus N          how many processors' worth of time it may use, such as 2 or 0.5
+    --disk MB         what the box may hold on disk: its work, its home folder and /tmp
     --env KEY=VALUE   a variable for the command. It sees no other of this shell's
+    --tool DIR        a folder of this machine, shown at the same path and read-only, with its bin on the PATH
+    While a command runs in the box, another `in` joins it: the same files, network and limits, and no
+    option of its own but --env. It ends when the first command does
   cardboard list
   cardboard drop NAME...
       take boxes apart: what they wrote is deleted, and what they stood on is not touched
@@ -103,11 +114,27 @@ fn enter(words: &[String]) -> Result<i32, String> {
         return Err(format!("no command after `--`: {how}"));
     }
     let (mut name, mut room, mut allow) = (None, boxes::Room::default(), vec![]);
+    let (mut secrets, mut requests) = (vec![], vec![]);
     let mut before = before.iter();
     while let Some(w) = before.next() {
         let whole =
             |v: &String| v.parse::<u64>().ok().filter(|n| *n > 0).ok_or(format!("{w} {v}: give a whole number above 0"));
+        if w.starts_with("--") && w != "--env" {
+            room.shaping.push(w.clone());
+        }
         match w.as_str() {
+            "--secret" => secrets.push(value(&mut before, w)?.clone()),
+            "--request" => requests.push(value(&mut before, w)?.clone()),
+            "--disk" => room.disk_mb = Some(whole(value(&mut before, w)?)?),
+            "--cpus" => {
+                let v = value(&mut before, w)?;
+                let given = v.parse::<f64>().ok().filter(|n| *n > 0.0);
+                room.cpus = Some(given.ok_or(format!("--cpus {v}: give a number above 0"))?);
+            }
+            "--tool" => {
+                let v = value(&mut before, w)?;
+                room.tools.push(std::fs::canonicalize(v).map_err(|e| format!("--tool {v}: {e}"))?);
+            }
             "--as-root" => room.as_root = true,
             "--network" => room.network = true,
             "--allow" => allow.push(value(&mut before, w)?.clone()),
@@ -129,6 +156,8 @@ fn enter(words: &[String]) -> Result<i32, String> {
     if !allow.is_empty() {
         room.allow = Some(Allow::read(&allow)?);
     }
+    room.secrets = Secrets::read(&secrets, |variable| std::env::var(variable).ok())?;
+    room.requests = Rules::read(&requests)?;
     boxes::run(name.ok_or(format!("name the box: {how}"))?, &room, command)
 }
 

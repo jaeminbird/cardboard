@@ -30,7 +30,11 @@ $ cardboard drop fix                                     # gone, and neither the
 - **Root in a box** is root over the box's own system: it installs with apt, apk or dnf, and what it installs is in
   the box's layer. No daemon, and no root on this machine. To a command that is not root the system is closed.
 - **No network unless you say so:** `--network` for all of it, `--allow HOST` for the hosts you name.
-- **Limits:** `--memory` and `--processes`, held by a cgroup.
+- **Values that stay outside,** `--secret NAME@HOST`, and **only the requests you name,** `--request 'GET HOST/PATH'`,
+  as shaketable's copies have them: the same code. See [`../docs/copies.md`](../docs/copies.md#a-value-the-copy-uses-and-never-holds).
+- **Limits:** `--memory`, `--processes`, `--cpus` and `--disk`, the first three held by a cgroup.
+- **A second command joins a running box:** the same files, network and limits. In a box whose command is root it
+  is root too.
 
 On the development machine an Ubuntu 26.04 image was taken in in 1.7 s, a box on it was put up in 2 ms, its first
 command ran in 0.04 s, and three boxes were taken apart in 5 ms. One round each.
@@ -44,6 +48,5 @@ the box's first program is cardboard, and in an image there is no library of thi
 
 ## Not there yet
 
-Marks and forks, a second command joining a box, values that stay outside and the
-requests that may be made (shaketable has both for its copies), the boundary of Landlock alone, and the machine of
-its own. The design says in which stage each comes.
+Marks and forks, images that want a password, the boundary of Landlock alone, and the machine of its own. The
+design says in which stage each comes.

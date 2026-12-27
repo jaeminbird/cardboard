@@ -223,6 +223,10 @@ pub fn join(cgroup: &Path, env: &[(String, String)], command: &[String]) -> Resu
     // No more of them than a megabyte: the command in the sandbox decides how long they are.
     let mut given = vec![];
     let variables = File::open(format!("/proc/{pid}/environ")).map_err(during("its variables"))?;
+    // In a sandbox whose one user is root, a command that joins is root too, and is answered as root is. Read
+    // while this process is still out here, where the sandbox's processes can be seen by their numbers.
+    let map = fs::read_to_string(format!("/proc/{pid}/uid_map")).unwrap_or_default();
+    let root_inside = map.split_whitespace().next() == Some("0");
     variables.take(1 << 20).read_to_end(&mut given).map_err(during("its variables"))?;
     if command_process(cgroup)? != pid {
         return Err("its sandbox ended meanwhile".into());
@@ -250,7 +254,7 @@ pub fn join(cgroup: &Path, env: &[(String, String)], command: &[String]) -> Resu
         c.envs(std::env::var("TERM").ok().map(|kind| ("TERM", kind)));
     }
     // Made here: between fork and exec nothing may ask for memory.
-    let filter = super::filter::here(false);
+    let filter = super::filter::here(root_inside);
     // SAFETY: `plain` keeps to what may be called between fork and exec.
     unsafe { c.pre_exec(move || plain(&filter)) };
     // Entering a process namespace only counts for children, so the command is one. It ends with this process.

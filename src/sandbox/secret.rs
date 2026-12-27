@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// One value: the variable it is named by, what the copy is given in its place, and the hosts it is for.
@@ -223,6 +223,20 @@ pub fn stand_in() -> Result<String, String> {
     let mut random = [0u8; 16];
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut random)).map_err(during("/dev/urandom"))?;
     Ok(format!("shaketable-stand-in-{}", random.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
+/// What a sandbox is given in place of the value of a variable: the one it was given before, or a new one, which is
+/// kept in `dir`, beside the sandbox's files, where nothing in the sandbox sees it. It is the same for every command
+/// of one sandbox, so that what one command wrote into a settings file still works for the next.
+pub fn stand_in_kept(dir: &Path, variable: &str) -> Result<String, String> {
+    let file = dir.join("stand-ins");
+    let known = std::fs::read_to_string(&file).unwrap_or_default();
+    if let Some(given) = known.lines().filter_map(|l| l.split_once(' ')).find(|(name, _)| *name == variable) {
+        return Ok(given.1.to_string());
+    }
+    let new = stand_in()?;
+    std::fs::write(&file, format!("{known}{variable} {new}\n")).map_err(during(file.display()))?;
+    Ok(new)
 }
 
 /// Why a request was not passed on.
