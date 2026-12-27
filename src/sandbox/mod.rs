@@ -454,7 +454,18 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     // A system of the sandbox's own keeps its /etc. The two files a sandbox needs its own of are laid over it from
     // out here, so that they are in no layer: the one that names this host, and the one that says where names are
     // asked, which the sandbox's first program writes.
-    if place.system.is_some() {
+    if let Some(system) = place.system {
+        // Something is laid over three files of /etc. An image may have a link there that leads nowhere, which
+        // nothing can be laid over, so the box's top gets a file of its own at each place.
+        let etc = system.top.join("etc");
+        fs::create_dir_all(&etc).map_err(during(etc.display()))?;
+        for name in ["hosts", "resolv.conf", "localtime"] {
+            let file = etc.join(name);
+            if !file.symlink_metadata().is_ok_and(|is| is.is_file()) {
+                let _ = fs::remove_file(&file);
+                fs::write(&file, "").map_err(during(file.display()))?;
+            }
+        }
         let (hosts, resolver) = (keep.join("hosts"), keep.join("resolv.conf"));
         fs::write(&hosts, "127.0.0.1 localhost\n::1 localhost ip6-localhost\n").map_err(during(hosts.display()))?;
         fs::write(&resolver, "").map_err(during(resolver.display()))?;
