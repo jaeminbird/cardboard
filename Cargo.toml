@@ -1,0 +1,18 @@
+[package]
+name = "cardboard"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "A container system built for coding agents: boxes that are quick to put up and take apart, light, and of whatever shape the task needs"
+license = "MIT"
+repository = "https://github.com/JaeMinBird/shaketable"
+publish = false
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# For the values a box is to use and never to hold: the box's side of a connection is ended outside it, the value is
+# put in, and the connection goes on to the host it is for.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }

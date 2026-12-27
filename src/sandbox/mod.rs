@@ -1,0 +1,646 @@
+//! One throwaway sandbox: bubblewrap for files, network and processes, a cgroup for limits and usage.
+
+mod bwrap;
+mod cgroup;
+pub mod direct;
+mod filter;
+pub mod inside;
+mod join;
+pub mod proxy;
+pub mod secret;
+pub mod tty;
+
+pub use bwrap::{Root, check, find, maker};
+pub use cgroup::{Cgroups, free_mb, sleep, wake, words};
+pub use join::{forward, join};
+pub use proxy::Allow;
+
+use bwrap::bwrap;
+use cgroup::Cgroup;
+use inside::{Plan, Told, ms};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Read;
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Run {
+    pub told: Told,
+    /// Why there is no answer, when the sandbox knows: one of a few words that never change.
+    pub code: Option<&'static str>,
+    /// From asking for the sandbox until it is gone.
+    pub total_ms: f64,
+    /// What isn't the program or the driver: making the sandbox, starting it, removing it.
+    pub overhead_ms: f64,
+    pub cpu_ms: f64,
+    pub memory_mb: f64,
+}
+
+impl Run {
+    /// Took seconds and hardly used the processor.
+    pub fn idle(&self) -> bool {
+        self.total_ms > 4000.0 && self.cpu_ms < self.total_ms / 4.0
+    }
+}
+
+/// What one run may use before it is stopped.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    pub memory_mb: u64,
+    pub processes: u64,
+    pub seconds: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { memory_mb: 1024, processes: 256, seconds: 60 }
+    }
+}
+
+/// For `map_err`: the error with what was being done, or the file it was done to, in front.
+fn during<E: std::fmt::Display>(what: impl std::fmt::Display) -> impl FnOnce(E) -> String {
+    move |e| format!("{what}: {e}")
+}
+
+pub const WAITS: &str =
+    "It mostly waited. If that isn't the driver's doing: a run has no network, so look for a download that is tried again";
+
+/// What a sandbox shows of the host besides its programs and libraries, and whose programs and libraries those are.
+pub struct Place<'a> {
+    pub layers: &'a [&'a PathBuf],
+    pub tools: &'a [PathBuf],
+    pub env: &'a [(String, String)],
+    /// Another Linux to show in place of the host's programs, libraries and system files.
+    pub root: Option<&'a Root>,
+}
+
+/// Runs a build script in /work with a network. What it writes goes to `out`/files. With `keep` its downloads stay for
+/// later builds; without, it only sees what is there, so a pull request can't change what the next one gets.
+pub fn build(
+    cg: &Cgroups,
+    place: &Place,
+    scenario: &Path,
+    out: &Path,
+    downloads: &Path,
+    keep: bool,
+    script: &str,
+) -> Result<(), String> {
+    let mut c = bwrap(place, true);
+    if place.layers.is_empty() {
+        c.arg("--bind").arg(out.join("files")).arg("/work");
+    } else {
+        for l in place.layers {
+            c.arg("--overlay-src").arg(l);
+        }
+        c.arg("--overlay").arg(out.join("files")).arg(out.join("work")).arg("/work");
+    }
+    c.arg("--ro-bind").arg(out).arg("/run/build").arg("--ro-bind").arg(scenario).arg("/scenario");
+    if keep {
+        c.arg("--bind").arg(downloads).arg("/cache");
+    } else {
+        c.arg("--overlay-src").arg(downloads);
+        c.arg("--overlay").arg(out.join("got")).arg(out.join("got-work")).arg("/cache");
+    }
+    for (k, v) in [
+        ("PIP_CACHE_DIR", "/cache/pip"),
+        ("UV_CACHE_DIR", "/cache/uv"),
+        ("CARGO_HOME", "/cache/cargo"),
+        ("GOMODCACHE", "/cache/gomod"),
+        ("GOCACHE", "/cache/gobuild"),
+        ("npm_config_cache", "/cache/npm"),
+        ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
+        // Otherwise every run compiles what it imports, and throws it away.
+        ("UV_COMPILE_BYTECODE", "1"),
+    ] {
+        c.args(["--setenv", k, v]);
+    }
+    c.args(["--chdir", "/work", "--", "/bin/sh", "-c", script]);
+    let limits = Limits { memory_mb: (free_mb() * 3 / 4).max(1024), processes: 4096, seconds: 3600 };
+    let group = cg.child(&limits)?;
+    let (ok, out, err, _) = watch(c, &group, &limits)?;
+    if ok {
+        return Ok(());
+    }
+    let text = format!("{out}{err}");
+    let lines: Vec<&str> = text.lines().collect();
+    Err(lines[lines.len().saturating_sub(25)..].join("\n"))
+}
+
+/// One run of a plan in a sandbox of its own. The plan is handed over as a file in `scratch`, which is gone afterwards.
+pub fn run(
+    cg: &Cgroups,
+    place: &Place,
+    scenario: &Path,
+    plan: &Plan,
+    limits: &Limits,
+    scratch: &Path,
+) -> Result<Run, String> {
+    let t = Instant::now();
+    let exe = std::env::current_exe().map_err(during("finding this program"))?;
+    let group = cg.child(limits)?;
+    let id = group.0.file_name().unwrap_or_default().to_string_lossy();
+    let file = scratch.join(format!("{id}.tmp{}", std::process::id()));
+    fs::write(&file, serde_json::to_vec(plan).map_err(during("the plan"))?).map_err(during(file.display()))?;
+    let mut c = bwrap(place, false);
+    for l in place.layers {
+        c.arg("--overlay-src").arg(l);
+    }
+    c.args(["--tmp-overlay", "/work", "--ro-bind"]).arg(scenario).arg("/scenario");
+    c.arg("--ro-bind").arg(&file).arg("/run/plan.json").arg("--ro-bind").arg(&exe).arg("/run/inside");
+    c.args(["--chdir", "/work", "--", "/run/inside", "inside", "/run/plan.json"]);
+    let result = watch(c, &group, limits);
+    let _ = fs::remove_file(&file);
+    let (_, out, err, late) = result?;
+    let mut r = Run {
+        cpu_ms: group.count("cpu.stat", "usage_usec ") as f64 / 1000.0,
+        memory_mb: group.get("memory.peak").trim().parse::<f64>().unwrap_or(0.0) / 1048576.0,
+        ..Run::default()
+    };
+    let killed = group.count("memory.events", "oom_kill ") > 0;
+    let refused = group.count("pids.events", "max ") > 0;
+    drop(group);
+    r.total_ms = ms(t);
+    r.told = match out.lines().last().and_then(|l| serde_json::from_str(l).ok()) {
+        Some(told) => told,
+        None => Told { problem: Some(format!("the sandbox gave no answer: {}", err.trim())), ..Told::default() },
+    };
+    // When a service or the driver could not start, the runner inside says so itself.
+    r.code = r.told.problem.as_ref().map(|p| match (late, p.starts_with("the sandbox gave no answer")) {
+        (true, _) => "out-of-time",
+        (_, true) => "no-answer",
+        _ => "could-not-start",
+    });
+    let idle = r.idle();
+    if let (Some(p), true) = (&mut r.told.problem, idle) {
+        p.push_str(". ");
+        p.push_str(WAITS);
+    }
+    if refused {
+        r.told.problem = Some(format!("went over its {} processes", limits.processes));
+        r.code = Some("over-processes");
+    }
+    if killed {
+        r.told.problem = Some(format!("went over its {} MB of memory", limits.memory_mb));
+        r.code = Some("over-memory");
+    }
+    r.overhead_ms = r.total_ms - r.told.start_ms - r.told.drive_ms;
+    Ok(r)
+}
+
+/// Starts a sandbox that does nothing, to see whether one starts on this machine. With a folder, an overlay that
+/// writes into it is mounted too, as for a copy, and is written to in the ways a copy writes: a new file, a changed
+/// one, and a deleted one, which an overlay has to note in the folder.
+pub fn probe(keep: Option<&Path>) -> Result<(), String> {
+    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None }, false);
+    let mut script = "true";
+    if let Some(keep) = keep {
+        for d in ["base", "files", "work"] {
+            fs::create_dir_all(keep.join(d)).map_err(during(keep.display()))?;
+        }
+        for f in ["base/changed", "base/deleted"] {
+            fs::write(keep.join(f), "x").map_err(during(keep.display()))?;
+        }
+        c.arg("--overlay-src").arg(keep.join("base"));
+        c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).args(["/work", "--chdir", "/work"]);
+        script = "echo y > new && echo y >> changed && rm deleted && test ! -e deleted";
+    }
+    let o = c.args(["--", "sh", "-c", script]).output().map_err(|e| format!("bwrap: {e}"))?;
+    if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
+}
+
+/// How a sandbox that stays ended.
+pub struct Stayed {
+    /// The command's exit code, or 128 and the signal that ended it.
+    pub code: i32,
+    pub over_memory: bool,
+    pub over_processes: bool,
+    /// It was stopped for holding more on disk than it may.
+    pub over_disk: bool,
+    /// The hosts and ports it asked for that were not on its list, each once.
+    pub refused: Vec<String>,
+    /// What became of the values it was to use and not to hold: which went into how many requests to which host.
+    pub told: Vec<String>,
+}
+
+/// Where a "1" ends each sandbox that stays, for the signal handler. A fleet has many at once. -1 is a free place.
+static KILL: [AtomicI32; 4096] = [const { AtomicI32::new(-1) }; 4096];
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn end(_: libc::c_int) {
+    STOPPED.store(true, Ordering::Relaxed);
+    for place in &KILL {
+        let fd = place.load(Ordering::Relaxed);
+        if fd >= 0 {
+            // SAFETY: write is allowed in a signal handler, and the file is open for as long as its number is here.
+            unsafe { libc::write(fd, c"1".as_ptr().cast(), 1) };
+        }
+    }
+}
+
+/// Whether Ctrl-C or `kill` ended the sandboxes that stay.
+pub fn stopped() -> bool {
+    STOPPED.load(Ordering::Relaxed)
+}
+
+/// What a sandbox that stays may use besides its files.
+pub struct Means<'a> {
+    pub limits: &'a Limits,
+    /// How many processors' worth of time, when that is limited.
+    pub cpus: Option<f64>,
+    /// How many megabytes the copy may hold on disk, when that is limited: its files, its home folder and /tmp.
+    pub disk_mb: Option<u64>,
+    /// A way out to the network. Its ports stay its own either way.
+    pub network: bool,
+    /// A way out to these hosts alone, through a proxy on this side of the sandbox. Not together with `network`.
+    pub allow: Option<&'a Allow>,
+    /// A file that takes what the command writes, in place of this process's own output. It then has no input.
+    pub log: Option<&'a Path>,
+    /// Values the command is to use and not to hold: it is given a stand-in for each, and the value is put in on
+    /// the way to the hosts it is for. They need the list of hosts, which names those hosts too.
+    pub secrets: Option<&'a secret::Secrets>,
+    /// The requests the command may make to the hosts that are named with them. To such a host nothing else goes.
+    pub rules: Option<&'a secret::Rules>,
+    /// Who answers when a program in the sandbox asks this side a question, as `verdict` does. Without one, a
+    /// program that asks is told that nobody is there.
+    pub asked: Option<&'a Asked<'a>>,
+}
+
+/// Answers a question from inside a sandbox: given its words, an exit code and what to say. It is told when the
+/// sandbox has ended meanwhile, so that it can leave off: nobody is waiting for the answer then.
+pub type Asked<'a> = dyn Fn(&[String], &AtomicBool) -> (i32, String) + Sync + 'a;
+
+/// Where a sandbox that stays finds the socket for its questions, and the program that asks them.
+pub const ASK: &str = "/run/ask/s";
+
+/// Waits for questions from the sandbox on a socket in the folder `ask`, and answers each with `asked`, one at a
+/// time, until `over` is set. A question is its words with a zero byte between them. The answer is the exit code on
+/// a line of its own and then the text.
+fn answer(ask: &Path, asked: &Asked, over: &AtomicBool) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+    // A socket's path may be 107 bytes long and a copy's folder is often longer. Named through the open folder, it
+    // is short wherever the folder lies.
+    let folder = fs::File::open(ask).map_err(during(ask.display()))?;
+    let listener = UnixListener::bind(format!("/proc/self/fd/{}/s", folder.as_raw_fd())).map_err(during("a socket"))?;
+    listener.set_nonblocking(true).map_err(during("a socket"))?;
+    while !over.load(Ordering::Relaxed) {
+        let mut wait = [libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+        // SAFETY: one entry, as said. It looks up again five times a second to see whether the sandbox has ended.
+        if unsafe { libc::poll(wait.as_mut_ptr(), 1, 200) } <= 0 {
+            continue;
+        }
+        let Ok((mut asker, _)) = listener.accept() else { continue };
+        let _ = asker.set_nonblocking(false);
+        let _ = asker.set_read_timeout(Some(Duration::from_secs(5)));
+        // No more of a question is read than a command line holds.
+        let mut words = vec![];
+        if (&asker).take(64 << 10).read_to_end(&mut words).is_err() {
+            continue;
+        }
+        let words: Vec<String> =
+            words.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
+        let (code, text) = asked(&words, over);
+        let _ = asker.write_all(format!("{code}\n{text}").as_bytes());
+    }
+    Ok(())
+}
+
+/// The address at which a sandbox with a network finds a resolver: pasta passes questions on to this machine's.
+const RESOLVER: &str = "169.254.1.1";
+
+/// Puts pasta in front of a sandbox. It gives the sandbox an interface that leads out, through sockets that pasta opens
+/// on this machine, and nothing that leads in: not from outside, and not to or from this machine's own localhost.
+fn pasta(inner: &Command) -> Result<Command, String> {
+    let found = Command::new("pasta").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if !found.is_ok_and(|s| s.success()) {
+        return Err("--network needs pasta, which gives a copy a way out and leaves its ports its own: install passt".into());
+    }
+    let mut c = Command::new("pasta");
+    c.env_clear().envs(inner.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    c.args(["--quiet", "--config-net", "--no-map-gw", "--dns-forward", RESOLVER]);
+    c.args(["-t", "none", "-u", "none", "-T", "none", "-U", "none", "--"]);
+    c.arg(inner.get_program()).args(inner.get_args());
+    Ok(c)
+}
+
+/// A sandbox that lasts as long as its command and keeps what it writes: /work is the layers with `keep/files` on top,
+/// and the home folder is `keep/home`. The command has this process's input and output. While it lasts, `keep/cgroup`
+/// says where its cgroup is, for `sleep` and `wake`.
+pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[String]) -> Result<Stayed, String> {
+    let (limits, cpus) = (means.limits, means.cpus);
+    // A copy that holds more than it may already runs nothing, however short the command: the first look of the
+    // one that watches comes too late for that. /tmp is left out, since it starts empty every time.
+    if let Some(mb) = means.disk_mb
+        && held(&[keep.join("files"), keep.join("home"), keep.join("log")]).is_none_or(|bytes| bytes > mb << 20)
+    {
+        let (refused, told) = (vec![], vec![]);
+        return Ok(Stayed { code: 137, over_memory: false, over_processes: false, over_disk: true, refused, told });
+    }
+    // Before anything else is opened: what watches the terminal must hold nothing but the terminal.
+    let terminal = if means.log.is_none() { tty::Terminal::open() } else { None };
+    let exe = std::env::current_exe().map_err(during("finding this program"))?;
+    // The folder through which the command can ask this side a question. It starts empty every time.
+    let ask = keep.join("ask");
+    let _ = fs::remove_dir_all(&ask);
+    fs::create_dir_all(&ask).map_err(during(ask.display()))?;
+    let group = cg.child(limits)?;
+    if let Some(n) = cpus {
+        group.put("cpu.max", &format!("{} 100000", (n * 100_000.0) as u64))?;
+    }
+    let note = keep.join("cgroup");
+    fs::write(&note, group.0.as_os_str().as_bytes()).map_err(during(note.display()))?;
+    // /tmp on disk: kept in memory it would count against the limit. It starts empty every time.
+    let (home, tmp) = (keep.join("home"), keep.join("tmp"));
+    let _ = fs::remove_dir_all(&tmp);
+    for d in [&home, &tmp] {
+        fs::create_dir_all(d).map_err(during(d.display()))?;
+    }
+    // With a list of hosts, the copy's programs are told of a proxy, and this side of a socket waits for the sandbox to
+    // hand over the socket that listens there. What the caller set with --env comes later and so has the last word.
+    // Values that stay on this side: an authority for this one command, which the copy is told to trust.
+    let (no_secrets, no_rules) = (secret::Secrets::default(), secret::Rules::default());
+    let (secrets, rules) = (means.secrets.unwrap_or(&no_secrets), means.rules.unwrap_or(&no_rules));
+    let secure = match (secrets.is_empty() && rules.is_empty(), means.allow) {
+        (true, _) => None,
+        (false, None) => {
+            return Err("requests are read on the way to their host, which needs the list of hosts a copy may reach".into());
+        }
+        (false, Some(_)) => Some(std::sync::Arc::new(secret::Secure::new(secrets, rules)?)),
+    };
+    let authorities = keep.join("authorities.pem");
+    if let Some(secure) = &secure {
+        fs::write(&authorities, secure.list()).map_err(during(authorities.display()))?;
+    }
+    let proxied = match means.allow {
+        Some(allow) => {
+            let (ours, theirs) = UnixStream::pair().map_err(during("a socket for the proxy"))?;
+            // For the programs that know of no proxy. Without it, those that do are still served.
+            let agent = direct::start(&exe).ok();
+            Some((proxy::serve(ours, allow, &keep.join("asked"), agent, &group.0, secure.clone())?, theirs))
+        }
+        None => None,
+    };
+    let mut env = vec![];
+    // A program on a terminal asks what kind it is.
+    if let Some(kind) = std::env::var("TERM").ok().filter(|_| terminal.is_some()) {
+        env.push(("TERM".to_string(), kind));
+    }
+    if proxied.is_some() {
+        let at = format!("http://127.0.0.1:{}", proxy::PORT);
+        for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            env.push((name.to_string(), at.clone()));
+        }
+        for name in ["NO_PROXY", "no_proxy"] {
+            env.push((name.to_string(), "localhost,127.0.0.1,::1".to_string()));
+        }
+        // Node asks the variables above only when told to.
+        env.push(("NODE_USE_ENV_PROXY".to_string(), "1".to_string()));
+    }
+    if secure.is_some() {
+        // Each program asks in its own variable which authorities to trust. All are told of the one list.
+        for name in secret::ASKED_IN {
+            env.push((name.to_string(), secret::LIST.to_string()));
+        }
+        env.extend(secrets.variables());
+    }
+    env.extend(place.env.iter().cloned());
+    let place = &Place { layers: place.layers, tools: place.tools, env: &env, root: place.root };
+    let mut c = bwrap(place, false);
+    for l in place.layers {
+        c.arg("--overlay-src").arg(l);
+    }
+    c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg("/work");
+    c.arg("--bind").arg(&home).arg("/home/user").arg("--bind").arg(&tmp).arg("/tmp");
+    c.arg("--ro-bind").arg(&exe).arg("/run/inside").args(["--chdir", "/work"]);
+    // The same program under the name a copy's command knows it by, and the folder its questions go through.
+    c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--bind").arg(&ask).arg("/run/ask");
+    if let Some((_, theirs)) = &proxied {
+        let theirs = theirs.as_raw_fd();
+        for &f in place.of_the_host(&["/etc/pki", "/etc/ca-certificates"]) {
+            c.args(["--ro-bind-try", f, f]);
+        }
+        if secure.is_some() {
+            // The list under a name of its own, and in place of the system's list wherever the copy's system keeps
+            // one, for the programs that ask no variable.
+            c.arg("--ro-bind").arg(&authorities).arg(secret::LIST);
+            let top = place.root.map_or(Path::new("/"), |root| root.path());
+            for list in secret::LISTS {
+                let there = top.join(list.trim_start_matches('/'));
+                if there.symlink_metadata().is_ok_and(|is| is.is_file()) {
+                    c.arg("--ro-bind").arg(&authorities).arg(list);
+                }
+            }
+        }
+        c.args(["--", "/run/inside", "inside", "--proxy", &theirs.to_string()]);
+        // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find this socket open.
+        unsafe {
+            c.pre_exec(move || match libc::fcntl(theirs, libc::F_SETFD, 0) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+    } else if means.network {
+        // pasta makes this process root in a user namespace of its own, so the sandbox is told who its user really is.
+        // SAFETY: these only read numbers and can't fail.
+        let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
+        c.args(["--share-net", "--uid", &user.to_string(), "--gid", &group.to_string()]);
+        for &f in place.of_the_host(&["/etc/nsswitch.conf", "/etc/pki", "/etc/ca-certificates"]) {
+            c.args(["--ro-bind-try", f, f]);
+        }
+        c.args(["--", "/run/inside", "inside", "--resolver", RESOLVER]);
+    } else {
+        c.args(["--", "/run/inside", "inside"]);
+    }
+    c.arg("--").args(command);
+    let mut c = if means.network { pasta(&c)? } else { c };
+    within(&mut c, &group)?;
+    // Ctrl-C and `kill` end the sandbox, not this program, which then tidies up as it would anyway.
+    if let Some(log) = means.log {
+        let open = || fs::OpenOptions::new().create(true).append(true).open(log).map_err(during(log.display()));
+        c.stdin(Stdio::null()).stdout(open()?).stderr(open()?);
+    }
+    if let Some(terminal) = &terminal {
+        let [keys, out, err] = terminal.stdio().map_err(during("a terminal for the command"))?;
+        c.stdin(keys).stdout(out).stderr(err);
+    }
+    let kill = fs::OpenOptions::new().write(true).open(group.0.join("cgroup.kill")).map_err(during("cgroup.kill"))?;
+    let free =
+        |place: &&AtomicI32| place.compare_exchange(-1, kill.as_raw_fd(), Ordering::Relaxed, Ordering::Relaxed).is_ok();
+    let place = KILL.iter().find(free).ok_or("more sandboxes at once than this program keeps count of")?;
+    let handler = end as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    // SAFETY: the handler only writes one byte to each file.
+    unsafe {
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::signal(signal, handler);
+        }
+    }
+    // A stop may have come while this sandbox was still being made ready. The handler found nothing in it to end then,
+    // so it is ended here, once its first process is in the cgroup.
+    let (proxy, theirs) = proxied.unzip();
+    let over_disk = AtomicBool::new(false);
+    let ended = AtomicBool::new(false);
+    let status = std::thread::scope(|scope| {
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        if let Some(asked) = means.asked {
+            let (ask, ended) = (&ask, &ended);
+            scope.spawn(move || {
+                if let Err(e) = answer(ask, asked, ended) {
+                    eprintln!("nothing in the sandbox can ask for a verdict: {e}");
+                }
+            });
+        }
+        if let Some(mb) = means.disk_mb {
+            let folders = [keep.join("files"), home.clone(), tmp.clone(), keep.join("log")];
+            let (group, over) = (&group, &over_disk);
+            // Nothing in the kernel counts what an overlay's top folder holds for a user without root, so it is looked
+            // at again and again from here. Looking takes longer the more was written, and never gets more than a
+            // twentieth of the time.
+            scope.spawn(move || {
+                let mut pause = Duration::from_millis(250);
+                while wait.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    let began = Instant::now();
+                    // A folder that the copy closed to reading can't be counted, and is not a way around the limit.
+                    if held(&folders).is_none_or(|bytes| bytes > mb << 20) {
+                        over.store(true, Ordering::Relaxed);
+                        let _ = group.put("cgroup.kill", "1");
+                        return;
+                    }
+                    pause = (began.elapsed() * 20).max(Duration::from_millis(250));
+                }
+            });
+        }
+        let status = c.spawn().and_then(|mut child| {
+            // From here on only the sandbox holds the other end, so the proxy sees it go.
+            drop(theirs);
+            if stopped() {
+                let _ = group.put("cgroup.kill", "1");
+            }
+            if let Some(terminal) = &terminal {
+                terminal.pass(child.id());
+            }
+            child.wait()
+        });
+        // The terminal is the user's again before anything more is said on it.
+        drop(terminal);
+        let _ = done.send(());
+        ended.store(true, Ordering::Relaxed);
+        status
+    });
+    place.store(-1, Ordering::Relaxed);
+    let _ = fs::remove_file(&note);
+    // The kernel leaves this unreadable, which would stop anyone from deleting the folder.
+    let _ = fs::set_permissions(keep.join("work/work"), fs::Permissions::from_mode(0o700));
+    let status = status.map_err(|e| format!("bwrap: {e}"))?;
+    Ok(Stayed {
+        code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
+        over_memory: group.count("memory.events", "oom_kill ") > 0,
+        over_processes: group.count("pids.events", "max ") > 0,
+        over_disk: over_disk.load(Ordering::Relaxed),
+        refused: proxy.map(proxy::Proxy::end).unwrap_or_default(),
+        told: secure.map(|secure| secure.told()).unwrap_or_default(),
+    })
+}
+
+/// What these files and folders take on disk, in bytes. A file with several names counts once, and one that is gone by
+/// the time it is looked at counts for nothing. `None` when a folder can't be looked into, so that nobody can say.
+fn held(paths: &[PathBuf]) -> Option<u64> {
+    let (mut bytes, mut seen, mut left) = (0, std::collections::HashSet::new(), paths.to_vec());
+    while let Some(path) = left.pop() {
+        let Ok(found) = path.symlink_metadata() else { continue };
+        if !found.is_dir() && found.nlink() > 1 && !seen.insert((found.dev(), found.ino())) {
+            continue;
+        }
+        bytes += found.blocks() * 512;
+        if found.is_dir() {
+            match fs::read_dir(&path) {
+                Ok(entries) => left.extend(entries.flatten().map(|e| e.path())),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return None,
+                Err(_) => {}
+            }
+        }
+    }
+    Some(bytes)
+}
+
+/// Lets this process have more files open than a shell gives it, once, and says what it was given: a fleet holds a
+/// few for every copy, and a copy's proxy two for every connection. What it starts gets the first number back.
+fn more_files() -> libc::rlimit {
+    static GIVEN: OnceLock<libc::rlimit> = OnceLock::new();
+    *GIVEN.get_or_init(|| {
+        let mut given = libc::rlimit { rlim_cur: 1024, rlim_max: 1024 };
+        // SAFETY: both calls read or write one struct that lives here.
+        unsafe {
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut given) == 0 {
+                let more = libc::rlimit { rlim_cur: given.rlim_max.min(65536).max(given.rlim_cur), ..given };
+                libc::setrlimit(libc::RLIMIT_NOFILE, &raw const more);
+            }
+        }
+        given
+    })
+}
+
+/// Makes the command start in the cgroup, so that nothing it does is outside the limits.
+fn within(c: &mut Command, group: &Cgroup) -> Result<(), String> {
+    let procs = std::ffi::CString::new(group.0.join("cgroup.procs").to_string_lossy().as_bytes())
+        .map_err(during(group.0.display()))?;
+    let files = more_files();
+    // SAFETY: only async-signal-safe calls between fork and exec. "0" means the calling process.
+    unsafe {
+        c.pre_exec(move || {
+            let fd = libc::open(procs.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if fd < 0 || libc::write(fd, c"0".as_ptr().cast(), 1) != 1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::close(fd);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &raw const files);
+            // Whatever stands between this program and the sandbox ends with this program, and the sandbox with it.
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
+/// Whether it ended well, what it wrote and what it complained of, and whether it had to be stopped for taking too long.
+fn watch(mut c: Command, group: &Cgroup, limits: &Limits) -> Result<(bool, String, String, bool), String> {
+    within(&mut c, group)?;
+    let mut child =
+        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("bwrap: {e}"))?;
+    let (mut out, mut err) = (child.stdout.take().ok_or("no stdout")?, child.stderr.take().ok_or("no stderr")?);
+    let read = |r: &mut dyn Read| {
+        let mut b = vec![];
+        let _ = r.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
+    };
+    std::thread::scope(|s| {
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let late = s.spawn(move || {
+            let late = wait.recv_timeout(Duration::from_secs(limits.seconds)).is_err();
+            if late {
+                let _ = group.put("cgroup.kill", "1");
+            }
+            late
+        });
+        let e = s.spawn(move || read(&mut err));
+        let o = read(&mut out);
+        let ok = child.wait().is_ok_and(|s| s.success());
+        let _ = done.send(());
+        let late = late.join().unwrap_or(false);
+        let e = e.join().unwrap_or_default();
+        Ok(if late {
+            (false, String::new(), format!("not finished after {} s", limits.seconds), true)
+        } else {
+            (ok, o, e, false)
+        })
+    })
+}
