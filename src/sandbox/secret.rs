@@ -868,9 +868,12 @@ impl Side {
 
     /// What to wait for on this side: something to read, unless the other side still has to send what was read
     /// before, and room to send. Nothing at all is waited for on a file numbered -1.
-    fn waits(&self, other: &Side) -> libc::pollfd {
+    /// With `after_its_hello`, nothing is read from this side until the other side has finished saying hello: the
+    /// copy's program is not listened to before the host has shown a certificate this machine trusts, so that no
+    /// value is put into anything for a host that has not.
+    fn waits(&self, other: &Side, after_its_hello: bool) -> libc::pollfd {
         let mut events = 0;
-        if !self.ended && !other.tls.wants_write() {
+        if !self.ended && !other.tls.wants_write() && !(after_its_hello && other.tls.is_handshaking()) {
             events |= libc::POLLIN;
         }
         if self.tls.wants_write() {
@@ -976,7 +979,7 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
         if (there.ended || (copy.ended && requests.between())) && !copy.tls.wants_write() && !there.tls.wants_write() {
             return;
         }
-        let mut wait = [copy.waits(&there), there.waits(&copy)];
+        let mut wait = [copy.waits(&there, true), there.waits(&copy, false)];
         if wait.iter().all(|w| w.fd < 0) {
             return;
         }
