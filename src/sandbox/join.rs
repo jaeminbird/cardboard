@@ -250,7 +250,7 @@ pub fn join(cgroup: &Path, env: &[(String, String)], command: &[String]) -> Resu
         c.envs(std::env::var("TERM").ok().map(|kind| ("TERM", kind)));
     }
     // Made here: between fork and exec nothing may ask for memory.
-    let filter = super::filter::here();
+    let filter = super::filter::here(false);
     // SAFETY: `plain` keeps to what may be called between fork and exec.
     unsafe { c.pre_exec(move || plain(&filter)) };
     // Entering a process namespace only counts for children, so the command is one. It ends with this process.

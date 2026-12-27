@@ -87,6 +87,27 @@ pub fn check() -> Result<(), String> {
     maker().map(|_| ())
 }
 
+/// Whether this program starts where this machine's libraries are not. The sandbox's first program is this one, and
+/// under another Linux there is no loader and no libc but that Linux's.
+pub fn starts_anywhere() -> Result<(), String> {
+    let build = format!("`cargo build --release --target {}-unknown-linux-musl`", std::env::consts::ARCH);
+    // By the name it was started under: shaketable and cardboard both say this.
+    let this = std::env::current_exe().ok().and_then(|exe| Some(exe.file_name()?.to_string_lossy().into_owned()));
+    // Without what a test's own program has after its name.
+    let this = this.map_or("program".into(), |name| name.split('-').next().unwrap_or_default().to_string());
+    match needs_loader(Path::new("/proc/self/exe")) {
+        Some(false) => Ok(()),
+        Some(true) => Err(format!(
+            "this {this} is not statically linked, so it can't start where this machine's libraries are not; \
+             install the released program, or build this one with {build}"
+        )),
+        None => Err(format!(
+            "this {this} can't read its own file to see whether it is statically linked, as it must be to \
+             start where this machine's libraries are not; install the released program, or build this one with {build}"
+        )),
+    }
+}
+
 /// A folder that holds another Linux than the host's: an unpacked distribution, or what `docker export` wrote. A
 /// sandbox that is given one shows its programs, libraries and system files where it would show the host's. It is
 /// only read, and never copied.
@@ -116,19 +137,7 @@ impl Root {
     /// said as the end of a sentence that begins with the folder as it was given.
     pub fn at(dir: &Path) -> Result<Root, String> {
         let root = Root(top(dir)?);
-        // The sandbox's first program is this one, and under a root there is no loader and no libc but the root's.
-        let build = format!("`cargo build --release --target {}-unknown-linux-musl`", std::env::consts::ARCH);
-        match needs_loader(Path::new("/proc/self/exe")) {
-            Some(false) => Ok(root),
-            Some(true) => Err(format!(
-                "this shaketable is not statically linked, so it can't start where this machine's libraries are not; \
-                 install the released program, or build this one with {build}"
-            )),
-            None => Err(format!(
-                "this shaketable can't read its own file to see whether it is statically linked, as it must be to \
-                 start where this machine's libraries are not; install the released program, or build this one with {build}"
-            )),
-        }
+        starts_anywhere().map(|()| root)
     }
 
     pub fn path(&self) -> &Path {
@@ -275,7 +284,7 @@ fn needs_loader(program: &Path) -> Option<bool> {
 impl Place<'_> {
     /// Those of the host's settings that a sandbox is shown: none of these when it has a root, which has its own.
     pub(super) fn of_the_host<'f>(&self, files: &'f [&'f str]) -> &'f [&'f str] {
-        if self.root.is_some() { &[] } else { files }
+        if self.root.is_some() || self.system.is_some() { &[] } else { files }
     }
 }
 
@@ -297,9 +306,18 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
         "--cap-drop",
         "ALL",
     ]);
-    match place.root {
-        Some(root) => root.show(&mut c, place.tools),
-        None => {
+    match (place.system, place.root) {
+        (Some(system), _) => {
+            for layer in &system.layers {
+                c.arg("--overlay-src").arg(layer);
+            }
+            c.arg("--overlay").arg(&system.top).arg(&system.work).arg("/");
+            if system.as_root {
+                c.args(["--uid", "0", "--gid", "0"]);
+            }
+        }
+        (None, Some(root)) => root.show(&mut c, place.tools),
+        (None, None) => {
             c.args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin"]);
             c.args(["--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64"]);
         }
@@ -330,9 +348,9 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
     }
     // A root keeps programs in more folders than a host whose /bin and /sbin are its /usr/bin: Alpine's `apk` is in
     // /sbin. These six are what a container is given when its image names none.
-    path.push_str(match place.root {
-        Some(_) => ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        None => ":/usr/local/bin:/usr/bin:/bin",
+    path.push_str(match place.root.is_some() || place.system.is_some() {
+        true => ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        false => ":/usr/local/bin:/usr/bin:/bin",
     });
     // Last, so that nothing of the copy's or the system's is hidden by it: where a copy finds `verdict`.
     path.push_str(":/run/bin");
@@ -374,7 +392,7 @@ mod tests {
     #[test]
     fn without_a_root_the_sandbox_is_made_as_it_was() {
         let tools = [PathBuf::from("/opt/tool")];
-        let place = Place { layers: &[], tools: &tools, env: &[], root: None };
+        let place = Place { layers: &[], tools: &tools, env: &[], root: None, system: None };
         let want = "--ro-bind /usr /usr\n--symlink usr/bin /bin\n--symlink usr/sbin /sbin\n--symlink usr/lib /lib\n\
                     --symlink usr/lib64 /lib64\n--proc /proc\n--dev /dev\n--ro-bind-try /etc/ld.so.cache /etc/ld.so.cache\n\
                     --ro-bind-try /etc/alternatives /etc/alternatives\n--ro-bind-try /etc/ssl /etc/ssl\n\
@@ -402,7 +420,7 @@ mod tests {
         symlink("/proc/mounts", dir.join("etc/mtab")).unwrap();
         let root = Root(dir.clone());
         let tools = [PathBuf::from("/opt/tool")];
-        let place = Place { layers: &[], tools: &tools, env: &[], root: Some(&root) };
+        let place = Place { layers: &[], tools: &tools, env: &[], root: Some(&root), system: None };
         let d = dir.display();
         let want = format!(
             "--ro-bind {d}/.dockerenv /.dockerenv\n--symlink usr/bin /bin\n--dir /etc\n--symlink /proc/mounts /etc/mtab\n\
@@ -427,7 +445,7 @@ mod tests {
         // A link of the root that lies in the way of a tool gives way to it.
         symlink("var", dir.join("srv")).unwrap();
         let tools = [PathBuf::from("/srv/tool")];
-        let place = Place { layers: &[], tools: &tools, env: &[], root: Some(&root) };
+        let place = Place { layers: &[], tools: &tools, env: &[], root: Some(&root), system: None };
         let shown = mounts(&bwrap(&place, false));
         assert!(shown.contains("\n--dir /srv\n--ro-bind") && !shown.contains("--symlink var"), "{shown}");
         fs::remove_dir_all(dir).unwrap();

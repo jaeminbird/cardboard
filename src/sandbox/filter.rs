@@ -50,6 +50,8 @@ const ALLOW: u32 = 0x7fff_0000;
 const fn error(errno: i32) -> u32 {
     0x0005_0000 | errno as u32
 }
+/// Answer the call as done, and do nothing.
+const DONE: u32 = error(0);
 const NOT_PERMITTED: u32 = error(libc::EPERM);
 const NO_SUCH_CALL: u32 = error(libc::ENOSYS);
 const NO_SUCH_FAMILY: u32 = error(libc::EAFNOSUPPORT);
@@ -67,6 +69,10 @@ const MOUNTING: [u32; 7] = [428, 429, 430, 431, 432, 433, 442];
 struct Numbers {
     set: u32,
     refused: &'static [u32],
+    /// The calls by which root gives a file to another user or becomes one. For a command that is root in a
+    /// namespace of one user they are answered as done: the kernel could only refuse them, and a package manager
+    /// that is refused stops.
+    of_root: &'static [u32],
     socket: u32,
     /// The older call through which a 32-bit program asks for a socket, with which kind of request as its first
     /// argument.
@@ -78,12 +84,17 @@ struct Numbers {
 const ON_X86_64: Numbers = Numbers {
     set: X86_64,
     refused: &[321, 298, 323, 248, 249, 250, 246, 320, 175, 313, 176, 304, 165, 166, 155, 103, 300],
+    // chown, fchown, lchown, fchownat, setuid, setgid, setreuid, setregid, setgroups, setresuid, setresgid, setfsuid,
+    // setfsgid.
+    of_root: &[92, 93, 94, 260, 105, 106, 113, 114, 116, 117, 119, 122, 123],
     socket: 41,
     socketcall: None,
 };
 const ON_AARCH64: Numbers = Numbers {
     set: AARCH64,
     refused: &[280, 241, 282, 217, 218, 219, 104, 294, 105, 273, 106, 265, 40, 39, 41, 116, 262],
+    // The same without chown and lchown, which this instruction set never had.
+    of_root: &[55, 54, 146, 144, 145, 143, 159, 147, 149, 151, 152],
     socket: 198,
     socketcall: None,
 };
@@ -92,16 +103,18 @@ const ON_AARCH64: Numbers = Numbers {
 const ON_I386: Numbers = Numbers {
     set: I386,
     refused: &[357, 336, 374, 286, 287, 288, 283, 128, 350, 129, 342, 21, 22, 52, 217, 103, 338],
+    // A 32-bit package manager in a box is not something that is served.
+    of_root: &[],
     socket: 359,
     socketcall: Some(102),
 };
 
 /// The filter for this machine. On an instruction set whose numbers are not written out here there is none, and a
 /// sandbox is held by what it is made of alone.
-pub fn here() -> Vec<Step> {
+pub fn here(as_root: bool) -> Vec<Step> {
     match std::env::consts::ARCH {
-        "x86_64" => steps(&ON_X86_64),
-        "aarch64" => steps(&ON_AARCH64),
+        "x86_64" => steps(&ON_X86_64, as_root),
+        "aarch64" => steps(&ON_AARCH64, as_root),
         _ => vec![],
     }
 }
@@ -112,11 +125,14 @@ fn step(code: u16, yes: u8, no: u8, k: u32) -> Step {
 
 /// The steps for one instruction set: every refused call answered with its error, a socket held against the four
 /// families, and anything else allowed.
-fn held(numbers: &Numbers) -> Vec<Step> {
+fn held(numbers: &Numbers, as_root: bool) -> Vec<Step> {
     let mut steps = vec![step(LOAD, 0, 0, NUMBER)];
     let refuse = |steps: &mut Vec<Step>, number: u32, with: u32| {
         steps.extend([step(IF_IS, 0, 1, number), step(ANSWER, 0, 0, with)]);
     };
+    for number in numbers.of_root.iter().filter(|_| as_root) {
+        refuse(&mut steps, *number, DONE);
+    }
     for number in numbers.refused.iter().chain(&MOUNTING) {
         refuse(&mut steps, *number, NOT_PERMITTED);
     }
@@ -150,11 +166,11 @@ fn held(numbers: &Numbers) -> Vec<Step> {
 }
 
 /// The whole filter for a machine of this instruction set.
-fn steps(here: &Numbers) -> Vec<Step> {
+fn steps(here: &Numbers, as_root: bool) -> Vec<Step> {
     let mut steps = vec![step(LOAD, 0, 0, SET)];
-    let own = held(here);
+    let own = held(here, as_root);
     if here.set == X86_64 {
-        let other = held(&ON_I386);
+        let other = held(&ON_I386, as_root);
         // Its own set: past the two steps about the other one, and past the other one's list.
         steps.extend([
             step(IF_IS, other.len() as u8 + 2, 0, X86_64),
@@ -218,7 +234,14 @@ mod tests {
     #[test]
     fn each_refused_call_is_answered_with_its_error_and_any_other_is_allowed() {
         for (here, others) in [(&ON_X86_64, &[&ON_I386][..]), (&ON_AARCH64, &[])] {
-            let steps = steps(here);
+            // For root in a box, the calls of root are answered as done, and for anybody else they are the kernel's.
+            let (for_root, for_a_user) = (steps(here, true), steps(here, false));
+            for number in here.of_root {
+                assert_eq!(answer(&for_root, here.set, *number, 0), DONE, "{number} under {:#x}", here.set);
+                assert_eq!(answer(&for_a_user, here.set, *number, 0), ALLOW, "{number} under {:#x}", here.set);
+            }
+            assert_eq!(answer(&for_root, here.set, here.refused[0], 0), NOT_PERMITTED);
+            let steps = steps(here, false);
             for numbers in [here].into_iter().chain(others.iter().copied()) {
                 let asks = |number: u32, first: u32| answer(&steps, numbers.set, number, first);
                 for number in numbers.refused.iter().chain(&MOUNTING) {
@@ -284,6 +307,37 @@ mod tests {
         written.remove(7);
         assert_eq!(written, known.map(|n| n as u32));
         assert_eq!(here.socket, libc::SYS_socket as u32);
+        #[cfg(target_arch = "x86_64")]
+        let of_root = [
+            libc::SYS_chown,
+            libc::SYS_fchown,
+            libc::SYS_lchown,
+            libc::SYS_fchownat,
+            libc::SYS_setuid,
+            libc::SYS_setgid,
+            libc::SYS_setreuid,
+            libc::SYS_setregid,
+            libc::SYS_setgroups,
+            libc::SYS_setresuid,
+            libc::SYS_setresgid,
+            libc::SYS_setfsuid,
+            libc::SYS_setfsgid,
+        ];
+        #[cfg(target_arch = "aarch64")]
+        let of_root = [
+            libc::SYS_fchown,
+            libc::SYS_fchownat,
+            libc::SYS_setuid,
+            libc::SYS_setgid,
+            libc::SYS_setreuid,
+            libc::SYS_setregid,
+            libc::SYS_setgroups,
+            libc::SYS_setresuid,
+            libc::SYS_setresgid,
+            libc::SYS_setfsuid,
+            libc::SYS_setfsgid,
+        ];
+        assert_eq!(here.of_root, of_root.map(|n| n as u32));
         let newer = [libc::SYS_io_uring_setup, libc::SYS_io_uring_enter, libc::SYS_io_uring_register];
         assert_eq!(IO_URING, newer.map(|n| n as u32));
         let mounting = [

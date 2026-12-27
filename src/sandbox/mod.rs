@@ -10,7 +10,7 @@ pub mod proxy;
 pub mod secret;
 pub mod tty;
 
-pub use bwrap::{Root, check, find, maker};
+pub use bwrap::{Root, check, find, maker, starts_anywhere};
 pub use cgroup::{Cgroups, free_mb, sleep, wake, words};
 pub use join::{forward, join};
 pub use proxy::Allow;
@@ -82,6 +82,22 @@ pub struct Place<'a> {
     pub env: &'a [(String, String)],
     /// Another Linux to show in place of the host's programs, libraries and system files.
     pub root: Option<&'a Root>,
+    /// A system of the sandbox's own at `/`, which takes writes: a box's. In place of a root and of the host's.
+    pub system: Option<&'a System>,
+}
+
+/// A system that is a sandbox's own: layers that are only read, with a folder on top that takes what is written to
+/// `/`, so that what a command installs is kept and no layer is changed.
+pub struct System {
+    /// From the bottom up. Each is the top of a Linux, or what a command wrote over one.
+    pub layers: Vec<PathBuf>,
+    pub top: PathBuf,
+    /// The folder an overlay needs beside its top, on the same file system.
+    pub work: PathBuf,
+    /// The command is root in the sandbox: id 0 in a user namespace that holds this one user. It may write to every
+    /// file of the system, since all of them are this user's out here, and the calls by which a package manager
+    /// gives files to other users or becomes one are answered as done.
+    pub as_root: bool,
 }
 
 /// Runs a build script in /work with a network. What it writes goes to `out`/files. With `keep` its downloads stay for
@@ -201,7 +217,7 @@ pub fn run(
 /// writes into it is mounted too, as for a copy, and is written to in the ways a copy writes: a new file, a changed
 /// one, and a deleted one, which an overlay has to note in the folder.
 pub fn probe(keep: Option<&Path>) -> Result<(), String> {
-    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None }, false);
+    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None, system: None }, false);
     let mut script = "true";
     if let Some(keep) = keep {
         for d in ["base", "files", "work"] {
@@ -413,13 +429,46 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         }
         env.extend(secrets.variables());
     }
+    // apt gives its downloads to a user of its own and checks that it did, which a namespace of one user can't do.
+    // Told to stay root, it works. Other package managers ask no such thing.
+    let apt = keep.join("apt.conf");
+    let as_root = place.system.is_some_and(|system| system.as_root);
+    if as_root {
+        fs::write(&apt, "APT::Sandbox::User \"root\";\n").map_err(during(apt.display()))?;
+        env.push(("APT_CONFIG".to_string(), "/run/apt.conf".to_string()));
+    }
     env.extend(place.env.iter().cloned());
-    let place = &Place { layers: place.layers, tools: place.tools, env: &env, root: place.root };
+    let place = &Place { layers: place.layers, tools: place.tools, env: &env, root: place.root, system: place.system };
     let mut c = bwrap(place, false);
     for l in place.layers {
         c.arg("--overlay-src").arg(l);
     }
-    c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg("/work");
+    // With nothing under it, /work is the folder itself: an overlay needs something to lie on.
+    match place.layers.is_empty() {
+        true => c.arg("--bind").arg(keep.join("files")).arg("/work"),
+        false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg("/work"),
+    };
+    if as_root {
+        c.arg("--ro-bind").arg(&apt).arg("/run/apt.conf");
+    }
+    // A system of the sandbox's own keeps its /etc. The two files a sandbox needs its own of are laid over it from
+    // out here, so that they are in no layer: the one that names this host, and the one that says where names are
+    // asked, which the sandbox's first program writes.
+    if place.system.is_some() {
+        let (hosts, resolver) = (keep.join("hosts"), keep.join("resolv.conf"));
+        fs::write(&hosts, "127.0.0.1 localhost\n::1 localhost ip6-localhost\n").map_err(during(hosts.display()))?;
+        fs::write(&resolver, "").map_err(during(resolver.display()))?;
+        c.arg("--ro-bind").arg(&hosts).arg("/etc/hosts").arg("--bind").arg(&resolver).arg("/etc/resolv.conf");
+    }
+    // The system takes writes from root alone. For any other command it is closed once everything is in place:
+    // /work, the home folder and /tmp are mounts of their own and stay open.
+    let closed: &[&str] = if place.system.is_some() && !as_root { &["--remount-ro", "/"] } else { &[] };
+    // What the sandbox's first program is told about whom it starts the command as.
+    let who: &[&str] = match place.system {
+        Some(system) if system.as_root => &["--as", "root"],
+        Some(_) => &["--as", "system"],
+        None => &[],
+    };
     c.arg("--bind").arg(&home).arg("/home/user").arg("--bind").arg(&tmp).arg("/tmp");
     c.arg("--ro-bind").arg(&exe).arg("/run/inside").args(["--chdir", "/work"]);
     // The same program under the name a copy's command knows it by, and the folder its questions go through.
@@ -433,7 +482,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             // The list under a name of its own, and in place of the system's list wherever the copy's system keeps
             // one, for the programs that ask no variable.
             c.arg("--ro-bind").arg(&authorities).arg(secret::LIST);
-            let top = place.root.map_or(Path::new("/"), |root| root.path());
+            let image = place.system.and_then(|system| system.layers.first().map(PathBuf::as_path));
+            let top = image.or(place.root.map(|root| root.path())).unwrap_or(Path::new("/"));
             for list in secret::LISTS {
                 let there = top.join(list.trim_start_matches('/'));
                 if there.symlink_metadata().is_ok_and(|is| is.is_file()) {
@@ -441,7 +491,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 }
             }
         }
-        c.args(["--", "/run/inside", "inside", "--proxy", &theirs.to_string()]);
+        c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--proxy", &theirs.to_string()]);
         // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find this socket open.
         unsafe {
             c.pre_exec(move || match libc::fcntl(theirs, libc::F_SETFD, 0) {
@@ -453,13 +503,17 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         // pasta makes this process root in a user namespace of its own, so the sandbox is told who its user really is.
         // SAFETY: these only read numbers and can't fail.
         let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
-        c.args(["--share-net", "--uid", &user.to_string(), "--gid", &group.to_string()]);
+        c.arg("--share-net");
+        // Root in a box stays root: it was said so where the system was laid out.
+        if !as_root {
+            c.args(["--uid", &user.to_string(), "--gid", &group.to_string()]);
+        }
         for &f in place.of_the_host(&["/etc/nsswitch.conf", "/etc/pki", "/etc/ca-certificates"]) {
             c.args(["--ro-bind-try", f, f]);
         }
-        c.args(["--", "/run/inside", "inside", "--resolver", RESOLVER]);
+        c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--resolver", RESOLVER]);
     } else {
-        c.args(["--", "/run/inside", "inside"]);
+        c.args(closed).args(["--", "/run/inside", "inside"]).args(who);
     }
     c.arg("--").args(command);
     let mut c = if means.network { pasta(&c)? } else { c };

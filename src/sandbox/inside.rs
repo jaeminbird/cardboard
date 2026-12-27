@@ -96,7 +96,7 @@ fn act(plan: &Plan, told: &mut Told) -> Result<(), String> {
     }
     let count = counter();
     // From here on: the counter above is one of the things no program in a sandbox may ask for.
-    super::filter::put_on(&super::filter::here()).map_err(during("the filter on what may be asked of the kernel"))?;
+    super::filter::put_on(&super::filter::here(false)).map_err(during("the filter on what may be asked of the kernel"))?;
     let t = Instant::now();
     let services = plan.services.iter().map(start).collect::<Result<Vec<_>, _>>();
     told.start_ms = ms(t);
@@ -128,10 +128,48 @@ fn act(plan: &Plan, told: &mut Told) -> Result<(), String> {
     Ok(())
 }
 
-/// Programs look up `localhost` and the name of their user here. Nothing in it is the host's.
-fn etc() -> std::io::Result<()> {
+/// Whom a sandbox that stays starts its command as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    /// This user, in a sandbox that shows the host's system or a root's.
+    User,
+    /// This user, in a sandbox with a system of its own, which names its own users.
+    InSystem,
+    /// Root in a system of the sandbox's own.
+    Root,
+}
+
+/// The words after `inside` on this program's command line, which a sandbox starts it with: what to make ready, and
+/// then the command. Gives the exit code.
+pub fn dispatch(words: &[String]) -> i32 {
+    let (who, words) = match words {
+        [flag, who, rest @ ..] if flag == "--as" => (if who == "root" { Who::Root } else { Who::InSystem }, rest),
+        _ => (Who::User, words),
+    };
+    match words {
+        [plan] => main(plan),
+        [dashes, command @ ..] if dashes == "--" => enter(command, &Way::None, who),
+        [flag, resolver, dashes, command @ ..] if flag == "--resolver" && dashes == "--" => {
+            enter(command, &Way::Resolver(resolver), who)
+        }
+        // The process that makes sockets in a sandbox's network, for its list of hosts.
+        [flag, file] if flag == "--agent" => file.parse().map_or(4, super::direct::agent),
+        [flag, file, dashes, command @ ..] if flag == "--proxy" && dashes == "--" => match file.parse() {
+            Ok(file) => enter(command, &Way::Proxy(file), who),
+            Err(_) => 4,
+        },
+        _ => 4,
+    }
+}
+
+/// Programs look up `localhost` and the name of their user here. Nothing in it is the host's. A system of the
+/// sandbox's own keeps its list of users.
+fn etc(who: Who) -> std::io::Result<()> {
     // SAFETY: these only read numbers and can't fail.
     let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
+    if who != Who::User {
+        return Ok(());
+    }
     fs::write("/etc/hosts", "127.0.0.1 localhost\n::1 localhost ip6-localhost\n")?;
     fs::write("/etc/passwd", format!("user:x:{user}:{group}::/home/user:/bin/sh\n"))?;
     // The groups this user is in outside all show as 65534 in here. Without a name for it, `id` and `ls -l` complain.
@@ -193,16 +231,16 @@ pub fn ask(words: &[String]) -> i32 {
 }
 
 /// For a sandbox that stays: the same small /etc, then the command in this process's place.
-pub fn enter(command: &[String], way: &Way) -> i32 {
+pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
     use std::os::unix::process::CommandExt;
     let Some((program, args)) = command.split_first() else { return 127 };
-    let ready = etc().and_then(|()| match way {
+    let ready = etc(who).and_then(|()| match way {
         Way::None => Ok(()),
         Way::Resolver(r) => fs::write("/etc/resolv.conf", format!("nameserver {r}\n")),
         Way::Proxy(out) => listen(*out),
     });
     // Last, so that the command and all it starts are under it, and nothing of the getting ready is.
-    let ready = ready.and_then(|()| super::filter::put_on(&super::filter::here()));
+    let ready = ready.and_then(|()| super::filter::put_on(&super::filter::here(who == Who::Root)));
     if let Err(e) = ready {
         eprintln!("getting the sandbox ready: {e}");
         return 125;
@@ -215,7 +253,7 @@ pub fn enter(command: &[String], way: &Way) -> i32 {
 
 pub fn main(plan: &str) -> i32 {
     let mut told = Told::default();
-    let result = etc()
+    let result = etc(Who::User)
         .and_then(|()| fs::read_to_string(plan))
         .map_err(during(plan))
         .and_then(|t| serde_json::from_str(&t).map_err(during(plan)));
