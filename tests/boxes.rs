@@ -128,7 +128,7 @@ fn a_box_has_a_system_of_its_own_and_root_in_it() {
         (vec!["image", "add", "small", "--from", linux.to_str().unwrap()], "there is an image called small already"),
         (vec!["image", "add", "other", "--from", repo.to_str().unwrap()], "it holds neither `usr` nor `bin`"),
         (vec!["make", "a"], "there is a box called a already"),
-        (vec!["make", "c", "--image", "nope"], "no image called nope"),
+        (vec!["make", "c", "--image", "no pe"], "no image called no pe is here, and it can't be fetched"),
         (vec!["in", "nope", "--", "true"], "no box called nope"),
         (vec!["in", "a", "true"], "put `--` before the command"),
         (vec!["make", "../x"], "can't be the name of a box"),
@@ -153,4 +153,99 @@ fn a_box_has_a_system_of_its_own_and_root_in_it() {
 unsafe extern "C" {
     #[link_name = "getuid"]
     fn libc_getuid() -> u32;
+}
+
+/// The checksum of a file, as a registry names it.
+fn sum(file: &Path) -> String {
+    let o = Command::new("sha256sum").arg(file).output().unwrap();
+    format!("sha256:{}", out(&o).split_whitespace().next().unwrap())
+}
+
+/// An image of two parts in a registry of this test's own. The second part deletes a file of the first, starts a
+/// folder of the first anew, and brings a folder that has no write bit. Gives the registry and where it listens.
+fn registry(dir: &Path) -> (std::process::Child, String) {
+    let (one, two, served) = (dir.join("one"), dir.join("two"), dir.join("served"));
+    for folder in ["one/bin", "one/etc", "one/usr/keep", "two/etc", "two/usr/keep", "two/usr/bin", "served/blobs"] {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    fs::copy(&built().1, one.join("bin/probe")).unwrap();
+    for (file, text) in [("one/etc/os", "the first part's"), ("one/etc/old", "to be deleted"), ("one/usr/keep/a", "a")] {
+        fs::write(dir.join(file), text).unwrap();
+    }
+    for (file, text) in [("two/etc/.wh.old", ""), ("two/etc/new", "the second part's"), ("two/usr/keep/.wh..wh..opq", "")] {
+        fs::write(dir.join(file), text).unwrap();
+    }
+    fs::write(two.join("usr/keep/c"), "c").unwrap();
+    Command::new("chmod").arg("555").arg(two.join("usr/bin")).status().unwrap();
+    let mut layers = vec![];
+    for part in [&one, &two] {
+        let archive = dir.join("part.tar.gz");
+        assert!(Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(part).arg(".").status().unwrap().success());
+        let name = sum(&archive);
+        fs::rename(&archive, served.join("blobs").join(name.trim_start_matches("sha256:"))).unwrap();
+        layers.push(format!(r#"{{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": "{name}"}}"#));
+    }
+    fs::write(served.join("manifest.json"), format!(r#"{{"schemaVersion": 2, "layers": [{}]}}"#, layers.join(", ")))
+        .unwrap();
+    let processor = if cfg!(target_arch = "x86_64") { "amd64" } else { "arm64" };
+    let index = format!(
+        r#"{{"schemaVersion": 2, "manifests": [
+            {{"digest": "sha256:0", "platform": {{"os": "linux", "architecture": "s390x"}}}},
+            {{"digest": "{}", "platform": {{"os": "linux", "architecture": "{processor}"}}}}]}}"#,
+        sum(&served.join("manifest.json"))
+    );
+    fs::write(served.join("index.json"), index).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boxes/registry.py");
+    let mut server = Command::new("python3").arg(script).arg(&served).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    use std::io::BufRead;
+    std::io::BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let port = line.trim().strip_prefix("ready ").unwrap_or_else(|| panic!("the registry said {line:?}")).to_string();
+    (server, format!("127.0.0.1:{port}"))
+}
+
+#[test]
+fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
+    let dir = base("fetched");
+    let (mut server, host) = registry(&dir);
+    let image = format!("{host}/test/small:1");
+
+    // Putting a box up on an image that is not here fetches it: the registry wants a pass first and hands one out,
+    // names the image for several kinds of machine, and its parts are held against their checksums.
+    let o = cardboard(&dir, &["make", "a", "--image", &image]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("made: a\n", format!("fetching {image}\n").as_str()));
+    let listed = out(&cardboard(&dir, &["image", "list"]));
+    assert!(listed.starts_with("small:1  ") && listed.trim_end().ends_with(&format!("from {image}")), "{listed}");
+    // The second part lies over the first: what it deleted is gone, and the folder it started anew holds its own.
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/os"]).0, "the first part's");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/new"]).0, "the second part's");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "there", "/etc/old"]).0, "false");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "there", "/usr/keep/a"]).0, "false");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/usr/keep/c"]).0, "c");
+    let files = dir.join("data/cardboard/images/small:1/files");
+    assert!(!files.join("etc/.wh.old").exists() && !files.join("usr/keep/.wh..wh..opq").exists());
+    // Root in the box writes where the image came without a write bit.
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "x"]).0, "written");
+    // A second box on it fetches nothing, and it can be fetched under another name.
+    let o = cardboard(&dir, &["make", "b", "--image", "small:1"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("made: b\n", ""));
+    let o = cardboard(&dir, &["image", "pull", &image, "--as", "again"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("image: again\n", ""));
+
+    // An image the registry does not have, and a name that is no image's.
+    let o = cardboard(&dir, &["image", "pull", &format!("{host}/test/small:2")]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("has no image test/small:2"), "{}", err(&o));
+    let o = cardboard(&dir, &["make", "c", "--image", "not an image"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("is not the name of an image"), "{}", err(&o));
+    // A part that is not what the registry said it is: nothing of the image is kept.
+    let blobs = dir.join("served/blobs");
+    let part = fs::read_dir(&blobs).unwrap().next().unwrap().unwrap().path();
+    fs::write(&part, "something else").unwrap();
+    let o = cardboard(&dir, &["image", "pull", &image, "--as", "changed"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("is not what the registry said it is"), "{}", err(&o));
+    assert!(!dir.join("data/cardboard/images/changed").exists());
+
+    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
+    let _ = server.kill();
+    let _ = server.wait();
 }

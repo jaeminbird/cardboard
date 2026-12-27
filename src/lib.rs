@@ -15,6 +15,7 @@ macro_rules! say {
 
 pub mod boxes;
 pub mod count;
+pub mod fetch;
 pub mod image;
 mod kept;
 pub mod sandbox;

@@ -9,6 +9,9 @@ use std::path::Path;
 const USAGE: &str = "\
 cardboard: boxes for coding agents, quick to put up and take apart
 
+  cardboard image pull IMAGE [--as NAME]
+      fetch an image by its name from its registry: ubuntu:26.04, quay.io/fedora/fedora:43. It is kept under
+      that name, or under its last part where the name has a host or a path in it. Needs curl and tar
   cardboard image add NAME --from DIR|ARCHIVE|-
       take an image in: the files of a Linux, from a folder or from an archive of one, as
       `docker export` writes, or from such an archive on standard input
@@ -17,7 +20,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
 
   cardboard make NAME [--image IMAGE] [--of DIR]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
-      programs, read-only, without one. DIR is shown at /work, under what the box writes. Nothing is copied
+      programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
+      at /work, under what the box writes. Nothing is copied
   cardboard in NAME [OPTIONS] -- COMMAND [ARG]...
       run a command in the box and wait for it. It ends with the command's exit code
     --as-root         the command is root in the box: it may install packages and change the box's system,
@@ -30,8 +34,11 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard list
   cardboard drop NAME...
       take boxes apart: what they wrote is deleted, and what they stood on is not touched
+  cardboard machine
+      what this machine has for boxes, and what to do about what is missing
 
-exit codes: the command's own from `in`; 0 done; 4 the words were not understood or the thing is not there
+exit codes: the command's own from `in`; 0 done; 3 this machine lacks something a box needs;
+            4 the words were not understood or the thing is not there
 ";
 
 /// A line to standard output, for a caller that may have closed it.
@@ -50,13 +57,23 @@ fn images(words: &[String]) -> Result<i32, String> {
             image::add(name, from)?;
             say(&format!("image: {name}"));
         }
+        [verb, image, rest @ ..] if verb == "pull" && (rest.is_empty() || (rest.len() == 2 && rest[0] == "--as")) => {
+            let reference = cardboard::fetch::Reference::read(image)?;
+            let fits = cardboard::store::named("an image", image).is_ok();
+            let name = rest.get(1).cloned().unwrap_or(if fits { image.clone() } else { reference.short() });
+            image::pull(&name, &reference, image)?;
+            say(&format!("image: {name}"));
+        }
         [verb] if verb == "list" => {
             for i in image::all()? {
                 say(&format!("{}  {}  from {}", i.name, i.made, i.from));
             }
         }
         [verb, name] if verb == "drop" => image::drop(name)?,
-        _ => return Err("cardboard image add NAME --from DIR|ARCHIVE|-, image list, or image drop NAME".into()),
+        _ => {
+            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image list, or image drop NAME";
+            return Err(how.into());
+        }
     }
     Ok(0)
 }
@@ -115,6 +132,92 @@ fn enter(words: &[String]) -> Result<i32, String> {
     boxes::run(name.ok_or(format!("name the box: {how}"))?, &room, command)
 }
 
+/// The first line of what a program says of itself.
+fn first_line(program: &str, word: &str) -> Option<String> {
+    let o = std::process::Command::new(program).arg(word).stderr(std::process::Stdio::null()).output().ok()?;
+    String::from_utf8_lossy(&o.stdout).lines().next().map(|line| line.trim().to_string()).filter(|_| o.status.success())
+}
+
+/// `cardboard machine`: what this machine has for each way of holding a box. 0 when a box can be put up here, 3 when
+/// not.
+fn machine() -> i32 {
+    // First, because it may start this program again: where the cgroup has to come from systemd, that is tried with
+    // a program of no consequence before this one is handed over to it.
+    let limits = sandbox::Cgroups::here().or_else(|_| {
+        let scope = ["--user", "--scope", "--quiet", "--property", "Delegate=yes", "--", "true"];
+        match std::process::Command::new("systemd-run").args(scope).output() {
+            Ok(tried) if tried.status.success() => sandbox::Cgroups::claim(),
+            Ok(tried) => Err(format!("systemd-run: {}", String::from_utf8_lossy(&tried.stderr).trim())),
+            Err(e) => Err(format!("systemd-run: {e}")),
+        }
+    });
+    let mut missing = 0;
+    let mut line = |state: &str, what: &str, how: &str| {
+        say(&format!("{state:<8} {what}"));
+        for more in how.lines() {
+            say(&format!("           {more}"));
+        }
+        missing += usize::from(state == "missing");
+    };
+    line("ok", &format!("Linux {}", first_line("uname", "-r").unwrap_or_default()), "");
+    // What holds a box by namespaces, which is the one way there is so far.
+    match sandbox::maker() {
+        Ok(maker) => match &maker.carried {
+            Some(why) => line("ok", &format!("{}, the one cardboard carries: {why}", maker.version), ""),
+            None => line("ok", &maker.version, ""),
+        },
+        Err(e) => line("missing", &e, "install bubblewrap 0.11 or later: it makes the sandboxes"),
+    }
+    if sandbox::maker().is_ok() {
+        match sandbox::probe(None) {
+            Ok(()) => line("ok", "a sandbox starts: user namespaces work", ""),
+            Err(e) => line(
+                "missing",
+                &format!("a sandbox does not start: {e}"),
+                "user namespaces are switched off for a program like this one. On Ubuntu 24.04 and later:\n\
+                 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0",
+            ),
+        }
+    }
+    match limits {
+        Ok(_) => line("ok", "limits: a cgroup of this user's own", ""),
+        Err(e) => line(
+            "missing",
+            &format!("limits: {e}"),
+            "a systemd user session gives one: `systemctl --user status` should answer",
+        ),
+    }
+    match sandbox::starts_anywhere() {
+        Ok(()) => line("ok", "a box on an image: this program starts where this machine's libraries are not", ""),
+        Err(e) => line("note", &format!("a box on an image: {e}"), ""),
+    }
+    let tools: Vec<&str> = ["curl", "tar"].into_iter().filter(|tool| first_line(tool, "--version").is_none()).collect();
+    match tools.is_empty() {
+        true => line("ok", "fetching an image by its name: curl and tar are here", ""),
+        false => line("note", &format!("fetching an image by its name: {} is not installed", tools.join(" and ")), ""),
+    }
+    // The two ways of holding a box that are still to come, so that it is known which this machine could have.
+    // SAFETY: asks the kernel for a number and hands it nothing to write to.
+    let landlock = unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<u8>(), 0usize, 1u32) };
+    match landlock {
+        version if version > 0 => {
+            line("note", &format!("Landlock is here, in its version {version}: a box without namespaces could be held"), "")
+        }
+        _ => line("note", "Landlock is not here", ""),
+    }
+    let kvm = std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm");
+    match (kvm, std::path::Path::new("/dev/kvm").exists()) {
+        (Ok(_), _) => line("note", "/dev/kvm can be opened: a box in a machine of its own could be held", ""),
+        (Err(_), true) => line("note", "/dev/kvm is here and not for this user: the group `kvm` may open it", ""),
+        (Err(_), false) => line("note", "/dev/kvm is not here", ""),
+    }
+    match missing {
+        0 => say("boxes can be put up on this machine"),
+        _ => say("boxes can't be put up on this machine yet"),
+    }
+    if missing == 0 { 0 } else { 3 }
+}
+
 fn run(words: &[String]) -> Result<i32, String> {
     let Some((verb, rest)) = words.split_first() else {
         eprint!("{USAGE}");
@@ -134,6 +237,7 @@ fn run(words: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "drop" if !rest.is_empty() => boxes::drop(rest).map(|()| 0),
+        "machine" if rest.is_empty() => Ok(machine()),
         "help" | "--help" | "-h" => {
             say(USAGE.trim_end());
             Ok(0)

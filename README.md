@@ -10,9 +10,9 @@ part.
 ## What works
 
 ```console
-$ docker export $(docker create ubuntu:26.04) | cardboard image add ubuntu --from -
-image: ubuntu
-$ cardboard make fix --image ubuntu --of ~/code/app      # nothing is copied
+$ cardboard machine                                      # what this machine has for boxes
+$ cardboard make fix --image ubuntu:26.04 --of ~/code/app
+fetching ubuntu:26.04
 made: fix
 $ cardboard in fix -- make test                          # as you, in the image's system, in a copy of the folder
 $ cardboard in fix --as-root --network -- apt-get install -y ripgrep
@@ -20,8 +20,11 @@ $ cardboard in fix -- rg --version                       # what root installed i
 $ cardboard drop fix                                     # gone, and neither the image nor the folder was touched
 ```
 
-- **An image** is the files of a Linux, kept once and only read. It comes from a folder, from an archive such as
-  `docker export` writes, or from such an archive on standard input. Fetching one by its name is not there yet.
+- **An image** is the files of a Linux, kept once and only read. It is fetched by its name the first time a box
+  names it (`ubuntu:26.04`, `quay.io/fedora/fedora:43`), or with `cardboard image pull`. Each part is held against
+  its checksum and unpacked in a sandbox that can write to the image's own folder and nothing else. An image also
+  comes from a folder or from an archive such as `docker export` writes (`cardboard image add`). Images that want a
+  password are not fetched yet.
 - **A box** has the image's system at `/` and your folder at `/work`, each under a top of its own that takes what
   the box writes. Putting one up takes milliseconds and copies nothing.
 - **Root in a box** is root over the box's own system: it installs with apt, apk or dnf, and what it installs is in
@@ -34,12 +37,13 @@ command ran in 0.04 s, and three boxes were taken apart in 5 ms. One round each.
 
 ## What it needs
 
-What shaketable needs: Linux with user namespaces and a systemd user session. A box on an image also needs
+What shaketable needs: Linux with user namespaces and a systemd user session. `cardboard machine` says what this
+machine has and what to do about what is missing. Fetching an image takes `curl` and `tar`. A box on an image also needs
 cardboard itself to be linked statically, as `cargo build --release --target x86_64-unknown-linux-musl` makes it:
 the box's first program is cardboard, and in an image there is no library of this machine's.
 
 ## Not there yet
 
-Fetching an image by name, marks and forks, a second command joining a box, values that stay outside and the
+Marks and forks, a second command joining a box, values that stay outside and the
 requests that may be made (shaketable has both for its copies), the boundary of Landlock alone, and the machine of
 its own. The design says in which stage each comes.

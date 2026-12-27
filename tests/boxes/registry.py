@@ -1,0 +1,51 @@
+"""A registry of one image, for the tests of fetching: it serves what lies in a folder, and hands nothing out
+before it has been shown the pass that it hands out at /token.
+
+Argument: the folder, with `index.json`, `manifest.json` and `blobs/HEX`. Prints `ready PORT`.
+"""
+import hashlib
+import http.server
+import pathlib
+import sys
+
+folder = pathlib.Path(sys.argv[1])
+
+
+def named(file):
+    return "sha256:" + hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+class Registry(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def send(self, code, body, more=()):
+        self.send_response(code)
+        for key, value in more:
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/token"):
+            return self.send(200, b'{"token": "pass-1"}')
+        if self.headers.get("Authorization") != "Bearer pass-1":
+            at = f'Bearer realm="http://{self.headers["Host"]}/token",service="test",scope="repository:test/small:pull"'
+            return self.send(401, b"{}", [("WWW-Authenticate", at)])
+        index, manifest = folder / "index.json", folder / "manifest.json"
+        if self.path == "/v2/test/small/manifests/1":
+            return self.send(200, index.read_bytes(), [("Content-Type", "application/vnd.oci.image.index.v1+json")])
+        if self.path == "/v2/test/small/manifests/" + named(manifest):
+            return self.send(200, manifest.read_bytes(), [("Content-Type", "application/vnd.oci.image.manifest.v1+json")])
+        blob = folder / "blobs" / self.path.rsplit(":", 1)[-1]
+        if self.path.startswith("/v2/test/small/blobs/sha256:") and blob.is_file():
+            return self.send(200, blob.read_bytes())
+        self.send(404, b"{}")
+
+    def log_message(self, *words):
+        pass
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Registry)
+print("ready", server.server_address[1], flush=True)
+server.serve_forever()

@@ -1,5 +1,5 @@
-//! Images: the files of a Linux, kept once and only read, for every box that stands on them. One is taken in from a
-//! folder or from an archive of one, such as `docker export` writes.
+//! Images: the files of a Linux, kept once and only read, for every box that stands on them. One is fetched by its
+//! name from a registry, or taken in from a folder or from an archive of one, such as `docker export` writes.
 //!
 //! What is taken in is given its owner's write bit. A box's root writes into folders like `/usr/bin`, which some
 //! systems give no write bit at all: real root writes there by a right that a user's sandbox does not have over
@@ -18,6 +18,9 @@ pub struct Image {
     /// Where it was taken from, as it was given.
     pub from: String,
     pub made: String,
+    /// The checksum of what the registry said it is made of, for one that was fetched.
+    #[serde(default)]
+    pub checksum: Option<String>,
 }
 
 fn at(name: &str) -> Result<PathBuf, String> {
@@ -36,8 +39,9 @@ pub fn files(name: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Takes an image in from a folder, or from an archive, or from an archive on standard input (`-`).
-pub fn add(name: &str, from: &str) -> Result<(), String> {
+/// Takes an image in under a name: makes its folder, fills it with `fill`, gives the files their owner's write bit,
+/// and writes down what it is. Nothing is left of one that was not taken in whole.
+fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Option<String>, String>) -> Result<(), String> {
     let dir = at(name)?;
     if dir.join("image.json").exists() {
         return Err(format!("there is an image called {name} already; `cardboard image drop {name}` removes it"));
@@ -46,30 +50,61 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
     store::remove(&dir);
     let files = dir.join("files");
     fs::create_dir_all(&files).map_err(|e| format!("{}: {e}", files.display()))?;
-    let taken = if Path::new(from).is_dir() {
-        // `/.` so that the folder's entries land in `files`, hidden ones too.
-        let o = Command::new("cp").args(["-a", "--reflink=auto", "--"]).arg(format!("{from}/.")).arg(&files).output();
-        o.map_err(|e| format!("cp: {e}")).and_then(|o| said(&o, "copying the folder"))
-    } else {
-        unpack(from, &files)
-    };
-    let whole = taken.and_then(|()| {
-        let o = Command::new("chmod").args(["-R", "u+rwX", "--"]).arg(&files).output().map_err(|e| format!("chmod: {e}"))?;
-        said(&o, "giving the files their owner's write bit")?;
+    let whole = fill(&files).and_then(|checksum| {
+        writable(&files)?;
         let holds = |name: &str| files.join(name).symlink_metadata().is_ok();
         match holds("usr") || holds("bin") {
-            true => Ok(()),
+            true => Ok(checksum),
             false => Err("it holds neither `usr` nor `bin`, so it is not the top of a Linux".to_string()),
         }
     });
-    if let Err(e) = whole {
-        store::remove(&dir);
-        return Err(format!("{from} was not taken in as {name}: {e}"));
-    }
-    let image = Image { name: name.to_string(), from: from.to_string(), made: store::now() };
+    let checksum = match whole {
+        Ok(checksum) => checksum,
+        Err(e) => {
+            store::remove(&dir);
+            return Err(format!("{from} was not taken in as {name}: {e}"));
+        }
+    };
+    let image = Image { name: name.to_string(), from: from.to_string(), made: store::now(), checksum };
     let text = serde_json::to_vec(&image).map_err(|e| e.to_string())?;
     // Written last: an image without it was never whole.
     fs::write(dir.join("image.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Takes an image in from a folder, or from an archive, or from an archive on standard input (`-`).
+pub fn add(name: &str, from: &str) -> Result<(), String> {
+    take(name, from, |files| {
+        if Path::new(from).is_dir() {
+            // `/.` so that the folder's entries land in `files`, hidden ones too.
+            let o = Command::new("cp").args(["-a", "--reflink=auto", "--"]).arg(format!("{from}/.")).arg(files).output();
+            o.map_err(|e| format!("cp: {e}")).and_then(|o| said(&o, "copying the folder"))?;
+        } else {
+            let archive: Stdio = match from {
+                "-" => Stdio::inherit(),
+                file => fs::File::open(file).map_err(|e| format!("{file}: {e}"))?.into(),
+            };
+            let o =
+                within(files)?.args(UNPACK).args(["-f", "-"]).stdin(archive).output().map_err(|e| format!("bwrap: {e}"))?;
+            said(&o, "unpacking")?;
+        }
+        Ok(None)
+    })
+}
+
+/// Fetches an image by its name from its registry and takes it in. Its parts are laid one over the other in the
+/// order the registry names them, each after what it deletes of the ones below has been deleted.
+pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> Result<(), String> {
+    take(name, as_given, |files| {
+        let parts = files.with_file_name("parts");
+        let fetched = crate::fetch::parts(reference, &parts).and_then(|(layers, checksum)| {
+            for layer in &layers {
+                lay(layer, files)?;
+            }
+            Ok(Some(checksum))
+        });
+        store::remove(&parts);
+        fetched
+    })
 }
 
 fn said(o: &std::process::Output, what: &str) -> Result<(), String> {
@@ -79,32 +114,60 @@ fn said(o: &std::process::Output, what: &str) -> Result<(), String> {
     }
 }
 
-/// Unpacks an archive in a sandbox that can write to the one folder and to nothing else, with no network: an
-/// archive from somewhere else can name paths that lead out of the folder it is unpacked into.
-fn unpack(from: &str, files: &Path) -> Result<(), String> {
-    let archive: Stdio = match from {
-        "-" => Stdio::inherit(),
-        file => fs::File::open(file).map_err(|e| format!("{file}: {e}"))?.into(),
-    };
+/// The owner's write bit on everything, folders that are searched, and nothing taken from anybody.
+fn writable(files: &Path) -> Result<(), String> {
+    let o = Command::new("chmod").args(["-R", "u+rwX", "--"]).arg(files).output().map_err(|e| format!("chmod: {e}"))?;
+    said(&o, "giving the files their owner's write bit")
+}
+
+/// How an archive is unpacked into the folder a command stands in. Device files are not for an ordinary user to make,
+/// and a box makes its own /dev. What a layer deletes of the layers below it is written as files of this name.
+const UNPACK: [&str; 6] = ["tar", "-x", "--no-same-owner", "--exclude=dev/*", "--exclude=./dev/*", "--exclude=.wh.*"];
+
+/// A command in a sandbox that can write to the one folder and to nothing else, with no network, standing in that
+/// folder: an archive from somewhere else can name paths that lead out of the folder it is unpacked into.
+fn within(files: &Path) -> Result<Command, String> {
     let maker = sandbox::maker()?;
     let mut c = Command::new(&maker.program);
-    c.args([
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-    ]);
-    c.arg("--bind").arg(files).arg(files);
-    // Device files are not for an ordinary user to make, and a box makes its own /dev.
-    c.args(["--", "tar", "-x", "-f", "-", "--no-same-owner", "--exclude=dev/*", "--exclude=./dev/*", "-C"]).arg(files);
-    let o = c.stdin(archive).stdout(Stdio::null()).output().map_err(|e| format!("bwrap: {e}"))?;
-    said(&o, "unpacking")
+    c.args(["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev"]);
+    c.arg("--bind").arg(files).arg(files).arg("--chdir").arg(files).arg("--");
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    Ok(c)
+}
+
+/// Lays one part of an image over what is there. A part says what it deletes of the parts below by files named
+/// `.wh.NAME`, and that a folder starts empty by a file named `.wh..wh..opq` in it.
+fn lay(part: &Path, files: &Path) -> Result<(), String> {
+    let o = within(files)?.args(["tar", "-t", "-f"]).arg(part).output().map_err(|e| format!("bwrap: {e}"))?;
+    said(&o, "reading a part of the image")?;
+    let (mut gone, mut emptied) = (vec![], vec![]);
+    for name in String::from_utf8_lossy(&o.stdout).lines() {
+        let name = name.trim_start_matches("./").trim_end_matches('/');
+        let (folder, last) = name.rsplit_once('/').unwrap_or(("", name));
+        // Only what lies in the folder itself is named: a name that climbs out of it deletes nothing.
+        let inside = !name.split('/').any(|part| part == "..") && !name.starts_with('/');
+        match last.strip_prefix(".wh.") {
+            Some(".wh..opq") if inside => emptied.push(if folder.is_empty() { ".".to_string() } else { folder.to_string() }),
+            Some(deleted) if inside && !deleted.is_empty() => gone.push(format!("./{folder}/{deleted}")),
+            _ => {}
+        }
+    }
+    // In the same sandbox as the unpacking: a part below may have left a link that leads out of the folder.
+    for folder in &emptied {
+        let o = within(files)?
+            .args(["find", folder, "-mindepth", "1", "-delete"])
+            .output()
+            .map_err(|e| format!("bwrap: {e}"))?;
+        said(&o, "emptying a folder that a part of the image starts anew")?;
+    }
+    for some in gone.chunks(200) {
+        let o = within(files)?.args(["rm", "-rf", "--"]).args(some).output().map_err(|e| format!("bwrap: {e}"))?;
+        said(&o, "deleting what a part of the image deletes")?;
+    }
+    let o = within(files)?.args(UNPACK).arg("-f").arg(part).output().map_err(|e| format!("bwrap: {e}"))?;
+    said(&o, "unpacking a part of the image")?;
+    // The next part is laid into these folders, some of which came without a write bit.
+    writable(files)
 }
 
 /// The images that are whole, by name.

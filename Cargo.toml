@@ -16,3 +16,5 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # put in, and the connection goes on to the host it is for.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+# For the checksum of each part of an image that is fetched. It is what the two above stand on already.
+ring = "0.17"

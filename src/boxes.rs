@@ -45,9 +45,22 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>) -> Result<(), St
     if dir.join("box.json").exists() {
         return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
     }
-    if let Some(image) = image {
-        image::files(image)?;
-    }
+    // An image that is not here yet is fetched by its name, and kept under that name or, where the name has a
+    // host or a path in it, under its last part.
+    let image = match image {
+        Some(named) if image::files(named).is_ok() => Some(named.to_string()),
+        Some(named) => {
+            let reference = crate::fetch::Reference::read(named)
+                .map_err(|e| format!("no image called {named} is here, and it can't be fetched: {e}"))?;
+            let name = if store::named("an image", named).is_ok() { named.to_string() } else { reference.short() };
+            if image::files(&name).is_err() {
+                eprintln!("fetching {named}");
+                image::pull(&name, &reference, named)?;
+            }
+            Some(name)
+        }
+        None => None,
+    };
     let of = match of {
         Some(folder) => {
             let real = fs::canonicalize(folder).map_err(|e| format!("--of {}: {e}", folder.display()))?;
@@ -62,7 +75,7 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>) -> Result<(), St
     for part in ["files", "work", "home", "system/top", "system/work"] {
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let made = Made { image: image.map(String::from), of, made: store::now() };
+    let made = Made { image, of, made: store::now() };
     let text = serde_json::to_vec(&made).map_err(|e| e.to_string())?;
     // Written last: a box without it was never put up.
     fs::write(dir.join("box.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
