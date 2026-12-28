@@ -25,10 +25,12 @@ $ cardboard drop fix try-2                               # gone, and neither the
 ```
 
 - **An image** is the files of a Linux, kept once and only read. It is fetched by its name the first time a box
-  names it (`ubuntu:26.04`, `quay.io/fedora/fedora:43`), or with `cardboard image pull`. Each part is held against
-  its checksum and unpacked in a sandbox that can write to the image's own folder and nothing else. An image also
-  comes from a folder or from an archive such as `docker export` writes (`cardboard image add`). Images that want a
-  password are not fetched yet.
+  names it (`ubuntu:26.04`, `quay.io/fedora/fedora:43`), or with `cardboard image pull`. Its parts are fetched and
+  unpacked at the same time, each streamed into a sandbox that can write to that part's folder and nothing else,
+  and held against its checksum as it goes by. A part is kept once, under its checksum: two images that share a
+  part share it on disk, and a part that is here is not fetched again. A box stands on the parts as they are, so
+  nothing is merged or copied. An image also comes from a folder or from an archive such as `docker export` writes
+  (`cardboard image add`). Images that want a password are not fetched yet.
 - **What an image says of itself is honoured:** its variables are the command's, under the ones you give, and
   `cardboard in NAME` with no command runs the one the image names, or a shell. Two things an image says are kept
   and not followed: its folder to start in, since a box starts in `/work`, and its user, since a box's command is
@@ -62,9 +64,18 @@ On the development machine, one round each, with an Ubuntu 26.04 image and a fol
 | Going back to the first mark | 0.003 s |
 | Two boxes taken apart | 0.032 s |
 
-On a hosted runner, from an image's name to a command in it with the image not yet fetched: 0.73 s for Alpine 3.25
-where `docker run` took 1.29 s, and 1.71 s for Ubuntu 26.04 where it took 1.53 s. A second box on a fetched image
-and its first command: 0.04 to 0.06 s, where `docker run` took 0.29 to 0.30 s. One round each.
+On a hosted runner, from an image's name to a command in it with the image not yet fetched, one round each:
+
+| Image | Parts | cardboard | `docker run` |
+|---|--:|--:|--:|
+| Alpine 3.25 | 1 | 0.88 s | 1.29 s in the round before; 30 s in this one, the first thing Docker did on the machine |
+| Ubuntu 26.04 | 1 | 2.00 s | 2.00 s |
+| Python 3.13, slim | 4 | 1.64 s | 4.57 s |
+| Node 24 | 8 | 7.82 s | 29.13 s |
+
+A second box on a fetched image and its first command: 0.02 to 0.11 s, where `docker run` took 0.25 to 0.26 s.
+A second Python, 3.12, on the same Debian as the first: 1.28 s, with three parts fetched and one that was there.
+Why Docker took as long as it did with the larger images was not looked into.
 
 ## What it needs
 
