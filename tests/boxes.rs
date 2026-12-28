@@ -1106,13 +1106,31 @@ fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
 /// A host of this test's own that speaks TLS at 127.0.0.1: the list of authorities that names it, the port it
 /// listens on, and the first lines of every request that reached it. It is set up with the ciphers cardboard itself
 /// uses, which rustls marks as dated.
-#[allow(deprecated)]
 fn a_host_that_is_read(dir: &Path) -> (PathBuf, u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    a_host_at(dir, "127.0.0.1")
+}
+
+/// An address of this machine that is not its loopback, where it has one: what it would send from, were it to
+/// send. Nothing is sent to find it.
+fn an_address_of_this_machine() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(own) if !own.is_loopback() && !own.is_link_local() && !own.is_unspecified() => {
+            Some(own.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The same host, listening at an address of this machine that is given.
+#[allow(deprecated)]
+fn a_host_at(dir: &Path, address: &str) -> (PathBuf, u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
     // A certificate that signs for itself, which is then the one authority the test tells cardboard to trust.
     let key = rcgen::KeyPair::generate().unwrap();
-    let own = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap().self_signed(&key).unwrap();
+    let own = rcgen::CertificateParams::new(vec![address.to_string()]).unwrap().self_signed(&key).unwrap();
     let trusted = dir.join("trusted.pem");
     fs::write(&trusted, own.pem()).unwrap();
     let key = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
@@ -1123,7 +1141,7 @@ fn a_host_that_is_read(dir: &Path) -> (PathBuf, u16, std::sync::Arc<std::sync::M
         .with_single_cert(vec![own.der().clone()], key)
         .unwrap();
     let settings = Arc::new(settings);
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = std::net::TcpListener::bind((address, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let got = Arc::new(Mutex::new(vec![]));
     let heard = got.clone();
@@ -2070,5 +2088,63 @@ fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
         told.contains(&format!("asked for the request POST {host}/hook (in its own words: to tell it): given")),
         "{told}"
     );
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_box_that_was_given_no_request_asks_for_one_and_its_host_is_reached_for_that_alone() {
+    // A box does not ask for this machine's loopback, so the host of this test listens at another address of the
+    // machine, where it has one.
+    let Some(own) = an_address_of_this_machine() else {
+        eprintln!("this machine has no address but its loopback: a request to a host that no rule named was not asked for");
+        return;
+    };
+    let dir = base("asked-first-request");
+    let (trusted, port, got) = a_host_at(&dir, &own);
+    let host = format!("{own}:{port}");
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    // Entered with --ask and nothing else: no host, no rule and no value. It is set up to have requests read all
+    // the same, since it may come to ask for one.
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--ask", "--", "sleep", "60"]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("SSL_CERT_FILE", &trusted);
+    let mut first = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the first command to run", || running.exists());
+    let in_box = |line: &str| inside(&dir, "a", &[], &["sh", "-c", line]);
+    let answered = |method: &str, address: &str| {
+        let asks = format!(
+            r#"curl -s -m 10 -o /dev/null -w "%{{http_code}}" -X {method} "{address}"; echo " and curl ended with $?""#
+        );
+        in_box(&asks).0
+    };
+    // Before it asks, the host is not reached at all.
+    assert_ne!(answered("GET", &format!("https://{host}/ok/1")), "200 and curl ended with 0");
+    assert!(got.lock().unwrap().is_empty());
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box(&format!("cardboard ask request 'GET {host}/ok/*' --why 'to read it'")));
+        let shown = format!("1  the request GET {host}/ok/*  (in the box's own words: to read it)");
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        assert!(cardboard(&dir, &["answer", "a", "1", "yes"]).status.success());
+        let (told, code) = asker.join().unwrap();
+        let given =
+            format!("given: GET {host}/ok/* may be made for as long as its command runs. Any other request to {host} is");
+        assert!(code == Some(0) && told.starts_with(&given), "{told}");
+    });
+    // The request it asked for goes, read on its way. Nothing else of the host does: not another method, not
+    // another path, not the same path in the clear, and not another port.
+    assert_eq!(answered("GET", &format!("https://{host}/ok/1")), "200 and curl ended with 0");
+    assert_eq!(answered("POST", &format!("https://{host}/ok/1")), "403 and curl ended with 0");
+    assert_eq!(answered("GET", &format!("https://{host}/other")), "403 and curl ended with 0");
+    assert_eq!(answered("GET", &format!("http://{host}/ok/1")), "403 and curl ended with 0");
+    assert_ne!(answered("GET", &format!("https://{own}:{}/ok/1", port.wrapping_add(1))), "200 and curl ended with 0");
+    let heard = got.lock().unwrap().clone();
+    assert!(heard.len() == 1 && heard[0].starts_with("GET /ok/1 "), "{heard:?}");
+    // The host as a whole is not asked for once it is under a rule.
+    let (told, code) = in_box(&format!("cardboard ask host {host}"));
+    assert!(code == Some(1) && told.contains("is not opened as a whole"), "{told}");
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

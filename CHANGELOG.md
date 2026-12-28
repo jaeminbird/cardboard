@@ -47,6 +47,9 @@ has been a repository of its own since 2026-12-28.
   may ask is set up from the start of its command to have its requests read, where the machine has a list of the
   authorities it trusts. A host that is under rules is no longer said to be on the box's list when a command asks
   for it as a whole.
+- A request with an `Upgrade` line to a host whose requests are under rules is answered with 403 and not passed
+  on: after it, what followed on the connection was read by nobody and held against no rule. A rule is written
+  back with an IPv6 address in brackets, and holds nothing that moves a terminal.
 - `cardboard port NAME PORT --stay` says where it listens and is over, and the port stays until the box's command
   ends. As a tool of `cardboard mcp` it is `box_port`.
 - `cardboard changed` names a folder of the work for itself where no file names it: an empty folder that the box

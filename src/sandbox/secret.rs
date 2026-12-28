@@ -238,6 +238,11 @@ impl Rules {
             if path.contains(char::is_whitespace) || path.contains('?') {
                 return Err(format!("--request {word}: a path has no space in it, and what follows a `?` is not looked at"));
             }
+            // A rule is shown to whoever answers for it, and written into records: it is letters a line holds.
+            if path.chars().any(char::is_control) {
+                let shown = crate::record::safe(word);
+                return Err(format!("--request {shown}: a path has nothing in it that is not a letter or a sign"));
+            }
             rules.push(Rule { methods, host, port, path: path.to_string() });
         }
         Ok(Rules(Arc::new(RwLock::new(rules))))
@@ -362,9 +367,11 @@ fn bad(why: &str) -> Refused {
     refused("400 Bad Request", why.to_string())
 }
 
-/// A host as it is written in a rule: with its port, unless that is the usual one.
+/// A host as it is written in a rule: with its port, unless that is the usual one. An address with colons in it
+/// stands in brackets, so that what is shown reads back as the same host and port.
 fn place(host: &str, port: u16) -> String {
-    if port == 443 { host.to_string() } else { format!("{host}:{port}") }
+    let host = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
+    if port == 443 { host } else { format!("{host}:{port}") }
 }
 
 /// What follows the first lines of a request.
@@ -525,6 +532,13 @@ fn first_lines(
     if !for_this_host {
         let why = format!("the request names another host than {host}, which is the one this connection is to");
         return Err(refused("421 Misdirected Request", why));
+    }
+    // After a request that asks for another protocol, nothing on the connection is read here: where requests are
+    // held against rules, what followed it would be held against none.
+    if another && rules.cover(host, port) {
+        let why = "the request asks for another protocol on its connection, after which nothing is read: to a host whose \
+                   requests are under rules it is not passed on";
+        return Err(refused("403 Forbidden", why.to_string()));
     }
     lengths.dedup();
     let next = match (&lengths[..], chunked, another) {
@@ -1378,6 +1392,20 @@ mod tests {
         let why = all.hold("api.example.com", 443, "DELETE", "/repos/me/app?x=1").unwrap_err().why;
         assert!(why.contains("DELETE api.example.com/repos/me/app is not among the requests this box may make"), "{why}");
         assert!(fits(b"/a/*/c", b"/a/b/c") && fits(b"*", b"") && fits(b"/a*", b"/a") && !fits(b"/a/*/c", b"/a/b/d"));
+        // A request that fits a rule and asks for another protocol is not passed on: what followed it on the
+        // connection would be read by nobody. To a host that no rule names it goes, and is followed no further.
+        let upgrade = |host: &str| format!("GET /repos/me/app HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n\r\n");
+        let read = |host: &str| first_lines(upgrade(host).as_bytes(), host, 443, &[], &all, &mut |_| {});
+        let refused = read("api.example.com").unwrap_err();
+        assert!(refused.status == "403 Forbidden" && refused.why.contains("asks for another protocol"), "{}", refused.why);
+        assert_eq!(read("elsewhere.example.com").unwrap().1, Next::Unread);
+        // A rule is written back as it reads: an address with colons in it in brackets, with and without a port.
+        let written = |rule: &str| rules(&[rule]).unwrap().written().join(" ");
+        assert_eq!(written("GET [2001:db8::1]:8443/x"), "GET [2001:db8::1]:8443/x");
+        assert_eq!(written("GET [2001:db8::1]/x"), "GET [2001:db8::1]/x");
+        assert_eq!(written(&written("get,POST api.example.com:8443")), "GET,POST api.example.com:8443/*");
+        // And it holds nothing that moves a terminal.
+        assert!(rules(&["GET api.example.com/v1/\u{1b}[2J"]).is_err_and(|why| !why.contains('\u{1b}')));
 
         for (word, why) in [
             ("api.example.com/x", "name the methods, the host and the path"),

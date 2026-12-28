@@ -88,6 +88,9 @@ you are told which requests were asked for and not passed on.
   that would open all of it. `--request` does not go together with `--network`.
 - **Only encrypted connections, on the ports the rules name.** A connection to such a host in the clear, or on any
   other port, is closed and reported: what goes over it could not be held against a rule.
+- **A request that asks for another protocol is not passed on,** and is answered with 403: one with an `Upgrade`
+  line, as a WebSocket begins. After it nothing on the connection would be read as requests, so what followed
+  it would be held against no rule. A program that needs such a connection to a host needs the host as a whole.
 - **A path that could mean another path is refused,** with 400: one with `..` in it, a backslash, or an encoded dot,
   slash, backslash or percent sign. A server may read `/repos/me/app/../../other` as `/repos/other`, and a rule is
   about what is written.
@@ -189,7 +192,9 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   one the box may make, and the host one whose requests are read: anything else to it is answered with 403. That
   is narrower than the host, and it is what to ask for when one call is needed and not a whole service. A host
   that is open to the box for every request already is left so, and nobody is asked: a rule would close it to
-  everything else.
+  everything else. For the same reason no rule is made for a host that is open on another port than the one that
+  is asked for: rules hold a host by its name, on the ports they name and no other, so a first rule would close
+  that port. Such a request is yours to name, with `--request`.
 - **A box that may ask is set up to have its requests read,** from the start of its command: an authority is made
   for that command and the box is told to trust it, as with `--request` and `--secret`, since a program can't be
   told to trust one later. Nothing is read until a rule names a host. On a machine with no list of the

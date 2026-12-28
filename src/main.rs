@@ -632,7 +632,8 @@ fn run(words: &[String]) -> Result<i32, String> {
                 "no" => false,
                 _ => return Err(format!("`{answer}` is no answer; yes or no is: {how}")),
             };
-            let asked = boxes::answer(name, n, yes)?;
+            // What was asked for is the box's own text in places, and is said so that it can't move a terminal.
+            let asked = cardboard::record::safe(&boxes::answer(name, n, yes)?);
             say(&match yes {
                 true => format!("{name} has {asked} for as long as its command runs"),
                 false => format!("{name} was refused {asked}"),
