@@ -22,7 +22,7 @@ use inside::{Plan, Told, ms};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
@@ -267,8 +267,23 @@ pub struct Stayed {
 static KILL: [AtomicI32; 4096] = [const { AtomicI32::new(-1) }; 4096];
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
-extern "C" fn end(_: libc::c_int) {
+/// Where a stop is told to the one sandbox of this process that passes it on to its command before it is ended, and
+/// the signal that came first. -1 and 0 when there is none.
+static TOLD: AtomicI32 = AtomicI32::new(-1);
+static STOPPED_BY: AtomicI32 = AtomicI32::new(0);
+
+/// How long a command has to end by itself once a stop was passed on to it, in thousandths of a second. It is what
+/// `docker stop` gives.
+const TO_END: libc::c_int = 10_000;
+
+extern "C" fn end(signal: libc::c_int) {
     STOPPED.store(true, Ordering::Relaxed);
+    let _ = STOPPED_BY.compare_exchange(0, signal, Ordering::Relaxed, Ordering::Relaxed);
+    let told = TOLD.load(Ordering::Relaxed);
+    if told >= 0 {
+        // SAFETY: as below.
+        unsafe { libc::write(told, c"s".as_ptr().cast(), 1) };
+    }
     for place in &KILL {
         let fd = place.load(Ordering::Relaxed);
         if fd >= 0 {
@@ -305,6 +320,11 @@ pub struct Means<'a> {
     /// Who answers when a program in the sandbox asks this side a question, as `cardboard ask` does. Without one,
     /// a program that asks is told that nobody is there.
     pub asked: Option<&'a Asked<'a>>,
+    /// A stop that is sent to this program (Ctrl-C, `kill`, a terminal that goes) is passed on to the command, which
+    /// then has ten seconds to end by itself. After that, or at a second stop, everything in the sandbox is ended.
+    /// Without this a stop ends everything at once. One sandbox of a process at a time is stopped this way; a
+    /// second one meanwhile is ended at once.
+    pub gently: bool,
 }
 
 /// Answers a question from inside a sandbox: given its words, an exit code and what to say. It can ask whether
@@ -587,9 +607,17 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         c.stdin(keys).stdout(out).stderr(err);
     }
     let kill = fs::OpenOptions::new().write(true).open(group.0.join("cgroup.kill")).map_err(during("cgroup.kill"))?;
-    let free =
-        |place: &&AtomicI32| place.compare_exchange(-1, kill.as_raw_fd(), Ordering::Relaxed, Ordering::Relaxed).is_ok();
-    let place = KILL.iter().find(free).ok_or("more sandboxes at once than this program keeps count of")?;
+    // A sandbox that is stopped gently is told of a stop through a pipe, and is not among those a stop ends at once.
+    let told = if means.gently { std::io::pipe().ok() } else { None };
+    let free = |place: &&AtomicI32, fd: RawFd| place.compare_exchange(-1, fd, Ordering::Relaxed, Ordering::Relaxed).is_ok();
+    let told = told.filter(|(_, tell)| free(&&TOLD, tell.as_raw_fd()));
+    let place = match told {
+        Some(_) => None,
+        None => {
+            let place = KILL.iter().find(|place| free(place, kill.as_raw_fd()));
+            Some(place.ok_or("more sandboxes at once than this program keeps count of")?)
+        }
+    };
     let handler = end as extern "C" fn(libc::c_int) as libc::sighandler_t;
     // SAFETY: the handler only writes one byte to each file.
     unsafe {
@@ -609,6 +637,28 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             scope.spawn(move || {
                 if let Err(e) = answer(ask, asked, ended) {
                     eprintln!("nothing in the sandbox can ask this side a question: {e}");
+                }
+            });
+        }
+        if let Some((hears, _)) = &told {
+            let (group, mut hears) = (&group, hears);
+            scope.spawn(move || {
+                let mut word = [0u8; 1];
+                // One byte for a stop, and another one when the command has ended.
+                if hears.read(&mut word).unwrap_or(0) != 1 || word[0] != b's' {
+                    return;
+                }
+                // The command is told what this program was told. Its process is found by its number out here.
+                let signal = STOPPED_BY.load(Ordering::Relaxed);
+                // SAFETY: a signal to a process of this user's own, by its number.
+                let passed =
+                    join::command_process(&group.0).is_ok_and(|pid| unsafe { libc::kill(pid as libc::pid_t, signal) } == 0);
+                // Then it has a while to end by itself. A second stop, or the end of the while, ends everything.
+                let mut wait = [libc::pollfd { fd: hears.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+                // SAFETY: one entry, as said.
+                let came = passed && unsafe { libc::poll(wait.as_mut_ptr(), 1, TO_END) } > 0;
+                if !(came && hears.read(&mut word).unwrap_or(0) == 1 && word[0] == b'e') {
+                    let _ = group.put("cgroup.kill", "1");
                 }
             });
         }
@@ -647,9 +697,19 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         drop(terminal);
         let _ = done.send(());
         ended.store(true, Ordering::Relaxed);
+        if let Some((_, tell)) = &told {
+            use std::io::Write;
+            let mut tell: &std::io::PipeWriter = tell;
+            let _ = tell.write_all(b"e");
+        }
         status
     });
-    place.store(-1, Ordering::Relaxed);
+    match place {
+        Some(place) => place.store(-1, Ordering::Relaxed),
+        // Before the pipe is closed: a stop that comes now finds nobody to tell.
+        None => TOLD.store(-1, Ordering::Relaxed),
+    }
+    drop(told);
     let _ = fs::remove_file(&note);
     // The kernel leaves this unreadable, which would stop anyone from deleting the folder.
     let _ = fs::set_permissions(keep.join("work/work"), fs::Permissions::from_mode(0o700));

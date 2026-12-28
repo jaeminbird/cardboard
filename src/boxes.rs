@@ -678,6 +678,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         secrets: Some(&secrets),
         rules: Some(&room.requests),
         asked: held.is_some().then_some(&answers),
+        gently: true,
     };
     let done = sandbox::stay(&cg, &place, &dir, &means, command);
     let line = match &done {

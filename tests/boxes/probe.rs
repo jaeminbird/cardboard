@@ -12,6 +12,25 @@ fn main() {
             return;
         }
         ["end", code] => std::process::exit(code.parse().unwrap_or(2)),
+        // Says in a file that it listens, waits until it is told to end, and says in a second file that it was.
+        ["until-told", path] => {
+            // SAFETY: the handler sets a flag and nothing else.
+            unsafe { signal(15, told as extern "C" fn(i32) as usize) };
+            std::fs::write(format!("{path}.listens"), "").unwrap();
+            while !TOLD.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            std::fs::write(path, "told to end").unwrap();
+            return;
+        }
+        // Says in a file that it is there, and then hears no word to end.
+        ["deaf", path] => {
+            // SAFETY: 1 is the word for a signal that is not to be heard.
+            unsafe { signal(15, 1) };
+            std::fs::write(path, "").unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            return;
+        }
         _ => {}
     }
     let said = match words[..] {
@@ -34,7 +53,7 @@ fn main() {
         }
         _ => Err(std::io::Error::other(
             "id, write PATH TEXT, read PATH, give PATH USER, there PATH, remove PATH, env NAME, where, connect HOST:PORT, \
-             wait SECONDS, pass or end CODE",
+             wait SECONDS, pass, end CODE, until-told PATH or deaf PATH",
         )),
     };
     match said {
@@ -64,7 +83,14 @@ fn connect(place: &str) -> std::io::Result<String> {
     Ok(format!("{}: {told}", first.trim()))
 }
 
+static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn told(_: i32) {
+    TOLD.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 unsafe extern "C" {
     #[link_name = "getuid"]
     fn libc_getuid() -> u32;
+    fn signal(number: i32, handler: usize) -> usize;
 }

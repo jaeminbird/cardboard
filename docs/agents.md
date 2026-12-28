@@ -40,8 +40,12 @@ a protocol. In a box that is the same command line with a few words in front:
   hosts that were asked for and refused, which values were put into how many requests.
 - **It ends as the command ends:** with its exit code, or with 128 and the number of the signal that ended it.
 - **When its input is closed, the command sees the end of it** and can finish as it would anywhere.
-- **A stop sent to cardboard ends everything in the box at once.** Ctrl-C, `kill` and a terminal that goes away
-  are not passed on for the command to answer. Close its input to let it finish by itself.
+- **A stop is passed on to the command first.** `kill`, a terminal that goes away, and Ctrl-C where cardboard is
+  not on a terminal reach cardboard as a signal, and the command is sent the same one. It then has ten seconds to
+  write down what it has to and end by itself, which is what a container has under `docker stop`. After that, or
+  at a second stop, everything in the box is ended.
+- **A command that joined is passed the stop that its own `cardboard in` was sent,** and the box's first command
+  runs on. A second stop ends the one that joined.
 - **A terminal of its own, when there is one.** If cardboard's input and output are both a terminal, the command
   gets a terminal of the box's own. If either is a pipe or a file, it gets them as they are.
 - **A second command joins.** While the agent runs, `cardboard in fix -- COMMAND` runs beside it: the same files,

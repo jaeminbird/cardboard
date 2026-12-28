@@ -701,7 +701,8 @@ fn a_box_keeps_one_record_of_what_it_did() {
     assert!(first.get("joined").is_none() && joined["joined"] == true && joined.get("as").is_none(), "{joined}");
     let ends: Vec<&Value> = lines[16..18].iter().collect();
     assert!(ends.iter().any(|end| end["id"] == joined["id"] && end["code"] == 0), "{ends:?}");
-    assert!(ends.iter().any(|end| end["id"] == first["id"] && end["code"] == 137), "{ends:?}");
+    // It was told to end as this program was, and ended for it: 128 and the number of that signal.
+    assert!(ends.iter().any(|end| end["id"] == first["id"] && end["code"] == 143), "{ends:?}");
     assert_eq!((lines[18]["to"].as_str(), lines[18]["mark"].as_u64(), lines[19].get("to")), (Some("b"), Some(1), None));
     // The fork has a record of its own, which begins with where it came from.
     let o = cardboard(&dir, &["log", "b", "--json"]);
@@ -934,5 +935,54 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
+    let dir = base("stop");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    let (work, running) = (dir.join("data/cardboard/boxes/a/files"), dir.join("data/cardboard/boxes/a/cgroup"));
+    let stop = |command: &std::process::Child| {
+        assert!(Command::new("kill").arg(command.id().to_string()).status().unwrap().success());
+    };
+
+    // A command that has something to do when it is told to end gets to do it, and ends as it chooses to.
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "until-told", "/work/told"]);
+    until("the command to listen", || work.join("told.listens").exists());
+    stop(&first);
+    assert_eq!(first.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("told")).unwrap(), "told to end");
+    until("the box to be idle", || !running.exists());
+    // One that does not hear is left alone by the first stop, and ended with everything in the box by the second.
+    let mut deaf = started(&dir, "a", &[], &["/bin/probe", "deaf", "/work/deaf"]);
+    until("the command to be there", || work.join("deaf").exists());
+    stop(&deaf);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(deaf.try_wait().unwrap().is_none(), "a command that does not hear a stop was ended at once");
+    stop(&deaf);
+    assert_eq!(deaf.wait().unwrap().code(), Some(137));
+    until("the box to be idle", || !running.exists());
+    // A command that joined is told when the program that brought it is, and the box's own command is not.
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    let mut joined = started(&dir, "a", &[], &["/bin/probe", "until-told", "/work/joined"]);
+    until("the command that joined to listen", || work.join("joined.listens").exists());
+    stop(&joined);
+    assert_eq!(joined.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("joined")).unwrap(), "told to end");
+    assert!(first.try_wait().unwrap().is_none() && running.exists(), "the box's own command went with the one that joined");
+    stop(&first);
+    assert_eq!(first.wait().unwrap().code(), Some(143));
+    until("the box to be idle", || !running.exists());
+    // How each ended is in the record.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines = record.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    let mut codes: Vec<i64> =
+        lines.filter(|line| line["what"] == "ended").map(|line| line["code"].as_i64().unwrap()).collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [0, 0, 137, 143], "{record}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
