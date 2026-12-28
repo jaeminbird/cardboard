@@ -199,7 +199,7 @@ jobs:
               print(count)
           EOF
           own=$RUNNER_TEMP/own
-          mkdir -p "$own/warm" "$own/bare" "$own/counted" "$own/boxed" "$own/copied" "$own/written" "$own/firejail"
+          mkdir -p "$own/warm" "$own/bare" "$own/counted" "$own/shared" "$own/boxed" "$own/copied" "$own/written" "$own/firejail"
           # Sandlock with the words it took on a hosted runner on 2026-12-27. `copied` is its work folder copied on a
           # write and thrown away at the end, `written` is what it writes going into the folder itself. No run of it
           # is waited for longer than fifteen minutes.
@@ -222,6 +222,10 @@ jobs:
           echo "== own programs: no sandbox, in a cgroup with 4 GB of memory"
           ( cd "$own/counted" && systemd-run --user --scope --quiet -p MemoryMax=4G -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py" ) ||
             echo "== the cgroup could not be made: $?"
+          # And in one in which processor time is shared out among groups as well, as it is in a box's.
+          echo "== own programs: no sandbox, in a cgroup with 4 GB of memory, 256 processes and a share of processor time"
+          ( cd "$own/shared" && systemd-run --user --scope --quiet -p MemoryMax=4G -p TasksMax=256 -p CPUWeight=100 -- \
+              /usr/bin/python3 - < "$RUNNER_TEMP/own.py" ) || echo "== the cgroup could not be made: $?"
           echo "== own programs: cardboard"
           "$CARDBOARD" make own --of "$own/boxed"
           "$CARDBOARD" in own --memory 4096 -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py"
