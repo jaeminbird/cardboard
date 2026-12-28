@@ -256,6 +256,9 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("from the image\n", ""));
     assert_eq!(inside(&dir, "a", &[], &["probe", "env", "GREETING"]).0, "from the image");
     assert_eq!(inside(&dir, "a", &["--env", "GREETING=from here"], &["probe", "env", "GREETING"]).0, "from here");
+    // Where the image says its programs are, a command still finds the one it asks this side with, by its name.
+    let (told, code) = inside(&dir, "a", &[], &["cardboard", "ask", "host", "pypi.org"]);
+    assert!(code == Some(2) && told.contains("nobody is there to ask"), "{told}");
     let o = cardboard(&dir, &["in", "a", "probe", "id"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("put `--` before the command"), "{}", err(&o));
     // A second box on it fetches nothing, and it can be fetched under another name.

@@ -366,7 +366,12 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
         c.args(["--setenv", k, v]);
     }
     for (k, v) in place.env {
-        c.args(["--setenv", k, v]);
+        // What an image or the caller says of where programs are stands, with the place behind it where a command
+        // in a sandbox finds this program: an image that names its folders names none of the sandbox's own.
+        match k == "PATH" && !v.split(':').any(|folder| folder == "/run/bin") {
+            true => c.args(["--setenv", k, &format!("{v}:/run/bin")]),
+            false => c.args(["--setenv", k, v]),
+        };
     }
     c
 }
@@ -420,6 +425,13 @@ mod tests {
         let place = Place { work: Path::new("/home/me/a:b"), ..place };
         let path = "/opt/tool/bin:/usr/local/bin:/usr/bin:/bin:/run/bin";
         assert!(words(&bwrap(&place, false)).windows(2).any(|w| w[0] == "PATH" && w[1] == path));
+        // Where an image says of itself where its programs are, the place this program is found at comes last.
+        let env = [("PATH".to_string(), "/usr/local/bin:/bin".to_string()), ("LANG".to_string(), "C".to_string())];
+        let place = Place { env: &env, ..place };
+        let last = |name: &str| {
+            words(&bwrap(&place, false)).windows(3).rev().find(|w| w[0] == "--setenv" && w[1] == name).map(|w| w[2].clone())
+        };
+        assert_eq!((last("PATH").as_deref(), last("LANG").as_deref()), (Some("/usr/local/bin:/bin:/run/bin"), Some("C")));
     }
 
     #[test]

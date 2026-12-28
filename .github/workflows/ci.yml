@@ -138,7 +138,8 @@ jobs:
             pip download --retries 2 --no-deps --dest /tmp/got six > /dev/null && ls /tmp/got' &
           running=$!
           for n in 1 2; do
-            until "$cardboard" asked asks 2> /dev/null | grep -q "^$n "; do sleep 0.1; done
+            # Until it asks. Should the command have ended without asking, there is nothing to wait for.
+            until "$cardboard" asked asks 2> /dev/null | grep -q "^$n "; do kill -0 "$running"; sleep 0.1; done
             "$cardboard" asked asks
             "$cardboard" answer asks "$n" yes
           done
