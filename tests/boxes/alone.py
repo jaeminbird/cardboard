@@ -64,6 +64,9 @@ say("namespace", call("unshare", 0x10000000))
 say("typing into a terminal", call("ioctl", 0, 0x5412, b"x"))
 say("the terminal of whoever started it", lambda: os.open("/dev/tty", os.O_RDWR))
 say("a session of its own", lambda: os.getsid(0) == os.getpid())
+with open("/proc/self/status") as status:
+    rights = [line.split()[1].strip("0") for line in status if line.startswith(("CapInh", "CapPrm", "CapEff", "CapAmb"))]
+say("rights in the kernel", lambda: "".join(rights) or "none")
 
 with open("mine", "w") as mine:
     mine.write("x")
