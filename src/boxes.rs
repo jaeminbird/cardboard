@@ -901,6 +901,11 @@ pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
     }
 }
 
+/// Whether a box is running a command now.
+pub fn running(name: &str) -> Result<bool, String> {
+    Ok(runs(&found(name)?.dir).is_some())
+}
+
 /// The file that keeps what a command that was started with `cardboard start` has said.
 pub fn said(name: &str) -> Result<PathBuf, String> {
     let said = found(name)?.dir.join("said");

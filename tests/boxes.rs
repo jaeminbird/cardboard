@@ -1895,8 +1895,15 @@ fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_sto
     assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo joined > /work/joined; cat /work/said"]).0, "from the folder");
     let (_, told, code) = all(&["start", "a", "--", "true"]);
     assert!(code == Some(4) && told.contains("a is running a command already"), "{told}");
+    // What it says is followed from another program, which is over when the box's command is.
+    let mut c = Command::new(&built().0);
+    c.args(["said", "a", "--last", "1", "--follow"]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let following = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
     // Stopped: it was told to end, said so, and the box is idle when `stop` is over.
     assert_eq!(all(&["stop", "a"]), ("stopped: a\n".to_string(), String::new(), Some(0)));
+    let followed = following.wait_with_output().unwrap();
+    assert_eq!((out(&followed).as_str(), followed.status.code()), ("beside\ntold to end\n", Some(0)));
     assert_eq!(all(&["said", "a"]).0, "up\nbeside\ntold to end\n");
     assert_eq!(all(&["said", "a", "--last", "1"]).0, "told to end\n");
     assert_eq!(all(&["said", "a", "--last", "2"]).0, "beside\ntold to end\n");

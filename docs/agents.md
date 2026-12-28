@@ -146,7 +146,8 @@ stopped: fix
 - **`start` comes back when the box runs the command.** What could not be started, or was over at once, is said
   right there, with its exit code.
 - **What it says is kept** in a file of the box, standard output and standard error as they came, and
-  `cardboard said NAME` prints it, or with `--last N` its last lines. It is kept until the next `start` in that
+  `cardboard said NAME` prints it, or with `--last N` its last lines, and with `--follow` goes on printing what
+  comes until the box's command is over. It is kept until the next `start` in that
   box, or until the box is dropped. It counts as what the box holds on disk: with `--disk`, a command that says
   more than the box may hold is ended, as one that writes more is. Without `--disk` nothing bounds it but the
   disk, as nothing bounds what the box writes.

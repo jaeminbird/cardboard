@@ -65,8 +65,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
       a box standing for the commands that join it. The options are those of `in`. It reads nothing, what
       it says is kept, and it goes on when this terminal is closed. What could not be started, or was
       over at once, is said here with its exit code
-  cardboard said NAME [--last N]
-      what the command that was started has said so far, or the last N lines of it
+  cardboard said NAME [--last N] [--follow]
+      what the command that was started has said so far, or the last N lines of it. With --follow, also
+      what it says from then on, as it says it, until the box's command is over
   cardboard stop NAME
       end the command the box is running, however it was started: it is told to end and has ten seconds
   cardboard mark NAME [WORDS]...
@@ -574,16 +575,26 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
         }
         "said" if !rest.is_empty() => {
-            let how = "cardboard said NAME [--last N]";
-            let (name, last) = match rest {
-                [name] => (name, None),
-                [name, option, n] if option == "--last" => {
-                    (name, Some(n.parse::<usize>().map_err(|_| format!("--last {n}: give a number of lines: {how}"))?))
+            let how = "cardboard said NAME [--last N] [--follow]";
+            let (mut name, mut last, mut follow) = (None, None, false);
+            let mut words = rest.iter();
+            while let Some(w) = words.next() {
+                match w.as_str() {
+                    "--last" => {
+                        let n = value(&mut words, w)?;
+                        last = Some(n.parse::<usize>().map_err(|_| format!("--last {n}: give a number of lines: {how}"))?);
+                    }
+                    "--follow" => follow = true,
+                    _ if !w.starts_with('-') && name.is_none() => name = Some(w),
+                    _ => return Err(format!("don't know `{w}`: {how}")),
                 }
-                _ => return Err(format!("name the box: {how}")),
-            };
+            }
+            let name = name.ok_or(format!("name the box: {how}"))?;
             let file = boxes::said(name)?;
-            let said = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            // Opened before it is read whole, so that what is said from here on is read from where that ended.
+            let mut more = std::fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let mut said = vec![];
+            std::io::Read::read_to_end(&mut more, &mut said).map_err(|e| format!("{}: {e}", file.display()))?;
             // The last lines: what follows the line break that has so many of them after it.
             let from = match last {
                 Some(last) => {
@@ -593,7 +604,23 @@ fn run(words: &[String]) -> Result<i32, String> {
                 }
                 None => 0,
             };
-            let _ = std::io::stdout().write_all(&said[from..]);
+            let mut out = std::io::stdout();
+            let _ = out.write_all(&said[from..]).and_then(|()| out.flush());
+            // What it says from here on, until the box runs no command and nothing more has come. It ends too
+            // when nobody reads this any more.
+            if follow {
+                loop {
+                    let running = boxes::running(name)?;
+                    let mut some = vec![];
+                    let _ = std::io::Read::read_to_end(&mut more, &mut some);
+                    if out.write_all(&some).and_then(|()| out.flush()).is_err() || (some.is_empty() && !running) {
+                        break;
+                    }
+                    if some.is_empty() {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
+            }
             Ok(0)
         }
         "stop" if rest.len() == 1 => {
