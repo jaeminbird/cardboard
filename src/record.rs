@@ -295,6 +295,11 @@ pub fn told(kept: &str) -> String {
             )
         }
         Some("back") => format!("back to {}", mark(number("to"))),
+        Some("with") => {
+            let words = line.get("enters").and_then(Value::as_array).map(|words| words.iter().filter_map(Value::as_str));
+            let words: Vec<&str> = words.into_iter().flatten().collect();
+            format!("entered from here on with: {}", safe(&words.join(" ")))
+        }
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
         _ => return safe(kept),
     };

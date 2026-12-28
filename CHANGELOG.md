@@ -123,6 +123,9 @@ has been a repository of its own since 2026-12-28.
   and `take` tell what the box changed since its copy was made, by what was written down of the copy then, and
   leave alone what became of the folder meanwhile, also when the work is taken a second time. Such a box has no image, no network and no marks yet, and
   needs a cgroup. `cardboard machine` says whether this machine can hold one and which way its calls go.
+- `cardboard make` takes every option of `cardboard in`, and the box is then entered with them by every command:
+  its hosts, its limits, its variables. `cardboard with NAME [OPTIONS]` says what a box is entered with, or sets
+  it. What a command is given besides comes on top, and a fork is entered with what its box is.
 - A command in a box that is held by Landlock gives up every right in the kernel before it starts. Started by
   root, as in most containers, it kept root's.
 - `cardboard take` no longer takes a file away where the box left a pipe, a socket or a device in its place, which

@@ -21,7 +21,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image list [--json]
   cardboard image drop NAME
 
-  cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock]
+  cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
@@ -36,6 +36,12 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       machine's programs, works on a whole copy of DIR at the path where the box is kept,
                       and has no network, no marks and no asking yet. `cardboard machine` says whether
                       this machine can hold such a box
+    OPTIONS           any option of `cardboard in`, such as --allow HOST or --memory MB: the box is entered
+                      with them by every command, so that `cardboard in NAME -- COMMAND` is all it takes
+  cardboard with NAME [OPTIONS]
+      say what a box is entered with by every command, or with options, set it to those. What a command
+      is given besides comes on top: a list grows, and of a limit the command's own holds. A fork is
+      entered with what its box is
   cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and wait for it. It ends with the command's exit code. Without a command,
       the one the box's image names is run, or a shell. The image's variables are the command's, but for
@@ -219,11 +225,16 @@ fn images(words: &[String]) -> Result<i32, String> {
 }
 
 fn make(words: &[String]) -> Result<i32, String> {
-    let how = "cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock]";
+    let how =
+        "cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
+    // What the box is to be entered with by every command: any option of `cardboard in`.
+    let mut with: Vec<String> = vec![];
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
+            option if WITH_A_VALUE.contains(&option) => with.extend([w.clone(), value(&mut words, w)?.clone()]),
+            option if WITHOUT.contains(&option) => with.push(w.clone()),
             "--image" => image = Some(value(&mut words, w)?),
             "--of" => of = Some(value(&mut words, w)?),
             "--same-path" => same_path = true,
@@ -235,22 +246,35 @@ fn make(words: &[String]) -> Result<i32, String> {
     }
     let name = name.ok_or(format!("name the box: {how}"))?;
     let folder = of.map(|dir| Path::new(dir.as_str()));
-    boxes::make(name, image.map(String::as_str), folder, (same_path, frozen), boundary.map(String::as_str))?;
+    let with = kept(&with, how)?;
+    boxes::make(name, image.map(String::as_str), folder, (same_path, frozen), boundary.map(String::as_str), &with)?;
     say(&format!("made: {name}"));
     Ok(0)
 }
 
-fn enter(words: &[String]) -> Result<i32, String> {
-    let how = "cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]";
-    // Without a command, the one the box's image names, or a shell.
-    let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
-    let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
-    if dashes < words.len() && command.is_empty() {
-        return Err(format!("no command after `--`: {how}"));
-    }
-    let (mut name, mut room, mut allow) = (None, boxes::Room::default(), vec![]);
-    let (mut secrets, mut requests, mut offers) = (vec![], vec![], vec![]);
-    let mut before = before.iter();
+const HOW_IN: &str = "cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]";
+
+/// The options of `cardboard in` that take a value, and those that take none. A box can be put up with any of
+/// them, and is then entered with them by every command.
+const WITH_A_VALUE: [&str; 10] =
+    ["--secret", "--offer", "--request", "--disk", "--cpus", "--tool", "--allow", "--memory", "--processes", "--env"];
+const WITHOUT: [&str; 3] = ["--as-root", "--ask", "--network"];
+
+/// What the words before a command say of how a box is entered, as far as they were read.
+#[derive(Default)]
+struct Entered {
+    name: Option<String>,
+    room: boxes::Room,
+    allow: Vec<String>,
+    secrets: Vec<String>,
+    requests: Vec<String>,
+    offers: Vec<String>,
+}
+
+/// Reads words into what was read so far: a list grows, and of a limit that is given twice the later one holds.
+fn entered(read: &mut Entered, words: &[String]) -> Result<(), String> {
+    let (how, room) = (HOW_IN, &mut read.room);
+    let mut before = words.iter();
     while let Some(w) = before.next() {
         let whole =
             |v: &String| v.parse::<u64>().ok().filter(|n| *n > 0).ok_or(format!("{w} {v}: give a whole number above 0"));
@@ -258,9 +282,9 @@ fn enter(words: &[String]) -> Result<i32, String> {
             room.shaping.push(w.clone());
         }
         match w.as_str() {
-            "--secret" => secrets.push(value(&mut before, w)?.clone()),
-            "--offer" => offers.push(value(&mut before, w)?.clone()),
-            "--request" => requests.push(value(&mut before, w)?.clone()),
+            "--secret" => read.secrets.push(value(&mut before, w)?.clone()),
+            "--offer" => read.offers.push(value(&mut before, w)?.clone()),
+            "--request" => read.requests.push(value(&mut before, w)?.clone()),
             "--disk" => room.disk_mb = Some(whole(value(&mut before, w)?)?),
             "--cpus" => {
                 let v = value(&mut before, w)?;
@@ -274,7 +298,7 @@ fn enter(words: &[String]) -> Result<i32, String> {
             "--as-root" => room.as_root = true,
             "--ask" => room.ask = true,
             "--network" => room.network = true,
-            "--allow" => allow.push(value(&mut before, w)?.clone()),
+            "--allow" => read.allow.push(value(&mut before, w)?.clone()),
             "--memory" => room.limits = Limits { memory_mb: whole(value(&mut before, w)?)?, ..room.limits },
             "--processes" => room.limits = Limits { processes: whole(value(&mut before, w)?)?, ..room.limits },
             "--env" => {
@@ -283,11 +307,17 @@ fn enter(words: &[String]) -> Result<i32, String> {
                     v.split_once('=').filter(|(k, _)| !k.is_empty()).ok_or(format!("--env {v}: write it as KEY=VALUE"))?;
                 room.env.push((key.to_string(), value.to_string()));
             }
-            _ if !w.starts_with('-') && name.is_none() => name = Some(w),
+            _ if !w.starts_with('-') && read.name.is_none() => read.name = Some(w.clone()),
             _ if !w.starts_with('-') => return Err(format!("put `--` before the command: {how}")),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }
+    Ok(())
+}
+
+/// What all that was read comes to: the hosts as a list, and the values and the rules read from where they are.
+fn room(read: Entered) -> Result<boxes::Room, String> {
+    let Entered { mut room, allow, secrets, requests, offers, .. } = read;
     if room.network && !allow.is_empty() {
         return Err("the network is open to every host, or to the hosts that are named: give one of the two".into());
     }
@@ -303,7 +333,62 @@ fn enter(words: &[String]) -> Result<i32, String> {
     let here = |variable: &str| std::env::var(variable).ok();
     room.secrets = Secrets::read(&secrets, here)?.and(Secrets::offered(&offers, here)?)?;
     room.requests = Rules::read(&requests)?;
-    boxes::run(name.ok_or(format!("name the box: {how}"))?, &room, command)
+    Ok(room)
+}
+
+fn enter(words: &[String]) -> Result<i32, String> {
+    let how = HOW_IN;
+    // Without a command, the one the box's image names, or a shell.
+    let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
+    let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
+    if dashes < words.len() && command.is_empty() {
+        return Err(format!("no command after `--`: {how}"));
+    }
+    // Read once for the box's name and for what is wrong with the words themselves.
+    let mut given = Entered::default();
+    entered(&mut given, before)?;
+    let name = given.name.ok_or(format!("name the box: {how}"))?;
+    // What the box is entered with comes first, and what is given with this command on top of it. Only the latter
+    // counts as given here: a command that joins a running one may give nothing that shapes the sandbox, and what
+    // the box is entered with is the first command's already.
+    let mut all = Entered::default();
+    entered(&mut all, &boxes::enters(&name)?)?;
+    all.room.shaping.clear();
+    entered(&mut all, before)?;
+    boxes::run(&name, &room(all)?, command)
+}
+
+/// `cardboard with NAME [OPTIONS]`: says what a box is entered with, or sets it.
+fn with(words: &[String]) -> Result<i32, String> {
+    let how = "cardboard with NAME [OPTIONS]";
+    let (name, options) =
+        words.split_first().filter(|(name, _)| !name.starts_with('-')).ok_or(format!("name the box: {how}"))?;
+    if options.is_empty() {
+        match boxes::enters(name)?.as_slice() {
+            [] => say(&format!("{name} is entered with nothing but what each command is given")),
+            kept => say(&format!("{name} is entered with: {}", kept.join(" "))),
+        }
+        return Ok(0);
+    }
+    boxes::enter_with(name, &kept(options, how)?)?;
+    say(&format!("{name} is entered with: {}", boxes::enters(name)?.join(" ")));
+    Ok(0)
+}
+
+/// The options a box is to be entered with, held against what `cardboard in` takes before they are kept. A folder
+/// for tools is kept by its whole path, since it is read again wherever the next command is given.
+fn kept(options: &[String], how: &str) -> Result<Vec<String>, String> {
+    let mut read = Entered::default();
+    entered(&mut read, options).map_err(|why| why.replace(HOW_IN, how))?;
+    if let Some(word) = read.name {
+        return Err(format!("don't know `{word}`: {how}"));
+    }
+    let mut kept = options.to_vec();
+    for at in (1..kept.len()).filter(|at| options[at - 1] == "--tool") {
+        kept[at] =
+            std::fs::canonicalize(&options[at]).map_err(|e| format!("--tool {}: {e}", options[at]))?.display().to_string();
+    }
+    Ok(kept)
 }
 
 /// The first line of what a program says of itself.
@@ -426,6 +511,7 @@ fn run(words: &[String]) -> Result<i32, String> {
         "image" => images(rest),
         "make" => make(rest),
         "in" => enter(rest),
+        "with" if !rest.is_empty() => with(rest),
         "list" if rest.is_empty() || rest == ["--json"] => {
             for b in boxes::all()? {
                 if !rest.is_empty() {
@@ -445,11 +531,16 @@ fn run(words: &[String]) -> Result<i32, String> {
                     continue;
                 }
                 let copied = if b.made.frozen.is_some() { "a copy of " } else { "" };
+                let with = if b.made.enters.is_empty() {
+                    String::new()
+                } else {
+                    format!(", entered with {}", b.made.enters.join(" "))
+                };
                 let work =
                     b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));
                 let at =
                     if b.made.shown.is_some() { "its own path".to_string() } else { b.made.work().display().to_string() };
-                say(&format!("{}  {}  on {system}, with {work} at {at}", b.name, b.made.made));
+                say(&format!("{}  {}  on {system}, with {work} at {at}{with}", b.name, b.made.made));
             }
             Ok(0)
         }

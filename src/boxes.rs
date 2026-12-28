@@ -28,6 +28,41 @@ fn not_alone(name: &str, what: &str) -> String {
     )
 }
 
+/// What takes a network of the box's own, a gate, or a system of its own, none of which a box that is held by
+/// Landlock has yet.
+const NOT_ALONE: [&str; 7] = ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask"];
+
+/// Refuses options that a box held by Landlock can't be entered with, where a box is to keep them.
+fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {
+    match enters.iter().find(|option| NOT_ALONE.contains(&option.as_str())) {
+        Some(option) => Err(format!(
+            "{name} is held by Landlock, and such a box has no network and nothing is asked from inside it yet, and \
+             its system is this machine's: leave out {option}"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `cardboard with NAME`: the options a box is entered with by every command.
+pub fn enters(name: &str) -> Result<Vec<String>, String> {
+    Ok(found(name)?.made.enters)
+}
+
+/// `cardboard with NAME OPTIONS`: sets what a box is entered with from here on. A command that runs in it was
+/// started with what it was started with.
+pub fn enter_with(name: &str, enters: &[String]) -> Result<(), String> {
+    // The box is held while it is written down, as for a mark: whoever runs a command in it writes it down too.
+    let (found, _held) = idle(name, "say what it is entered with")?;
+    if found.made.alone() {
+        not_for_a_box_alone(name, enters)?;
+    }
+    let mut made = found.made;
+    made.enters = enters.to_vec();
+    save(&found.dir, &made)?;
+    keep(&found.dir, name, "with", json!({"enters": enters}));
+    Ok(())
+}
+
 /// What a box stands on.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Made {
@@ -46,6 +81,9 @@ pub struct Made {
     /// no layers. Its work is a whole copy of the folder, in the box's own folder, and is shown there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
+    /// The options of `cardboard in` that the box is entered with by every command, as they were given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enters: Vec<String>,
     pub made: String,
     /// Every mark this box has made or was forked with, in the order they were made.
     #[serde(default)]
@@ -342,6 +380,7 @@ pub fn make(
     of: Option<&Path>,
     (same_path, frozen): (bool, bool),
     boundary: Option<&str>,
+    enters: &[String],
 ) -> Result<(), String> {
     let dir = at(name)?;
     if dir.join("box.json").exists() {
@@ -363,6 +402,7 @@ pub fn make(
         if let Some(cant) = cant {
             return Err(format!("--boundary landlock does not go with {cant}"));
         }
+        not_for_a_box_alone(name, enters)?;
         sandbox::landlock::there()?;
     }
     // An image that is not here yet is fetched by its name, and kept under that name or, where the name has a
@@ -493,7 +533,8 @@ pub fn make(
     };
     let boundary = alone.then(|| LANDLOCK.to_string());
     // Written last: a box without it was never put up.
-    let made = Made { image, of, shown, frozen, boundary, made: store::now(), marks: vec![], at: None };
+    let enters = enters.to_vec();
+    let made = Made { image, of, shown, frozen, boundary, enters, made: store::now(), marks: vec![], at: None };
     save(&dir, &made)?;
     keep(&dir, name, "made", put_up(&made));
     Ok(())
@@ -502,8 +543,9 @@ pub fn make(
 /// What a record says of a box that was put up: what it stands on.
 fn put_up(made: &Made) -> serde_json::Value {
     let path = |path: &Option<PathBuf>| path.as_ref().map(|path| path.display().to_string());
+    let enters = (!made.enters.is_empty()).then_some(&made.enters);
     json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown), "frozen": made.frozen.is_some().then_some(true),
-        "boundary": made.boundary})
+        "boundary": made.boundary, "enters": enters})
 }
 
 /// Adds a line to a box's record. A line that can't be written is said, and what was done stays done.
@@ -743,9 +785,9 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     }
     // The fork knows the marks it stands on, and none of the first box's other ones.
     let marks = found.made.under().into_iter().cloned().collect();
-    let Made { image, of, shown, frozen, at, .. } = &found.made;
-    let (image, of, shown, frozen) = (image.clone(), of.clone(), shown.clone(), frozen.clone());
-    let made = Made { image, of, shown, frozen, boundary: None, made: store::now(), marks, at: *at };
+    let Made { image, of, shown, frozen, enters, at, .. } = &found.made;
+    let (image, of, shown, frozen, enters) = (image.clone(), of.clone(), shown.clone(), frozen.clone(), enters.clone());
+    let made = Made { image, of, shown, frozen, boundary: None, enters, made: store::now(), marks, at: *at };
     save(&dir, &made)?;
     let mut line = put_up(&made);
     line["from"] = json!({"box": name, "mark": at});
@@ -1306,8 +1348,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     let alone = made.alone();
     // What takes a network of the box's own, a gate, or a system of its own is not there yet for a box that is
     // held by Landlock.
-    let not_yet = ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask"];
-    if let Some(option) = room.shaping.iter().find(|option| alone && not_yet.contains(&option.as_str())) {
+    if let Some(option) = room.shaping.iter().find(|option| alone && NOT_ALONE.contains(&option.as_str())) {
         return Err(format!(
             "{name} is held by Landlock, and such a box has no network and nothing is asked from inside it yet, and its \
              system is this machine's: leave out {option}"

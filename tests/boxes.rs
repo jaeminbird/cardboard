@@ -2569,3 +2569,77 @@ fn a_box_is_held_by_landlock_where_no_namespace_is_to_be_had() {
     until("what was left to end", || !processes.iter().any(alive));
     assert!(!dir.join("data/cardboard/boxes/a").exists());
 }
+
+#[test]
+fn a_box_keeps_what_it_is_entered_with_and_a_command_brings_the_rest() {
+    let dir = base("entered");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    // What is wrong with an option is said when the box is put up, in the words `in` would use, and no box is made.
+    let folder = repo.to_str().unwrap();
+    for (options, why) in [
+        (&["--memory", "much"][..], "--memory much: give a whole number above 0"),
+        (&["--allow"], "--allow needs a value"),
+        (&["--env", "NOTHING"], "--env NOTHING: write it as KEY=VALUE"),
+        (&["--tool", "/no/such/folder"], "--tool /no/such/folder"),
+    ] {
+        let (text, code) = said(&[&["make", "a", "--image", "small", "--of", folder][..], options].concat());
+        assert!(code == Some(4) && text.contains(why), "{text}");
+        assert!(!dir.join("data/cardboard/boxes/a").exists(), "a box was made of {options:?}");
+    }
+    // A box that is held by Landlock keeps nothing that it can't be entered with.
+    let (text, code) = said(&["make", "a", "--boundary", "landlock", "--allow", "example.org"]);
+    assert!(code == Some(4) && text.contains("leave out --allow"), "{text}");
+
+    let made = ["make", "a", "--image", "small", "--of", folder];
+    let with = ["--env", "KEPT=by the box", "--env", "OTHER=1", "--allow", "example.org", "--memory", "96"];
+    assert_eq!(said(&[&made[..], &with[..]].concat()).1, Some(0));
+    let kept = "--env KEPT=by the box --env OTHER=1 --allow example.org --memory 96";
+    assert_eq!(said(&["with", "a"]), (format!("a is entered with: {kept}"), Some(0)));
+    assert!(said(&["list"]).0.contains(&format!(", entered with {kept}")));
+    // Every command is entered with it, and what a command is given besides comes on top.
+    let probe =
+        |name: &str, options: &[&str], words: &[&str]| inside(&dir, name, options, &[&["/bin/probe"][..], words].concat()).0;
+    assert_eq!(probe("a", &[], &["env", "KEPT"]), "by the box");
+    assert_eq!(probe("a", &["--env", "KEPT=by the command"], &["env", "KEPT"]), "by the command");
+    assert_eq!(probe("a", &["--env", "MINE=1"], &["env", "OTHER"]), "1");
+    let began = |name: &str| {
+        let (record, _) = said(&["log", name]);
+        record.lines().rev().find(|line| line.contains(" began: ")).unwrap_or_default().to_string()
+    };
+    assert!(began("a").contains("with a way to example.org"), "{}", began("a"));
+    probe("a", &["--allow", "example.net"], &["pass"]);
+    assert!(began("a").contains("example.org") && began("a").contains("example.net"), "{}", began("a"));
+    // A command that joins gives nothing that shapes the sandbox, and what the box is entered with is no such
+    // giving: it joins, with the box's variables. An option of its own is still refused.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    assert_eq!(probe("a", &[], &["env", "KEPT"]), "by the box");
+    let (text, code) = inside(&dir, "a", &["--memory", "64"], &["/bin/probe", "pass"]);
+    assert!(code == Some(4) && text.contains("leave out --memory"), "{text}");
+    // It is not said anew while a command runs.
+    let (text, code) = said(&["with", "a", "--env", "KEPT=later"]);
+    assert!(
+        code == Some(4) && text.contains("a is running a command; say what it is entered with once it has ended"),
+        "{text}"
+    );
+    assert_eq!(said(&["stop", "a"]).1, Some(0));
+    first.wait().unwrap();
+    // Said anew, it is that and nothing of what it was. A fork is entered with what its box is.
+    assert_eq!(said(&["with", "a", "--env", "KEPT=later"]), ("a is entered with: --env KEPT=later".to_string(), Some(0)));
+    assert_eq!(probe("a", &[], &["env", "KEPT"]), "later");
+    assert_eq!(probe("a", &[], &["env", "OTHER"]), "not set");
+    assert!(!began("a").contains("with a way to"), "{}", began("a"));
+    assert_eq!(said(&["fork", "a", "b"]).1, Some(0));
+    assert_eq!(probe("b", &[], &["env", "KEPT"]), "later");
+    let (record, _) = said(&["log", "a"]);
+    assert!(record.contains("entered from here on with: --env KEPT=later"), "{record}");
+    let (text, code) = said(&["with", "a", "--speed", "9"]);
+    assert!(code == Some(4) && text.contains("don't know `--speed`: cardboard with NAME [OPTIONS]"), "{text}");
+    assert_eq!(said(&["drop", "a", "b"]).1, Some(0));
+}
