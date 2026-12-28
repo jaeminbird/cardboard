@@ -1,0 +1,158 @@
+# What docs/measured.md says of boxes beside Docker, Podman and gVisor, taken again by hand: `gh workflow run
+# measure.yml`, or a push to a branch whose name begins with `measure/`. Two rounds, each on a hosted runner of its
+# own. The numbers are read from the log, where every block begins with a line that starts with `==`. It fetches
+# real images from real registries, so it is not run for every change.
+name: measure
+on:
+  workflow_dispatch:
+  push: { branches: ["measure/**"] }
+permissions: { contents: read }
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix: { round: [1, 2] }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      IMAGE: public.ecr.aws/docker/library/python:3.13-slim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap passt musl-tools
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo loginctl enable-linger "$(id -un)"
+          rustup target add x86_64-unknown-linux-musl
+      - run: cargo build --locked --release --target x86_64-unknown-linux-musl
+      - name: What is on this machine
+        run: |
+          echo "CARDBOARD=$PWD/target/x86_64-unknown-linux-musl/release/cardboard" >> "$GITHUB_ENV"
+          nproc; free -m | sed -n 2p; uname -r
+          docker --version; podman --version
+          target/x86_64-unknown-linux-musl/release/cardboard machine
+      # gVisor as Docker runs it. Where it can't be installed, its rows are left out and the log says so.
+      - name: gVisor, as a runtime of Docker
+        run: |
+          if curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor.gpg &&
+             echo "deb [arch=amd64 signed-by=/usr/share/keyrings/gvisor.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null &&
+             sudo apt-get update -q > /dev/null && sudo apt-get install -y -q runsc > /dev/null &&
+             sudo runsc install && sudo systemctl restart docker && docker run --rm --runtime=runsc public.ecr.aws/docker/library/alpine:3.25 true; then
+            echo "GVISOR=--runtime=runsc" >> "$GITHUB_ENV"; runsc --version | head -1
+          else
+            echo "== gVisor could not be installed on this runner: its rows are not taken"
+          fi
+      - name: From an image's name to a command in it, beside Docker and Podman, with the image not yet fetched
+        run: |
+          for image in public.ecr.aws/docker/library/alpine:3.25 public.ecr.aws/docker/library/ubuntu:26.04 "$IMAGE" public.ecr.aws/docker/library/node:24; do
+            short=${image##*/}
+            docker rmi -f "$image" > /dev/null 2>&1 || true; podman rmi -f "$image" > /dev/null 2>&1 || true
+            echo "== fetch $short: cardboard, then a second box on it; Docker, then a second container; Podman, then a second"
+            ( time ( "$CARDBOARD" make first --image "$image" && "$CARDBOARD" in first -- true ) ) 2>&1 | grep real
+            ( time ( "$CARDBOARD" make second --image "$short" && "$CARDBOARD" in second -- true ) ) 2>&1 | grep real
+            ( time docker run --rm "$image" true ) 2>&1 | grep real
+            ( time docker run --rm "$image" true ) 2>&1 | grep real
+            ( time podman run --rm "$image" true ) 2>&1 | grep real
+            ( time podman run --rm "$image" true ) 2>&1 | grep real
+            "$CARDBOARD" drop first second
+          done
+      # The same three pieces of work in the same image, each timed by the program that does it, so that putting the
+      # sandbox up is not in the number: many small files read and written, a large tree read, and counting.
+      - name: Work inside, beside Docker, Podman and gVisor
+        run: |
+          cat > "$RUNNER_TEMP/work.py" <<'EOF'
+          import compileall, subprocess, time
+          def timed(name, work):
+              began = time.perf_counter()
+              work()
+              print(f"{name} {time.perf_counter() - began:.2f} s", flush=True)
+          timed("compile", lambda: compileall.compile_dir("/usr/local/lib/python3.13", quiet=2, force=True))
+          timed("archive", lambda: subprocess.run(["tar", "-cf", "/tmp/usr.tar", "/usr"], check=True, stderr=subprocess.DEVNULL))
+          timed("count", lambda: sum(i * i for i in range(30_000_000)))
+          EOF
+          "$CARDBOARD" make work --image python:3.13-slim
+          echo "== work inside: cardboard"
+          "$CARDBOARD" in work --as-root --memory 4096 -- python3 - < "$RUNNER_TEMP/work.py"
+          echo "== work inside: Docker"
+          docker run --rm -i --memory 4g "$IMAGE" python3 - < "$RUNNER_TEMP/work.py"
+          echo "== work inside: Podman"
+          podman run --rm -i --memory 4g "$IMAGE" python3 - < "$RUNNER_TEMP/work.py"
+          if test -n "$GVISOR"; then
+            echo "== work inside: gVisor"
+            docker run --rm -i $GVISOR --memory 4g "$IMAGE" python3 - < "$RUNNER_TEMP/work.py"
+          fi
+          "$CARDBOARD" drop work
+      # A program that takes memory a megabyte at a time and says how much it holds, and one that starts threads
+      # until it is refused, each with 512 MB and 256 processes asked for.
+      - name: Limits, beside Docker, Podman and gVisor
+        run: |
+          cat > "$RUNNER_TEMP/limits.py" <<'EOF'
+          import sys, threading, time
+          if sys.argv[1] == "memory":
+              held = []
+              while True:
+                  held.append(bytearray(1 << 20))
+                  for at in range(0, 1 << 20, 4096):
+                      held[-1][at] = 1
+                  print(len(held), flush=True)
+          count = 0
+          try:
+              while True:
+                  threading.Thread(target=time.sleep, args=(20,), daemon=True).start()
+                  count += 1
+          except RuntimeError:
+              print(count)
+          EOF
+          "$CARDBOARD" make limits --image python:3.13-slim
+          last() { tail -1; }
+          echo "== memory, the megabytes a program held when it was stopped with 512 asked for: cardboard, Docker, Podman, gVisor"
+          "$CARDBOARD" in limits --memory 512 -- python3 - memory < "$RUNNER_TEMP/limits.py" 2> /dev/null | last
+          docker run --rm -i --memory 512m --memory-swap 512m "$IMAGE" python3 - memory < "$RUNNER_TEMP/limits.py" | last
+          podman run --rm -i --memory 512m --memory-swap 512m "$IMAGE" python3 - memory < "$RUNNER_TEMP/limits.py" | last
+          if test -n "$GVISOR"; then docker run --rm -i $GVISOR --memory 512m --memory-swap 512m "$IMAGE" python3 - memory < "$RUNNER_TEMP/limits.py" | last; fi
+          echo "== processes, the threads a program had started when it was refused one with 256 asked for: cardboard, Docker, Podman, gVisor"
+          "$CARDBOARD" in limits --processes 256 -- python3 - threads < "$RUNNER_TEMP/limits.py" 2> /dev/null | last
+          docker run --rm -i --pids-limit 256 "$IMAGE" python3 - threads < "$RUNNER_TEMP/limits.py" | last
+          podman run --rm -i --pids-limit 256 "$IMAGE" python3 - threads < "$RUNNER_TEMP/limits.py" | last
+          if test -n "$GVISOR"; then docker run --rm -i $GVISOR --pids-limit 256 "$IMAGE" python3 - threads < "$RUNNER_TEMP/limits.py" | last; fi
+          "$CARDBOARD" drop limits
+      # Two hundred at once, each running a program that waits: how long until all of them run, what the machine has
+      # less of memory while they do, and how long until all are gone. What is free is read from /proc/meminfo after
+      # what the kernel only keeps for speed is given back.
+      - name: Two hundred at once, beside Docker and Podman
+        run: |
+          n=200
+          boxes=${XDG_DATA_HOME:-$HOME/.local/share}/cardboard/boxes
+          left() { sync; sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'; awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo; }
+          running() { ls "$boxes"/*/cgroup 2> /dev/null | wc -l; }
+          echo "== $n at once: cardboard. Put up, all running, how many run, MB less while they run, all ended, taken apart"
+          ( time ( for i in $(seq $n); do "$CARDBOARD" make "b$i" --image python:3.13-slim > /dev/null; done ) ) 2>&1 | grep real
+          before=$(left)
+          # No longer than five minutes is waited for the last of them, with any of the three.
+          ( time (
+              for i in $(seq $n); do
+                "$CARDBOARD" in "b$i" -- sleep 900 < /dev/null > /dev/null 2>&1 &
+                echo $! >> "$RUNNER_TEMP/started"
+              done
+              tries=0; until test "$(running)" -ge "$n" || test "$tries" -ge 3000; do sleep 0.1; tries=$((tries + 1)); done
+            ) ) 2>&1 | grep real
+          echo "$(running) of $n"
+          sleep 5; echo "$(( before - $(left) )) MB"
+          ( time (
+              kill $(cat "$RUNNER_TEMP/started") 2> /dev/null || true
+              tries=0; while test "$(running)" -gt 0 && test "$tries" -lt 3000; do sleep 0.1; tries=$((tries + 1)); done
+            ) ) 2>&1 | grep real
+          ( time "$CARDBOARD" drop $(for i in $(seq $n); do echo "b$i"; done) ) 2>&1 | grep real
+          for tool in docker podman; do
+            echo "== $n at once: $tool. All running, how many run, MB less while they run, all ended and removed"
+            before=$(left)
+            ( time (
+                for i in $(seq $n); do $tool run -d --rm --name "c$i" "$IMAGE" sleep 900 > /dev/null 2>&1 & done
+                wait
+                tries=0; until test "$($tool ps -q | wc -l)" -ge "$n" || test "$tries" -ge 600; do sleep 0.5; tries=$((tries + 1)); done
+              ) ) 2>&1 | grep real
+            echo "$($tool ps -q | wc -l) of $n"
+            sleep 5; echo "$(( before - $(left) )) MB"
+            ( time $tool rm -f $($tool ps -aq) > /dev/null 2>&1 ) 2>&1 | grep real
+          done
