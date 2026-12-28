@@ -47,6 +47,9 @@ pub struct Mark {
     pub label: Option<String>,
 }
 
+/// No more requests of one command than this get a line of their own in the box's record.
+const REQUESTS_KEPT: usize = 10_000;
+
 /// No more layers than this lie under one top, the parts of the image and the marks together. An overlay takes its
 /// layers as one line of text of a fixed length: 100 were mounted in the experiments and 400 were not.
 const DEEPEST: usize = 100;
@@ -650,7 +653,31 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         allow.as_ref().map(|allow| if room.ask { Listed::asking(allow.clone()) } else { Listed::fixed(allow.clone()) });
     let desk = if room.ask { Some(asking::Desk::open(&dir)?) } else { None };
     let begun = begins(&dir, name, room, allow.as_ref(), command, false)?;
+    // Each request to a host whose requests are read gets a line in the record as it is read. No more of them than
+    // a record should hold of one command: how many were not passed on is counted at its end either way.
+    let (of_box, id, lines) = (dir.clone(), begun.id.clone(), std::sync::atomic::AtomicUsize::new(0));
+    let each: std::sync::Arc<sandbox::secret::Each> = std::sync::Arc::new(move |seen: &sandbox::secret::Seen| {
+        if lines.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < REQUESTS_KEPT {
+            let line = json!({"id": id, "method": seen.method, "host": seen.host, "path": seen.path,
+                "refused": seen.refused, "values": seen.values});
+            let _ = record::note(&of_box, "request", line);
+        }
+    });
     let ruled = |host: &str| room.requests.names().any(|under| under == host);
+    // The box's limits are its cgroup's, which is found through the file that says where it is while it runs. What
+    // a limit was raised to is kept, to be said should the box go over it.
+    let note = dir.join("cgroup");
+    let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
+    let has = |of: sandbox::Bound| sandbox::bound(&note, of);
+    let raise = |of: sandbox::Bound, to: u64| {
+        sandbox::raise(&note, of, to)?;
+        let mut raised = raised.lock().unwrap_or_else(|e| e.into_inner());
+        match of {
+            sandbox::Bound::Memory => raised.0 = to,
+            sandbox::Bound::Processes => raised.1 = to,
+        }
+        Ok(())
+    };
     // On a terminal that passes every key on, a line ends where it is told to.
     // SAFETY: asks about an open file.
     let end = if unsafe { libc::isatty(2) } == 1 { "\r\n" } else { "\n" };
@@ -662,6 +689,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         command: &begun.id,
         listed,
         ruled: &ruled,
+        has: &has,
+        raise: &raise,
         notice: &notice,
     });
     let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
@@ -678,6 +707,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         secrets: Some(&secrets),
         rules: Some(&room.requests),
         asked: held.is_some().then_some(&answers),
+        gently: true,
+        each: Some(&each),
     };
     let done = sandbox::stay(&cg, &place, &dir, &means, command);
     let line = match &done {
@@ -702,11 +733,12 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     };
     ends(name, begun, line);
     let done = done?;
+    let (memory_mb, processes) = *raised.lock().unwrap_or_else(|e| e.into_inner());
     if done.over_memory {
-        eprintln!("{name} went over its {} MB of memory", room.limits.memory_mb);
+        eprintln!("{name} went over its {memory_mb} MB of memory");
     }
     if done.over_processes {
-        eprintln!("{name} went over its {}", crate::count::of(room.limits.processes as usize, "process"));
+        eprintln!("{name} went over its {}", crate::count::of(processes as usize, "process"));
     }
     if let Some(mb) = room.disk_mb.filter(|_| done.over_disk) {
         eprintln!("{name} went over its {mb} MB of disk");

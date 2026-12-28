@@ -12,7 +12,7 @@ nothing that runs in the box can change it. There are four ways to give one, fro
 | `--secret NAME@HOST` | use a value on a host without ever holding it |
 
 The last three go together. None of them goes together with `--network`. And with `--ask`, a command in the box
-can [ask for a host](#asking-from-inside) it was not given, and go on when you say yes.
+can [ask for a host or a higher limit](#asking-from-inside) that it was not given, and go on when you say yes.
 
 ## A list of hosts
 
@@ -150,11 +150,12 @@ the memory of anything that runs there.
 ## Asking from inside
 
 An agent finds out what it needs while it works. A box that was entered with `--ask` lets a command ask for a
-host it was not given. The command waits, you answer out here, and on a yes it goes on.
+host it was not given, or for more memory or more processes than it was given. The command waits, you answer out
+here, and on a yes it goes on.
 
 ```console
 $ cardboard in a1 --ask --allow api.example.com -- agent "Fix the build"
-a1: a command asks for a way to registry.npmjs.org (in the box's own words: npm ci needs the registry). `cardboard answer a1 1 yes` gives it one for as long as that command runs, and `cardboard answer a1 1 no` refuses
+a1: a command asks for a way to registry.npmjs.org (in the box's own words: npm ci needs the registry). `cardboard answer a1 1 yes` gives it that for as long as that command runs, and `cardboard answer a1 1 no` refuses
 ```
 
 In another terminal, or from the program that started the box:
@@ -163,7 +164,7 @@ In another terminal, or from the program that started the box:
 $ cardboard asked a1
 1  a way to registry.npmjs.org  (in the box's own words: npm ci needs the registry)
 $ cardboard answer a1 1 yes
-a1 can reach registry.npmjs.org for as long as its command runs
+a1 has a way to registry.npmjs.org for as long as its command runs
 ```
 
 What the agent ran in the box, and what it was told:
@@ -180,22 +181,28 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   to ask with. An agent that reads what its tools print needs no other telling.
 - **One host is asked for at a time:** a name or an address, on ports 80 and 443, or `HOST:PORT` for one other
   port. Not a pattern such as `*.example.com`, and not every port.
+- **A higher limit is asked for by what the box is to have:** `cardboard ask memory 4096` for that many megabytes,
+  `cardboard ask processes 512` for that many processes. You are shown it beside what the box has:
+  `2  4096 MB of memory, where it has 1024 MB of memory`. On a yes the limit of the running box is raised, and
+  what runs in it goes on. A box that has as much already is told so, and nobody is asked. A limit is never
+  lowered this way.
 - **You are shown what cardboard read, and the box's reason as the box's own.** What is asked for is written as
   this side read it, and that is what a yes gives. The reason is whatever the program wrote, cut at 200
   characters. It decides nothing, and nothing in it can move your terminal.
 - **The command waits for the answer,** 300 seconds unless it says otherwise with `--wait SECONDS`, and 600 at
   most. **No answer is a no:** when the time runs out, or the program that asked goes away, the asking is taken
   back, and an answer that comes later is told so.
-- **How it ends, for the program that asked:** 0 when the host was given or was on the list already, 1 when it
-  was refused, 2 when no answer came or nobody is there to ask, 4 when the words were not understood.
+- **How it ends, for the program that asked:** 0 when it was given or the box had it already, 1 when it was
+  refused, 2 when no answer came or nobody is there to ask, 4 when the words were not understood.
 - **A yes lasts as long as the command that the box runs:** the one that was started with `--ask`, and the
   commands that join it. The next `cardboard in` starts with what it is given itself. A yes adds one host to the
   list. Nothing is taken off the box, and no command is run outside it.
 - **What is fixed is not asked about.** A host whose requests are under `--request` is refused at once. So is a
-  host that was refused twice while this command ran, and every asking after the fiftieth.
+  host that was refused twice while this command ran, a limit that was, and every asking after the fiftieth.
 - **One at a time.** A second asking waits until the first has its answer.
 - **A program answers as a person does.** `cardboard asked NAME --json` prints each asking as one JSON object
-  with `n`, `at`, `command`, `for`, `host` and `why`, and `cardboard answer NAME N yes|no` answers it.
+  with `n`, `at`, `command`, `for`, `why`, and `host` or `amount` and `has`, and
+  `cardboard answer NAME N yes|no` answers it.
 - **Every asking that was understood is in [the record](record.md),** with how it ended and who decided.
 
 An asking that was answered as soon as it was listed took 59 to 102 ms from the program asking to its being told,
@@ -204,7 +211,7 @@ WSL 2, with a build that is not optimised). It has not been held against the ask
 
 ## What is not there yet
 
-Asking for a request, for a value or for a higher limit. A yes that holds for the box and not for one command, an
-answer given by a rule, and a refused connection that becomes an asking by itself. And in
-[the record of what a box did](record.md), a line for each request to a host that is read. All of it is stage 4
-of [the design](design.md).
+Asking for a request, for a value, or for more disk or processor time. A yes that holds for the box and not for
+one command, an answer given by a rule, and a refused connection that becomes an asking by itself. All of it is stage 4 of
+[the design](design.md). Every request to a host that is read has a line in
+[the record of what a box did](record.md).

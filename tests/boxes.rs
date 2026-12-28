@@ -701,7 +701,8 @@ fn a_box_keeps_one_record_of_what_it_did() {
     assert!(first.get("joined").is_none() && joined["joined"] == true && joined.get("as").is_none(), "{joined}");
     let ends: Vec<&Value> = lines[16..18].iter().collect();
     assert!(ends.iter().any(|end| end["id"] == joined["id"] && end["code"] == 0), "{ends:?}");
-    assert!(ends.iter().any(|end| end["id"] == first["id"] && end["code"] == 137), "{ends:?}");
+    // It was told to end as this program was, and ended for it: 128 and the number of that signal.
+    assert!(ends.iter().any(|end| end["id"] == first["id"] && end["code"] == 143), "{ends:?}");
     assert_eq!((lines[18]["to"].as_str(), lines[18]["mark"].as_u64(), lines[19].get("to")), (Some("b"), Some(1), None));
     // The fork has a record of its own, which begins with where it came from.
     let o = cardboard(&dir, &["log", "b", "--json"]);
@@ -791,7 +792,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
             (kept["n"].as_u64(), kept["for"].as_str(), kept["host"].as_str()),
             (Some(1), Some("host"), Some(here.as_str()))
         );
-        assert_eq!(said(&["answer", "a", "1", "yes"]).0, format!("a can reach {here} for as long as its command runs"));
+        assert_eq!(said(&["answer", "a", "1", "yes"]).0, format!("a has a way to {here} for as long as its command runs"));
         let given = format!("given: {here} can be reached from this box for as long as its command runs");
         assert_eq!(asker.join().unwrap(), (given, Some(0)));
     });
@@ -801,13 +802,34 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&asks(&["pypi.org"])));
         waits_for(2, "pypi.org");
-        assert_eq!(said(&["answer", "a", "2", "no"]).0, "a was refused pypi.org");
+        assert_eq!(said(&["answer", "a", "2", "no"]).0, "a was refused a way to pypi.org");
         assert_eq!(asker.join().unwrap(), ("refused: pypi.org stays closed to this box".to_string(), Some(1)));
     });
     let (told, code) = in_box(&asks(&["example.org:8080", "--wait", "1"]));
     assert!(code == Some(2) && told.starts_with("no answer came, so example.org:8080 stays closed"), "{told}");
-    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "memory", "4096"]);
-    assert!(code == Some(4) && told.contains("`memory` can't be asked for; a host can"), "{told}");
+    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "disk", "4096"]);
+    assert!(code == Some(4) && told.contains("`disk` can't be asked for; a host, memory and processes can"), "{told}");
+    // More memory than the box was given: asked for with what it has beside it, and its limit is raised on a yes.
+    let limit = || {
+        let cgroup = PathBuf::from(fs::read_to_string(&running).unwrap().trim());
+        fs::read_to_string(cgroup.join("memory.max")).unwrap().trim().parse::<u64>().unwrap() >> 20
+    };
+    assert_eq!(limit(), 1024);
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box(&["/run/bin/cardboard", "ask", "memory", "2048", "--why", "the linker"]));
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).starts_with("4  "));
+        let listed = out(&cardboard(&dir, &["asked", "a"]));
+        let shown = "4  2048 MB of memory, where it has 1024 MB of memory  (in the box's own words: the linker)";
+        assert_eq!(listed.trim(), shown);
+        assert_eq!(said(&["answer", "a", "4", "yes"]).0, "a has 2048 MB of memory for as long as its command runs");
+        let given = "given: this box has 2048 MB of memory for as long as its command runs";
+        assert_eq!(asker.join().unwrap(), (given.to_string(), Some(0)));
+    });
+    assert_eq!(limit(), 2048);
+    let has = ("this box has 2048 MB of memory already".to_string(), Some(0));
+    assert_eq!(in_box(&["/run/bin/cardboard", "ask", "memory", "512"]), has);
+    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "processes", "512", "--wait", "1"]);
+    assert!(code == Some(2) && told.starts_with("no answer came, so this box stays at 256 processes"), "{told}");
     for (words, why) in [
         (vec!["answer", "a", "9", "yes"], "a is not asking 9, or no longer"),
         (vec!["answer", "a", "1", "yes"], "a is not asking 1, or no longer"),
@@ -833,12 +855,20 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     let asked: Vec<&Value> = lines.iter().filter(|line| line["what"] == "asked").collect();
     let short: Vec<(&str, &str, &str)> = asked
         .iter()
-        .map(|line| (line["host"].as_str().unwrap(), line["answer"].as_str().unwrap(), line["by"].as_str().unwrap()))
+        .map(|line| {
+            let what = line["host"].as_str().unwrap_or_else(|| line["for"].as_str().unwrap());
+            (what, line["answer"].as_str().unwrap(), line["by"].as_str().unwrap())
+        })
         .collect();
-    assert_eq!(
-        short,
-        [(here.as_str(), "yes", "answer"), ("pypi.org", "no", "answer"), ("example.org:8080", "none", "nobody")]
-    );
+    let want = [
+        (here.as_str(), "yes", "answer"),
+        ("pypi.org", "no", "answer"),
+        ("example.org:8080", "none", "nobody"),
+        ("memory", "yes", "answer"),
+        ("processes", "none", "nobody"),
+    ];
+    assert_eq!(short, want);
+    assert_eq!((asked[3]["amount"].as_u64(), asked[3]["has"].as_u64()), (Some(2048), Some(1024)));
     assert!(asked.iter().all(|line| line["id"] == command["id"] && line["seconds"].as_f64().is_some()), "{asked:?}");
     assert_eq!(asked[0]["why"].as_str(), Some("to reach the test"));
     let told = said(&["log", "a"]).0;
@@ -934,5 +964,163 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
+    let dir = base("stop");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    let (work, running) = (dir.join("data/cardboard/boxes/a/files"), dir.join("data/cardboard/boxes/a/cgroup"));
+    let stop = |command: &std::process::Child| {
+        assert!(Command::new("kill").arg(command.id().to_string()).status().unwrap().success());
+    };
+
+    // A command that has something to do when it is told to end gets to do it, and ends as it chooses to.
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "until-told", "/work/told"]);
+    until("the command to listen", || work.join("told.listens").exists());
+    stop(&first);
+    assert_eq!(first.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("told")).unwrap(), "told to end");
+    until("the box to be idle", || !running.exists());
+    // One that does not hear is left alone by the first stop, and ended with everything in the box by the second.
+    let mut deaf = started(&dir, "a", &[], &["/bin/probe", "deaf", "/work/deaf"]);
+    until("the command to be there", || work.join("deaf").exists());
+    stop(&deaf);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(deaf.try_wait().unwrap().is_none(), "a command that does not hear a stop was ended at once");
+    stop(&deaf);
+    assert_eq!(deaf.wait().unwrap().code(), Some(137));
+    until("the box to be idle", || !running.exists());
+    // A command that joined is told when the program that brought it is, and the box's own command is not.
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    let mut joined = started(&dir, "a", &[], &["/bin/probe", "until-told", "/work/joined"]);
+    until("the command that joined to listen", || work.join("joined.listens").exists());
+    stop(&joined);
+    assert_eq!(joined.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("joined")).unwrap(), "told to end");
+    assert!(first.try_wait().unwrap().is_none() && running.exists(), "the box's own command went with the one that joined");
+    stop(&first);
+    assert_eq!(first.wait().unwrap().code(), Some(143));
+    until("the box to be idle", || !running.exists());
+    // How each ended is in the record.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines = record.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    let mut codes: Vec<i64> =
+        lines.filter(|line| line["what"] == "ended").map(|line| line["code"].as_i64().unwrap()).collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [0, 0, 137, 143], "{record}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+/// A host of this test's own that speaks TLS at 127.0.0.1: the list of authorities that names it, the port it
+/// listens on, and the first lines of every request that reached it. It is set up with the ciphers cardboard itself
+/// uses, which rustls marks as dated.
+#[allow(deprecated)]
+fn a_host_that_is_read(dir: &Path) -> (PathBuf, u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+    // A certificate that signs for itself, which is then the one authority the test tells cardboard to trust.
+    let key = rcgen::KeyPair::generate().unwrap();
+    let own = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap().self_signed(&key).unwrap();
+    let trusted = dir.join("trusted.pem");
+    fs::write(&trusted, own.pem()).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
+    let settings = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![own.der().clone()], key)
+        .unwrap();
+    let settings = Arc::new(settings);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let got = Arc::new(Mutex::new(vec![]));
+    let heard = got.clone();
+    std::thread::spawn(move || {
+        for mut client in listener.incoming().flatten() {
+            let (settings, heard) = (settings.clone(), heard.clone());
+            std::thread::spawn(move || {
+                let Ok(mut session) = rustls::ServerConnection::new(settings) else { return };
+                let mut stream = rustls::Stream::new(&mut session, &mut client);
+                let (mut head, mut some) = (vec![], [0u8; 4096]);
+                while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                    match stream.read(&mut some) {
+                        Ok(n) if n > 0 => head.extend_from_slice(&some[..n]),
+                        _ => return,
+                    }
+                }
+                heard.lock().unwrap().push(String::from_utf8_lossy(&head).into_owned());
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nfrom a host\n");
+                stream.conn.send_close_notify();
+                let _ = stream.conn.write_tls(stream.sock);
+            });
+        }
+    });
+    (trusted, port, got)
+}
+
+#[test]
+fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down() {
+    use serde_json::{Value, json};
+    let dir = base("requests");
+    let (trusted, port, got) = a_host_that_is_read(&dir);
+    let host = format!("127.0.0.1:{port}");
+    // A box on this machine's programs, for its curl.
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let (rule, secret) = (format!("GET {host}/ok/*"), format!("TOKEN@{host}"));
+    // One request that may be made, with a value in it that the box never holds, and one that is on no rule.
+    let line = format!(
+        r#"curl -sS -H "Authorization: Bearer $TOKEN" "https://{host}/ok/1?page=2"
+           curl -sS -o /dev/null -w "%{{http_code}}\n" -X POST "https://{host}/other"
+           echo "in the box: $TOKEN""#
+    );
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--request", &rule, "--secret", &secret, "--", "sh", "-c", &line]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let o = c.env("TOKEN", "the real value").env("SSL_CERT_FILE", &trusted).output().unwrap();
+    let (said, told) = (out(&o), err(&o));
+    assert!(said.starts_with("from a host\n403\nin the box: cardboard-stand-in-"), "{said}\n{told}");
+    // The host got the one request, as the program wrote it but for the value, which was put in on the way.
+    let got = got.lock().unwrap().clone();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].starts_with("GET /ok/1?page=2 HTTP/1.1\r\n") && got[0].contains("Bearer the real value\r\n"), "{got:?}");
+    assert!(told.contains("a: TOKEN was put into 1 request to 127.0.0.1"), "{told}");
+    assert!(told.contains(&format!("1 request was not passed on, being on no --request: POST {host}/other")), "{told}");
+
+    // The record has a line for each: what was asked for, without what follows the `?`, and what was done with it.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines: Vec<Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let command = lines.iter().find(|line| line["what"] == "command").unwrap();
+    let requests: Vec<&Value> = lines.iter().filter(|line| line["what"] == "request").collect();
+    assert_eq!(requests.len(), 2, "{record}");
+    let field = |line: &Value, name: &str| line[name].clone();
+    let sent = requests[0];
+    assert_eq!(
+        (field(sent, "method"), field(sent, "host"), field(sent, "path")),
+        (json!("GET"), json!(host), json!("/ok/1"))
+    );
+    assert_eq!(
+        (field(sent, "values"), sent.get("refused"), field(sent, "id")),
+        (json!(["TOKEN"]), None, command["id"].clone())
+    );
+    let held = requests[1];
+    assert_eq!((field(held, "method"), field(held, "path")), (json!("POST"), json!("/other")));
+    assert_eq!((field(held, "refused"), held.get("values")), (json!("403 Forbidden"), None));
+    let ended = lines.iter().find(|line| line["what"] == "ended").unwrap();
+    assert_eq!(ended["values"], json!([{"name": "TOKEN", "host": "127.0.0.1", "requests": 1}]));
+    assert_eq!((ended["kept_back"].as_u64(), &ended["kept_back_named"]), (Some(1), &json!([format!("POST {host}/other")])));
+    // The value is nowhere in it. What followed the `?`, and the line that carried the value, are in no line of a
+    // request: the words of the command are the caller's own, and are kept as they were given.
+    assert!(!record.contains("the real value"), "{record}");
+    let kept: String = requests.iter().map(|line| line.to_string()).collect();
+    assert!(!kept.contains("page=2") && !kept.contains("Bearer") && !kept.contains("stand-in"), "{kept}");
+    // And for a person.
+    let told = out(&cardboard(&dir, &["log", "a"]));
+    assert!(told.contains(&format!("asked {host} for GET /ok/1: sent on, with TOKEN put in")), "{told}");
+    assert!(told.contains(&format!("asked {host} for POST /other: not sent on: 403 Forbidden")), "{told}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

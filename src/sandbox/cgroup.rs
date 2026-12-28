@@ -112,6 +112,53 @@ impl Cgroups {
     }
 }
 
+/// Something a sandbox has a limit on that can be raised while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    /// The megabytes of memory it may hold.
+    Memory,
+    /// The processes it may have.
+    Processes,
+}
+
+/// The cgroup of a sandbox that stays, read from the file in which it says where that is while it runs.
+fn noted(note: &Path) -> Result<PathBuf, String> {
+    let at = fs::read_to_string(note).map_err(|_| "no command is running in it".to_string())?;
+    Ok(PathBuf::from(at.trim()))
+}
+
+/// What a running sandbox has of something it has a limit on. None when nothing runs in it, or it has no limit.
+pub fn bound(note: &Path, of: Bound) -> Option<u64> {
+    let file = match of {
+        Bound::Memory => "memory.max",
+        Bound::Processes => "pids.max",
+    };
+    let now = fs::read_to_string(noted(note).ok()?.join(file)).ok()?.trim().parse::<u64>().ok()?;
+    Some(if of == Bound::Memory { now >> 20 } else { now })
+}
+
+/// Raises what a running sandbox may have of something, to so much. A limit is never lowered this way: programs
+/// that hold more than a new limit would be stopped for it.
+pub fn raise(note: &Path, of: Bound, to: u64) -> Result<(), String> {
+    let group = Cgroup(noted(note)?);
+    if bound(note, of).is_some_and(|has| has >= to) {
+        return Ok(());
+    }
+    let done = match of {
+        Bound::Memory => {
+            let most = to << 20;
+            // The limit first, and then the mark below it at which the kernel starts to take memory back.
+            group.put("memory.max", &most.to_string()).map(|()| {
+                let _ = group.put("memory.high", &(most - (most / 50).min(32 << 20)).to_string());
+            })
+        }
+        Bound::Processes => group.put("pids.max", &to.to_string()),
+    };
+    // The cgroup is the running sandbox's, and stays when this handle on it goes.
+    std::mem::forget(group);
+    done
+}
+
 pub(super) struct Cgroup(pub(super) PathBuf);
 
 impl Cgroup {

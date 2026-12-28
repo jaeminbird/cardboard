@@ -247,7 +247,19 @@ pub fn told(kept: &str) -> String {
                 (Some("no"), _) => "refused",
                 _ => "nobody answered",
             };
-            format!("{} asked for a way to {}{why}: {how}", text("id").unwrap_or("?"), text("host").unwrap_or("?"))
+            let amount = number("amount").unwrap_or(0);
+            let what = match text("for") {
+                Some("memory") => format!("{amount} MB of memory"),
+                Some("processes") => crate::count::of(amount as usize, "process"),
+                _ => format!("a way to {}", text("host").unwrap_or("?")),
+            };
+            format!("{} asked for {what}{why}: {how}", text("id").unwrap_or("?"))
+        }
+        Some("request") => {
+            let values = listed(&line, "values").map_or(String::new(), |values| format!(", with {values} put in"));
+            let how = text("refused").map_or(format!("sent on{values}"), |status| format!("not sent on: {status}"));
+            let (method, path) = (text("method").unwrap_or("?"), text("path").unwrap_or(""));
+            format!("{} asked {} for {method} {path}: {how}", text("id").unwrap_or("?"), text("host").unwrap_or("?"))
         }
         Some("back") => format!("back to {}", mark(number("to"))),
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
@@ -350,6 +362,19 @@ mod tests {
         assert_eq!(
             line(json!({"what": "asked", "id": "c2", "host": "pypi.org", "answer": "none", "by": "nobody"})),
             "2026-12-28 13:03:22  c2 asked for a way to pypi.org: nobody answered"
+        );
+        assert_eq!(
+            line(json!({"what": "asked", "id": "c2", "for": "memory", "amount": 4096, "has": 1024, "answer": "yes"})),
+            "2026-12-28 13:03:22  c2 asked for 4096 MB of memory: given"
+        );
+        let sent = json!({"what": "request", "id": "c2", "method": "GET", "host": "api.example.com", "path": "/v1/x",
+            "values": ["KEY"]});
+        assert_eq!(line(sent), "2026-12-28 13:03:22  c2 asked api.example.com for GET /v1/x: sent on, with KEY put in");
+        let held = json!({"what": "request", "id": "c2", "method": "POST", "host": "api.example.com:8443", "path": "/gists",
+            "refused": "403 Forbidden"});
+        assert_eq!(
+            line(held),
+            "2026-12-28 13:03:22  c2 asked api.example.com:8443 for POST /gists: not sent on: 403 Forbidden"
         );
         assert_eq!(line(json!({"what": "back", "to": 1})), "2026-12-28 13:03:22  back to mark 1");
         assert_eq!(line(json!({"what": "back"})), "2026-12-28 13:03:22  back to the start");

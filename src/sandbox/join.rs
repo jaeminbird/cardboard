@@ -185,6 +185,21 @@ fn plain(filter: &[super::filter::Step]) -> std::io::Result<()> {
     super::filter::put_on(filter)
 }
 
+/// The command this process started in a sandbox it joined, by its number, and how many stops have come.
+static JOINED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static STOPS: AtomicUsize = AtomicUsize::new(0);
+
+/// A stop that is sent to this process is passed on to its command, which is the one that was meant. A second one
+/// ends the command whatever it does about the first.
+extern "C" fn pass_on(signal: libc::c_int) {
+    let command = JOINED.load(Ordering::Relaxed);
+    let again = STOPS.fetch_add(1, Ordering::Relaxed) > 0;
+    if command > 0 {
+        // SAFETY: kill is allowed in a signal handler, and the number is this process's own child's.
+        unsafe { libc::kill(command, if again { libc::SIGKILL } else { signal }) };
+    }
+}
+
 /// How a command that joined a sandbox ended.
 pub struct Joined {
     /// Its exit code, or 128 and the signal that ended it.
@@ -267,10 +282,24 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
             return Ok(Joined { code: 127, over_memory: None });
         }
     };
+    JOINED.store(child.id() as i32, Ordering::Relaxed);
+    let handler = pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    // SAFETY: the handler only sends a signal to a process by its number.
+    unsafe {
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::signal(signal, handler);
+        }
+    }
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
     }
-    let status = child.wait();
+    // A signal that is passed on cuts the wait short, and the wait is taken up again.
+    let status = loop {
+        match child.wait() {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            status => break status,
+        }
+    };
     drop(terminal);
     let status = status.map_err(during("waiting for the command"))?;
     let over_memory = limit.filter(|_| stopped_for_memory(&events) > before).map(|bytes| bytes >> 20);
