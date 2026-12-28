@@ -27,8 +27,8 @@ jobs:
           echo "TARGET=$(uname -m)-unknown-linux-musl" >> "$GITHUB_ENV"
           rustup target add "$(uname -m)-unknown-linux-musl"
       - run: cargo build --locked --release --target "$TARGET"
-      # Docker's library, from a registry that asks no more of a runner than a name: Amazon's copy, or Google's
-      # when Amazon's holds runners back. Every tool in this job takes its images from the same one.
+      # Docker's library, from a registry that asks no more of a runner than a name: Google's copy, or Amazon's
+      # when Google's does not answer. Every tool in this job takes its images from the same one.
       - name: Which copy of Docker's library answers
         run: |
           library=$(sh .github/library.sh alpine:3.25 ubuntu:26.04 python:3.13-slim node:24)
