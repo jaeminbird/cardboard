@@ -139,7 +139,7 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | Layers | The store is the user's alone; set-user-ID bits are dropped from a sealed layer; an image's own list is held against its checksum | Done |
 | Layers | Marks by rename, never changing a sealed layer, layers removed by a rename first | Done |
 | For agents | What an image says of itself is honoured: its variables and its command | Done |
-| For agents | The box as the place the agent itself runs: the folder at its outside path, nothing of cardboard's own on standard output | Planned, next |
+| For agents | The box as the place the agent itself runs: the folder at its outside path, nothing of cardboard's own on standard output | Done, see [`agents.md`](agents.md). Planned, next: a real agent run in a box from start to end |
 | For agents | The timeline, as lines of JSON outside the box: commands, file changes, connections, values put in | Planned, stage 4 |
 | For agents | Requests from inside: hosts and requests first, then values, then limits | Planned, stage 4 |
 | For agents | The same calls for programs: `--json` everywhere, then an MCP server | Planned |

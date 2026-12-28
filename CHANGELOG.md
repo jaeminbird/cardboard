@@ -19,6 +19,10 @@ has been a repository of its own since 2026-12-28.
 - `--memory`, `--processes`, `--cpus`, `--disk`, `--env`, `--tool`.
 - `cardboard mark`, `fork`, `back` and `history`: what a box wrote is sealed by a rename as a layer that is never
   written to again, a second box stands on the same layers, and a box goes back to any mark with nothing lost.
+- `cardboard make NAME --of DIR --same-path`: the folder is shown at the path it has on this machine, in place
+  of `/work`, and commands start there, so that a path an agent or an editor holds means the same file in the box.
+- Standard input and output of `cardboard in` are the command's alone, which is now tested: an agent or an MCP
+  server that speaks over them is started as `cardboard in NAME -- PROGRAM`.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

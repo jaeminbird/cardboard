@@ -42,6 +42,9 @@ it.
 - **What an image says of itself is honoured:** its variables, and the command that `cardboard in NAME` runs when
   you give none.
 - **A second command joins a running box:** the same files, network and limits.
+- **A place for the agent itself to run.** With `--same-path` your folder is at the path it has on your machine,
+  and a command's standard input and output are its own, so an editor or a harness starts an agent or an MCP
+  server as `cardboard in NAME -- PROGRAM`. See [`docs/agents.md`](docs/agents.md).
 
 What holds a box, and what a box is not, is in [`docs/boundary.md`](docs/boundary.md).
 

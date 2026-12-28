@@ -9,6 +9,34 @@
 use std::fs;
 use std::path::Path;
 
+/// Where a box shows the folder it works on, unless it is told to show it at the path the folder has out here.
+pub const WORK: &str = "/work";
+
+/// A box's system and what a running system has. A folder of the user's is shown at none of them, in none of them
+/// and over none of them.
+const SYSTEMS: [&str; 10] = ["/proc", "/dev", "/sys", "/run", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64"];
+
+/// The two folders of a box's own that a folder of the user's may be shown in, and not at or over.
+const HOLDING: [&str; 2] = ["/home/user", "/tmp"];
+
+/// Whether a folder can be shown in a box at this path, which is the one it has on this machine. What is wrong with
+/// it is said as the end of a sentence that begins with the option.
+pub fn shown(at: &Path) -> Result<(), String> {
+    use std::path::Component;
+    let instead = "leave out --same-path, and the folder is shown at /work";
+    let plain = at.is_absolute() && at.components().skip(1).all(|part| matches!(part, Component::Normal(_)));
+    if !plain {
+        return Err(format!("{} is not a path from the top with every folder by its name; {instead}", at.display()));
+    }
+    if let Some(own) = SYSTEMS.iter().chain(&HOLDING).find(|own| Path::new(own).starts_with(at)) {
+        return Err(format!("a folder shown at {} would lie over {own}, which is a box's own; {instead}", at.display()));
+    }
+    if let Some(system) = SYSTEMS.iter().find(|system| at.starts_with(system)) {
+        return Err(format!("{} lies in {system}, which is a box's own; {instead}", at.display()));
+    }
+    Ok(())
+}
+
 /// The folders a box mounts over or makes mounts in.
 pub const FOLDERS: [&str; 8] = ["proc", "dev", "tmp", "work", "home/user", "run/bin", "run/ask", "etc"];
 
@@ -25,14 +53,20 @@ pub const FILES: [&str; 7] = [
 
 /// Makes a place under `top` what it has to be: every folder on the way a real folder, and the place itself a real
 /// folder or a real file. What is in the way, a link or a thing of the other kind, is taken away first.
-pub fn real(top: &Path, place: &str, folder: bool) -> Result<(), String> {
+pub fn real(top: &Path, place: impl AsRef<Path>, folder: bool) -> Result<(), String> {
+    use std::path::Component;
     let during = |at: &Path| {
         let at = at.display().to_string();
         move |e: std::io::Error| format!("{at}: {e}")
     };
-    let parts: Vec<&str> = place.split('/').filter(|part| !part.is_empty()).collect();
-    if parts.iter().any(|part| *part == ".." || *part == ".") {
-        return Err(format!("{place} is not a place in a box"));
+    let place = place.as_ref();
+    let mut parts = vec![];
+    for part in place.components() {
+        match part {
+            Component::Normal(name) => parts.push(name),
+            Component::RootDir => {}
+            _ => return Err(format!("{} is not a place in a box", place.display())),
+        }
     }
     let mut at = top.to_path_buf();
     for (n, part) in parts.iter().enumerate() {
@@ -110,6 +144,9 @@ mod tests {
         // Nothing was made where the links led.
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
         assert!(real(&top_of_box, "../outside/x", true).is_err());
+        // A place that is given as a path from the top is the same place.
+        real(&top_of_box, Path::new("/srv/code/app"), true).unwrap();
+        assert!(top_of_box.join("srv/code/app").is_dir());
         // A file behind real folders is plain. One behind a link, or one that is a link, is not.
         fs::write(top_of_box.join("etc/hosts"), "x").unwrap();
         assert!(plain_file(&top_of_box, "/etc/hosts") && !plain_file(&top_of_box, "/etc/none"));
@@ -121,5 +158,29 @@ mod tests {
                 && !plain_file(&top_of_box, "/etc")
         );
         fs::remove_dir_all(&top).unwrap();
+    }
+
+    #[test]
+    fn a_folder_is_shown_at_its_own_path_unless_that_is_a_place_of_the_boxes_own() {
+        for at in ["/home/me/code/app", "/srv/app", "/work", "/tmp/app", "/home/user/code", "/var/lib/app", "/mnt/c/app"] {
+            assert_eq!(shown(Path::new(at)), Ok(()), "{at}");
+        }
+        for (at, why) in [
+            ("/", "would lie over /proc"),
+            ("/home", "would lie over /home/user"),
+            ("/home/user", "would lie over /home/user"),
+            ("/tmp", "would lie over /tmp"),
+            ("/usr", "would lie over /usr"),
+            ("/usr/src/app", "lies in /usr"),
+            ("/etc/app", "lies in /etc"),
+            ("/run/user/1000/app", "lies in /run"),
+            ("code/app", "is not a path from the top"),
+            ("/home/me/../app", "is not a path from the top"),
+        ] {
+            let said = shown(Path::new(at)).unwrap_err();
+            assert!(said.contains(why) && said.ends_with("the folder is shown at /work"), "{at}: {said}");
+        }
+        // A name that only begins as one of the box's own is another folder.
+        assert_eq!(shown(Path::new("/usrlocal/app")), Ok(()));
     }
 }

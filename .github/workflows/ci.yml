@@ -83,6 +83,44 @@ jobs:
             ( time docker run --rm "$image" true ) 2>&1 | grep real
             "$cardboard" drop first second
           done
+      # What an editor or a harness does with an agent: it starts it as a program that speaks over standard input
+      # and output, in the folder at the folder's own path, and starts commands beside it. The same is done with
+      # Docker and with Podman, with the folder mounted at its own path, and the three are timed.
+      - name: A program over standard input and output at the folder's own path, beside Docker and Podman
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          image=public.ecr.aws/docker/library/python:3.13-slim
+          boxes=${XDG_DATA_HOME:-$HOME/.local/share}/cardboard/boxes
+          "$cardboard" make agent --image python:3.13-slim --of "$PWD" --same-path
+          test "$("$cardboard" in agent -- python3 -c 'import os; print(os.getcwd())')" = "$PWD"
+          "$cardboard" in agent -- cat "$PWD/Cargo.lock" | cmp - Cargo.lock
+          # Lines in and the same lines out, and nothing else on standard output.
+          printf '{"id": 1}\n{"id": 2}\n' > "$RUNNER_TEMP/asked"
+          "$cardboard" in agent -- python3 -c 'import sys; sys.stdout.write(sys.stdin.read())' < "$RUNNER_TEMP/asked" > "$RUNNER_TEMP/answered"
+          cmp "$RUNNER_TEMP/asked" "$RUNNER_TEMP/answered"
+          podman=$(command -v podman || true)
+          if test -n "$podman"; then podman pull -q "$image" > /dev/null; else echo "Podman is not on this runner"; fi
+          docker pull -q "$image" > /dev/null
+          rounds=20
+          echo "== $rounds commands one after the other, each in a sandbox of its own: cardboard, Docker, Podman"
+          ( time ( for n in $(seq $rounds); do "$cardboard" in agent -- true; done ) ) 2>&1 | grep real
+          ( time ( for n in $(seq $rounds); do docker run --rm -v "$PWD:$PWD" -w "$PWD" "$image" true; done ) ) 2>&1 | grep real
+          if test -n "$podman"; then ( time ( for n in $(seq $rounds); do podman run --rm -v "$PWD:$PWD" -w "$PWD" "$image" true; done ) ) 2>&1 | grep real; fi
+          echo "== $rounds commands one after the other beside a program that is running: cardboard, Docker, Podman"
+          "$cardboard" in agent -- sleep 600 &
+          running=$!
+          until test -e "$boxes/agent/cgroup"; do sleep 0.05; done
+          ( time ( for n in $(seq $rounds); do "$cardboard" in agent -- true; done ) ) 2>&1 | grep real
+          docker run -d --rm --name beside -v "$PWD:$PWD" -w "$PWD" "$image" sleep 600 > /dev/null
+          ( time ( for n in $(seq $rounds); do docker exec beside true; done ) ) 2>&1 | grep real
+          docker rm -f beside > /dev/null
+          if test -n "$podman"; then
+            podman run -d --rm --name beside -v "$PWD:$PWD" -w "$PWD" "$image" sleep 600 > /dev/null
+            ( time ( for n in $(seq $rounds); do podman exec beside true; done ) ) 2>&1 | grep real
+            podman rm -f beside > /dev/null
+          fi
+          kill "$running"; wait "$running" || true
+          "$cardboard" drop agent
       # An image of several parts is a stack of them: each kept once under its checksum, the later over the earlier.
       - name: An image of several parts runs what its last part brought, and two images share the parts they share
         run: |

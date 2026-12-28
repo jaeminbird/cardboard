@@ -4,8 +4,8 @@ A box is held by three things at once. Each is put on before the command starts,
 starts and a command that joins, and can't be taken off from inside.
 
 1. **Namespaces.** The box has its own processes, its own mounts, its own network with nothing in it, its own host
-   name and its own users. It sees the image's system at `/`, your folder at `/work`, a home folder and a `/tmp` of
-   its own, and nothing else of this machine.
+   name and its own users. It sees the image's system at `/`, your folder at `/work` or at the path it has on
+   this machine, a home folder and a `/tmp` of its own, and nothing else of this machine.
 2. **No rights in the kernel.** A command in a box has no capabilities, and can make no namespace in which it would
    have some.
 3. **A filter on calls.** The calls that ways out of a sandbox of this kind have begun with are answered with an
@@ -27,9 +27,9 @@ for the next command.
 ## A link in an image leads nowhere outside
 
 An image is files from somewhere else. Before every command, each place where the box mounts something (`/proc`,
-`/dev`, `/tmp`, `/work`, the home folder, `/etc/hosts`, `/etc/resolv.conf` and the rest) is made a real folder or
-file in the box's own top layer, whatever an image or the box's root left there. So a link in an image does not
-decide where a mount lands.
+`/dev`, `/tmp`, the place your folder is shown at, the home folder, `/etc/hosts`, `/etc/resolv.conf` and the
+rest) is made a real folder or file in the box's own top layer, whatever an image or the box's root left there.
+So a link in an image does not decide where a mount lands.
 
 An image's parts are unpacked in a sandbox that can write to that part's own folder and to nothing else, with no
 network, and each part is held against the checksum the registry named it by.

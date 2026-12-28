@@ -85,6 +85,9 @@ pub struct Place<'a> {
     pub root: Option<&'a Root>,
     /// A system of the sandbox's own at `/`, which takes writes: a box's. In place of a root and of the host's.
     pub system: Option<&'a System>,
+    /// Where the layers and what is written over them are shown, and where a command starts: `/work`, or the path
+    /// the folder has on this machine, so that a path which is kept out here means the same file in the sandbox.
+    pub work: &'a Path,
 }
 
 /// A system that is a sandbox's own: layers that are only read, with a folder on top that takes what is written to
@@ -218,7 +221,8 @@ pub fn run(
 /// writes into it is mounted too, as for a copy, and is written to in the ways a copy writes: a new file, a changed
 /// one, and a deleted one, which an overlay has to note in the folder.
 pub fn probe(keep: Option<&Path>) -> Result<(), String> {
-    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None, system: None }, false);
+    let work = Path::new(places::WORK);
+    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None, system: None, work }, false);
     let mut script = "true";
     if let Some(keep) = keep {
         for d in ["base", "files", "work"] {
@@ -439,16 +443,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         env.push(("APT_CONFIG".to_string(), "/run/apt.conf".to_string()));
     }
     env.extend(place.env.iter().cloned());
-    let place = &Place { layers: place.layers, tools: place.tools, env: &env, root: place.root, system: place.system };
+    let place = &Place { env: &env, ..*place };
     let mut c = bwrap(place, false);
-    for l in place.layers {
-        c.arg("--overlay-src").arg(l);
-    }
-    // With nothing under it, /work is the folder itself: an overlay needs something to lie on.
-    match place.layers.is_empty() {
-        true => c.arg("--bind").arg(keep.join("files")).arg("/work"),
-        false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg("/work"),
-    };
     if as_root {
         c.arg("--ro-bind").arg(&apt).arg("/run/apt.conf");
     }
@@ -465,7 +461,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             places::real(&system.top, file, false)?;
         }
         for tool in place.tools {
-            places::real(&system.top, &tool.to_string_lossy(), true)?;
+            places::real(&system.top, tool, true)?;
         }
         let (hosts, resolver) = (keep.join("hosts"), keep.join("resolv.conf"));
         fs::write(&hosts, "127.0.0.1 localhost\n::1 localhost ip6-localhost\n").map_err(during(hosts.display()))?;
@@ -482,7 +478,26 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         None => &[],
     };
     c.arg("--bind").arg(&home).arg("/home/user").arg("--bind").arg(&tmp).arg("/tmp");
-    c.arg("--ro-bind").arg(&exe).arg("/run/inside").args(["--chdir", "/work"]);
+    // Where the work is shown is a place something is mounted at, and is made real as the others are: in the home
+    // folder or in /tmp when it lies in one of them, which are folders of this machine's that are mounted there, and
+    // else in the top of the box's system.
+    let below = |own: &str| place.work.strip_prefix(own).ok();
+    match (below("/home/user"), below("/tmp"), place.system) {
+        (Some(rest), _, _) => places::real(&home, rest, true)?,
+        (_, Some(rest), _) => places::real(&tmp, rest, true)?,
+        (_, _, Some(system)) => places::real(&system.top, place.work, true)?,
+        _ => {}
+    }
+    // After the home folder and /tmp, for the same reason: mounted before them, it would lie under them.
+    for l in place.layers {
+        c.arg("--overlay-src").arg(l);
+    }
+    // With nothing under it, the work is the folder itself: an overlay needs something to lie on.
+    match place.layers.is_empty() {
+        true => c.arg("--bind").arg(keep.join("files")).arg(place.work),
+        false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg(place.work),
+    };
+    c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.work);
     // The same program under the name a copy's command knows it by, and the folder its questions go through.
     c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--bind").arg(&ask).arg("/run/ask");
     if let Some((_, theirs)) = &proxied {
