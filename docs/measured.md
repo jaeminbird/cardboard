@@ -27,15 +27,16 @@ which takes them again on every change:
 - Why Docker took as long as it did with the larger images was not looked into.
 
 Commands in a box that stands, as an editor or a harness starts them, beside containers with the folder mounted at
-its own path. Two rounds on 2026-12-28, each on a hosted runner of its own, in the `box` job, on Python 3.13
+its own path. Three rounds on 2026-12-28, each on a hosted runner of its own, in the `box` job, on Python 3.13
 slim. Each figure is the time of 20 commands one after the other, and the command was `true`:
 
 | 20 commands | cardboard | Docker | Podman |
 |---|--:|--:|--:|
-| Each in a sandbox of its own: `cardboard in`, `docker run --rm`, `podman run --rm` | 1.01 s, 0.49 s | 8.45 s, 6.38 s | 3.50 s, 4.28 s |
-| Beside a program that is running: `cardboard in`, `docker exec`, `podman exec` | 0.26 s, 0.20 s | 1.04 s, 0.97 s | 4.72 s, 4.24 s |
+| Each in a sandbox of its own: `cardboard in`, `docker run --rm`, `podman run --rm` | 1.01 s, 0.49 s, 0.73 s | 8.45 s, 6.38 s, 5.78 s | 3.50 s, 4.28 s, 2.71 s |
+| Beside a program that is running: `cardboard in`, `docker exec`, `podman exec` | 0.26 s, 0.20 s, 0.27 s | 1.04 s, 0.97 s, 1.16 s | 4.72 s, 4.24 s, 2.14 s |
 
-- Both rounds were taken before a box kept a record of its commands, which adds two lines to a file for each.
+- The third round was taken with a record kept of every command, which adds two lines to a file for each. The
+  first two were taken before boxes kept one.
 
 - Docker and Podman were the runner's own. Which versions they were was not written down.
 - Why Podman took longer beside a running container than for a container of its own was not looked into.

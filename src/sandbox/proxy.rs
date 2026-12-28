@@ -15,7 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Child;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -114,6 +114,21 @@ impl Allow {
         self.0.iter().map(one).collect()
     }
 
+    /// Whether everything another list names is on this one already.
+    pub fn covers(&self, other: &Allow) -> bool {
+        other.0.iter().all(|(host, ports)| match ports {
+            Ports::Web => self.allows(host, 80) && self.allows(host, 443),
+            Ports::One(port) => self.allows(host, *port),
+            Ports::Any => self.0.iter().any(|(rule, given)| named(rule, host) && *given == Ports::Any),
+        })
+    }
+
+    /// Whether the list is one host by its name or address, on the two ports of the web or on one port: what a
+    /// program in a box may ask for, which is no pattern and no range.
+    pub fn one_place(&self) -> bool {
+        matches!(&self.0[..], [(host, ports)] if !host.starts_with('*') && *ports != Ports::Any)
+    }
+
     pub(super) fn allows(&self, host: &str, port: u16) -> bool {
         self.0.iter().any(|(rule, ports)| {
             named(rule, host)
@@ -123,6 +138,38 @@ impl Allow {
                     Ports::One(p) => *p == port,
                 }
         })
+    }
+}
+
+/// The list of hosts of one command, which whoever holds it out here may add to while the command runs: what a
+/// program in the sandbox asked for and was given. Nothing in the sandbox holds it or can change it.
+#[derive(Clone, Debug, Default)]
+pub struct Listed {
+    list: Arc<RwLock<Allow>>,
+    /// A program in the sandbox can ask for more, so a refusal tells it how.
+    asking: bool,
+}
+
+impl Listed {
+    /// A list that stays as it is.
+    pub fn fixed(allow: Allow) -> Listed {
+        Listed { list: Arc::new(RwLock::new(allow)), asking: false }
+    }
+
+    /// A list that grows by what is asked for from inside and given.
+    pub fn asking(allow: Allow) -> Listed {
+        Listed { list: Arc::new(RwLock::new(allow)), asking: true }
+    }
+
+    /// The list as it is now.
+    pub fn now(&self) -> Allow {
+        self.list.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Adds hosts to it. Connections that are asked for from now on are held against the longer list.
+    pub fn add(&self, more: &Allow) {
+        let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
+        *list = list.and(more);
     }
 }
 
@@ -233,13 +280,13 @@ impl Proxy {
 /// `cgroup` the sandbox's, by which its network is found. The sandbox's command starts once both ways are open.
 pub fn serve(
     ours: UnixStream,
-    allow: &Allow,
+    allow: &Listed,
     log: &Path,
     agent: Option<(Child, UnixStream)>,
     cgroup: &Path,
     secure: Option<Arc<Secure>>,
 ) -> Result<Proxy, String> {
-    let (allow, log, asked) = (Arc::new(allow.clone()), log.to_path_buf(), Arc::new(Asked::default()));
+    let (allow, log, asked) = (allow.clone(), log.to_path_buf(), Arc::new(Asked::default()));
     let (theirs, cgroup) = (asked.clone(), cgroup.to_path_buf());
     let (stop, stopped) = UnixStream::pair().map_err(during("the proxy"))?;
     let work = move || {
@@ -247,7 +294,7 @@ pub fn serve(
         let Ok(listener) = take(&ours).map(TcpListener::from) else { return };
         // The sandbox is there now, and waits for word before it starts its command. A program that knows of no
         // proxy needs names to be answered from the first moment on.
-        let mut direct = agent.and_then(|(agent, link)| match Direct::enter(agent, link, &cgroup, &allow) {
+        let mut direct = agent.and_then(|(agent, link)| match Direct::enter(agent, link, &cgroup, &allow.now()) {
             Ok(direct) => Some(direct),
             Err(e) => {
                 eprintln!("only programs that use the proxy can reach the hosts on the list: {e}");
@@ -283,6 +330,11 @@ pub fn serve(
             }
         };
         loop {
+            // An address that was asked for from inside and given meanwhile is listened on from here on. A name
+            // needs nothing: it gets its address when it is asked for.
+            if let (true, Some(direct)) = (allow.asking, &mut direct) {
+                direct.written_out(&allow.now());
+            }
             let full = busy.load(Ordering::Relaxed) >= AT_ONCE;
             let connections = if full { 0 } else { libc::POLLIN };
             let asks = |fd: RawFd, events: libc::c_short| libc::pollfd { fd, events, revents: 0 };
@@ -291,8 +343,14 @@ pub fn serve(
                 wait.push(asks(direct.names.as_raw_fd(), libc::POLLIN));
                 wait.extend(direct.open.iter().map(|(socket, _, _)| asks(socket.as_raw_fd(), connections)));
             }
-            // SAFETY: the entries are this function's own. With every place taken it looks again a little later.
-            let ready = unsafe { libc::poll(wait.as_mut_ptr(), wait.len() as _, if full { 20 } else { -1 }) };
+            // With every place taken it looks again a little later, and so it does where the list may have grown.
+            let patience = match (full, allow.asking) {
+                (true, _) => 20,
+                (false, true) => 250,
+                (false, false) => -1,
+            };
+            // SAFETY: the entries are this function's own.
+            let ready = unsafe { libc::poll(wait.as_mut_ptr(), wait.len() as _, patience) };
             if wait[0].revents != 0 || (ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted) {
                 return;
             }
@@ -324,7 +382,7 @@ pub fn serve(
             }
             // And its questions about names. A name that is not on the list is kept, to be said at the end.
             if wait[2].revents != 0 {
-                direct.answer(&allow, &mut |name: &str| note(&log, &theirs, name, false));
+                direct.answer(&allow.now(), &mut |name: &str| note(&log, &theirs, name, false));
             }
         }
     };
@@ -421,7 +479,7 @@ fn near(ip: IpAddr) -> bool {
 }
 
 /// One connection from the copy: read what it asks for, hold it against the list, and pass it on or say no.
-fn answer(mut client: TcpStream, allow: &Allow, log: &Path, asked: &Asked, secure: Option<&Secure>) -> io::Result<()> {
+fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secure: Option<&Secure>) -> io::Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(60)))?;
     let mut head = vec![];
     let end = loop {
@@ -458,11 +516,15 @@ fn answer(mut client: TcpStream, allow: &Allow, log: &Path, asked: &Asked, secur
     let Some(port) = port.map_or(Some(if tunnel { 443 } else { 80 }), |p| p.parse().ok()) else {
         return reply(&mut client, "400 Bad Request", &format!("`{place}` has no port that can be read"));
     };
-    let allowed = allow.allows(&host, port);
+    let allowed = allow.now().allows(&host, port);
     note(log, asked, &address(&host, port), allowed);
     if !allowed {
-        let why =
-            format!("{host}:{port} is not among the hosts this box may reach. Whoever started it can add --allow {host}");
+        // What to do about it, for whoever reads this: in a box that takes askings, the program itself.
+        let next = match allow.asking {
+            true => format!("Ask for it with `cardboard ask host {} --why WORDS`", address(&host, port)),
+            false => format!("Whoever started it can add --allow {host}"),
+        };
+        let why = format!("{host}:{port} is not among the hosts this box may reach. {next}");
         return reply(&mut client, "403 Forbidden", &why);
     }
     // A request in the clear to a host whose requests are under rules: nothing of it could be held against them.
@@ -599,6 +661,32 @@ mod tests {
             ["api.example.com", "*.npmjs.org:8080", "db.example.net:5432", "db.example.net", "any.test:*", "10.0.0.7:22"];
         assert_eq!(allow.written(), again);
         assert_eq!(list(&["[::1]:9000"]).unwrap().written(), ["[::1]:9000"]);
+    }
+
+    #[test]
+    fn a_list_grows_by_what_is_added_and_knows_what_it_covers() {
+        let listed = Listed::asking(list(&["api.example.com", "*.npmjs.org", "any.test:*"]).unwrap());
+        let covers = |words: &[&str]| listed.now().covers(&list(words).unwrap());
+        assert!(covers(&["api.example.com"]) && covers(&["api.example.com:443"]) && covers(&["registry.npmjs.org"]));
+        assert!(covers(&["any.test:*"]) && covers(&["any.test:22"]) && covers(&["*.npmjs.org"]));
+        assert!(!covers(&["api.example.com:22"]) && !covers(&["api.example.com:*"]) && !covers(&["pypi.org"]));
+        // A second holder of the same list sees what the first adds.
+        let other = listed.clone();
+        listed.add(&list(&["pypi.org", "api.example.com:22"]).unwrap());
+        assert!(other.now().allows("pypi.org", 443) && other.now().allows("api.example.com", 22));
+        assert!(!other.now().allows("pypi.org", 22));
+        // One host on the web's ports or on one port is one place. A pattern, every port, or two hosts are not.
+        for (words, want) in [
+            (&["pypi.org"][..], true),
+            (&["pypi.org:8080"][..], true),
+            (&["10.0.0.7:5432"][..], true),
+            (&["*.pypi.org"][..], false),
+            (&["pypi.org:*"][..], false),
+            (&["pypi.org", "example.org"][..], false),
+            (&[][..], false),
+        ] {
+            assert_eq!(list(words).unwrap().one_place(), want, "{words:?}");
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ pub mod tty;
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
 pub use cgroup::{Cgroups, free_mb, sleep, wake, words};
 pub use join::{forward, join};
-pub use proxy::Allow;
+pub use proxy::{Allow, Listed};
 
 use bwrap::bwrap;
 use cgroup::Cgroup;
@@ -293,7 +293,8 @@ pub struct Means<'a> {
     /// A way out to the network. Its ports stay its own either way.
     pub network: bool,
     /// A way out to these hosts alone, through a proxy on this side of the sandbox. Not together with `network`.
-    pub allow: Option<&'a Allow>,
+    /// Whoever holds the list may add to it while the command runs.
+    pub allow: Option<&'a Listed>,
     /// A file that takes what the command writes, in place of this process's own output. It then has no input.
     pub log: Option<&'a Path>,
     /// Values the command is to use and not to hold: it is given a stand-in for each, and the value is put in on
@@ -301,14 +302,15 @@ pub struct Means<'a> {
     pub secrets: Option<&'a secret::Secrets>,
     /// The requests the command may make to the hosts that are named with them. To such a host nothing else goes.
     pub rules: Option<&'a secret::Rules>,
-    /// Who answers when a program in the sandbox asks this side a question, as `verdict` does. Without one, a
-    /// program that asks is told that nobody is there.
+    /// Who answers when a program in the sandbox asks this side a question, as `cardboard ask` does. Without one,
+    /// a program that asks is told that nobody is there.
     pub asked: Option<&'a Asked<'a>>,
 }
 
-/// Answers a question from inside a sandbox: given its words, an exit code and what to say. It is told when the
-/// sandbox has ended meanwhile, so that it can leave off: nobody is waiting for the answer then.
-pub type Asked<'a> = dyn Fn(&[String], &AtomicBool) -> (i32, String) + Sync + 'a;
+/// Answers a question from inside a sandbox: given its words, an exit code and what to say. It can ask whether
+/// anyone still waits for the answer, and leave off when not: the program that asked has gone, or the sandbox has
+/// ended.
+pub type Asked<'a> = dyn Fn(&[String], &dyn Fn() -> bool) -> (i32, String) + Sync + 'a;
 
 /// Where a sandbox that stays finds the socket for its questions, and the program that asks them.
 pub const ASK: &str = "/run/ask/s";
@@ -330,7 +332,7 @@ fn answer(ask: &Path, asked: &Asked, over: &AtomicBool) -> Result<(), String> {
         if unsafe { libc::poll(wait.as_mut_ptr(), 1, 200) } <= 0 {
             continue;
         }
-        let Ok((mut asker, _)) = listener.accept() else { continue };
+        let Ok((asker, _)) = listener.accept() else { continue };
         let _ = asker.set_nonblocking(false);
         let _ = asker.set_read_timeout(Some(Duration::from_secs(5)));
         // No more of a question is read than a command line holds.
@@ -340,8 +342,16 @@ fn answer(ask: &Path, asked: &Asked, over: &AtomicBool) -> Result<(), String> {
         }
         let words: Vec<String> =
             words.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
-        let (code, text) = asked(&words, over);
-        let _ = asker.write_all(format!("{code}\n{text}").as_bytes());
+        // The program has said all it has to say and holds its end open for the answer. Once it lets go of that,
+        // by its own choice or because it was ended, nobody waits.
+        let waits = || {
+            let mut end = [libc::pollfd { fd: asker.as_raw_fd(), events: 0, revents: 0 }];
+            // SAFETY: one entry, as said, and no waiting.
+            unsafe { libc::poll(end.as_mut_ptr(), 1, 0) };
+            !over.load(Ordering::Relaxed) && end[0].revents & (libc::POLLHUP | libc::POLLERR) == 0
+        };
+        let (code, text) = asked(&words, &waits);
+        let _ = (&asker).write_all(format!("{code}\n{text}").as_bytes());
     }
     Ok(())
 }
@@ -507,8 +517,10 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg(place.work),
     };
     c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.work);
-    // The same program under the name a copy's command knows it by, and the folder its questions go through.
-    c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--bind").arg(&ask).arg("/run/ask");
+    // The same program under the names a command in the sandbox knows it by, and the folder its questions go
+    // through.
+    c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--ro-bind").arg(&exe).arg("/run/bin/cardboard");
+    c.arg("--bind").arg(&ask).arg("/run/ask");
     if let Some((_, theirs)) = &proxied {
         let theirs = theirs.as_raw_fd();
         for &f in place.of_the_host(&["/etc/pki", "/etc/ca-certificates"]) {
@@ -596,7 +608,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             let (ask, ended) = (&ask, &ended);
             scope.spawn(move || {
                 if let Err(e) = answer(ask, asked, ended) {
-                    eprintln!("nothing in the sandbox can ask for a verdict: {e}");
+                    eprintln!("nothing in the sandbox can ask this side a question: {e}");
                 }
             });
         }

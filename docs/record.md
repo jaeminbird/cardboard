@@ -40,8 +40,9 @@ will come.
 | `what` | When | What it holds |
 |---|---|---|
 | `made` | The box was put up | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), and for a fork `from` with `box` and `mark` |
-| `command` | A command is about to start | `id`, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`. A command that joined a running one has `joined` in place of those, which are the running one's |
+| `command` | A command is about to start | `id`, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`, and `ask` when the box took askings. A command that joined a running one has `joined` in place of those, which are the running one's |
 | `ended` | That command has ended | `id`, `code`, `seconds`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `over`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |
+| `asked` | A command asked from inside for a host, and that was settled | `id` of the command the box was running, `n` (the asking's number, when somebody was asked), `for`, `host`, `why` (the box's own words), `answer` (`yes`, `no` or `none`), `by` (`answer`, `rule` or `nobody`), `seconds` it waited |
 | `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
 | `forked` | A second box was made over this one's layers | `to`, `mark` |
 | `back` | The box went back | `to`, the mark it holds again. Without it, what it stood on at first |
@@ -87,7 +88,7 @@ Of a mark:
   nothing is seen. The line of the command says `"network": "all"`.
 - **The programs a command started.** That takes a tracer, which an ordinary user does not have.
 - **What a terminal showed.**
-- **What was asked from inside and who answered.** Asking from inside is not built.
+- **An asking that was not understood.** Only what could be read as an asking is kept.
 
 ## Beside what other tools keep
 

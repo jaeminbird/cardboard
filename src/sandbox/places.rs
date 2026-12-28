@@ -41,9 +41,10 @@ pub fn shown(at: &Path) -> Result<(), String> {
 pub const FOLDERS: [&str; 8] = ["proc", "dev", "tmp", "work", "home/user", "run/bin", "run/ask", "etc"];
 
 /// The files a box lays its own over. Each is made empty: what the command sees there is what is laid over it.
-pub const FILES: [&str; 7] = [
+pub const FILES: [&str; 8] = [
     "run/inside",
     "run/bin/verdict",
+    "run/bin/cardboard",
     "run/apt.conf",
     "run/authorities.pem",
     "etc/hosts",

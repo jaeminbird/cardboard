@@ -27,6 +27,10 @@ has been a repository of its own since 2026-12-28.
   up, each command with its words, how it ended, what it used, the hosts it asked for and the values that were
   put in, each mark with the files it sealed, each fork and each going back. No command runs that could not be
   written into it.
+- `cardboard in NAME --ask`: a command in the box asks for a host it was not given, with
+  `cardboard ask host HOST[:PORT] [--why WORDS] [--wait SECONDS]`, and waits. `cardboard asked NAME [--json]`
+  lists what is asked and `cardboard answer NAME N yes|no` answers it. A yes adds the host for as long as the
+  box's command runs. No answer is a no, and every asking is in the record.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

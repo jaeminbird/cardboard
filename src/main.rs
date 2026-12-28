@@ -45,6 +45,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --disk MB         what the box may hold on disk: its work, its home folder and /tmp
     --env KEY=VALUE   a variable for the command. It sees no other of this shell's
     --tool DIR        a folder of this machine, shown at the same path and read-only, with its bin on the PATH
+    --ask             a command in the box may ask for a host it was not given, and waits for your answer:
+                      in the box, `cardboard ask host HOST[:PORT] --why WORDS`. A yes gives the host for
+                      as long as the command runs. No answer is a no. Not together with --network
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env. It ends when the first command does
   cardboard mark NAME [WORDS]...
@@ -58,6 +61,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
       its last mark is sealed first, so nothing is lost
   cardboard history NAME
       the marks of a box. * is the one its top lies over, | those under that one
+  cardboard asked NAME [--json]
+      what the command in the box asks for now and waits to be answered, each with its number
+  cardboard answer NAME N yes|no
+      answer the asking that has this number
   cardboard log NAME [--json]
       what the box did, the oldest first: that it was put up, each command with how it ended, what it
       used, the hosts it asked for and the values that were put in, each mark with what it sealed, each
@@ -160,6 +167,7 @@ fn enter(words: &[String]) -> Result<i32, String> {
                 room.tools.push(std::fs::canonicalize(v).map_err(|e| format!("--tool {v}: {e}"))?);
             }
             "--as-root" => room.as_root = true,
+            "--ask" => room.ask = true,
             "--network" => room.network = true,
             "--allow" => allow.push(value(&mut before, w)?.clone()),
             "--memory" => room.limits = Limits { memory_mb: whole(value(&mut before, w)?)?, ..room.limits },
@@ -316,6 +324,43 @@ fn run(words: &[String]) -> Result<i32, String> {
             for line in lines {
                 say(&line);
             }
+            Ok(0)
+        }
+        // In a box: what a command there asks of whoever started the box.
+        "ask" => Ok(sandbox::inside::asks(rest)),
+        "asked" if !rest.is_empty() => {
+            let (mut name, mut json) = (None, false);
+            for w in rest {
+                match w.as_str() {
+                    "--json" => json = true,
+                    _ if !w.starts_with('-') && name.is_none() => name = Some(w),
+                    _ => return Err(format!("don't know `{w}`: cardboard asked NAME [--json]")),
+                }
+            }
+            let name = name.ok_or("name the box: cardboard asked NAME [--json]")?;
+            let waiting = boxes::asked(name)?;
+            if waiting.is_empty() {
+                eprintln!("{name} asks for nothing now");
+            }
+            for asking in waiting {
+                say(&if json { asking.to_string() } else { cardboard::asking::told(&asking) });
+            }
+            Ok(0)
+        }
+        "answer" => {
+            let how = "cardboard answer NAME N yes|no";
+            let [name, n, answer] = rest else { return Err(format!("name the box, the asking and the answer: {how}")) };
+            let n = n.parse().map_err(|_| format!("`{n}` is not the number of an asking: {how}"))?;
+            let yes = match answer.as_str() {
+                "yes" => true,
+                "no" => false,
+                _ => return Err(format!("`{answer}` is no answer; yes or no is: {how}")),
+            };
+            let host = boxes::answer(name, n, yes)?;
+            say(&match yes {
+                true => format!("{name} can reach {host} for as long as its command runs"),
+                false => format!("{name} was refused {host}"),
+            });
             Ok(0)
         }
         "log" if !rest.is_empty() => {

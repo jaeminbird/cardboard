@@ -239,6 +239,16 @@ pub fn told(kept: &str) -> String {
                 mark(number("over"))
             )
         }
+        Some("asked") => {
+            let why = text("why").map_or(String::new(), |why| format!(" (in its own words: {why})"));
+            let how = match (text("answer"), text("by")) {
+                (Some("yes"), _) => "given",
+                (Some("no"), Some("rule")) => "refused without anyone being asked",
+                (Some("no"), _) => "refused",
+                _ => "nobody answered",
+            };
+            format!("{} asked for a way to {}{why}: {how}", text("id").unwrap_or("?"), text("host").unwrap_or("?"))
+        }
         Some("back") => format!("back to {}", mark(number("to"))),
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
         _ => return safe(kept),
@@ -247,7 +257,7 @@ pub fn told(kept: &str) -> String {
 }
 
 /// A text with nothing in it that a terminal acts on.
-fn safe(text: &str) -> String {
+pub(crate) fn safe(text: &str) -> String {
     text.chars().flat_map(|c| if c.is_control() { c.escape_default().collect::<Vec<char>>() } else { vec![c] }).collect()
 }
 
@@ -330,6 +340,17 @@ mod tests {
             line(json!({"what": "mark", "n": 1})),
             "2026-12-28 13:03:22  mark 1, over the start: 0 files written, 0 deleted"
         );
+        let asked = json!({"what": "asked", "id": "c2", "n": 1, "for": "host", "host": "pypi.org", "why": "to install",
+            "answer": "yes", "by": "answer"});
+        assert_eq!(line(asked), "2026-12-28 13:03:22  c2 asked for a way to pypi.org (in its own words: to install): given");
+        assert_eq!(
+            line(json!({"what": "asked", "id": "c2", "host": "pypi.org", "answer": "no", "by": "rule"})),
+            "2026-12-28 13:03:22  c2 asked for a way to pypi.org: refused without anyone being asked"
+        );
+        assert_eq!(
+            line(json!({"what": "asked", "id": "c2", "host": "pypi.org", "answer": "none", "by": "nobody"})),
+            "2026-12-28 13:03:22  c2 asked for a way to pypi.org: nobody answered"
+        );
         assert_eq!(line(json!({"what": "back", "to": 1})), "2026-12-28 13:03:22  back to mark 1");
         assert_eq!(line(json!({"what": "back"})), "2026-12-28 13:03:22  back to the start");
         assert_eq!(line(json!({"what": "forked", "to": "b", "mark": 4})), "2026-12-28 13:03:22  forked to b at mark 4");
@@ -337,7 +358,7 @@ mod tests {
         let sly = line(json!({"what": "command", "id": "c4", "words": ["printf", "\u{1b}[2J\u{7}"]}));
         assert!(!sly.contains('\u{1b}') && !sly.contains('\u{7}') && sly.contains("\\u{1b}[2J"), "{sly}");
         // A line of a kind this program does not know, and one that is no JSON, are shown as they are kept.
-        assert_eq!(told(r#"{"at":"x","what":"asked","host":"a"}"#), r#"{"at":"x","what":"asked","host":"a"}"#);
+        assert_eq!(told(r#"{"at":"x","what":"slept","for":"a"}"#), r#"{"at":"x","what":"slept","for":"a"}"#);
         assert_eq!(told("cut off\u{1b}"), "cut off\\u{1b}");
     }
 

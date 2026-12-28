@@ -9,6 +9,7 @@ way, what is built of it and what comes next.
 src/main.rs        the `cardboard` command: its usage text, its arguments, the exit code for each kind of error
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
 src/boxes.rs       boxes: make, in (and joining), mark, fork, back, history, list, drop
+src/asking.rs      asking from inside: what a box asks for, the desk it waits on, the answer and what it changes
 src/image.rs       images: taken in from a folder or an archive, or fetched; the parts kept by checksum, what a
                    part deletes turned into what an overlay reads, clearing parts no image is made of
 src/fetch.rs       a registry: an image's name, the pass, the list for this machine, a part streamed and held
@@ -31,7 +32,7 @@ src/sandbox/join.rs    a second command in a running sandbox
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes.rs     real boxes: seven tests, with a registry of their own (tests/boxes/registry.py) and a small
+tests/boxes.rs     real boxes: eight tests, with a registry of their own (tests/boxes/registry.py) and a small
                    static program that is run inside (tests/boxes/probe.rs)
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an
                    agent in a box), record.md (what a box did), measured.md

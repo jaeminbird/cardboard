@@ -8,8 +8,8 @@
 //! them while another does.
 
 use crate::sandbox::secret::{Rules, Secrets};
-use crate::sandbox::{self, Allow, Cgroups, Limits, Means, Place, System};
-use crate::{image, record, store};
+use crate::sandbox::{self, Allow, Cgroups, Limits, Listed, Means, Place, System};
+use crate::{asking, image, record, store};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
@@ -362,13 +362,21 @@ pub struct Room {
     pub tools: Vec<PathBuf>,
     /// The options that were given and that shape the sandbox. A command that joins a running one has none.
     pub shaping: Vec<String>,
+    /// A command in the box may ask for a host it was not given, and whoever started the box answers.
+    pub ask: bool,
 }
 
 /// The list of hosts a command may reach, with the hosts of its values and of its rules on it: a value is put in,
 /// and a request held against its rules, on the way to its host, so the way has to lead through this program.
 pub fn way_out(room: &Room) -> Result<Option<Allow>, String> {
+    if room.ask && room.network {
+        return Err("--ask lets a command ask for a host to be added to its list, and with the whole network open \
+                    there is no list: give one of the two"
+            .into());
+    }
     if room.secrets.is_empty() && room.requests.is_empty() {
-        return Ok(room.allow.clone());
+        // A box that may ask has a list from the start, if an empty one: what it is given is added to it.
+        return Ok(room.allow.clone().or(room.ask.then(Allow::default)));
     }
     if room.network {
         return Err("a secret is put in, and a request held against --request, on the way to its host, and with the \
@@ -411,7 +419,7 @@ fn begins(
 ) -> Result<Begun, String> {
     let id = crate::kept::hash((name, std::process::id(), store::moment()))[..8].to_string();
     let names: Vec<&str> = room.env.iter().map(|(name, _)| name.as_str()).collect();
-    let mut line = json!({"id": id, "words": command, "env": names});
+    let mut line = json!({"id": id, "words": command, "env": names, "ask": room.ask.then_some(true)});
     if joined {
         line["joined"] = json!(true);
     } else {
@@ -447,6 +455,16 @@ fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
     if let Err(e) = begun.record.note("ended", line) {
         eprintln!("{name}: how this command ended could not be written into its record: {e}");
     }
+}
+
+/// What the command in a box asks for now and waits to be answered, the oldest first.
+pub fn asked(name: &str) -> Result<Vec<serde_json::Value>, String> {
+    Ok(asking::waiting(&found(name)?.dir))
+}
+
+/// Answers the asking of a box that has this number. Gives the host it was for.
+pub fn answer(name: &str, n: u32, yes: bool) -> Result<String, String> {
+    asking::answer(&found(name)?.dir, name, n, yes)
 }
 
 /// The lines of a box's record as they are kept, the oldest first.
@@ -549,18 +567,40 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     // Each value's stand-in is the box's own and the same for every command in it.
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;
+    // The list the command's connections are held against. In a box that may ask, a yes adds to it meanwhile.
+    let listed =
+        allow.as_ref().map(|allow| if room.ask { Listed::asking(allow.clone()) } else { Listed::fixed(allow.clone()) });
+    let desk = if room.ask { Some(asking::Desk::open(&dir)?) } else { None };
+    let begun = begins(&dir, name, room, allow.as_ref(), command, false)?;
+    let ruled = |host: &str| room.requests.names().any(|under| under == host);
+    // On a terminal that passes every key on, a line ends where it is told to.
+    // SAFETY: asks about an open file.
+    let end = if unsafe { libc::isatty(2) } == 1 { "\r\n" } else { "\n" };
+    let notice = |text: &str| eprint!("{text}{end}");
+    let held = desk.as_ref().zip(listed.as_ref()).map(|(desk, listed)| asking::Held {
+        desk,
+        of_box: &dir,
+        name,
+        command: &begun.id,
+        listed,
+        ruled: &ruled,
+        notice: &notice,
+    });
+    let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
+        Some(held) => asking::serve(held, words, waits),
+        None => (2, "nobody is there to ask".to_string()),
+    };
     let means = Means {
         limits: &room.limits,
         cpus: room.cpus,
         disk_mb: room.disk_mb,
         network: room.network,
-        allow: allow.as_ref(),
+        allow: listed.as_ref(),
         log: None,
         secrets: Some(&secrets),
         rules: Some(&room.requests),
-        asked: None,
+        asked: held.is_some().then_some(&answers),
     };
-    let begun = begins(&dir, name, room, allow.as_ref(), command, false)?;
     let done = sandbox::stay(&cg, &place, &dir, &means, command);
     let line = match &done {
         Ok(done) => {
