@@ -91,6 +91,9 @@ pub struct Place<'a> {
     /// Where a command starts, when that is not where the work is shown: the folder an image means its command to
     /// start in. It is made in the sandbox's system where the image does not have it.
     pub start: Option<&'a Path>,
+    /// What the home folder lies over, from the bottom up: what was sealed of it before. Without any, the home
+    /// folder is `keep/home` itself.
+    pub home: &'a [PathBuf],
 }
 
 /// A system that is a sandbox's own: layers that are only read, with a folder on top that takes what is written to
@@ -225,7 +228,8 @@ pub fn run(
 /// one, and a deleted one, which an overlay has to note in the folder.
 pub fn probe(keep: Option<&Path>) -> Result<(), String> {
     let work = Path::new(places::WORK);
-    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None, system: None, work, start: None }, false);
+    let nothing = Place { layers: &[], tools: &[], env: &[], root: None, system: None, work, start: None, home: &[] };
+    let mut c = bwrap(&nothing, false);
     let mut script = "true";
     if let Some(keep) = keep {
         for d in ["base", "files", "work"] {
@@ -540,7 +544,19 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         Some(_) => &["--as", "system"],
         None => &[],
     };
-    c.arg("--bind").arg(&home).arg("/home/user").arg("--bind").arg(&tmp).arg("/tmp");
+    // The home folder: what was sealed of it before, with `keep/home` on top, or that folder alone.
+    for layer in place.home {
+        c.arg("--overlay-src").arg(layer);
+    }
+    match place.home.is_empty() {
+        true => c.arg("--bind").arg(&home).arg("/home/user"),
+        false => {
+            let beside = keep.join("home-work");
+            fs::create_dir_all(&beside).map_err(during(beside.display()))?;
+            c.arg("--overlay").arg(&home).arg(&beside).arg("/home/user")
+        }
+    };
+    c.arg("--bind").arg(&tmp).arg("/tmp");
     // Where the work is shown is a place something is mounted at, and is made real as the others are: in the home
     // folder or in /tmp when it lies in one of them, which are folders of this machine's that are mounted there, and
     // else in the top of the box's system.
@@ -739,7 +755,9 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     drop(told);
     let _ = fs::remove_file(&note);
     // The kernel leaves this unreadable, which would stop anyone from deleting the folder.
-    let _ = fs::set_permissions(keep.join("work/work"), fs::Permissions::from_mode(0o700));
+    for beside in ["work/work", "home-work/work"] {
+        let _ = fs::set_permissions(keep.join(beside), fs::Permissions::from_mode(0o700));
+    }
     let status = status.map_err(|e| format!("bwrap: {e}"))?;
     let (allowed, refused) = proxy.map(proxy::Proxy::end).unwrap_or_default();
     Ok(Stayed {

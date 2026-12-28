@@ -62,6 +62,8 @@ has been a repository of its own since 2026-12-28.
   authorities empty after a command with one.
 - `cardboard port NAME PORT [--at PORT]` passes connections from a port of this machine, at 127.0.0.1, on to a
   port in the box, for as long as the box's command runs.
+- A box's home folder is sealed by a mark, stood on by a fork and brought back by going back, as its work and
+  its system are. It was one folder for the life of the box, and a fork began with an empty one.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

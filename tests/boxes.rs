@@ -1571,3 +1571,58 @@ fn a_port_of_a_box_is_reached_from_this_machine_while_its_command_runs() {
     until("the box to be idle", || !running.exists());
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn a_boxes_home_folder_is_sealed_forked_and_gone_back_to_with_the_rest() {
+    let dir = base("home");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat()).0;
+    // What a program keeps in its home folder, as an agent keeps what it knows of its own work. A mark seals it,
+    // also where nothing else was written.
+    assert_eq!(probe("a", &["write", "/home/user/state", "one"]), "written");
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    assert_eq!(said(&["mark", "a"]).0, "a@1: nothing has changed since");
+    let layers = dir.join("data/cardboard/layers");
+    let sealed: Vec<PathBuf> = fs::read_dir(&layers).unwrap().map(|layer| layer.unwrap().path()).collect();
+    assert!(sealed.len() == 1 && sealed[0].join("home/state").exists() && !sealed[0].join("work").exists(), "{sealed:?}");
+    assert_eq!(probe("a", &["read", "/home/user/state"]), "one");
+    // Written again, with a file beside it and one deleted, and sealed again.
+    assert_eq!(probe("a", &["write", "/home/user/state", "two"]), "written");
+    assert_eq!(probe("a", &["write", "/home/user/more", "more"]), "written");
+    assert_eq!(said(&["mark", "a"]).0, "a@2");
+    assert_eq!(probe("a", &["remove", "/home/user/more"]), "removed");
+    assert_eq!(probe("a", &["write", "/home/user/unsealed", "by the first"]), "written");
+    // A fork has the home folder as the first box has it, and each writes its own from then on.
+    assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
+    assert_eq!(
+        (probe("b", &["read", "/home/user/state"]), probe("b", &["read", "/home/user/unsealed"])),
+        ("two".into(), "by the first".into())
+    );
+    assert_eq!(probe("b", &["there", "/home/user/more"]), "false");
+    assert_eq!(probe("b", &["write", "/home/user/state", "the fork's"]), "written");
+    assert_eq!(probe("a", &["read", "/home/user/state"]), "two");
+    // Gone back to a mark, the box has the home folder it had then, and at the start an empty one.
+    assert!(cardboard(&dir, &["back", "a", "1"]).status.success());
+    assert_eq!(
+        (probe("a", &["read", "/home/user/state"]), probe("a", &["there", "/home/user/unsealed"])),
+        ("one".into(), "false".into())
+    );
+    assert!(cardboard(&dir, &["back", "a", "2"]).status.success());
+    assert_eq!(
+        (probe("a", &["read", "/home/user/state"]), probe("a", &["read", "/home/user/more"])),
+        ("two".into(), "more".into())
+    );
+    assert!(cardboard(&dir, &["back", "a", "0"]).status.success());
+    assert_eq!(probe("a", &["there", "/home/user/state"]), "false");
+    // The home folder is the box's and not your folder's: it is in no list of what changed.
+    assert!(cardboard(&dir, &["back", "a", "3"]).status.success());
+    assert_eq!(said(&["changed", "a"]), (String::new(), Some(0)));
+    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
+    assert_eq!(fs::read_dir(&layers).unwrap().count(), 0);
+}

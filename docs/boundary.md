@@ -22,7 +22,7 @@ for the next command.
 - **Giving a file to another user** is answered as done and changes nothing: a box has one user to give files to.
   Package managers ask for it and go on.
 - **To a command that is not root the system is closed:** it is mounted read-only for that command.
-- **Set-user-ID bits are taken off** what a mark seals.
+- **Set-user-ID bits are taken off** what a mark seals, of the system, the work and the home folder alike.
 
 ## A link in an image leads nowhere outside
 

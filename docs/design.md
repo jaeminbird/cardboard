@@ -41,8 +41,8 @@ A layer is a folder of files and a few lines about it. There are three kinds:
 | Folder | A folder of yours, used where it lies: your built repository | Never by a box |
 | Step | The top of a box, sealed | Never again |
 
-A box is a short list of mounts. Each mount is a place in the box (`/`, `/work`), a stack of layers, and a top that
-takes the writes and belongs to the box alone.
+A box is a short list of mounts. Each mount is a place in the box (`/`, `/work`, the home folder), a stack of
+layers, and a top that takes the writes and belongs to the box alone.
 
 - **Putting a box up** is writing down its stacks. Nothing is copied.
 - **Forking** is a new box over the same stacks.

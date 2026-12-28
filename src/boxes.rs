@@ -71,30 +71,40 @@ fn written(path: &Path) -> usize {
     "/oldroot".len() + text.len() + text.iter().filter(|byte| b"\\:,".contains(byte)).count()
 }
 
-/// What a box's tops lie over, the lowest first: for its system the parts of its image and what its marks sealed of
-/// the system, and for its work the folder and what its marks sealed of the work.
-fn stood_on(made: &Made) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
-    let mut system = match &made.image {
+/// What a box's tops lie over, the lowest first.
+struct Stands {
+    /// The parts of its image, and what its marks sealed of the system.
+    system: Vec<PathBuf>,
+    /// The folder, and what its marks sealed of the work.
+    work: Vec<PathBuf>,
+    /// What its marks sealed of the home folder.
+    home: Vec<PathBuf>,
+}
+
+fn stood_on(made: &Made) -> Result<Stands, String> {
+    let system = match &made.image {
         Some(image) => image::layers(image)?,
         None => vec![],
     };
-    let mut work: Vec<PathBuf> = made.of.iter().cloned().collect();
+    let mut stands = Stands { system, work: made.of.iter().cloned().collect(), home: vec![] };
     for id in made.stands_on() {
         let kept = layer(id)?;
         if made.image.is_some() && kept.join("system").is_dir() {
-            system.push(kept.join("system"));
+            stands.system.push(kept.join("system"));
         }
-        if kept.join("work").is_dir() {
-            work.push(kept.join("work"));
+        for (part, layers) in [("work", &mut stands.work), ("home", &mut stands.home)] {
+            if kept.join(part).is_dir() {
+                layers.push(kept.join(part));
+            }
         }
     }
-    Ok((system, work))
+    Ok(stands)
 }
 
 /// Whether one top lies over what a box stands on, with so many more layers of marks: whether the line an overlay
 /// is handed for its system, and the one for its work, each fit.
 fn fits(found: &Found, more: usize) -> Result<bool, String> {
-    let (system, work) = stood_on(&found.made)?;
+    let Stands { system, work, home } = stood_on(&found.made)?;
     let another = written(&layer("0123456789abcdef")?.join("system")) + 1;
     let line = |layers: &[PathBuf], top: &str, beside: &str| {
         let around = "upperdir=,workdir=,lowerdir=,userxattr".len()
@@ -102,7 +112,8 @@ fn fits(found: &Found, more: usize) -> Result<bool, String> {
             + written(&found.dir.join(beside));
         around + layers.iter().map(|layer| written(layer) + 1).sum::<usize>() + more * another
     };
-    Ok(line(&system, "system/top", "system/work") <= LINE && line(&work, "files", "work") <= LINE)
+    let fit = |layers: &[PathBuf], top: &str, beside: &str| line(layers, top, beside) <= LINE;
+    Ok(fit(&system, "system/top", "system/work") && fit(&work, "files", "work") && fit(&home, "home", "home-work"))
 }
 
 /// Makes a box stand on few enough layers for one top to lie over them and so many more: its older marks are laid
@@ -328,11 +339,11 @@ fn without_the_sandboxes_own(top: &Path, made: &Made) {
 /// written nothing.
 fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let dir = &found.dir.clone();
-    let (system, work) = (dir.join("system/top"), dir.join("files"));
+    let (system, work, home) = (dir.join("system/top"), dir.join("files"), dir.join("home"));
     without_the_sandboxes_own(&system, &found.made);
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
-    let (has_system, has_work) = (holds(&system), holds(&work));
-    if !has_system && !has_work {
+    let (has_system, has_work, has_home) = (holds(&system), holds(&work), holds(&home));
+    if !has_system && !has_work && !has_home {
         return Ok(None);
     }
     // Room for the layer this mark adds, before anything is moved.
@@ -342,14 +353,14 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let kept = layer(&id)?;
     let during = |e: std::io::Error| format!("{}: {e}", kept.display());
     fs::create_dir_all(&kept).map_err(during)?;
-    for (top, part, has) in [(&system, "system", has_system), (&work, "work", has_work)] {
+    for (top, part, has) in [(&system, "system", has_system), (&work, "work", has_work), (&home, "home", has_home)] {
         if has {
             fs::rename(top, kept.join(part)).map_err(during)?;
             fs::create_dir(top).map_err(during)?;
         }
     }
     // What an overlay kept beside each top is of the mount that is over, and the next one starts clean.
-    for beside in [dir.join("system/work"), dir.join("work")] {
+    for beside in [dir.join("system/work"), dir.join("work"), dir.join("home-work")] {
         store::remove(&beside);
         fs::create_dir_all(&beside).map_err(during)?;
     }
@@ -383,7 +394,7 @@ fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
     // Under a name no box knows until all of it is there.
     let (new, kept) = (store::home()?.join("layers").join(format!(".new-{id}")), layer(&id)?);
     let laid = (|| {
-        for part in ["system", "work"] {
+        for part in ["system", "work", "home"] {
             let mut parts = vec![];
             for id in &ids {
                 parts.push(layer(id)?.join(part));
@@ -796,7 +807,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     make_room(&mut held, 0)?;
     let made = held.made;
     // What the tops lie over: the image and the folder, and above them the layers of the marks, the oldest lowest.
-    let (of_system, of_work) = stood_on(&made)?;
+    let Stands { system: of_system, work: of_work, home: of_home } = stood_on(&made)?;
     let system = match &made.image {
         Some(_) => {
             sandbox::starts_anywhere()?;
@@ -819,7 +830,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     };
     let start = made.start();
     let (tools, start) = (&room.tools[..], start.as_deref());
-    let place = Place { layers: &layers, tools, env: &env, root: None, system: system.as_ref(), work, start };
+    let place =
+        Place { layers: &layers, tools, env: &env, root: None, system: system.as_ref(), work, start, home: &of_home };
     // Each value's stand-in is the box's own and the same for every command in it.
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;

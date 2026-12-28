@@ -53,8 +53,10 @@ a protocol. In a box that is the same command line with a few words in front:
 
 ## What an agent keeps
 
-- **Its home folder,** `/home/user`, is kept between the commands of a box and goes with the box. A mark does not
-  seal it and going back does not change it. A fork starts with an empty one.
+- **Its home folder,** `/home/user`, is the box's own, as its work and its system are. An agent keeps what it
+  knows of its own work there. A mark seals what was written to it, a fork has it as the first box had it, and
+  going back to a mark brings it back as it was then, so that what the agent remembers and what the files hold
+  are of the same moment. It is in no list of what changed and in no patch: those are about your folder.
 - **A key for its model** is best named with `--secret NAME@HOST`: the agent then holds a stand-in, and the value
   is put in on the way to that host. That works for a key that is sent in a header or in the address. A sign-in
   that lives in a file in your own home folder is not in the box.
