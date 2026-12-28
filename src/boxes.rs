@@ -616,6 +616,8 @@ fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
 
 /// What a box changed between two moments, in its system and in its work.
 pub struct Changes {
+    /// The folder the box works on, where it has one.
+    pub of: Option<PathBuf>,
     /// Where the box shows its work, which the paths of the work's changes are below.
     pub work_at: PathBuf,
     pub system: Vec<crate::changed::Change>,
@@ -624,17 +626,18 @@ pub struct Changes {
 
 /// What a box changed from mark `from`, or from what it stood on at first for 0, to mark `to`, or to what it holds
 /// now when none is named: what it wrote since its last mark is part of that. With `still`, the box is held idle
-/// while `then` reads the files the changes name, so that none of them is written to meanwhile.
+/// while `then` reads the files the changes name, so that none of them is written to meanwhile, and a box that is
+/// running a command is told to do this, in these words, once the command has ended.
 pub fn changes<T>(
     name: &str,
     from: u32,
     to: Option<u32>,
-    still: bool,
+    still: Option<&str>,
     then: impl FnOnce(&Changes) -> Result<T, String>,
 ) -> Result<T, String> {
     let (found, _held) = match still {
-        true => idle(name, "ask for its patch").map(|(found, held)| (found, Some(held)))?,
-        false => (self::found(name)?, None),
+        Some(to) => idle(name, to).map(|(found, held)| (found, Some(held)))?,
+        None => (self::found(name)?, None),
     };
     let made = &found.made;
     let how = format!("`cardboard history {name}` lists its marks");
@@ -684,7 +687,7 @@ pub fn changes<T>(
         !(own.iter().any(|file| Path::new(file) == change.path) && change.after.as_ref().is_some_and(empty_in_top))
     });
     let work = crate::changed::between(&work_upper, &work_lower);
-    then(&Changes { work_at: made.work().to_path_buf(), system, work })
+    then(&Changes { of: made.of.clone(), work_at: made.work().to_path_buf(), system, work })
 }
 
 /// What the command in a box asks for now and waits to be answered, the oldest first.

@@ -1215,3 +1215,67 @@ fn a_box_with_more_marks_than_one_top_lies_over_stands_on_them_laid_together() {
     assert!(cardboard(&dir, &["drop", "b"]).status.success());
     assert_eq!(layers(), 0);
 }
+
+#[test]
+fn a_boxes_work_is_taken_into_its_folder_or_into_another() {
+    let dir = base("taken");
+    let (linux, repo, other) = (dir.join("linux"), dir.join("repo"), dir.join("other"));
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/a"), "as it was\n").unwrap();
+    assert!(Command::new("cp").arg("-r").arg(&repo).arg(&other).status().unwrap().success());
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    // Work in the box: a file changed, one made in a new folder, one deleted, and something installed.
+    assert_eq!(probe(&["write", "/work/src/a", "by the box\n"]), "written");
+    assert_eq!(probe(&["write", "/work/new", "new\n"]), "written");
+    assert_eq!(probe(&["remove", "/work/said"]), "removed");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    assert_eq!(probe(&["write", "/work/later", "after the mark\n"]), "written");
+
+    // Into another folder, which is then what the box's work is, and the box's own folder is as it was.
+    let holds = |folder: &Path, file: &str| fs::read_to_string(folder.join(file)).ok();
+    let taken = format!("taken out of a into {}: 3 files written, 1 deleted", other.display());
+    assert_eq!(said(&["take", "a", "--to", other.to_str().unwrap()]), (taken, Some(0)));
+    assert_eq!((holds(&other, "src/a").as_deref(), holds(&other, "new").as_deref()), (Some("by the box\n"), Some("new\n")));
+    assert_eq!((holds(&other, "later").as_deref(), holds(&other, "said")), (Some("after the mark\n"), None));
+    assert_eq!(
+        (holds(&repo, "src/a").as_deref(), holds(&repo, "said").as_deref()),
+        (Some("as it was\n"), Some("from the folder\n"))
+    );
+    // What came up to the mark alone, into the box's own folder. Then nothing of that differs any more, the box
+    // still holds what it held, and what came after the mark and what was installed are left.
+    let taken = format!("taken out of a into {}: 2 files written, 1 deleted", repo.display());
+    assert_eq!(said(&["take", "a", "0", "1"]), (taken, Some(0)));
+    assert_eq!(
+        (holds(&repo, "src/a").as_deref(), holds(&repo, "said"), holds(&repo, "later")),
+        (Some("by the box\n"), None, None)
+    );
+    assert_eq!(said(&["changed", "a"]).0, "added    /usr/bin/tool\nadded    /work/later");
+    assert_eq!((probe(&["read", "/work/src/a"]), probe(&["there", "/work/said"])), ("by the box".into(), "false".into()));
+    assert!(!repo.join("usr").exists() && !other.join("usr").exists());
+
+    assert!(cardboard(&dir, &["make", "plain"]).status.success());
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    for (words, why) in [
+        (vec!["take", "a"], "a is running a command; take its work out once it has ended"),
+        (vec!["take", "plain"], "plain works on no folder of yours, so say where its work is to go"),
+        (vec!["take", "plain", "--to", "/no/such/folder"], "/no/such/folder is no folder; make it first"),
+        (vec!["take", "plain", "--into", "x"], "don't know `--into`"),
+        (vec!["take", "nope"], "no box called nope"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a", "plain"]).status.success());
+}

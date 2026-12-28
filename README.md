@@ -50,7 +50,7 @@ it.
   it, and `--json` gives it to a program. See [`docs/record.md`](docs/record.md).
 - **What a box changed, and its work as a patch.** `cardboard changed NAME` lists the files a box added, changed
   and deleted, since it was put up or between any two marks. `cardboard diff NAME | git apply`, in your folder,
-  brings the box's work out.
+  brings the box's work out as a patch, and `cardboard take NAME` writes all of it there.
 - **Asking from inside.** A command in a box that was entered with `--ask` asks for a host it was not given,
   with `cardboard ask host HOST --why WORDS`, or for more memory or processes, and waits. You answer with
   `cardboard answer`, and a program answers the same way. No answer is a no, and every asking is in the record.

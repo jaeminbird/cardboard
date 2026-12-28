@@ -68,7 +68,9 @@ $ cardboard changed fix
 added    /usr/bin/rg
 added    /home/me/code/app/tests/test_parse.py
 changed  /home/me/code/app/src/parse.py
-$ cd ~/code/app && cardboard diff fix | git apply
+$ cd ~/code/app && cardboard diff fix | git apply      # as a patch, to read first
+$ cardboard take fix                                   # or all of it, written into the folder
+taken out of fix into /home/me/code/app: 2 files written, 0 deleted
 ```
 
 - **`cardboard changed NAME [FROM [TO]]`** lists the files the box added, changed and deleted, by the paths the box
@@ -78,6 +80,11 @@ $ cd ~/code/app && cardboard diff fix | git apply
 - **`cardboard diff NAME [FROM [TO]]`** writes the same for the box's work as a patch, with paths as a patch for
   your folder has them. `git apply` and `patch -p1` both take it. It needs the program `diff`, and a box in which
   no command is running.
+- **`cardboard take NAME [FROM [TO]] [--to DIR]`** writes the box's work into its folder, or into `DIR`: every
+  file `changed` lists of the work is written there as the box has it or deleted there, with its mode, and a link
+  as the link it is. It carries what a patch does not. Nothing is written through a link in the folder, and where
+  the box has a file and the folder still has a folder with files in it, nothing is thrown away and it says so.
+  A folder that is left empty stays. It needs a box in which no command is running.
 - **What a patch does not carry is said on standard error:** a link, a file that is not text, and that a new file
   may be run as a program. Nothing a link leads to is ever read. What the box's system gained is no part of a
   patch for your folder; `changed` names it.

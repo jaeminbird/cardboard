@@ -46,6 +46,8 @@ has been a repository of its own since 2026-12-28.
   are laid together as one layer to stand on, and each can still be gone back to. What bounds a mount is the
   length of the line of text it is handed, about fifty layers in a store under a home folder, and not the hundred
   layers that were counted before: a box with fifty marks did not start.
+- `cardboard take NAME [FROM [TO]] [--to DIR]` writes a box's work into its folder or into another: what a
+  patch carries and what it does not. Nothing is written through a link.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

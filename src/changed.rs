@@ -252,6 +252,79 @@ pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMu
     out.write_all(&done.stdout).map_err(|e| e.to_string())
 }
 
+/// Where a change is written to in a folder: the path in it, once every folder on the way is there and is a real
+/// folder. Nothing is written through a link: a link in the folder could lead anywhere on this machine.
+fn place_in(folder: &Path, path: &Path) -> Result<PathBuf, String> {
+    let mut at = folder.to_path_buf();
+    let parts: Vec<_> = path.components().collect();
+    for part in &parts[..parts.len().saturating_sub(1)] {
+        at.push(part);
+        match at.symlink_metadata() {
+            Ok(is) if is.is_dir() => {}
+            Ok(_) => {
+                return Err(format!("{} is no folder, and nothing is written through a link or over a file", at.display()));
+            }
+            Err(_) => fs::create_dir(&at).map_err(|e| format!("{}: {e}", at.display()))?,
+        }
+    }
+    Ok(folder.join(path))
+}
+
+/// Whether a folder holds anything but folders, at any depth. One that can't be read is taken to.
+fn holds_files(folder: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else { return true };
+    entries.flatten().any(|entry| match entry.path().symlink_metadata() {
+        Ok(is) if is.is_dir() => holds_files(&entry.path()),
+        _ => true,
+    })
+}
+
+/// Writes changes into a folder: what was deleted is deleted there, and what was added or changed is written there
+/// as it is now, a file with its mode and a link as the link it is. The deletions come first, so that a file can
+/// lie where a folder was. A folder that is left empty stays. Gives how many were written and how many deleted.
+pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
+    let (mut written, mut deleted) = (0, 0);
+    let gone = |at: &Path| match at.symlink_metadata() {
+        // A folder in the way holds nothing but folders once what was deleted is deleted, or the box does not
+        // hold what the folder holds, and nothing of the folder is thrown away.
+        Ok(is) if is.is_dir() => match holds_files(at) {
+            true => Err(format!("{}: a folder lies there that still holds files, where the box has a file", at.display())),
+            false => fs::remove_dir_all(at).map_err(|e| format!("{}: {e}", at.display())),
+        },
+        Ok(_) => fs::remove_file(at).map_err(|e| format!("{}: {e}", at.display())),
+        Err(_) => Ok(()),
+    };
+    for change in changes.iter().filter(|change| change.how == How::Deleted) {
+        // What is deleted lies behind real folders too, or it is not the file that was meant.
+        let at = into.join(&change.path);
+        let behind_a_link = change
+            .path
+            .ancestors()
+            .skip(1)
+            .any(|above| into.join(above).symlink_metadata().is_ok_and(|is| is.file_type().is_symlink()));
+        if !behind_a_link && at.symlink_metadata().is_ok_and(|is| !is.is_dir()) {
+            gone(&at)?;
+            deleted += 1;
+        }
+    }
+    for change in changes.iter().filter(|change| change.how != How::Deleted) {
+        let Some(after) = &change.after else { continue };
+        let is = after.symlink_metadata().map_err(|e| format!("{}: {e}", after.display()))?;
+        let at = place_in(into, &change.path)?;
+        gone(&at)?;
+        if is.file_type().is_symlink() {
+            let leads = fs::read_link(after).map_err(|e| format!("{}: {e}", after.display()))?;
+            std::os::unix::fs::symlink(leads, &at).map_err(|e| format!("{}: {e}", at.display()))?;
+        } else if is.is_file() {
+            fs::copy(after, &at).map_err(|e| format!("{}: {e}", at.display()))?;
+        } else {
+            continue;
+        }
+        written += 1;
+    }
+    Ok((written, deleted))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,6 +445,58 @@ mod tests {
         assert_eq!(short(&all[..1], &all[1..]), ["Changed src/main.rs"]);
         // Nothing under it: everything is new.
         assert_eq!(short(&all[..1], &[]), ["Added said", "Added src/main.rs"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn changes_are_written_into_a_folder_and_never_through_a_link() {
+        let dir = scratch("take");
+        let (folder, top, outside) = (dir.join("folder"), dir.join("top"), dir.join("outside"));
+        for (file, text) in [("said", "one"), ("gone", "was here"), ("lib/x/y", "y"), ("lib/x/z", "z"), ("kept/k", "k")] {
+            write(folder.join(file), text);
+        }
+        fs::create_dir_all(&outside).unwrap();
+        // The box changed a file, deleted one, laid a file where a folder was, and made a program, a file that is
+        // not text, a link, and a file in a new folder.
+        write(top.join("said"), "two");
+        delete(top.join("gone"));
+        write(top.join("lib"), "a file now");
+        write(top.join("tool"), "#!/bin/sh\n");
+        fs::set_permissions(top.join("tool"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(top.join("blob"), [0u8, 159, 146, 150]).unwrap();
+        std::os::unix::fs::symlink("said", top.join("link")).unwrap();
+        write(top.join("new/deep/file"), "new");
+        let changes = between(std::slice::from_ref(&top), std::slice::from_ref(&folder));
+        // Into a copy of the folder first, as `--to` does.
+        let copy = dir.join("copy");
+        assert!(std::process::Command::new("cp").arg("-r").arg(&folder).arg(&copy).status().unwrap().success());
+        for into in [&copy, &folder] {
+            assert_eq!(take(&changes, into), Ok((6, 3)));
+            let text = |file: &str| fs::read_to_string(into.join(file)).unwrap();
+            assert_eq!(
+                (text("said"), text("lib"), text("new/deep/file"), text("kept/k")),
+                ("two".into(), "a file now".into(), "new".into(), "k".into())
+            );
+            assert_eq!(fs::read(into.join("blob")).unwrap(), [0u8, 159, 146, 150]);
+            assert_eq!(into.join("tool").metadata().unwrap().permissions().mode() & 0o777, 0o755);
+            assert_eq!(fs::read_link(into.join("link")).unwrap(), Path::new("said"));
+            assert!(!into.join("gone").exists());
+        }
+        // The folder holds what the box holds now, so nothing is left that differs.
+        assert!(between(std::slice::from_ref(&top), std::slice::from_ref(&folder)).is_empty());
+        // A folder on the way that is a link by now is not written through, and nothing behind it is deleted.
+        let (linked, top) = (dir.join("linked"), dir.join("top2"));
+        fs::create_dir_all(&linked).unwrap();
+        write(outside.join("old"), "outside");
+        std::os::unix::fs::symlink(&outside, linked.join("sub")).unwrap();
+        write(top.join("sub/new"), "x");
+        let through = [
+            Change { how: How::Added, path: "sub/new".into(), before: None, after: Some(top.join("sub/new")) },
+            Change { how: How::Deleted, path: "sub/old".into(), before: Some(outside.join("old")), after: None },
+        ];
+        let said = take(&through, &linked).unwrap_err();
+        assert!(said.contains("nothing is written through a link"), "{said}");
+        assert!(outside.join("old").exists() && !outside.join("new").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
