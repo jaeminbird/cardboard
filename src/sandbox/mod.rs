@@ -240,6 +240,7 @@ pub fn probe(keep: Option<&Path>) -> Result<(), String> {
 }
 
 /// How a sandbox that stays ended.
+#[derive(Default)]
 pub struct Stayed {
     /// The command's exit code, or 128 and the signal that ended it.
     pub code: i32,
@@ -251,6 +252,15 @@ pub struct Stayed {
     pub refused: Vec<String>,
     /// What became of the values it was to use and not to hold: which went into how many requests to which host.
     pub told: Vec<String>,
+    /// The hosts and ports it asked for that were on its list, each once. That one is here says that the asking
+    /// was let through, not that the host answered.
+    pub allowed: Vec<String>,
+    /// What `told` says, as numbers and names.
+    pub counted: secret::Counted,
+    /// The processor time that everything in it used, in thousandths of a second.
+    pub cpu_ms: u64,
+    /// The most memory it held at one time, in megabytes, where the kernel says.
+    pub memory_mb: Option<u64>,
 }
 
 /// Where a "1" ends each sandbox that stays, for the signal handler. A fleet has many at once. -1 is a free place.
@@ -364,8 +374,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     if let Some(mb) = means.disk_mb
         && held(&[keep.join("files"), keep.join("home"), keep.join("log")]).is_none_or(|bytes| bytes > mb << 20)
     {
-        let (refused, told) = (vec![], vec![]);
-        return Ok(Stayed { code: 137, over_memory: false, over_processes: false, over_disk: true, refused, told });
+        return Ok(Stayed { code: 137, over_disk: true, ..Stayed::default() });
     }
     // Before anything else is opened: what watches the terminal must hold nothing but the terminal.
     let terminal = if means.log.is_none() { tty::Terminal::open() } else { None };
@@ -633,13 +642,18 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     // The kernel leaves this unreadable, which would stop anyone from deleting the folder.
     let _ = fs::set_permissions(keep.join("work/work"), fs::Permissions::from_mode(0o700));
     let status = status.map_err(|e| format!("bwrap: {e}"))?;
+    let (allowed, refused) = proxy.map(proxy::Proxy::end).unwrap_or_default();
     Ok(Stayed {
         code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
         over_memory: group.count("memory.events", "oom_kill ") > 0,
         over_processes: group.count("pids.events", "max ") > 0,
         over_disk: over_disk.load(Ordering::Relaxed),
-        refused: proxy.map(proxy::Proxy::end).unwrap_or_default(),
-        told: secure.map(|secure| secure.told()).unwrap_or_default(),
+        allowed,
+        refused,
+        told: secure.as_ref().map(|secure| secure.told()).unwrap_or_default(),
+        counted: secure.map(|secure| secure.counted()).unwrap_or_default(),
+        cpu_ms: group.count("cpu.stat", "usage_usec ") / 1000,
+        memory_mb: group.get("memory.peak").trim().parse::<u64>().ok().map(|bytes| bytes >> 20),
     })
 }
 

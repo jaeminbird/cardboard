@@ -23,6 +23,10 @@ has been a repository of its own since 2026-12-28.
   of `/work`, and commands start there, so that a path an agent or an editor holds means the same file in the box.
 - Standard input and output of `cardboard in` are the command's alone, which is now tested: an agent or an MCP
   server that speaks over them is started as `cardboard in NAME -- PROGRAM`.
+- `cardboard log NAME [--json]`: one record of what a box did, kept outside it as lines of JSON. That it was put
+  up, each command with its words, how it ended, what it used, the hosts it asked for and the values that were
+  put in, each mark with the files it sealed, each fork and each going back. No command runs that could not be
+  written into it.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

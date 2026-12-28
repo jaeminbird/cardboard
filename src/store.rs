@@ -56,10 +56,55 @@ pub fn now() -> String {
     String::from_utf8_lossy(&text[..len]).into_owned()
 }
 
+/// The time now, as a program that reads a record wants it: the same wherever it is read, to the thousandth of a
+/// second, as `2026-12-28T13:03:22.123Z`.
+pub fn moment() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let (days, of_day) = (now.as_secs() / 86_400, now.as_secs() % 86_400);
+    let (year, month, day) = date(days as i64);
+    let (hour, minute, second) = (of_day / 3600, of_day % 3600 / 60, of_day % 60);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", now.subsec_millis())
+}
+
+/// The date of a day counted from the first of January 1970, by the calendar's own rule: 146097 days make 400 years,
+/// and a year is counted from the first of March, so that the day a leap year adds comes last.
+pub fn date(days: i64) -> (i32, u8, u8) {
+    let days = days + 719_468;
+    let (era, of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    ((year_of_era + era * 400 + i64::from(month <= 2)) as i32, month as u8, day as u8)
+}
+
 /// Deletes a folder that may hold what its owner gave no write bit, and what an overlay left unreadable.
 pub fn remove(dir: &Path) {
     if fs::remove_dir_all(dir).is_err() {
         let _ = std::process::Command::new("chmod").args(["-R", "u+rwX", "--"]).arg(dir).output();
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_day_has_its_date() {
+        assert_eq!(date(0), (1970, 1, 1));
+        assert_eq!(date(59), (1970, 3, 1));
+        // The last day of a leap February, the day after, and the turn of a year.
+        assert_eq!((date(19_782), date(19_783)), ((2024, 2, 29), (2024, 3, 1)));
+        assert_eq!((date(20_818), date(20_819)), ((2026, 12, 31), (2027, 1, 1)));
+        assert_eq!(date(11_016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn a_moment_is_written_the_same_wherever_it_is_read() {
+        let now = moment();
+        let shape: String = now.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        assert_eq!(shape, "0000-00-00T00:00:00.000Z", "{now}");
     }
 }

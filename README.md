@@ -42,6 +42,9 @@ it.
 - **What an image says of itself is honoured:** its variables, and the command that `cardboard in NAME` runs when
   you give none.
 - **A second command joins a running box:** the same files, network and limits.
+- **One record of what it did,** kept outside the box: each command with how it ended and what it used, the
+  hosts it asked for, the values that were put in, each mark with the files it sealed. `cardboard log NAME` reads
+  it, and `--json` gives it to a program. See [`docs/record.md`](docs/record.md).
 - **A place for the agent itself to run.** With `--same-path` your folder is at the path it has on your machine,
   and a command's standard input and output are its own, so an editor or a harness starts an agent or an MCP
   server as `cardboard in NAME -- PROGRAM`. See [`docs/agents.md`](docs/agents.md).
@@ -59,9 +62,9 @@ Two rounds on hosted runners, from an image's name to a command in it with the i
 | Node 24 | 8 | 7.82 s, 6.33 s | 29.1 s, 49.2 s |
 
 A second box on a fetched image and its first command took 0.02 to 0.11 s, where `docker run` took 0.18 to 0.26 s.
-Twenty commands one after the other in a box that stands took 1.0 s, where `docker run` took 8.5 s and `podman run`
-3.5 s; beside a program that is running they took 0.26 s, where `docker exec` took 1.0 s and `podman exec` 4.7 s
-(one round, on a hosted runner). A mark
+Twenty commands one after the other in a box that stands took 1.0 s and 0.5 s, where `docker run` took 8.5 s and
+6.4 s and `podman run` 3.5 s and 4.3 s; beside a program that is running they took 0.26 s and 0.20 s, where
+`docker exec` took 1.0 s twice and `podman exec` 4.7 s and 4.2 s (two rounds, on hosted runners). A mark
 of 4,000 files and 200 MB took 0.019 s, and a fork 0.005 s. Work inside the sandbox ran at 1.09 to 1.25 times the
 speed of no sandbox across three machines, where Docker ran at 1.18 to 1.36 times, gVisor at 3.6 times and
 Sandlock at 9 to 19 times. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken
@@ -89,7 +92,7 @@ released program carries a bubblewrap of its own for the systems whose own is to
 ## Not there yet
 
 Images that want a password, merging old marks into one (a top lies over 100 layers at most), what changed in a
-box as a list and as a diff, asking from inside for a host or a value, one record of what a box did, a boundary
+box as a diff, asking from inside for a host or a value, a line in the record for each request, a boundary
 for machines that forbid namespaces, and a machine of its own for code you do not trust at all.
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 

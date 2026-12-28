@@ -1,0 +1,104 @@
+# The record
+
+Every box keeps one record of what it did: that it was put up, each command with how it ended, each mark with
+what it sealed, each fork and each going back. It is one list, in the order things happened.
+
+```console
+$ cardboard log fix
+2026-12-28 11:20:00  put up on the image node:24, with /home/me/code/app at its own path
+2026-12-28 11:20:04  492ede41 began: npm ci  (as root, with a way to registry.npmjs.org)
+2026-12-28 11:20:19  492ede41 ended with 0 after 14.71 s; asked for and on its list: registry.npmjs.org:443
+2026-12-28 11:20:19  mark 1 "set up", over the start: 4012 files written, 0 deleted
+2026-12-28 11:20:25  e6310412 began: agent 'Fix the failing test'  (with a way to api.example.com, with the use of KEY@api.example.com)
+2026-12-28 11:31:02  e6310412 ended with 0 after 636.9 s; asked for and on its list: api.example.com:443; asked for and refused: pypi.org:443; KEY was put into 41 requests to api.example.com
+2026-12-28 11:31:07  mark 2, over mark 1: 3 files written, 1 deleted
+```
+
+`cardboard log NAME --json` prints the lines as they are kept, each one JSON object, for a program to read.
+
+## Where it is kept, and who can write it
+
+- **Outside the box.** It is the file `record.jsonl` in the box's folder under `~/.local/share/cardboard/boxes/`.
+  Nothing that runs in the box can read it or change it.
+- **A line is added whole and never changed.** Commands that run beside each other in one box each add their own.
+- **No command runs that could not be written down.** The line that says a command began is written before the
+  command starts, and if it can't be, the command is not started. If a later line can't be written, how a command
+  ended or what a mark sealed, that is said on standard error and what was done stays done.
+- **It goes with the box.** `cardboard drop` deletes it with everything else of the box. Keep a copy first if you
+  want one: `cardboard log NAME --json > NAME.jsonl`.
+- **A fork has a record of its own,** which begins with the box and the mark it was forked from.
+- **It holds the box against the box, not against you.** Nothing in a box can alter it. Whoever can write your
+  files can, and no checksum says so afterwards.
+
+## The lines
+
+Every line has `at`, the time in UTC to the thousandth of a second, as `2026-12-28T11:20:00.941Z`, and `what`,
+which is one of the kinds below. What has nothing in it is left out of a line: no empty list, no missing value.
+A reader takes a name that is not there as nothing, and passes over kinds and names it does not know, since more
+will come.
+
+| `what` | When | What it holds |
+|---|---|---|
+| `made` | The box was put up | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), and for a fork `from` with `box` and `mark` |
+| `command` | A command is about to start | `id`, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`. A command that joined a running one has `joined` in place of those, which are the running one's |
+| `ended` | That command has ended | `id`, `code`, `seconds`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `over`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |
+| `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
+| `forked` | A second box was made over this one's layers | `to`, `mark` |
+| `back` | The box went back | `to`, the mark it holds again. Without it, what it stood on at first |
+
+Of a command:
+
+- **`id`** is the same in the line that says it began and the line that says how it ended. A command with no
+  second line was cut off with cardboard itself, or is still running.
+- **`code`** is the command's exit code, or 128 and the number of the signal that ended it.
+- **`seconds`** is from the moment the command was written down to the moment it had ended, with putting the
+  sandbox up and taking it away. `cpu_seconds` is the processor time of everything in the box meanwhile, and
+  `memory_mb` the most memory it held at one time, where the kernel keeps that.
+- **`over`** names the limits it was stopped for: `memory`, `processes`, `disk`.
+- **`hosts`** has `allowed` and `refused`: each host and port the command asked for, once, by whether it was on
+  its list. That a host is among the allowed says the asking was let through, not that the host answered.
+- **`values`** in the line of the end says which value was put into how many requests to which host:
+  `{"name": "KEY", "host": "api.example.com", "requests": 41}`.
+- **`kept_back`** is how many requests were not passed on, being on no `--request`, and `kept_back_named` the
+  first twenty of them, as `POST api.github.com/gists`. `closed` and `not_taken` are the connections that were
+  closed unread and the hosts whose certificate a program would not take; [`gate.md`](gate.md) says when.
+
+Of a mark:
+
+- **`written`** counts the files and links in the layer the mark sealed: the new ones and the changed ones alike.
+  **`deleted`** counts what the box deleted of the layers below.
+- **`paths`** names them as the box knows them: the system's from `/`, the work's from where the folder is shown.
+  A folder that was deleted and made again is among the deleted, with a `/` at its end, and what it holds now is
+  among the written.
+- The files are a mark's, not a command's. To know what one command changed, make a mark after it.
+
+## What is never in it
+
+- The value of a `--secret`: its name and its hosts are there, and how often it was put in.
+- The value of a variable given with `--env`: its name is there.
+- What a command read or wrote on its standard input and output.
+- The body or the headers of any request.
+
+## What it does not hold yet
+
+- **Each request to a host that is read,** as a line of its own. Today the end of a command has the counts, and
+  the requests that were not passed on.
+- **Where a command connected under `--network`.** With the whole network open nothing stands on the way, so
+  nothing is seen. The line of the command says `"network": "all"`.
+- **The programs a command started.** That takes a tracer, which an ordinary user does not have.
+- **What a terminal showed.**
+- **What was asked from inside and who answered.** Asking from inside is not built.
+
+## Beside what other tools keep
+
+As their own documents said on 2026-12-27. This was read, not tried. Docker lists the files a container changed
+and keeps what it wrote, and keeps nothing of its commands or its connections. Docker's sandboxes log connections
+by host. Codex writes an event for each decision of its proxy, without the path. nono records a session's
+command, its file changes and its network events. None of the tools that were read kept commands, changed files,
+connections and the use of values in one list for one sandbox. cardboard's list has no line for each request yet.
+
+## What it costs
+
+On the development machine (WSL 2, one round): a mark of 4,001 files and 200 MB took 0.029 s with its files read
+for the record, and the line that names the first 200 of them is 6.5 kB long. The same mark took 0.019 s before
+boxes kept a record, in another round on another day. [`measured.md`](measured.md) has the rest.

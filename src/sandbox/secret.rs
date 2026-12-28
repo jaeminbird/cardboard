@@ -92,6 +92,11 @@ impl Secrets {
         self.0.iter().fold(Allow::default(), |all, s| all.and(&s.hosts))
     }
 
+    /// Each value as it was named, for a record: `NAME@HOST,HOST`. Never the value.
+    pub fn written(&self) -> Vec<String> {
+        self.0.iter().map(|s| format!("{}@{}", s.name, s.hosts.written().join(","))).collect()
+    }
+
     /// What the copy finds in its variables: each name with its stand-in.
     pub fn variables(&self) -> Vec<(String, String)> {
         self.0.iter().map(|s| (s.name.clone(), s.stand_in.clone())).collect()
@@ -180,6 +185,15 @@ impl Rules {
     /// The names of those hosts.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(|rule| rule.host.as_str())
+    }
+
+    /// Each rule as it is written, for a record: `GET,POST api.example.com/v1/*`, with the port where it is not 443.
+    pub fn written(&self) -> Vec<String> {
+        let one = |rule: &Rule| {
+            let methods = if rule.methods.is_empty() { "*".to_string() } else { rule.methods.join(",") };
+            format!("{methods} {}{}", place(&rule.host, rule.port), rule.path)
+        };
+        self.0.iter().map(one).collect()
     }
 
     /// Whether requests to this host and port are held against rules.
@@ -602,20 +616,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
 /// The day so many days from now, as a year, a month and a day.
 fn day(from_now: i64) -> (i32, u8, u8) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    date(now.div_euclid(86_400) + from_now)
-}
-
-/// The date of a day counted from the first of January 1970, by the calendar's own rule: 146097 days make 400 years,
-/// and a year is counted from the first of March, so that the day a leap year adds comes last.
-fn date(days: i64) -> (i32, u8, u8) {
-    let days = days + 719_468;
-    let (era, of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    ((year_of_era + era * 400 + i64::from(month <= 2)) as i32, month as u8, day as u8)
+    crate::store::date(now.div_euclid(86_400) + from_now)
 }
 
 /// What a certificate made here says besides its name: good from yesterday, for a year.
@@ -694,6 +695,27 @@ pub(super) enum Reads {
     /// Read here, request by request.
     Yes,
     Refuses,
+}
+
+/// What was done with the requests of one command, as numbers and names, for a record.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub struct Counted {
+    /// Which value was put into how many requests to which host.
+    pub values: Vec<Put>,
+    /// How many requests were not passed on, being on no rule, and the first twenty of them, each once.
+    pub kept_back: u64,
+    pub kept_back_named: Vec<String>,
+    /// The connections to hosts under rules that were closed unread, each kind once.
+    pub closed: Vec<String>,
+    /// The hosts for which a program would not take the certificate it was shown.
+    pub not_taken: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Put {
+    pub name: String,
+    pub host: String,
+    pub requests: u64,
 }
 
 /// The values of one command and what puts them in, with a count of what was done.
@@ -778,6 +800,23 @@ impl Secure {
         let mut closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
         if closed.len() < 20 {
             closed.insert(what);
+        }
+    }
+
+    /// The same as `told`, as numbers and names.
+    pub fn counted(&self) -> Counted {
+        let put_in = self.put_in.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = self.kept_back.lock().unwrap_or_else(|e| e.into_inner());
+        let closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        let not_taken = self.not_taken.lock().unwrap_or_else(|e| e.into_inner());
+        let put =
+            |((name, host), n): (&(String, String), &u64)| Put { name: name.clone(), host: host.clone(), requests: *n };
+        Counted {
+            values: put_in.iter().map(put).collect(),
+            kept_back: kept.1,
+            kept_back_named: kept.0.clone(),
+            closed: closed.iter().cloned().collect(),
+            not_taken: not_taken.keys().cloned().collect(),
         }
     }
 
@@ -1086,16 +1125,6 @@ mod tests {
         let read =
             first_lines(request.as_bytes(), "api.example.com", 443, &keys, &none, &mut |name| used.push(name.to_string()));
         read.map(|(lines, next)| (String::from_utf8(lines).unwrap(), next, used)).map_err(|refused| refused.status)
-    }
-
-    #[test]
-    fn a_day_has_its_date() {
-        assert_eq!(date(0), (1970, 1, 1));
-        assert_eq!(date(59), (1970, 3, 1));
-        // The last day of a leap February, the day after, and the turn of a year.
-        assert_eq!((date(19_782), date(19_783)), ((2024, 2, 29), (2024, 3, 1)));
-        assert_eq!((date(20_818), date(20_819)), ((2026, 12, 31), (2027, 1, 1)));
-        assert_eq!(date(11_016), (2000, 2, 29));
     }
 
     #[test]

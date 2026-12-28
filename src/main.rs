@@ -58,6 +58,11 @@ cardboard: boxes for coding agents, quick to put up and take apart
       its last mark is sealed first, so nothing is lost
   cardboard history NAME
       the marks of a box. * is the one its top lies over, | those under that one
+  cardboard log NAME [--json]
+      what the box did, the oldest first: that it was put up, each command with how it ended, what it
+      used, the hosts it asked for and the values that were put in, each mark with what it sealed, each
+      fork and each going back. Times are UTC. It is kept outside the box, and no command runs that
+      could not be written into it. With --json, the lines as they are kept, each one JSON object
   cardboard list
   cardboard drop NAME...
       take boxes apart: what they wrote is deleted, and what they stood on is not touched
@@ -310,6 +315,25 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
             for line in lines {
                 say(&line);
+            }
+            Ok(0)
+        }
+        "log" if !rest.is_empty() => {
+            let (mut name, mut json) = (None, false);
+            for w in rest {
+                match w.as_str() {
+                    "--json" => json = true,
+                    _ if !w.starts_with('-') && name.is_none() => name = Some(w),
+                    _ => return Err(format!("don't know `{w}`: cardboard log NAME [--json]")),
+                }
+            }
+            let name = name.ok_or("name the box: cardboard log NAME [--json]")?;
+            let lines = boxes::record(name)?;
+            if lines.is_empty() {
+                eprintln!("{name} has no record: it was put up by a cardboard that kept none");
+            }
+            for line in lines {
+                say(&if json { line } else { cardboard::record::told(&line) });
             }
             Ok(0)
         }

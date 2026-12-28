@@ -13,7 +13,8 @@ src/image.rs       images: taken in from a folder or an archive, or fetched; the
                    part deletes turned into what an overlay reads, clearing parts no image is made of
 src/fetch.rs       a registry: an image's name, the pass, the list for this machine, a part streamed and held
                    against its checksum, what an image says of itself
-src/store.rs       where images, parts, layers and boxes are kept, and names that are safe as folder names
+src/record.rs      one record of what a box did: the lines, what a sealed layer holds, a line as a sentence
+src/store.rs       where images, parts, layers and boxes are kept, names that are safe as folder names, the time
 src/kept.rs        the cache folder, for what can be made again
 src/count.rs       a number with its noun, in the singular when there is one
 src/sandbox/mod.rs     one sandbox: what it is given (`Place`, `System`, `Means`), how it is started and what it
@@ -30,10 +31,10 @@ src/sandbox/join.rs    a second command in a running sandbox
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes.rs     real boxes: six tests, with a registry of their own (tests/boxes/registry.py) and a small
+tests/boxes.rs     real boxes: seven tests, with a registry of their own (tests/boxes/registry.py) and a small
                    static program that is run inside (tests/boxes/probe.rs)
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an
-                   agent in a box), measured.md
+                   agent in a box), record.md (what a box did), measured.md
 ```
 
 ## Commands

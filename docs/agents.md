@@ -55,6 +55,12 @@ a protocol. In a box that is the same command line with a few words in front:
   is put in on the way to that host. That works for a key that is sent in a header or in the address. A sign-in
   that lives in a file in your own home folder is not in the box.
 
+## What it did
+
+Everything above is written down as it happens, outside the box: each command with how it ended, the hosts it
+asked for, the values that were put in, and each mark with the files it sealed. `cardboard log NAME` reads it.
+See [`record.md`](record.md).
+
 ## What has been run
 
 The tests run a program in a box that hands on what it reads, with every value a byte can have and more bytes than
