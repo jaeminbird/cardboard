@@ -69,22 +69,35 @@ What holds a box, and what a box is not, is in [`docs/boundary.md`](docs/boundar
 
 ## How it compares
 
-Two rounds on hosted runners, from an image's name to a command in it with the image not yet fetched:
+Two rounds on 2026-12-28, each on a hosted runner of its own with 2 processors and 7.9 GB. From an image's name to
+a command in it, with the image not yet fetched:
 
-| Image | Parts | cardboard | `docker run` |
+| Image | cardboard | `docker run` | `podman run` |
 |---|--:|--:|--:|
-| Ubuntu 26.04 | 1 | 2.00 s, 1.45 s | 2.00 s, 1.70 s |
-| Python 3.13, slim | 4 | 1.64 s, 1.67 s | 4.57 s, 4.10 s |
-| Node 24 | 8 | 7.82 s, 6.33 s | 29.1 s, 49.2 s |
+| Ubuntu 26.04 | 1.41 s, 1.78 s | 2.16 s, 1.49 s | 1.86 s, 2.97 s |
+| Python 3.13, slim | 1.32 s, 1.69 s | 5.24 s, 3.36 s | 1.76 s, 2.79 s |
+| Node 24 | 6.52 s, 29.0 s | 28.1 s, 45.4 s | 14.7 s, 18.4 s |
 
-A second box on a fetched image and its first command took 0.02 to 0.11 s, where `docker run` took 0.18 to 0.26 s.
-Twenty commands one after the other in a box that stands took 0.5 to 1.0 s, where `docker run` took 5.8 to 8.5 s
-and `podman run` 2.7 to 4.3 s; beside a program that is running they took 0.20 to 0.27 s, where `docker exec` took
-1.0 to 1.2 s and `podman exec` 2.1 to 4.7 s (three rounds, on hosted runners). A mark
-of 4,000 files and 200 MB took 0.019 s, and a fork 0.005 s. Work inside the sandbox ran at 1.09 to 1.25 times the
-speed of no sandbox across three machines, where Docker ran at 1.18 to 1.36 times, gVisor at 3.6 times and
-Sandlock at 9 to 19 times. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken
-and what has not been measured.
+Two hundred at once, each running a program that waits:
+
+| | cardboard | Docker | Podman |
+|---|--:|--:|--:|
+| Until all 200 ran | 6.4 s, 12.6 s | 22.0 s, 34.8 s | 196 of 200 after 6 minutes |
+| What the machine had less of memory meanwhile | 197 MB, 134 MB | 1,080 MB, 876 MB | 2,952 MB, 3,411 MB |
+| Until all were ended | 0.33 s, 0.34 s | 14.2 s, 21.0 s | 4 min 43 s, 4 min 44 s |
+
+- A second box on a fetched image and its first command took 0.018 to 0.043 s, where `docker run` took 0.18 to
+  0.29 s and `podman run` 0.087 to 0.62 s.
+- Work inside a box took what it takes in a Docker or a Podman container, or less: Python's library compiled in
+  1.42 s and 2.29 s, where Docker took 1.55 s and 2.53 s, Podman 1.55 s and 2.58 s, and gVisor 1.86 s and 2.92 s.
+- A program was stopped at 502 MB of the 512 it was given and at 253 of 256 processes, where Docker and Podman
+  stopped it at 503 and 255.
+- Twenty commands one after the other in a box that stands took 0.5 to 1.0 s, where `docker run` took 5.8 to 8.5 s
+  and `podman run` 2.7 to 4.3 s (three earlier rounds). A mark of 4,000 files and 200 MB took 0.019 s, and a fork
+  0.005 s, on the development machine.
+
+Node 24 in the second round is the one place where another tool was the sooner. [`docs/measured.md`](docs/measured.md)
+has all of it, with where each number was taken, what was not looked into and what has not been measured.
 
 ## Building it
 
