@@ -21,8 +21,8 @@ One static program. No daemon, no root on your machine, no image to build. Linux
 
 **Status:** version 0.1.0, not released yet, and this repository is private. It began on 2026-12-27 as a crate in
 [shaketable](https://github.com/JaeMinBird/shaketable), whose copies and checks run in its sandbox, and has been a
-repository of its own since 2026-12-28. [`docs/design.md`](docs/design.md) has the design and what is built of it,
-and [`NOTES.md`](NOTES.md) where the work stands.
+repository of its own since 2026-12-28. [`docs/design.md`](docs/design.md) has the design and what is built of
+it.
 
 ## What a box is
 

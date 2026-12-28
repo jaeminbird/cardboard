@@ -76,8 +76,8 @@ held 2.2 MB. Its suspend gives all of an environment's memory back, which nothin
 
 ## The experiments the design stands on
 
-In [`../research/2026-12-27-cardboard/experiments.md`](../research/2026-12-27-cardboard/experiments.md): package
-managers as root in a sandbox of the user's own, which calls they are refused and what makes them work; a boundary
+Run on hosted runners on 2026-12-27, before cardboard was built; the scripts are working notes and are not in
+this repository. Package managers as root in a sandbox of the user's own, which calls they are refused and what makes them work; a boundary
 of Landlock alone, which ran the twelve tasks at about native speed; what hosted runners and the development
 machine have for a machine of its own (KVM for root on x86-64 runners, none on ARM64); and how many layers one
 overlay takes (100 were mounted and 400 were not).

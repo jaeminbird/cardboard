@@ -1,1 +1,9 @@
 target
+
+# Working notes, research and the tools of the development machine. They are kept beside the code and are not
+# pushed.
+/NOTES.md
+/CLAUDE.md
+/CLAUDE.local.md
+/research/
+/dev/

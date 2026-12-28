@@ -1,8 +1,8 @@
 # cardboard: a container system built for agents
 
 Written on 2026-12-27 as the plan the owner agreed to in outline, in shaketable's repository, where cardboard began
-as a crate. It is kept up to date here: "Where it stands" below says what is built. The experiments it stands on are
-in [`../research/2026-12-27-cardboard/experiments.md`](../research/2026-12-27-cardboard/experiments.md).
+as a crate. It is kept up to date here: "Where it stands" below says what is built. The experiments it stands on are summed
+up in [`measured.md`](measured.md#the-experiments-the-design-stands-on).
 
 ## What it is for
 
@@ -129,9 +129,8 @@ the image not yet fetched, 1.6 s for Python 3.13 where `docker run` took 4.6 s, 
 ## What the research added
 
 Three notes were written from primary sources on 2026-12-27 and 28:
-[`boundaries.md`](../research/2026-12-27-cardboard/notes/boundaries.md),
-[`layers.md`](../research/2026-12-27-cardboard/notes/layers.md) and
-[`for-agents.md`](../research/2026-12-27-cardboard/notes/for-agents.md). Nothing in them was run. What was taken from them, and what is next:
+on boundaries, on layers and on what the tools built for agents do. They are working notes and are not in this
+repository. Nothing in them was run. What was taken from them, and what is next:
 
 | From | What | State |
 |---|---|---|
