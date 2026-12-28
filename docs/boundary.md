@@ -13,6 +13,12 @@ starts and a command that joins, and can't be taken off from inside.
 
 And a cgroup holds what the box may use: memory, processes and processor time, with a limit on disk beside it.
 
+On Ubuntu there is a fourth, which is the system's and not cardboard's: the system's bubblewrap runs under an
+AppArmor profile that it has by its path, and everything it starts runs under that profile's own for what a
+sandbox holds (`bwrap//&unpriv_bwrap`). cardboard uses the system's bubblewrap there, since by Ubuntu's
+settings no other program may make such a sandbox. It costs something where many files are opened:
+[`measured.md`](measured.md#a-box-on-the-machines-own-programs-beside-sandlock-firejail-and-no-sandbox) has what.
+
 ## Root in a box
 
 `--as-root` makes the command user 0 in the box's own users. To this machine it is still you: it can write what you
@@ -70,6 +76,7 @@ that joins, and can't be taken off from inside.
 - **It does not start where user namespaces are forbidden,** such as inside most containers. A boundary that needs
   none is stage 3.
 - **`/work` stands on your folder as it is.** Change the folder while a box stands on it and the box sees a mix.
-  What a box writes never reaches the folder.
+  What a box writes never reaches the folder. `cardboard make --of DIR --frozen` puts the box on a copy of the
+  folder as it is at that moment instead.
 
 `cardboard machine` says what this machine has for boxes and what to do about what is missing.

@@ -100,9 +100,9 @@ Two hundred at once, each running a program that waits:
   A Docker container held 11,096 kB and 10,920 kB in its shim and 0.6 MB in its cgroup, and a Podman container
   519 kB and 517 kB in `conmon` and 0.3 MB and 0.6 MB in its cgroup: less than a box.
 - On the machine's own programs, which is where Sandlock and Firejail run: 5,000 small files made, read and
-  removed took 0.43 s and 0.27 s in a box, 0.28 s and 0.18 s with no sandbox, 0.33 s and 0.19 s under Firejail,
-  which writes to the folder itself, and 61 s and 35 s under Sandlock 0.9.3 with its work folder copied on a
-  write, as a box's is. The other three pieces of work, and the limits, are in
+  removed took 0.27 s and 0.47 s in a box, 0.18 s and 0.31 s with no sandbox and under Firejail, which writes to
+  the folder itself, and 33 s and 73 s under Sandlock 0.9.3 with its work folder copied on a write, as a box's
+  is. The other three pieces of work, the same on ARM64, and the limits are in
   [`docs/measured.md`](docs/measured.md).
 - Twenty commands one after the other in a box that stands took 0.5 to 1.0 s, where `docker run` took 5.8 to 8.5 s
   and `podman run` 2.7 to 4.3 s (three earlier rounds). A mark of 4,000 files and 200 MB took 0.019 s, and a fork
