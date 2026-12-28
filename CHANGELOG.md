@@ -54,6 +54,8 @@ has been a repository of its own since 2026-12-28.
 - `cardboard make --of DIR --frozen` refuses a folder that holds cardboard's own store.
 - `cardboard take` removes a folder that the box removed from the deepest folder up and only while each is empty,
   so a file that is written into it at that moment stays.
+- What a command that was started with `cardboard start` says counts as what its box holds on disk, so a box with
+  `--disk` can't fill the machine's disk by what it prints.
 - `cardboard asked NAME --wait SECONDS` comes back as soon as the box's command asks for something, or after that
   long, or when the command is over. `box_asked` of `cardboard mcp` takes `wait`.
 - `cardboard ask disk MB` and `cardboard ask cpus N` ask for more disk and for more processor time, as memory and

@@ -1126,6 +1126,9 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     // a limit was raised to is kept, to be said should the box go over it.
     let note = dir.join("cgroup");
     let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
+    // A command that was started and is not waited for says what it says into a file of the box out here, which is
+    // counted with what the box holds on disk.
+    let said = std::env::var_os(STARTED).map(|_| dir.join("said"));
     // What the box may hold on disk is counted out here, by what watches it, which reads this as it goes.
     let more_disk = std::sync::atomic::AtomicU64::new(0);
     let disk_now = || room.disk_mb.map(|mb| mb.max(more_disk.load(std::sync::atomic::Ordering::Relaxed)));
@@ -1177,6 +1180,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         cpus: room.cpus,
         disk_mb: room.disk_mb,
         more_disk: Some(&more_disk),
+        said: said.as_deref(),
         network: room.network,
         allow: listed.as_ref(),
         log: None,

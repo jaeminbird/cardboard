@@ -147,7 +147,9 @@ stopped: fix
   right there, with its exit code.
 - **What it says is kept** in a file of the box, standard output and standard error as they came, and
   `cardboard said NAME` prints it, or with `--last N` its last lines. It is kept until the next `start` in that
-  box, or until the box is dropped. Nothing bounds it but the disk.
+  box, or until the box is dropped. It counts as what the box holds on disk: with `--disk`, a command that says
+  more than the box may hold is ended, as one that writes more is. Without `--disk` nothing bounds it but the
+  disk, as nothing bounds what the box writes.
 - **Commands join it** as they join any running box, and a box that runs something already is not started in.
   `cardboard start NAME -- sleep infinity` keeps a box standing, and every `cardboard in` after it joins, with no
   sandbox to put up: [`measured.md`](measured.md) has what twenty commands in a box that stands took.

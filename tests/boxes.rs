@@ -1909,6 +1909,22 @@ fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_sto
     let lines: Vec<serde_json::Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let ended: Vec<_> = lines.iter().filter(|line| line["what"] == "ended").collect();
     assert_eq!((ended.len(), ended.iter().filter(|line| line["code"] == 0).count()), (2, 2), "{record}");
+    // What a started command says counts as what its box holds on disk: one that says more than the box may hold
+    // is ended, as one that writes more is, and what it said does not fill this machine's disk.
+    // It says a megabyte a hundred times a second, and would not stop by itself.
+    let much = "while :; do head -c 1000000 /dev/zero | tr '\\0' x; sleep 0.01; done";
+    assert_eq!(all(&["start", "a", "--disk", "20", "--", "sh", "-c", much]).0, "started: a\n");
+    // The record has it once the command is over, a moment after the box is no longer written down as running.
+    let ended = || {
+        let record = all(&["log", "a", "--json"]).0;
+        record.lines().rfind(|line| line.contains(r#""what":"ended""#)).map(String::from).unwrap_or_default()
+    };
+    until("the box to be ended for what it said", || ended().contains(r#""over":["disk"]"#));
+    assert!(ended().contains(r#""code":137"#), "{}", ended());
+    let kept = fs::metadata(dir.join("data/cardboard/boxes/a/said")).unwrap().len();
+    // What it had said by the time it was looked at is kept, which is more than it may hold and not much more.
+    assert!(kept > 20 << 20 && kept < 400 << 20, "{kept} bytes were kept");
+    until("the box to be idle", || !dir.join("data/cardboard/boxes/a/cgroup").exists());
     // A command that is started next has a file of its own to say things in.
     assert_eq!(all(&["start", "a", "--", "sh", "-c", "echo again; sleep 60"]).0, "started: a\n");
     until("the second command to speak", || all(&["said", "a"]).0 == "again\n");

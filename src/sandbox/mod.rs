@@ -315,6 +315,9 @@ pub struct Means<'a> {
     /// More megabytes than that, should whoever holds this have raised the limit while the command runs: the higher
     /// of the two is what the copy may hold.
     pub more_disk: Option<&'a std::sync::atomic::AtomicU64>,
+    /// A file out here that takes what the command says, where there is one: it counts as what the copy holds on
+    /// disk, or a command could fill this machine's disk by what it prints.
+    pub said: Option<&'a Path>,
     /// A way out to the network. Its ports stay its own either way.
     pub network: bool,
     /// A way out to these hosts alone, through a proxy on this side of the sandbox. Not together with `network`.
@@ -716,7 +719,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             });
         }
         if let Some(mb) = means.disk_mb {
-            let folders = [keep.join("files"), home.clone(), tmp.clone(), keep.join("log")];
+            let mut folders = vec![keep.join("files"), home.clone(), tmp.clone(), keep.join("log")];
+            folders.extend(means.said.map(Path::to_path_buf));
             let (group, over) = (&group, &over_disk);
             // Nothing in the kernel counts what an overlay's top folder holds for a user without root, so it is looked
             // at again and again from here. Looking takes longer the more was written, and never gets more than a
