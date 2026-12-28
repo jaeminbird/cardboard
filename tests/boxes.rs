@@ -163,7 +163,18 @@ fn sum(file: &Path) -> String {
 
 /// An image of two parts in a registry of this test's own. The second part deletes a file of the first, starts a
 /// folder of the first anew, and brings a folder that has no write bit. Gives the registry and where it listens.
-fn registry(dir: &Path) -> (std::process::Child, String) {
+/// A registry that is ended when the test is over, however it ends: left running, it would keep the test's output
+/// open.
+struct Served(std::process::Child);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn registry(dir: &Path) -> (Served, String) {
     let (one, two, served) = (dir.join("one"), dir.join("two"), dir.join("served"));
     for folder in ["one/bin", "one/etc", "one/usr/keep", "two/etc", "two/usr/keep", "two/usr/bin", "served/blobs"] {
         fs::create_dir_all(dir.join(folder)).unwrap();
@@ -207,13 +218,13 @@ fn registry(dir: &Path) -> (std::process::Child, String) {
     use std::io::BufRead;
     std::io::BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let port = line.trim().strip_prefix("ready ").unwrap_or_else(|| panic!("the registry said {line:?}")).to_string();
-    (server, format!("127.0.0.1:{port}"))
+    (Served(server), format!("127.0.0.1:{port}"))
 }
 
 #[test]
 fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     let dir = base("fetched");
-    let (mut server, host) = registry(&dir);
+    let (_served, host) = registry(&dir);
     let image = format!("{host}/test/small:1");
 
     // Putting a box up on an image that is not here fetches it: the registry wants a pass first and hands one out,
@@ -228,8 +239,15 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "there", "/etc/old"]).0, "false");
     assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "there", "/usr/keep/a"]).0, "false");
     assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/usr/keep/c"]).0, "c");
-    let files = dir.join("data/cardboard/images/small:1/files");
-    assert!(!files.join("etc/.wh.old").exists() && !files.join("usr/keep/.wh..wh..opq").exists());
+    // Each part is kept by itself under its checksum, and what it deletes is no longer written as files of a name.
+    let store = dir.join("data/cardboard/parts");
+    let kept = || -> Vec<PathBuf> {
+        let all = fs::read_dir(&store).unwrap().map(|entry| entry.unwrap().path());
+        all.filter(|part| !part.file_name().unwrap().to_str().unwrap().starts_with('.')).collect()
+    };
+    assert_eq!(kept().len(), 2);
+    assert!(kept().iter().all(|part| !part.join("etc/.wh.old").exists() && !part.join("usr/keep/.wh..wh..opq").exists()));
+    assert!(!dir.join("data/cardboard/images/small:1/files").exists());
     // Root in the box writes where the image came without a write bit.
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "x"]).0, "written");
     // Without a command, the one the image names is run, with the image's variables. A command by its name alone is
@@ -245,13 +263,21 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("made: b\n", ""));
     let o = cardboard(&dir, &["image", "pull", &image, "--as", "again"]);
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("image: again\n", ""));
+    assert_eq!(kept().len(), 2, "an image under another name is made of the parts that are here");
 
     // An image the registry does not have, and a name that is no image's.
     let o = cardboard(&dir, &["image", "pull", &format!("{host}/test/small:2")]);
     assert!(o.status.code() == Some(4) && err(&o).contains("has no image test/small:2"), "{}", err(&o));
     let o = cardboard(&dir, &["make", "c", "--image", "not an image"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("is not the name of an image"), "{}", err(&o));
-    // A part that is not what the registry said it is: nothing of the image is kept.
+    // A part stays as long as an image is made of it, and goes with the last one that is.
+    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
+    assert!(cardboard(&dir, &["image", "drop", "small:1"]).status.success());
+    assert_eq!(kept().len(), 2);
+    assert!(cardboard(&dir, &["image", "drop", "again"]).status.success());
+    assert!(kept().is_empty());
+    // A part that is not what the registry said it is: nothing of the image is kept, the parts that were right
+    // neither.
     let blobs = dir.join("served/blobs");
     let mut parts: Vec<PathBuf> = fs::read_dir(&blobs).unwrap().map(|entry| entry.unwrap().path()).collect();
     parts.sort_by_key(|part| std::cmp::Reverse(fs::metadata(part).unwrap().len()));
@@ -260,10 +286,8 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     let o = cardboard(&dir, &["image", "pull", &image, "--as", "changed"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("is not what the registry said it is"), "{}", err(&o));
     assert!(!dir.join("data/cardboard/images/changed").exists());
-
-    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
-    let _ = server.kill();
-    let _ = server.wait();
+    let left: Vec<String> = fs::read_dir(&store).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(left, [".lock"]);
 }
 
 /// Starts a command in a box and does not wait for it.

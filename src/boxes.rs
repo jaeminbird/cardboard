@@ -43,8 +43,8 @@ pub struct Mark {
     pub label: Option<String>,
 }
 
-/// No more marks than this lie under one top. An overlay takes its layers as one line of text of a fixed length:
-/// 100 were mounted in the experiments and 400 were not.
+/// No more layers than this lie under one top, the parts of the image and the marks together. An overlay takes its
+/// layers as one line of text of a fixed length: 100 were mounted in the experiments and 400 were not.
 const DEEPEST: usize = 100;
 
 impl Made {
@@ -104,12 +104,12 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>) -> Result<(), St
     // An image that is not here yet is fetched by its name, and kept under that name or, where the name has a
     // host or a path in it, under its last part.
     let image = match image {
-        Some(named) if image::files(named).is_ok() => Some(named.to_string()),
+        Some(named) if image::layers(named).is_ok() => Some(named.to_string()),
         Some(named) => {
             let reference = crate::fetch::Reference::read(named)
                 .map_err(|e| format!("no image called {named} is here, and it can't be fetched: {e}"))?;
             let name = if store::named("an image", named).is_ok() { named.to_string() } else { reference.short() };
-            if image::files(&name).is_err() {
+            if image::layers(&name).is_err() {
                 eprintln!("fetching {named}");
                 image::pull(&name, &reference, named)?;
             }
@@ -193,9 +193,11 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     if !has_system && !has_work {
         return Ok(None);
     }
-    if found.made.under().len() >= DEEPEST {
+    let parts = found.made.image.as_deref().map_or(0, |image| image::layers(image).map_or(0, |layers| layers.len()));
+    if parts + found.made.under().len() >= DEEPEST {
         return Err(format!(
-            "{} stands on {DEEPEST} marks, which is as many as one top lies over; fork it, or go back to an earlier mark",
+            "{} stands on {DEEPEST} layers, the parts of its image and its marks together, which is as many as one top \
+             lies over; go back to an earlier mark",
             found.name
         ));
     }
@@ -390,7 +392,14 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         Some(image) => {
             sandbox::starts_anywhere()?;
             let (top, work) = (dir.join("system/top"), dir.join("system/work"));
-            let layers = [image::files(image)?].into_iter().chain(sealed.0).collect();
+            let layers: Vec<PathBuf> = image::layers(image)?.into_iter().chain(sealed.0).collect();
+            if layers.len() > DEEPEST {
+                return Err(format!(
+                    "{name} would stand on {} layers, the parts of its image and its marks together, and one top lies \
+                     over {DEEPEST} at most; go back to an earlier mark",
+                    layers.len()
+                ));
+            }
             Some(System { layers, top, work, as_root: room.as_root })
         }
         None => None,

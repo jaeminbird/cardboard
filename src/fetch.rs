@@ -1,5 +1,6 @@
 //! Fetching an image by its name: `ubuntu:26.04`, `quay.io/fedora/fedora:43`. A registry is asked what the image is
-//! made of, each part is fetched and held against its checksum, and the parts are unpacked one over the other.
+//! made of, and each part is then streamed to whoever takes it in, held against its checksum as it goes by. The
+//! parts are asked for at the same time, each by a `curl` of its own.
 //!
 //! The asking is done by `curl`, which every Linux has and which knows this machine's proxies and authorities.
 //! Images that need a password are not fetched yet.
@@ -7,9 +8,9 @@
 use ring::digest::{Context, SHA256};
 use serde_json::Value;
 use std::fs;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// What an image says of itself: how a command in it is meant to be started.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -46,13 +47,90 @@ impl Settings {
     }
 }
 
-/// What was fetched of an image.
-pub struct Fetched {
-    /// Its parts, in the order they are laid one over the other.
-    pub parts: Vec<PathBuf>,
+/// How a part of an image is packed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Packed {
+    Gzip,
+    Zstd,
+    Plain,
+}
+
+/// One part of an image: an archive of files that lies over the parts before it.
+#[derive(Debug, Clone)]
+pub struct Part {
+    /// Its checksum, as the registry names it: `sha256:...`.
+    pub named: String,
+    pub packed: Packed,
+}
+
+/// What a registry says an image is made of, and what it takes to ask it for each part.
+pub struct Listed {
+    /// The parts, in the order they lie one over the other.
+    pub parts: Vec<Part>,
     /// The checksum of the image's own list.
     pub checksum: String,
-    pub settings: Settings,
+    /// Where the registry keeps what the image says of itself, by its checksum.
+    settings: Option<String>,
+    base: String,
+    pass: Option<String>,
+}
+
+impl Listed {
+    /// Fetches what the registry keeps under a checksum and writes it to `into` as it comes, then holds what went by
+    /// against the checksum. Whoever takes it in has had all of it by then, so what was made of it is to be thrown
+    /// away when this fails.
+    pub fn stream(&self, named: &str, into: &mut dyn Write) -> Result<(), String> {
+        let mut c = Command::new("curl");
+        c.args(["-sS", "-L", "-f", "--connect-timeout", "20"]);
+        if let Some(pass) = &self.pass {
+            c.args(["-H", &format!("Authorization: Bearer {pass}")]);
+        }
+        c.arg(format!("{}/blobs/{named}", self.base)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut curl = c.spawn().map_err(|e| format!("curl, which fetches images: {e}"))?;
+        let mut comes = curl.stdout.take().ok_or("curl gave nothing to read")?;
+        let (mut sum, mut some, mut taken) = (Context::new(&SHA256), vec![0u8; 1 << 16], Ok(()));
+        loop {
+            match comes.read(&mut some) {
+                Ok(0) => break,
+                Ok(n) => {
+                    sum.update(&some[..n]);
+                    taken = into.write_all(&some[..n]);
+                    if taken.is_err() {
+                        let _ = curl.kill();
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    let _ = curl.kill();
+                    return Err(format!("{named}: {e}"));
+                }
+            }
+        }
+        let o = curl.wait_with_output().map_err(|e| format!("curl: {e}"))?;
+        if let Err(e) = taken {
+            return Err(format!("{named} was not taken in to its end: {e}"));
+        }
+        if !o.status.success() {
+            return Err(format!("{named}: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("curl failed")));
+        }
+        let found = format!("sha256:{}", sum.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>());
+        match found == named {
+            true => Ok(()),
+            false => {
+                Err(format!("a part of the image is not what the registry said it is: {found} where {named} was named"))
+            }
+        }
+    }
+
+    /// What the image says of itself. An image that says nothing is an image all the same.
+    pub fn settings(&self) -> Result<Settings, String> {
+        let Some(named) = &self.settings else { return Ok(Settings::default()) };
+        let mut said = vec![];
+        self.stream(named, &mut said)?;
+        let read = serde_json::from_slice(&said).map_err(|e| format!("what the image says of itself can't be read: {e}"))?;
+        Ok(Settings::read(&read))
+    }
 }
 
 /// An image as a registry knows it.
@@ -196,9 +274,8 @@ pub fn checksum(file: &Path) -> Result<String, String> {
     Ok(format!("sha256:{}", sum.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
-/// Fetches the parts of an image into `folder`, in the order they are laid one over the other, each held against its
-/// checksum, and what the image says of itself.
-pub fn parts(image: &Reference, folder: &Path) -> Result<Fetched, String> {
+/// Asks a registry what an image is made of. `folder` takes what is asked for meanwhile.
+pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
     fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let base = image.base();
     let mut pass: Option<String> = None;
@@ -256,29 +333,25 @@ pub fn parts(image: &Reference, folder: &Path) -> Result<Fetched, String> {
     }
     let sum = checksum(&list)?;
     let layers = own["layers"].as_array().ok_or("what the registry said names no parts of the image")?;
-    let mut files = vec![];
-    for (n, layer) in layers.iter().enumerate() {
-        let named = layer["digest"].as_str().ok_or("a part of the image has no checksum")?;
-        let file = folder.join(format!("part-{n}"));
-        get(&format!("{base}/blobs/{named}"), None, &file)?;
-        let found = checksum(&file)?;
-        if found != named {
-            return Err(format!("a part of the image is not what the registry said it is: {found} where {named} was named"));
+    let mut parts = vec![];
+    for layer in layers {
+        let named = layer["digest"].as_str().ok_or("a part of the image has no checksum")?.to_string();
+        // Its checksum is its name in the store, so it has to be what a checksum is and nothing else.
+        let hex = named.strip_prefix("sha256:").filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+        if hex.is_none() {
+            return Err(format!("a part of the image is named {named}, which is not a checksum this program knows"));
         }
-        files.push(file);
+        let kind = layer["mediaType"].as_str().unwrap_or_default();
+        let packed = match kind {
+            k if k.ends_with("gzip") => Packed::Gzip,
+            k if k.ends_with("zstd") => Packed::Zstd,
+            _ => Packed::Plain,
+        };
+        parts.push(Part { named, packed });
     }
-    // What the image says of itself is one more thing the registry keeps by its checksum. An image without it is
-    // an image all the same.
-    let mut settings = Settings::default();
-    if let Some(named) = own["config"]["digest"].as_str() {
-        let file = folder.join("settings");
-        get(&format!("{base}/blobs/{named}"), None, &file)?;
-        if checksum(&file)? != named {
-            return Err(format!("what the image says of itself is not what the registry said it is: {named} was named"));
-        }
-        settings = Settings::read(&json(&file)?);
-    }
-    Ok(Fetched { parts: files, checksum: sum, settings })
+    let settings = own["config"]["digest"].as_str().map(String::from);
+    let _ = fs::remove_file(&list);
+    Ok(Listed { parts, checksum: sum, settings, base, pass })
 }
 
 #[cfg(test)]

@@ -494,12 +494,19 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             // The list under a name of its own, and in place of the system's list wherever the copy's system keeps
             // one, for the programs that ask no variable.
             c.arg("--ro-bind").arg(&authorities).arg(secret::LIST);
-            let image = place.system.and_then(|system| system.layers.first().map(PathBuf::as_path));
-            let top = image.or(place.root.map(|root| root.path())).unwrap_or(Path::new("/"));
+            // Where the system keeps such a list as a file that no link leads to: in a box's system, in the highest
+            // layer that has anything at that path; else under a root, or on this machine.
+            let outside = place.root.map_or(Path::new("/"), |root| root.path());
+            let kept = |list: &str| match place.system {
+                Some(system) => {
+                    let has = |layer: &&PathBuf| layer.join(list.trim_start_matches('/')).symlink_metadata().is_ok();
+                    system.layers.iter().rev().find(has).is_some_and(|layer| places::plain_file(layer, list))
+                }
+                None => places::plain_file(outside, list),
+            };
             for list in secret::LISTS {
-                // Where the system keeps such a list as a file that no link leads to. In a box the place is made
-                // real in its top first, as every place is that something is laid over.
-                if places::plain_file(top, list) {
+                // In a box the place is made real in its top first, as every place is that something is laid over.
+                if kept(list) {
                     if let Some(system) = place.system {
                         places::real(&system.top, list, false)?;
                     }
