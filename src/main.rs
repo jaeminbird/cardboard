@@ -407,7 +407,9 @@ fn run(words: &[String]) -> Result<i32, String> {
                 }
                 let system =
                     b.made.image.as_deref().map_or("this machine's programs".to_string(), |i| format!("the image {i}"));
-                let work = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| of.display().to_string());
+                let copied = if b.made.frozen.is_some() { "a copy of " } else { "" };
+                let work =
+                    b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));
                 let at =
                     if b.made.shown.is_some() { "its own path".to_string() } else { b.made.work().display().to_string() };
                 say(&format!("{}  {}  on {system}, with {work} at {at}", b.name, b.made.made));

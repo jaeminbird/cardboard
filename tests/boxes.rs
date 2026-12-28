@@ -1916,6 +1916,7 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     assert_eq!(all(&["make", "a", "--of", folder, "--frozen"]).0, "made: a\n");
     let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
     assert_eq!((listed["of"].as_str(), listed["frozen"].as_bool()), (Some(folder), Some(true)));
+    assert!(all(&["list"]).0.contains(&format!("with a copy of {folder} at /work")));
 
     // The folder goes on changing out here: a file is written again, one is made and one is deleted.
     fs::write(repo.join("src/lib"), "changed out here\n").unwrap();
