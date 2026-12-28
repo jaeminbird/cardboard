@@ -215,7 +215,7 @@ fn registry(dir: &Path) -> (Served, String) {
     }
     // What the image says of itself: two variables, and the command that is run when none is given.
     let settings = dir.join("settings.json");
-    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image"], "Cmd": ["/bin/probe", "env", "GREETING"],
+    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image", "HOME=/root"], "Cmd": ["/bin/probe", "env", "GREETING"],
         "WorkingDir": "/srv/app"}}"#;
     fs::write(&settings, said).unwrap();
     let named = sum(&settings);
@@ -276,6 +276,9 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     let o = cardboard(&dir, &["in", "a"]);
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("from the image\n", ""));
     assert_eq!(inside(&dir, "a", &[], &["probe", "env", "GREETING"]).0, "from the image");
+    // But for the home folder: the image means its own user's, and the box's is the one a command can write to.
+    assert_eq!(inside(&dir, "a", &[], &["probe", "env", "HOME"]).0, "/home/user");
+    assert_eq!(inside(&dir, "a", &["--env", "HOME=/srv/app"], &["probe", "env", "HOME"]).0, "/srv/app");
     assert_eq!(inside(&dir, "a", &["--env", "GREETING=from here"], &["probe", "env", "GREETING"]).0, "from here");
     // A command starts in the folder the image names for it, which is made where the image does not have it. In a
     // box that works on a folder of yours, it starts in that.

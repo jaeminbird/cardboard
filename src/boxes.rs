@@ -1019,7 +1019,11 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     // none is given. Without either, a shell.
     let settings = made.image.as_deref().map(image::settings).unwrap_or_default();
     let named = |pair: &String| pair.split_once('=').map(|(name, value)| (name.to_string(), value.to_string()));
-    let env: Vec<(String, String)> = settings.env.iter().filter_map(named).chain(room.env.iter().cloned()).collect();
+    // But for where its home is. An image means the home of its own user, who is not followed: a command is you, or
+    // root, and the home folder of either is the box's own, which is the one that marks and forks carry and the one
+    // a command that is not root can write to. A home that is given here is followed.
+    let of_the_image = settings.env.iter().filter_map(named).filter(|(name, _)| name != "HOME");
+    let env: Vec<(String, String)> = of_the_image.chain(room.env.iter().cloned()).collect();
     let shell = ["sh".to_string()];
     let command = match (command.is_empty(), settings.command.is_empty()) {
         (false, _) => command,

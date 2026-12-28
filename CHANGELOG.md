@@ -18,7 +18,8 @@ has been a repository of its own since 2026-12-28.
   `/work`, each under a layer of the box's own. An image that is not here is fetched.
 - `cardboard in NAME [OPTIONS] [-- COMMAND]`: a command in the box, as you or with `--as-root` as root over the
   box's own system, which installs with apt, apk and dnf. Without a command, the one the image names, or a shell.
-  The image's variables are the command's. A second `in` joins a running box.
+  The image's variables are the command's, but for `HOME`, which is the box's own home folder. A second `in`
+  joins a running box.
 - `--network`, `--allow HOST`, `--request 'METHODS HOST/PATH'` and `--secret NAME@HOST`: what a box may reach, held
   outside it.
 - `--memory`, `--processes`, `--cpus`, `--disk`, `--env`, `--tool`.

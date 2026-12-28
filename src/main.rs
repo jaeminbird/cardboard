@@ -33,9 +33,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       and is a whole copy where it can't
   cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and wait for it. It ends with the command's exit code. Without a command,
-      the one the box's image names is run, or a shell. The image's variables are the command's, under
-      the ones given here. Standard input and output are the command's alone: cardboard reads nothing
-      and writes nothing there, and says what it has to say on standard error
+      the one the box's image names is run, or a shell. The image's variables are the command's, but for
+      HOME, under the ones given here. Standard input and output are the command's alone: cardboard
+      reads nothing and writes nothing there, and says what it has to say on standard error
     --as-root         the command is root in the box: it may install packages and change the box's system,
                       and what it changes is the box's own. Needs a box with an image
     --network         a way out to the network. Without it there is none
