@@ -90,7 +90,8 @@ with `cardboard make NAME --of DIR --boundary landlock`. It stands in no namespa
 - **A command starts in a session of its own,** so the terminal of whoever started it is not its to open.
 
 Four things hold it, each put on before the command starts and each covering everything the command starts and a
-command that joins:
+command that joins. Before any of them, the command gives up every right in the kernel that it was started with,
+for good: in most containers everything is started by root.
 
 1. **Landlock,** the kernel's own lock for a program without rights. Nothing of this machine's files is opened
    to be read but what is named above, and no file is made, renamed, linked or removed outside the three folders,

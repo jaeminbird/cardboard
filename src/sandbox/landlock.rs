@@ -207,8 +207,39 @@ fn put_on(write: &[PathBuf], run: &[PathBuf]) -> Result<(), String> {
     if bound { Ok(()) } else { Err(format!("Landlock: {why}")) }
 }
 
-/// In the process that is about to become the command: the boundary, then the filter, then the command in this
-/// process's place. The words are the folders it may write in (`w:PATH`) and run from (`x:PATH`), the socket by
+/// Gives up every right in the kernel that this process has, for good: a command that is started by root, as
+/// everything is in most containers, would otherwise keep root's rights, which neither Landlock nor the filter
+/// is about. What it starts gets none back, since nothing it starts may gain rights from a file.
+fn without_rights() -> Result<(), String> {
+    #[repr(C)]
+    struct Whose {
+        version: u32,
+        pid: i32,
+    }
+    // The third way of writing rights down: two words of each kind.
+    let (whose, none) = (Whose { version: 0x2008_0522, pid: 0 }, [0u32; 6]);
+    // SAFETY: calls that change this process alone, with what they read living for the call. The rights that could
+    // ever be had go first, for which a right is needed that may not be there: then it stays as it is, and what is
+    // held is given up all the same. Asking for one past the last that the kernel knows ends the going through.
+    let given_up = unsafe {
+        for right in 0..64 {
+            if libc::prctl(libc::PR_CAPBSET_DROP, right, 0, 0, 0) != 0 && failed() == libc::EINVAL {
+                break;
+            }
+        }
+        libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+        libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
+            && libc::syscall(libc::SYS_capset, &raw const whose, none.as_ptr()) == 0
+    };
+    if given_up { Ok(()) } else { Err(format!("giving up this process's rights: {}", std::io::Error::last_os_error())) }
+}
+
+fn failed() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+/// In the process that is about to become the command: its rights given up, the boundary, then the filter, then
+/// the command in this process's place. The words are the folders it may write in (`w:PATH`) and run from (`x:PATH`), the socket by
 /// which the filter's listener is handed to the program outside (`l:NUMBER`), `--`, and the command. A command
 /// that could not be bound, or whose calls nobody would answer, is not run.
 pub fn enter(words: &[String]) -> i32 {
@@ -233,7 +264,7 @@ pub fn enter(words: &[String]) -> i32 {
             }
         }
     }
-    let bound = put_on(&folders("w:"), &folders("x:")).and_then(|()| {
+    let bound = without_rights().and_then(|()| put_on(&folders("w:"), &folders("x:"))).and_then(|()| {
         let version = version().unwrap_or(0);
         let refusing = || filter::put_on(&filter::alone(version, false)).map_err(|e| format!("the filter: {e}"));
         let Some(outside) = outside else { return refusing() };

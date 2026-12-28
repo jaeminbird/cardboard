@@ -2459,6 +2459,7 @@ fn a_box_is_held_by_landlock_where_no_namespace_is_to_be_had() {
         ("pair of sockets that send to a name", "ESOCKTNOSUPPORT"),
         ("the terminal of whoever started it", "ENXIO"),
         ("a session of its own", "done True"),
+        ("rights in the kernel", "done none"),
         ("flags of a file", "ENOTTY"),
         ("how much of a file is left", "done"),
         ("attribute", "ENOTSUP"),
