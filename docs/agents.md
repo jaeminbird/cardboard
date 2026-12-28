@@ -4,9 +4,35 @@ A box is made to be the place an agent itself runs. The agent, the tools it star
 are then all in the box and behind [the gate](gate.md), and none of them runs on your machine outside it.
 
 ```console
-$ cardboard make fix --image node:24 --of ~/code/app --same-path
-$ cardboard in fix --allow api.example.com -- agent "Fix the failing test"
+$ cardboard make fix --image node:24 --of ~/code/app --same-path --allow api.example.com
+$ cardboard in fix -- agent "Fix the failing test"
 ```
+
+## What a box is entered with
+
+A box is put up with any option of `cardboard in`, and is then entered with it by every command: the hosts it may
+reach, its limits, its variables, the values it uses and never holds. `cardboard in NAME -- COMMAND` is then all
+that a command takes, whoever gives it: you, a script, or a program that starts boxes.
+
+```console
+$ cardboard make fix --image node:24 --of ~/code/app --allow api.example.com --memory 4096 --env CI=1
+$ cardboard with fix
+fix is entered with: --allow api.example.com --memory 4096 --env CI=1
+$ cardboard in fix --allow registry.npmjs.org -- npm install     # that host too, for this command
+$ cardboard with fix --allow api.example.com --allow registry.npmjs.org --memory 4096
+```
+
+- **What a command is given besides comes on top.** A list grows by it: hosts, variables, values. Of a limit,
+  the command's own holds.
+- **`cardboard with NAME OPTIONS` says it anew,** as a whole, for the commands from then on. It is refused while a
+  command runs in the box.
+- **A fork is entered with what its box is.**
+- **A value is kept by its name,** as `--secret NAME@HOST` names it, and read from your shell when a command
+  starts. What it holds is written nowhere.
+- **Why.** Without it, what a box may reach is said again with every command, and a command that leaves it out
+  runs with no way out. A second command in a running box has to leave it out, since the sandbox is the first
+  one's: when the first has just ended, that second command is the box's only one, and has nothing. This was
+  found with the first agent that was run in a box.
 
 ## The folder at its own path
 
