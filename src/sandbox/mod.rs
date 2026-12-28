@@ -450,11 +450,18 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let (no_secrets, no_rules) = (secret::Secrets::default(), secret::Rules::default());
     let (secrets, rules) = (means.secrets.unwrap_or(&no_secrets), means.rules.unwrap_or(&no_rules));
     let secure = match (secrets.is_empty() && rules.is_empty(), means.allow) {
+        // A box that may ask may come to ask for a request, which is read on its way: the authority is made now and
+        // the box told to trust it, where this machine has what that takes. Nothing is read until a rule names a host.
+        (true, Some(_)) if means.asked.is_some() => secret::Secure::new(secrets, rules)
+            .ok()
+            .map(|secure| std::sync::Arc::new(secure.telling(means.each.cloned()).asking(means.asked.is_some()))),
         (true, _) => None,
         (false, None) => {
             return Err("requests are read on the way to their host, which needs the list of hosts a box may reach".into());
         }
-        (false, Some(_)) => Some(std::sync::Arc::new(secret::Secure::new(secrets, rules)?.telling(means.each.cloned()))),
+        (false, Some(_)) => Some(std::sync::Arc::new(
+            secret::Secure::new(secrets, rules)?.telling(means.each.cloned()).asking(means.asked.is_some()),
+        )),
     };
     let authorities = keep.join("authorities.pem");
     if let Some(secure) = &secure {

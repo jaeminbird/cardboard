@@ -622,7 +622,8 @@ pub fn way_out(room: &Room) -> Result<Option<Allow>, String> {
                     whole network open nothing stands on that way: name the hosts in place of opening the network"
             .into());
     }
-    if let Some(both) = room.requests.names().find(|host| room.allow.as_ref().is_some_and(|allow| allow.names(host))) {
+    let under = room.requests.names();
+    if let Some(both) = under.iter().find(|host| room.allow.as_ref().is_some_and(|allow| allow.names(host))) {
         return Err(format!(
             "{both} is on the list of hosts as a whole and under --request; to a host under --request only the \
              requests that are named go, so take it off --allow"
@@ -1052,7 +1053,9 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             let _ = record::note(&of_box, "request", line);
         }
     });
-    let ruled = |host: &str| room.requests.names().any(|under| under == host);
+    let ruled = |host: &str| room.requests.names().iter().any(|under| under == host);
+    // Whether a request that is asked for can be read on its way, which is where it is held against its rule.
+    let reads = room.ask && sandbox::secret::readable();
     // The values of this command, of which the ones that were only offered are given when they are asked for.
     let (offer, give) = (|name: &str| secrets.offer(name), |name: &str| secrets.give(name));
     // The box's limits are its cgroup's, which is found through the file that says where it is while it runs. What
@@ -1080,6 +1083,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         command: &begun.id,
         listed,
         ruled: &ruled,
+        rules: &room.requests,
+        reads,
         has: &has,
         raise: &raise,
         offer: &offer,

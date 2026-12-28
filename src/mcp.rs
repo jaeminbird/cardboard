@@ -76,7 +76,7 @@ macro_rules! runs {
             Takes(
                 "ask",
                 "boolean",
-                "Let a command in the box ask for a host or a higher limit, to be answered with box_answer.",
+                "Let a command in the box ask for a host, a request or a higher limit, to be answered with box_answer.",
             ),
             Takes("env", "map", "Variables for the command."),
             Takes("memory_mb", "integer", "The memory it may hold. 1024 unless given."),

@@ -52,8 +52,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --env KEY=VALUE   a variable for the command. It sees no other of this shell's
     --tool DIR        a folder of this machine, shown at the same path and read-only, with its bin on the PATH
     --ask             a command in the box may ask for what it was not given, and waits for your answer:
-                      in the box, `cardboard ask host HOST[:PORT] --why WORDS`, and `cardboard ask memory
-                      MB` or `processes N` for a higher limit. A yes holds for as long as the command
+                      in the box, `cardboard ask host HOST[:PORT] --why WORDS`, `cardboard ask request
+                      'METHODS HOST/PATH'` for that request and no other to the host, and `cardboard ask
+                      memory MB` or `processes N` for a higher limit. A yes holds for as long as the command
                       runs. No answer is a no. Not together with --network
     --offer NAME@HOST   a value as with --secret, which is put in only once a command in the box has asked
                       for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask

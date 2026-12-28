@@ -42,6 +42,11 @@ has been a repository of its own since 2026-12-28.
   `git apply` and `patch -p1` take in your folder.
 - Every request to a host whose requests are read has a line in the record: its method, its host and its path
   up to a `?`, which values were put in, and the status it was refused with when it was not sent on.
+- In a box that was entered with `--ask`, `cardboard ask request 'METHODS HOST/PATH'` asks for one kind of request
+  to a host. On a yes that request may be made, and anything else to the host is answered with 403. A box that
+  may ask is set up from the start of its command to have its requests read, where the machine has a list of the
+  authorities it trusts. A host that is under rules is no longer said to be on the box's list when a command asks
+  for it as a whole.
 - `cardboard port NAME PORT --stay` says where it listens and is over, and the port stays until the box's command
   ends. As a tool of `cardboard mcp` it is `box_port`.
 - `cardboard changed` names a folder of the work for itself where no file names it: an empty folder that the box

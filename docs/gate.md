@@ -151,8 +151,8 @@ the memory of anything that runs there.
 ## Asking from inside
 
 An agent finds out what it needs while it works. A box that was entered with `--ask` lets a command ask for a
-host it was not given, for more memory or more processes than it was given, or for the use of a value that you
-offered it. The command waits, you answer out here, and on a yes it goes on.
+host it was not given, for one kind of request to a host, for more memory or more processes than it was given,
+or for the use of a value that you offered it. The command waits, you answer out here, and on a yes it goes on.
 
 ```console
 $ cardboard in a1 --ask --allow api.example.com -- agent "Fix the build"
@@ -179,9 +179,21 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   there. With `--ask` the box has a list of hosts from the start, an empty one if you name none, and its programs
   are told of the proxy. `--ask` does not go together with `--network`, where there is no list to add to.
 - **A refusal says how to ask.** The 403 that a program gets for a host that is not on the list names the command
-  to ask with. An agent that reads what its tools print needs no other telling.
+  to ask with, and so does the 403 for a request that is on no rule. An agent that reads what its tools print
+  needs no other telling.
 - **One host is asked for at a time:** a name or an address, on ports 80 and 443, or `HOST:PORT` for one other
   port. Not a pattern such as `*.example.com`, and not every port.
+- **A request is asked for as a rule is written:** `cardboard ask request 'POST api.github.com/repos/me/app/pulls'`,
+  with the methods, the host and the path, and `*` in the path where you would write one after `--request`. You
+  are shown it as it was read: `2  the request POST api.github.com/repos/me/app/pulls`. A yes makes that request
+  one the box may make, and the host one whose requests are read: anything else to it is answered with 403. That
+  is narrower than the host, and it is what to ask for when one call is needed and not a whole service. A host
+  that is open to the box for every request already is left so, and nobody is asked: a rule would close it to
+  everything else.
+- **A box that may ask is set up to have its requests read,** from the start of its command: an authority is made
+  for that command and the box is told to trust it, as with `--request` and `--secret`, since a program can't be
+  told to trust one later. Nothing is read until a rule names a host. On a machine with no list of the
+  authorities it trusts, a request that is asked for is refused, and everything else is asked as before.
 - **A higher limit is asked for by what the box is to have:** `cardboard ask memory 4096` for that many megabytes,
   `cardboard ask processes 512` for that many processes. You are shown it beside what the box has:
   `2  4096 MB of memory, where it has 1024 MB of memory`. On a yes the limit of the running box is raised, and
@@ -205,17 +217,19 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
 - **A yes lasts as long as the command that the box runs:** the one that was started with `--ask`, and the
   commands that join it. The next `cardboard in` starts with what it is given itself. A yes adds one host to the
   list. Nothing is taken off the box, and no command is run outside it.
-- **What is fixed is not asked about.** A host whose requests are under `--request` is refused at once. So is a
-  host that was refused twice while this command ran, a limit that was, and every asking after the fiftieth.
+- **What is fixed is not asked about.** A host whose requests are under rules is not opened as a whole, and is
+  refused at once: more of it is asked for as a request. So is a host that was refused twice while this command
+  ran, a limit or a request that was, and every asking after the fiftieth.
 - **This machine itself is never asked for:** not `localhost`, not `127.0.0.1`, not the address at which a hosted
-  machine is told its secrets. Whoever answered would read a host and open what listens on this machine. You can
-  open it yourself, with `--allow`.
+  machine is told its secrets, and not by way of a request either. Whoever answered would read a host and open
+  what listens on this machine. You can open it yourself, with `--allow` or `--request`, and to a place that your
+  own `--request` names, a box may ask for one more request.
 - **An asking has a number of its own for as long as the box stands,** so an answer that was meant for one is
   never taken for another's, also not after the next command has begun.
 - **One at a time.** A second asking waits until the first has its answer.
 - **A program answers as a person does.** `cardboard asked NAME --json` prints each asking as one JSON object
-  with `n`, `at`, `command`, `for`, `why`, and `host`, or `amount` and `has`, or `value` and `hosts`, and
-  `cardboard answer NAME N yes|no` answers it.
+  with `n`, `at`, `command`, `for`, `why`, and `host`, or `request`, or `amount` and `has`, or `value` and
+  `hosts`, and `cardboard answer NAME N yes|no` answers it.
 - **Every asking that was understood is in [the record](record.md),** with how it ended and who decided.
 
 An asking that was answered as soon as it was listed took 59 to 102 ms from the program asking to its being told,
@@ -224,7 +238,7 @@ WSL 2, with a build that is not optimised). It has not been held against the ask
 
 ## What is not there yet
 
-Asking for a request, or for more disk or processor time. Asking for a value that was not offered beforehand. A yes that holds for the box and not for
-one command, an answer given by a rule, and a refused connection that becomes an asking by itself. All of it is stage 4 of
-[the design](design.md). Every request to a host that is read has a line in
+Asking for more disk or processor time. Asking for a value that was not offered beforehand. A yes that holds for
+the box and not for one command, an answer given by a rule, and a refused connection that becomes an asking by
+itself. All of it is stage 4 of [the design](design.md). Every request to a host that is read has a line in
 [the record of what a box did](record.md).

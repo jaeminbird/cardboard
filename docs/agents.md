@@ -174,9 +174,11 @@ fix: port 3000 of the box is at 127.0.0.1:41873 until its command ends
 ## What it needs and was not given
 
 Enter the box with `--ask`, and the agent can ask for a host while it works,
-`cardboard ask host HOST --why WORDS`, for more memory or more processes than the box was given, and for the
-use of a value you offered with `--offer NAME@HOST`, which is then put in for that host and no other. The refusal it gets for a host that is not on its list names that command,
-so an agent that reads what its tools print finds it by itself. You answer with `cardboard answer`.
+`cardboard ask host HOST --why WORDS`, for one kind of request to a host and nothing else of it,
+`cardboard ask request 'POST HOST/PATH'`, for more memory or more processes than the box was given, and for the
+use of a value you offered with `--offer NAME@HOST`, which is then put in for that host and no other. The
+refusal it gets for a host that is not on its list names the command to ask with, so an agent that reads what
+its tools print finds it by itself. You answer with `cardboard answer`.
 See [`gate.md`](gate.md#asking-from-inside).
 
 ## What it did

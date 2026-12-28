@@ -862,7 +862,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     assert!(code == Some(2) && told.starts_with("no answer came, so example.org:8080 stays closed"), "{told}");
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "disk", "4096"]);
     assert!(
-        code == Some(4) && told.contains("`disk` can't be asked for; a host, memory, processes and a value can"),
+        code == Some(4) && told.contains("`disk` can't be asked for; a host, a request, memory, processes and a value can"),
         "{told}"
     );
     // More memory than the box was given: asked for with what it has beside it, and its limit is raised on a yes.
@@ -1986,5 +1986,89 @@ fn a_folder_that_a_box_made_or_removed_is_listed_and_taken_out_with_its_work() {
     assert_eq!(all(&["changed", "a", "0", "1"]).0, listed);
     assert_eq!(all(&["take", "a"]).2, Some(0));
     assert!(repo.join("build/out").is_dir() && !repo.join("old").exists() && repo.join("src/new").is_file());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
+    use serde_json::Value;
+    let dir = base("asked-request");
+    let (trusted, port, got) = a_host_that_is_read(&dir);
+    let host = format!("127.0.0.1:{port}");
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    // The box may read what lies under /ok on the host. What else it needs of the host, it asks for.
+    let rule = format!("GET {host}/ok/*");
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--ask", "--request", &rule, "--", "sleep", "60"]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("SSL_CERT_FILE", &trusted);
+    let mut first = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the first command to run", || running.exists());
+    let in_box = |line: &str| inside(&dir, "a", &[], &["sh", "-c", line]);
+    let answered = |method: &str, path: &str| {
+        in_box(&format!(r#"curl -sS -m 10 -o /dev/null -w "%{{http_code}}" -X {method} "https://{host}{path}""#)).0
+    };
+    assert_eq!((answered("GET", "/ok/1").as_str(), answered("POST", "/hook").as_str()), ("200", "403"));
+    // The refusal names the command to ask with, so a program that reads what it is told finds it by itself.
+    let refusal = in_box(&format!(r#"curl -sS -m 10 -X POST "https://{host}/hook""#)).0;
+    assert!(refusal.contains(&format!("`cardboard ask request 'POST {host}/hook' --why WORDS` asks for it")), "{refusal}");
+    // It asks for the one request, which is shown out here as it is written.
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box(&format!("cardboard ask request 'POST {host}/hook' --why 'to tell it'")));
+        let shown = format!("1  the request POST {host}/hook  (in the box's own words: to tell it)");
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        let given = format!("a has the request POST {host}/hook for as long as its command runs");
+        assert_eq!(said(&["answer", "a", "1", "yes"]).0, given);
+        let (told, code) = asker.join().unwrap();
+        assert!(code == Some(0) && told.starts_with(&format!("given: POST {host}/hook may be made")), "{told}");
+    });
+    // That request goes from then on, and nothing else of the host does: not another path, and not another method.
+    assert_eq!(answered("POST", "/hook"), "200");
+    assert_eq!((answered("POST", "/other").as_str(), answered("GET", "/hook").as_str()), ("403", "403"));
+    assert_eq!(
+        in_box(&format!("cardboard ask request 'POST {host}/hook'")).0,
+        format!("POST {host}/hook may be made already")
+    );
+    // The host as a whole is not asked for, and neither is a place of this machine that no rule names.
+    let (told, code) = in_box(&format!("cardboard ask host {host}"));
+    assert!(code == Some(1) && told.contains("is not opened as a whole"), "{told}");
+    let (told, code) = in_box("cardboard ask request 'GET 127.0.0.1:9/admin'");
+    assert!(code == Some(1) && told.contains("a box does not ask for those"), "{told}");
+    // The host got the two requests that were passed on, and none of the three that were not.
+    let heard = got.lock().unwrap().clone();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0].starts_with("GET /ok/1 ") && heard[1].starts_with("POST /hook "), "{heard:?}");
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+
+    // The record: the asking with its answer, the two that nobody was asked about, and each request as it was read.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines: Vec<Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let of = |what: &str| -> Vec<&Value> { lines.iter().filter(|line| line["what"] == what).collect() };
+    let asked: Vec<String> =
+        of("asked").iter().map(|line| format!("{} {} {}", line["for"], line["answer"], line["by"])).collect();
+    assert_eq!(asked, [r#""request" "yes" "answer""#, r#""host" "no" "rule""#, r#""request" "no" "rule""#]);
+    assert_eq!(of("asked")[0]["request"].as_str(), Some(format!("POST {host}/hook").as_str()));
+    let requests: Vec<String> =
+        of("request").iter().map(|line| format!("{} {} {}", line["method"], line["path"], line["refused"])).collect();
+    let want = [
+        r#""GET" "/ok/1" null"#,
+        r#""POST" "/hook" "403 Forbidden""#,
+        r#""POST" "/hook" "403 Forbidden""#,
+        r#""POST" "/hook" null"#,
+        r#""POST" "/other" "403 Forbidden""#,
+        r#""GET" "/hook" "403 Forbidden""#,
+    ];
+    assert_eq!(requests, want);
+    let told = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        told.contains(&format!("asked for the request POST {host}/hook (in its own words: to tell it): given")),
+        "{told}"
+    );
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
