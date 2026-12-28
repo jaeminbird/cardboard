@@ -8,6 +8,53 @@ $ cardboard make fix --image node:24 --of ~/code/app --same-path --allow api.exa
 $ cardboard in fix -- agent "Fix the failing test"
 ```
 
+## A box with the agent in it
+
+```console
+$ cardboard make fix --agent claude --of ~/code/app
+fix: git and ripgrep, from Debian
+fix: Claude Code, from npm
+made: fix
+cardboard in fix -- claude
+$ cardboard in fix -- claude
+```
+
+`--agent` puts a box up for an agent that cardboard knows, with the agent in it. One is known so far: `claude`,
+which is Claude Code.
+
+- **The image** is the one the agent needs, unless you name another with `--image`.
+- **What the box is entered with** is the hosts the agent talks to and no other, and the room it needs. For
+  Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
+  and the two variables that switch off its updates and what it sends that it does not need to. What you give
+  besides comes on top, and `cardboard with NAME` says or sets all of it afterwards.
+- **What is installed** is fetched from the hosts it comes from and no other, each thing by a command of its own,
+  and sealed as a mark, so that the box can go back to having the agent and nothing more.
+- **You sign in yourself,** in the box, the first time you start the agent. What it is given lies in the box's
+  home folder, which is the box's own and goes with its marks and forks.
+- **Who you are to git is not in the box.** An agent that commits needs a name and an address:
+  `--env GIT_AUTHOR_NAME=... --env GIT_AUTHOR_EMAIL=... --env GIT_COMMITTER_NAME=... --env GIT_COMMITTER_EMAIL=...`
+  when the box is put up gives them to every command.
+
+Another agent is described by a file, and `--agent ./mine.json` takes it:
+
+```json
+{
+  "image": "node:24-slim",
+  "with": ["--allow", "api.example.com", "--memory", "2048"],
+  "steps": [
+    {"what": "the agent, from npm", "from": ["registry.npmjs.org"], "as_root": true,
+     "run": ["npm", "install", "--global", "example-agent"]}
+  ],
+  "then": "cardboard in {name} -- example-agent"
+}
+```
+
+Everything in such a file is done in the box and to the box: it names no file of your machine and runs nothing
+on it. A step that fails leaves no box, and says which step it was.
+
+Taken once on the development machine, with the image there already: 14.0 s from the command to a box with Claude
+Code 2.1.358, git and ripgrep in it.
+
 ## What a box is entered with
 
 A box is put up with any option of `cardboard in`, and is then entered with it by every command: the hosts it may
@@ -251,7 +298,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary` |
+| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent` |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |

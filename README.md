@@ -47,6 +47,8 @@ it.
 - **No network unless you say so,** and then as narrow as you say: all of it, the hosts you name, or the requests
   you name. A value such as a token can be used by the box and never held by it. See [`docs/gate.md`](docs/gate.md).
 - **Limits:** memory, processes, processor time and disk.
+- **A box with the agent in it:** `cardboard make NAME --agent claude --of DIR` puts up a box with Claude Code
+  installed, entered with the hosts it talks to and no other. See [`docs/agents.md`](docs/agents.md).
 - **A box keeps what it is entered with:** put up with `--allow`, `--memory` or any other option of
   `cardboard in`, it is entered with that by every command, and `cardboard with NAME` says or sets it.
 - **What an image says of itself is honoured:** its variables, the command that `cardboard in NAME` runs when

@@ -123,6 +123,9 @@ has been a repository of its own since 2026-12-28.
   and `take` tell what the box changed since its copy was made, by what was written down of the copy then, and
   leave alone what became of the folder meanwhile, also when the work is taken a second time. Such a box has no image, no network and no marks yet, and
   needs a cgroup. `cardboard machine` says whether this machine can hold one and which way its calls go.
+- `cardboard make NAME --agent claude` puts a box up with Claude Code in it: on the image it needs, entered with
+  the hosts it talks to and no other, and with the agent, git and ripgrep installed, each fetched from where it
+  comes from and no other host. Another agent is described by a file, which `--agent FILE` takes.
 - `cardboard make` takes every option of `cardboard in`, and the box is then entered with them by every command:
   its hosts, its limits, its variables. `cardboard with NAME [OPTIONS]` says what a box is entered with, or sets
   it. What a command is given besides comes on top, and a fork is entered with what its box is.

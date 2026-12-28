@@ -2643,3 +2643,67 @@ fn a_box_keeps_what_it_is_entered_with_and_a_command_brings_the_rest() {
     assert!(code == Some(4) && text.contains("don't know `--speed`: cardboard with NAME [OPTIONS]"), "{text}");
     assert_eq!(said(&["drop", "a", "b"]).1, Some(0));
 }
+
+#[test]
+fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
+    let dir = base("agent");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    // An agent as a file describes it: the image, what the box is entered with, and what is installed in turn,
+    // one thing as root from a host that is named, one as the user.
+    let helper = dir.join("helper.json");
+    let described = r#"{
+        "image": "small",
+        "with": ["--env", "AGENT=helper", "--memory", "128"],
+        "steps": [
+            {"what": "the helper itself", "from": ["example.org"], "as_root": true,
+             "run": ["/bin/probe", "write", "/usr/bin/helper", "installed"]},
+            {"what": "its settings", "run": ["/bin/probe", "write", "/home/user/settings", "as the user"]}
+        ],
+        "then": "cardboard in {name} -- helper"
+    }"#;
+    fs::write(&helper, described).unwrap();
+    let (file, folder) = (helper.to_str().unwrap(), repo.to_str().unwrap());
+    let o = cardboard(&dir, &["make", "a", "--agent", file, "--of", folder, "--env", "MINE=1"]);
+    // What the command says is that the box is made. What was installed, and what to write next, is said aside.
+    assert_eq!((out(&o).as_str(), o.status.code()), ("made: a\n", Some(0)), "{}", err(&o));
+    let aside = err(&o);
+    for line in ["a: the helper itself", "a: its settings", "cardboard in a -- helper"] {
+        assert!(aside.lines().any(|said| said == line), "{line} in:\n{aside}");
+    }
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    // It is entered with what the agent needs, and with what was given here on top of that.
+    assert_eq!(said(&["with", "a"]).0, "a is entered with: --env AGENT=helper --memory 128 --env MINE=1");
+    let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert_eq!(probe(&["read", "/usr/bin/helper"]), "installed");
+    assert_eq!(probe(&["read", "/home/user/settings"]), "as the user");
+    assert_eq!((probe(&["env", "AGENT"]), probe(&["env", "MINE"])), ("helper".to_string(), "1".to_string()));
+    // What was installed is a mark, so that the box can go back to having the agent and nothing more.
+    let (history, _) = said(&["history", "a"]);
+    assert!(history.contains("\"with helper\""), "{history}");
+    // The steps were not entered with what the box is: the first had its host, and the second had none.
+    let (record, _) = said(&["log", "a"]);
+    let began: Vec<&str> = record.lines().filter(|line| line.contains(" began: ")).collect();
+    assert!(began[0].contains("as root") && began[0].contains("example.org"), "{}", began[0]);
+    assert!(!began[1].contains("as root") && !began[1].contains("with a way to"), "{}", began[1]);
+
+    // Another image may be named. A step that fails leaves no box, and says which it was and how it ended.
+    let broken = dir.join("broken.json");
+    let described = r#"{"image": "none-such", "steps": [{"what": "what can't be had", "run": ["/bin/probe", "end", "3"]}]}"#;
+    fs::write(&broken, described).unwrap();
+    let (text, code) = said(&["make", "b", "--agent", broken.to_str().unwrap(), "--image", "small"]);
+    let why = "what can't be had could not be put into b, so no box was made: it ended with 3";
+    assert!(code == Some(4) && text.contains(why), "{text}");
+    assert!(!dir.join("data/cardboard/boxes/b").exists());
+    // An agent that is not known is said, with those that are, and what is wrong in one's options is said too.
+    let (text, code) = said(&["make", "c", "--agent", "nobody"]);
+    assert!(code == Some(4) && text.contains("no agent of that name is known. Known: claude"), "{text}");
+    fs::write(&broken, r#"{"image": "small", "with": ["--memory", "lots"]}"#).unwrap();
+    let (text, code) = said(&["make", "c", "--agent", broken.to_str().unwrap()]);
+    assert!(code == Some(4) && text.contains("--memory lots: give a whole number above 0"), "{text}");
+    assert!(!dir.join("data/cardboard/boxes/c").exists());
+    assert_eq!(said(&["drop", "a"]).1, Some(0));
+}

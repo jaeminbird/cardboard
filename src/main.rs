@@ -3,7 +3,7 @@
 
 use cardboard::sandbox::secret::{Rules, Secrets};
 use cardboard::sandbox::{self, Allow, Limits};
-use cardboard::{boxes, image};
+use cardboard::{agents, boxes, image};
 use std::io::Write as _;
 use std::path::Path;
 
@@ -21,7 +21,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image list [--json]
   cardboard image drop NAME
 
-  cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS]
+  cardboard make NAME [--agent AGENT] [--image IMAGE] [--of DIR [--same-path] [--frozen]]
+                      [--boundary landlock] [OPTIONS]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
@@ -38,6 +39,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       this machine can hold such a box
     OPTIONS           any option of `cardboard in`, such as --allow HOST or --memory MB: the box is entered
                       with them by every command, so that `cardboard in NAME -- COMMAND` is all it takes
+    --agent AGENT     a box for an agent, with the agent in it: on the image the agent needs, entered with
+                      the hosts it talks to and no other, and with the agent installed, each thing fetched
+                      from the hosts it comes from and no other. AGENT is `claude`, or the path of a file
+                      that describes another. It says what to write to start the agent
   cardboard with NAME [OPTIONS]
       say what a box is entered with by every command, or with options, set it to those. What a command
       is given besides comes on top: a list grows, and of a limit the command's own holds. A fork is
@@ -225,9 +230,9 @@ fn images(words: &[String]) -> Result<i32, String> {
 }
 
 fn make(words: &[String]) -> Result<i32, String> {
-    let how =
-        "cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
+    let how = "cardboard make NAME [--agent AGENT] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
+    let mut agent = None;
     // What the box is to be entered with by every command: any option of `cardboard in`.
     let mut with: Vec<String> = vec![];
     let mut words = words.iter();
@@ -240,16 +245,68 @@ fn make(words: &[String]) -> Result<i32, String> {
             "--same-path" => same_path = true,
             "--frozen" => frozen = true,
             "--boundary" => boundary = Some(value(&mut words, w)?),
+            "--agent" => agent = Some(agents::read(value(&mut words, w)?)?),
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }
     let name = name.ok_or(format!("name the box: {how}"))?;
     let folder = of.map(|dir| Path::new(dir.as_str()));
-    let with = kept(&with, how)?;
-    boxes::make(name, image.map(String::as_str), folder, (same_path, frozen), boundary.map(String::as_str), &with)?;
+    let (flags, boundary) = ((same_path, frozen), boundary.map(String::as_str));
+    let Some((called, agent)) = agent else {
+        let with = kept(&with, how)?;
+        boxes::make(name, image.map(String::as_str), folder, flags, boundary, &with)?;
+        say(&format!("made: {name}"));
+        return Ok(0);
+    };
+    // A box for an agent: on the agent's image unless another is named, entered with what the agent needs and
+    // with what was given here on top of it, and with the agent installed in it.
+    let with = kept(&[agent.with.clone(), with].concat(), how)?;
+    let steps = agent.steps.iter().map(|step| {
+        let mut words: Vec<String> = step.from.iter().flat_map(|host| ["--allow".to_string(), host.clone()]).collect();
+        words.extend(step.as_root.then(|| "--as-root".to_string()));
+        let mut read = Entered::default();
+        entered(&mut read, &words).and_then(|()| room(read)).map(|room| (step, room))
+    });
+    let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {called}: {why}"))?;
+    // Whatever runs a command in a box may have to start this program again where it can set limits, and that
+    // is done before there is a box, or the second start would find one.
+    if !steps.is_empty() {
+        sandbox::Cgroups::claim()?;
+    }
+    boxes::make(name, Some(image.map_or(agent.image.as_str(), String::as_str)), folder, flags, boundary, &[])?;
+    for (step, room) in &steps {
+        eprintln!("{name}: {}", step.what);
+        // What an installer prints is for whoever watches, and not what this command has to say.
+        let ended = aside(|| boxes::run(name, room, &step.run));
+        if ended != Ok(0) {
+            let why = ended.map_or_else(|why| why, |code| format!("it ended with {code}"));
+            let _ = boxes::drop(std::slice::from_ref(name));
+            return Err(format!("{} could not be put into {name}, so no box was made: {why}", step.what));
+        }
+    }
+    boxes::enter_with(name, &with)?;
+    if !steps.is_empty() {
+        boxes::mark(name, Some(&format!("with {called}")))?;
+    }
     say(&format!("made: {name}"));
+    if !agent.then.is_empty() {
+        eprintln!("{}", agent.then.replace("{name}", name));
+    }
     Ok(0)
+}
+
+/// Runs something with what it writes to standard output sent to standard error.
+fn aside<T>(run: impl FnOnce() -> T) -> T {
+    // SAFETY: standard output is put aside, standard error is put in its place, and afterwards it is put back.
+    unsafe {
+        let kept = libc::dup(1);
+        libc::dup2(2, 1);
+        let ended = run();
+        libc::dup2(kept, 1);
+        libc::close(kept);
+        ended
+    }
 }
 
 const HOW_IN: &str = "cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]";

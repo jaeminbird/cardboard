@@ -15,6 +15,7 @@ macro_rules! say {
     }};
 }
 
+pub mod agents;
 pub mod asking;
 pub mod boxes;
 pub mod changed;
