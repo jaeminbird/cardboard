@@ -355,7 +355,7 @@ fn a_second_command_joins_a_running_box_and_a_value_stays_outside() {
         c.env("XDG_DATA_HOME", dir.join("data")).env("TOKEN", "the real value").output().unwrap()
     };
     let (once, again) = (out(&secret("a")), out(&secret("a")));
-    assert!(once.starts_with("shaketable-stand-in-") && once == again && !once.contains("real"), "{once}{again}");
+    assert!(once.starts_with("cardboard-stand-in-") && once == again && !once.contains("real"), "{once}{again}");
     // What does not go together is said before anything runs.
     for (options, why) in [
         (vec!["--secret", "TOKEN@api.example.com", "--network"], "with the whole network open nothing stands on that way"),

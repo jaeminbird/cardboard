@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 /// Set when systemd has started this program again in a cgroup it can divide up: the number of words it was first
 /// started with. The words themselves are in variables named `WORD` and their place.
-const AGAIN: &str = "SHAKETABLE_WORDS";
-const WORD: &str = "SHAKETABLE_WORD_";
+const AGAIN: &str = "CARDBOARD_WORDS";
+const WORD: &str = "CARDBOARD_WORD_";
 static STARTED_AGAIN: AtomicBool = AtomicBool::new(false);
 
 /// The words this program was started with. After `Cgroups::claim` had it started again they come in variables, and

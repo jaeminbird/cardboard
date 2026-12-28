@@ -384,7 +384,7 @@ fn note(log: &Path, asked: &Asked, what: &str, allowed: bool) {
 }
 
 fn reply(client: &mut TcpStream, status: &str, text: &str) -> io::Result<()> {
-    let body = format!("shaketable: {text}\n");
+    let body = format!("cardboard: {text}\n");
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()

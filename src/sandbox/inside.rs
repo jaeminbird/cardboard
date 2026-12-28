@@ -209,8 +209,8 @@ pub fn ask(words: &[String]) -> i32 {
     use std::os::unix::net::UnixStream;
     let Ok(mut there) = UnixStream::connect(super::ASK) else {
         eprintln!(
-            "verdict: there is nothing to judge this copy by. A copy of a scenario has it: whoever made this one can \
-             make one with `shaketable copy NAME --of SCENARIO.toml`"
+            "verdict: there is nothing to judge this by. Whoever put it up gave it no judge, and can put one up that \
+             has one"
         );
         return 4;
     };

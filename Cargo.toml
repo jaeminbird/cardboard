@@ -5,8 +5,14 @@ edition = "2024"
 rust-version = "1.89"
 description = "A container system built for coding agents: boxes that are quick to put up and take apart, light, and of whatever shape the task needs"
 license = "MIT"
-repository = "https://github.com/JaeMinBird/shaketable"
+repository = "https://github.com/JaeMinBird/cardboard"
+readme = "README.md"
+keywords = ["containers", "sandbox", "agents", "overlay", "rootless"]
+categories = ["command-line-utilities", "development-tools", "virtualization"]
+# Not on crates.io until the owner says so.
 publish = false
+# What a published crate should not carry: working notes and the workflows.
+exclude = ["/research", "/.github", "/NOTES.md"]
 
 [dependencies]
 libc = "0.2"
@@ -18,3 +24,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 # For the checksum of each part of an image that is fetched. It is what the two above stand on already.
 ring = "0.17"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

@@ -222,7 +222,7 @@ impl Rules {
 pub fn stand_in() -> Result<String, String> {
     let mut random = [0u8; 16];
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut random)).map_err(during("/dev/urandom"))?;
-    Ok(format!("shaketable-stand-in-{}", random.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+    Ok(format!("cardboard-stand-in-{}", random.iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
 /// What a sandbox is given in place of the value of a variable: the one it was given before, or a new one, which is
@@ -650,7 +650,7 @@ impl Authority {
         // The requests are read line by line, which only this version of the protocol allows.
         onward.alpn_protocols = vec![b"http/1.1".to_vec()];
         let key = rcgen::KeyPair::generate().map_err(during("a key"))?;
-        let mut own = params(vec![], "shaketable, for one command in one copy")?;
+        let mut own = params(vec![], "cardboard, for one command in one box")?;
         own.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
         own.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign, rcgen::KeyUsagePurpose::CrlSign];
         let pem = own.self_signed(&key).map_err(during("a certificate"))?.pem();
@@ -919,7 +919,7 @@ fn refuse(copy: &mut Side, refused: &Refused) {
     if copy.tls.is_handshaking() {
         return;
     }
-    let body = format!("shaketable: {}\n", refused.why);
+    let body = format!("cardboard: {}\n", refused.why);
     let head = format!(
         "HTTP/1.1 {}\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         refused.status,
@@ -1120,7 +1120,7 @@ mod tests {
         }
         assert!(secrets(&["TOKEN@a.example", "TOKEN@b.example"]).err().unwrap().contains("named twice"));
         let made = stand_in().unwrap();
-        assert!(made.len() == 52 && made.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'), "{made}");
+        assert!(made.len() == 51 && made.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'), "{made}");
         assert_ne!(made, stand_in().unwrap());
     }
 

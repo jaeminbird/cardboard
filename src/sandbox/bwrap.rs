@@ -9,7 +9,7 @@ use std::process::Command;
 
 /// The bubblewrap that the released program carries, as it was built for it. Empty in a program that carries none.
 #[cfg(carried)]
-static CARRIED: &[u8] = include_bytes!(env!("SHAKETABLE_BWRAP_FILE"));
+static CARRIED: &[u8] = include_bytes!(env!("CARDBOARD_BWRAP_FILE"));
 #[cfg(not(carried))]
 static CARRIED: &[u8] = &[];
 
@@ -52,12 +52,12 @@ fn unpacked() -> Result<PathBuf, String> {
 
 /// The system's bubblewrap when it is new enough, and else the one this program carries. A system's own is the one
 /// its settings know: on Ubuntu it is the one that may make a sandbox without anything being switched off first.
-/// `SHAKETABLE_BWRAP_USE=carried` takes the carried one whatever the system has.
+/// `CARDBOARD_BWRAP_USE=carried` takes the carried one whatever the system has.
 pub fn maker() -> Result<&'static Maker, String> {
     static MAKER: std::sync::OnceLock<Result<Maker, String>> = std::sync::OnceLock::new();
     let found = MAKER.get_or_init(|| {
         let system = version(Path::new("bwrap"));
-        let asked = std::env::var_os("SHAKETABLE_BWRAP_USE").is_some_and(|which| which == "carried");
+        let asked = std::env::var_os("CARDBOARD_BWRAP_USE").is_some_and(|which| which == "carried");
         let wrong = match &system {
             Ok((text, true)) if !asked => {
                 return Ok(Maker { program: "bwrap".into(), version: text.clone(), carried: None });
@@ -67,7 +67,7 @@ pub fn maker() -> Result<&'static Maker, String> {
             Err(e) => format!("this system has none: {e}"),
         };
         if CARRIED.is_empty() {
-            let carries = "the released shaketable carries one of its own, and this one was built without";
+            let carries = "the released cardboard carries one of its own, and this one was built without";
             return Err(match system {
                 Ok((text, _)) => format!("needs bubblewrap 0.11 or later, this is {text}; {carries}"),
                 Err(e) => format!("needs bubblewrap 0.11 or later: {e}; {carries}"),
@@ -91,7 +91,7 @@ pub fn check() -> Result<(), String> {
 /// under another Linux there is no loader and no libc but that Linux's.
 pub fn starts_anywhere() -> Result<(), String> {
     let build = format!("`cargo build --release --target {}-unknown-linux-musl`", std::env::consts::ARCH);
-    // By the name it was started under: shaketable and cardboard both say this.
+    // By the name it was started under: a program that is built on this library says this of itself.
     let this = std::env::current_exe().ok().and_then(|exe| Some(exe.file_name()?.to_string_lossy().into_owned()));
     // Without what a test's own program has after its name.
     let this = this.map_or("program".into(), |name| name.split('-').next().unwrap_or_default().to_string());
@@ -370,7 +370,7 @@ mod tests {
 
     /// A folder of this test's own, empty.
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("shaketable-root-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cardboard-root-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::canonicalize(dir).unwrap()

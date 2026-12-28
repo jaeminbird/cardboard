@@ -82,7 +82,7 @@ fn local(address: Ipv4Addr, bits: u8) -> io::Result<()> {
     }
 }
 
-/// `shaketable inside --agent FILE`: the process that makes sockets in a copy's network. It is given the user
+/// `inside --agent FILE`: the process that makes sockets in a copy's network. It is given the user
 /// namespace that owns that network, and the network, and then one request after the other: a kind, an address and a
 /// port, answered with the socket or with a byte that says no. It ends when the other end closes.
 pub fn agent(link: RawFd) -> i32 {
