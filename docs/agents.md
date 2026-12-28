@@ -55,6 +55,13 @@ a protocol. In a box that is the same command line with a few words in front:
   is put in on the way to that host. That works for a key that is sent in a header or in the address. A sign-in
   that lives in a file in your own home folder is not in the box.
 
+## What it needs and was not given
+
+Enter the box with `--ask`, and the agent can ask for a host while it works:
+`cardboard ask host HOST --why WORDS`. The refusal it gets for a host that is not on its list names that command,
+so an agent that reads what its tools print finds it by itself. You answer with `cardboard answer`.
+See [`gate.md`](gate.md#asking-from-inside).
+
 ## What it did
 
 Everything above is written down as it happens, outside the box: each command with how it ended, the hosts it

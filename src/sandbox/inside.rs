@@ -201,32 +201,74 @@ fn listen(out: RawFd) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `verdict`, as a command in a copy finds this program: asks the side that holds the copy what it makes of what the
-/// copy holds now, says what it is told, and ends with the code it is given. The inputs and whatever judges them are
-/// out there, where nothing in the copy can change them.
-pub fn ask(words: &[String]) -> i32 {
+/// Why a question that was put to the side that holds the sandbox got no answer.
+enum Unanswered {
+    /// There is no socket to ask through, or nobody listens on it.
+    NobodyThere,
+    /// The other side went away before it had answered.
+    CutShort,
+}
+
+/// Puts a question to the side that holds the sandbox: its words, and back come an exit code and what to say.
+fn put(words: &[String]) -> Result<(i32, String), Unanswered> {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
-    let Ok(mut there) = UnixStream::connect(super::ASK) else {
-        eprintln!(
-            "verdict: there is nothing to judge this by. Whoever put it up gave it no judge, and can put one up that \
-             has one"
-        );
-        return 4;
-    };
+    let mut there = UnixStream::connect(super::ASK).map_err(|_| Unanswered::NobodyThere)?;
     let mut said = String::new();
     let asked = there
         .write_all(words.join("\0").as_bytes())
         .and_then(|()| there.shutdown(std::net::Shutdown::Write))
         .and_then(|()| there.read_to_string(&mut said));
-    let Some((code, text)) = said.split_once('\n').filter(|_| asked.is_ok()) else {
-        eprintln!("verdict: no answer came. The box's command may be ending");
-        return 2;
+    let (code, text) = said.split_once('\n').filter(|_| asked.is_ok()).ok_or(Unanswered::CutShort)?;
+    Ok((code.parse().unwrap_or(2), text.to_string()))
+}
+
+/// `verdict`, as a command in a copy finds this program: asks the side that holds the copy what it makes of what the
+/// copy holds now, says what it is told, and ends with the code it is given. The inputs and whatever judges them are
+/// out there, where nothing in the copy can change them.
+pub fn ask(words: &[String]) -> i32 {
+    use std::io::Write;
+    let (code, text) = match put(words) {
+        Ok(answer) => answer,
+        Err(Unanswered::NobodyThere) => {
+            eprintln!(
+                "verdict: there is nothing to judge this by. Whoever put it up gave it no judge, and can put one up \
+                 that has one"
+            );
+            return 4;
+        }
+        Err(Unanswered::CutShort) => {
+            eprintln!("verdict: no answer came. The box's command may be ending");
+            return 2;
+        }
     };
     // A verdict is the answer that was asked for. Why there is none is said where problems are said.
-    let code = code.parse().unwrap_or(2);
     let _ =
         if code <= 2 { std::io::stdout().write_all(text.as_bytes()) } else { std::io::stderr().write_all(text.as_bytes()) };
+    code
+}
+
+/// `cardboard ask`, as a command in a box finds this program: asks whoever started the box for something the box
+/// was not given, waits for the answer, says it, and ends with 0 for yes, 1 for no, 2 when no answer came and 4
+/// when the words were not understood. What is asked for is given out there or not at all: nothing in the box
+/// decides it.
+pub fn asks(words: &[String]) -> i32 {
+    use std::io::Write;
+    let (code, text) = match put(words) {
+        Ok(answer) => answer,
+        Err(Unanswered::NobodyThere) => {
+            eprintln!(
+                "cardboard ask: nobody is there to ask. A command in a box asks, and only in a box that was entered \
+                 with --ask"
+            );
+            return 2;
+        }
+        Err(Unanswered::CutShort) => {
+            eprintln!("cardboard ask: no answer came. The box's command may be ending");
+            return 2;
+        }
+    };
+    let _ = if code == 0 { writeln!(std::io::stdout(), "{text}") } else { writeln!(std::io::stderr(), "{text}") };
     code
 }
 

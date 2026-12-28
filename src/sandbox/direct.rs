@@ -201,10 +201,18 @@ impl Direct {
         let _ = names.set_nonblocking(true);
         let this_machine = if named { this_machine } else { String::new() };
         let mut direct = Direct { link, agent, names, given: BTreeMap::new(), used: 0, open: vec![], this_machine };
-        for (address, ports) in allow.addresses() {
-            direct.listen(address, &address.to_string(), &ports);
-        }
+        direct.written_out(allow);
         Ok(direct)
+    }
+
+    /// Listens for every address that is written out on the list and not listened for yet.
+    pub fn written_out(&mut self, allow: &Allow) {
+        for (address, ports) in allow.addresses() {
+            let host = address.to_string();
+            let new: Vec<u16> =
+                ports.into_iter().filter(|port| !self.open.iter().any(|(_, h, p)| *h == host && p == port)).collect();
+            self.listen(address, &host, &new);
+        }
     }
 
     /// Listens on an address of the copy's own for a host, on each of these ports. A port that something in the copy

@@ -47,10 +47,11 @@ impl Settings {
     }
 }
 
-/// A registry that is busy, or says to slow down, is asked again: five times more, after one second, then two, four,
-/// eight and sixteen, or after as long as the registry says. Registries hold back whoever asks from an address that
-/// many ask from, which a machine in a data centre is.
-const AGAIN: [&str; 4] = ["--retry", "5", "--retry-max-time", "60"];
+/// A registry that is busy, or says to slow down, is asked again: seven times more, after one second, then two, four
+/// and so on up to sixty-four, or after as long as the registry says. Registries hold back whoever asks from an
+/// address that many ask from, which a machine in a data centre is, and half a minute of asking again was seen not
+/// to outlast that: Amazon's public registry answered 429 to hosted runners for longer.
+const AGAIN: [&str; 4] = ["--retry", "7", "--retry-max-time", "150"];
 
 /// How a part of an image is packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

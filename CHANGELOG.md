@@ -8,7 +8,7 @@ has been a repository of its own since 2026-12-28.
 - `cardboard image pull IMAGE`, `image add NAME --from DIR|ARCHIVE|-`, `image list`, `image drop`. An image is
   fetched by its name from its registry. Its parts are fetched and unpacked at the same time, each in a sandbox
   that can write to that part's folder alone, held against its checksum as it goes by, and kept once under that
-  checksum. A registry that is busy is asked again.
+  checksum. A registry that is busy is asked again, for about two minutes.
 - `cardboard make NAME [--image IMAGE] [--of DIR]`: a box, with the image's system at `/` and the folder at
   `/work`, each under a layer of the box's own. An image that is not here is fetched.
 - `cardboard in NAME [OPTIONS] [-- COMMAND]`: a command in the box, as you or with `--as-root` as root over the
@@ -27,6 +27,10 @@ has been a repository of its own since 2026-12-28.
   up, each command with its words, how it ended, what it used, the hosts it asked for and the values that were
   put in, each mark with the files it sealed, each fork and each going back. No command runs that could not be
   written into it.
+- `cardboard in NAME --ask`: a command in the box asks for a host it was not given, with
+  `cardboard ask host HOST[:PORT] [--why WORDS] [--wait SECONDS]`, and waits. `cardboard asked NAME [--json]`
+  lists what is asked and `cardboard answer NAME N yes|no` answers it. A yes adds the host for as long as the
+  box's command runs. No answer is a no, and every asking is in the record.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.
