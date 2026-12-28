@@ -1932,10 +1932,25 @@ fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_sto
     // What it had said by the time it was looked at is kept, which is more than it may hold and not much more.
     assert!(kept > 20 << 20 && kept < 400 << 20, "{kept} bytes were kept");
     until("the box to be idle", || !dir.join("data/cardboard/boxes/a/cgroup").exists());
-    // A command that is started next has a file of its own to say things in.
-    assert_eq!(all(&["start", "a", "--", "sh", "-c", "echo again; sleep 60"]).0, "started: a\n");
-    until("the second command to speak", || all(&["said", "a"]).0 == "again\n");
+    // A command that is started next has a file of its own to say things in, and whoever follows what the one
+    // before said goes on with that file from its start, however much the one before had said.
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", "echo first; sleep 60"]).0, "started: a\n");
+    let mut c = Command::new(&built().0);
+    c.args(["said", "a", "--follow"]).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut following = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    until("the first of the two to speak", || all(&["said", "a"]).0 == "first\n");
+    // Stopped and started again within one look of whoever follows, as nearly as a test can.
+    let again = "echo again, and more of it than the one before said; sleep 60";
     assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", again]).0, "started: a\n");
+    until("the second command to speak", || all(&["said", "a"]).0 == "again, and more of it than the one before said\n");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
+    // It may have ended between the two, when it looked while the box ran nothing. Followed through, it has both.
+    let mut followed = String::new();
+    std::io::Read::read_to_string(following.stdout.as_mut().unwrap(), &mut followed).unwrap();
+    let _ = following.wait();
+    assert!(followed == "first\n" || followed == "first\nagain, and more of it than the one before said\n", "{followed:?}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 

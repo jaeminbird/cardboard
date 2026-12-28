@@ -960,6 +960,9 @@ pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
         return Err(running_already(name));
     }
     let said = found.dir.join("said");
+    // A file of its own, and not the last one made empty: whoever is following what the last command said sees that
+    // this is another file, and follows it from its start.
+    let _ = fs::remove_file(&said);
     let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
     let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
     let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
