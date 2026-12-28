@@ -730,8 +730,11 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 while wait.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
                     let began = Instant::now();
                     // A folder that the copy closed to reading can't be counted, and is not a way around the limit.
+                    // The limit is read after the count, which takes its time: a limit that was raised meanwhile is
+                    // the one the count is held against.
+                    let holds = held(&folders);
                     let most = mb.max(means.more_disk.map_or(0, |more| more.load(Ordering::Relaxed)));
-                    if held(&folders).is_none_or(|bytes| bytes > most << 20) {
+                    if holds.is_none_or(|bytes| bytes > most << 20) {
                         over.store(true, Ordering::Relaxed);
                         let _ = group.put("cgroup.kill", "1");
                         return;

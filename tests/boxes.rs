@@ -1997,12 +1997,16 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     assert!(all(&["log", "b"]).0.contains(&format!("a copy of {folder} at /work, as it was then")));
     // What was left in the store by a clearing that was cut short, and by a copy whose maker is gone, goes at the
     // next clearing. A copy that is being made by a program that is still there stays: no box knows it yet.
-    let (gone, dead) = (store.join(".gone-0123456789abcdef"), store.join(".frozen-999999999-0123456789abcdef"));
-    let live = store.join(format!(".frozen-{}-0123456789abcdef", std::process::id()));
+    let (gone, dead) = (store.join(".gone-0123456789abcdef"), store.join(".making-0123456789abcdef"));
+    let live = store.join(".making-fedcba9876543210");
     for left in [&gone, &dead, &live] {
         fs::create_dir_all(left.join("work")).unwrap();
         fs::write(left.join("work/file"), "left").unwrap();
     }
+    // Whoever makes a layer holds its folder for as long as that takes, as this test holds one here.
+    let held = fs::File::open(&live).unwrap();
+    // SAFETY: an open folder of this test's own.
+    assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&held), libc::LOCK_EX | libc::LOCK_NB) }, 0);
     assert_eq!(all(&["drop", "b"]).2, Some(0));
     assert!(!gone.exists() && !dead.exists() && live.join("work/file").exists());
     assert_eq!(layers(), 1);
@@ -2237,5 +2241,32 @@ fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
         record.contains("asked for the time of 2 processors: given") && record.contains("asked for 200 MB of disk: given"),
         "{record}"
     );
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_mark_that_cannot_be_written_down_leaves_what_the_box_wrote_where_it_lay() {
+    let dir = base("unsealed");
+    let repo = dir.join("repo");
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    assert_eq!(all(&["make", "a", "--of", repo.to_str().unwrap()]).0, "made: a\n");
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo written > /work/kept && echo done"]).0, "done");
+    // The box can't write down what it stands on: a folder lies where the new writing of it would go.
+    let in_the_way = dir.join("data/cardboard/boxes/a/box.json.new");
+    fs::create_dir(&in_the_way).unwrap();
+    let (_, told, code) = all(&["mark", "a"]);
+    assert!(code == Some(4) && told.contains("Nothing was sealed: what a wrote lies where it lay"), "{told}");
+    // No layer is left that no box knows, which the next clearing of layers would take with the box's work in it.
+    let layers = dir.join("data/cardboard/layers");
+    assert!(!layers.exists() || fs::read_dir(&layers).unwrap().next().is_none());
+    assert_eq!(all(&["history", "a"]).0, "");
+    assert_eq!(inside(&dir, "a", &[], &["cat", "/work/kept"]).0, "written");
+    // Once it can be written down, the mark holds what the box had written all along.
+    fs::remove_dir(&in_the_way).unwrap();
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    assert_eq!(all(&["changed", "a", "0", "1"]).0, "added    /work/kept\n");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

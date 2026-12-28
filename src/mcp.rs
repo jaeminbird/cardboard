@@ -385,7 +385,8 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             words.extend(command);
             if tool.name == "box_run" {
                 call.input = text("input")?;
-                call.seconds = Some(number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600));
+                // No longer than a day, whatever is asked: a time that can't be counted to is no time to wait for.
+                call.seconds = Some(number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600).min(86_400));
             }
         }
         "box_said" => {
@@ -439,8 +440,8 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             words.extend(["asked".to_string(), named("name")?, "--json".to_string()]);
             if let Some(seconds) = number("wait")? {
                 words.extend(["--wait".to_string(), seconds.to_string()]);
-                // The tool itself is given a little longer than the command it waits with.
-                call.seconds = Some(seconds + 30);
+                // The tool itself is given a little longer than the command it waits with, which takes an hour at most.
+                call.seconds = Some(seconds.min(3600) + 30);
             }
         }
         "box_answer" => {
@@ -803,6 +804,11 @@ mod tests {
         assert_eq!(said("box_stop", json!({"name": "a"})), Ok("stop a".to_string()));
         assert_eq!(said("box_asked", json!({"name": "a"})), Ok("asked a --json".to_string()));
         assert_eq!(said("box_asked", json!({"name": "a", "wait": 60})), Ok("asked a --json --wait 60".to_string()));
+        // A time that could not be counted to is cut to one that can, for the tool's own waiting.
+        let long = words(tool("box_asked"), &given(json!({"name": "a", "wait": u64::MAX}))).unwrap();
+        assert_eq!(long.seconds, Some(3630));
+        let long = words(tool("box_run"), &given(json!({"name": "a", "command": ["true"], "seconds": u64::MAX}))).unwrap();
+        assert_eq!(long.seconds, Some(86_400));
         assert_eq!(said("box_port", json!({"name": "a", "port": 3000})), Ok("port a 3000 --stay".to_string()));
         assert_eq!(
             said("box_port", json!({"name": "a", "port": 3000, "at": 8080})),

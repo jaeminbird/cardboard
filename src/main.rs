@@ -611,6 +611,12 @@ fn run(words: &[String]) -> Result<i32, String> {
             if follow {
                 loop {
                     let running = boxes::running(name)?;
+                    // A command that was started meanwhile says what it says from the start of the file again: it
+                    // is shorter then than what was read of it, and is read from its start.
+                    let read = std::io::Seek::stream_position(&mut more).unwrap_or(0);
+                    if more.metadata().is_ok_and(|is| is.len() < read) {
+                        let _ = std::io::Seek::rewind(&mut more);
+                    }
                     let mut some = vec![];
                     let _ = std::io::Read::read_to_end(&mut more, &mut some);
                     if out.write_all(&some).and_then(|()| out.flush()).is_err() || (some.is_empty() && !running) {
