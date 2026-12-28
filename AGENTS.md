@@ -21,6 +21,8 @@ src/fetch.rs       a registry: an image's name, the pass, a password that is kep
 src/record.rs      one record of what a box did: the lines, what a sealed layer holds, a line as a sentence
 src/store.rs       where images, parts, layers and boxes are kept, names that are safe as folder names, the time
 src/kept.rs        the cache folder, for what can be made again
+src/agents.rs      what it takes to put a known agent into a box, as a file describes it; `src/agents/` holds
+                   the file for each agent this program knows
 src/count.rs       a number with its noun, in the singular when there is one
 src/sandbox/mod.rs     one sandbox: what it is given (`Place`, `System`, `Means`), how it is started and what it
                        says when it is over (`Stayed`)
@@ -38,7 +40,7 @@ src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes.rs     real boxes: twenty-eight tests, with a registry of their own (tests/boxes/registry.py), a small
+tests/boxes.rs     real boxes: twenty-nine tests, with a registry of their own (tests/boxes/registry.py), a small
                    static program that is run inside (tests/boxes/probe.rs), a TLS host of their own, and what
                    is tried from inside a box that Landlock holds (tests/boxes/alone.py)
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an

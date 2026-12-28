@@ -1,0 +1,28 @@
+{
+  "image": "node:24-slim",
+  "with": [
+    "--allow", "api.anthropic.com",
+    "--allow", "claude.ai",
+    "--allow", "claude.com",
+    "--allow", "platform.claude.com",
+    "--memory", "4096",
+    "--processes", "1024",
+    "--env", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+    "--env", "DISABLE_AUTOUPDATER=1"
+  ],
+  "steps": [
+    {
+      "what": "git and ripgrep, from Debian",
+      "from": ["deb.debian.org"],
+      "as_root": true,
+      "run": ["sh", "-c", "apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates ripgrep > /dev/null"]
+    },
+    {
+      "what": "Claude Code, from npm",
+      "from": ["registry.npmjs.org"],
+      "as_root": true,
+      "run": ["npm", "install", "--global", "--no-fund", "--no-update-notifier", "--loglevel", "error", "@anthropic-ai/claude-code@latest"]
+    }
+  ],
+  "then": "cardboard in {name} -- claude"
+}

@@ -107,6 +107,11 @@ static TOOLS: [Tool; 20] = [
                 "Stand on a copy of the folder as it is now: what changes in the folder later is not seen.",
             ),
             Takes(
+                "agent",
+                "string",
+                "A box with an agent in it: `claude`, or the path of a file that describes another. The box stands on the agent's image, is entered with the hosts the agent talks to, and has the agent installed.",
+            ),
+            Takes(
                 "boundary",
                 "string",
                 "`landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image, network or marks.",
@@ -353,6 +358,9 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             if let Some(boundary) = text("boundary")? {
                 words.extend(["--boundary".to_string(), boundary]);
+            }
+            if let Some(agent) = text("agent")? {
+                words.extend(["--agent".to_string(), agent]);
             }
         }
         "box_run" | "box_start" => {
