@@ -2341,3 +2341,230 @@ fn a_mark_that_was_stopped_midway_has_what_it_moved_put_back_and_kept_until_then
     assert_eq!(inside(&dir, "b", &[], &["cat", "/work/kept"]).0, "written");
     assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
 }
+
+/// The version of Landlock this machine has, and whether the calls that Landlock does not hold are answered outside
+/// a box here, or refused. Nothing where this machine can hold no box by Landlock.
+fn landlock(dir: &Path) -> Option<(u32, bool)> {
+    let said = out(&cardboard(dir, &["machine"]));
+    let version = said.lines().find_map(|line| line.split_once("Landlock is here, in its version "))?.1;
+    let version = version.split(':').next()?.trim().parse().ok()?;
+    Some((version, said.contains("are answered outside")))
+}
+
+#[test]
+fn a_box_is_held_by_landlock_where_no_namespace_is_to_be_had() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = base("alone");
+    let Some((version, answered)) = landlock(&dir) else {
+        eprintln!("this machine can hold no box by Landlock, so none was held by it here");
+        return;
+    };
+    let (repo, outside) = (fs::canonicalize(dir.join("repo")).unwrap(), fs::canonicalize(&dir).unwrap().join("outside"));
+    fs::create_dir_all(&outside).unwrap();
+    let secret = outside.join("secret");
+    fs::write(&secret, "not the box's\n").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+    let written = fs::metadata(&secret).unwrap().modified().unwrap();
+    fs::write(repo.join("old"), "old\n").unwrap();
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boxes/alone.py"), repo.join("alone.py")).unwrap();
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let folder = repo.to_str().unwrap();
+
+    // What takes a namespace does not go with it, and that is said when the box is put up.
+    for (option, why) in [("--same-path", "works on a copy of the folder"), ("--frozen", "always on a copy")] {
+        let (text, code) = said(&["make", "a", "--of", folder, "--boundary", "landlock", option]);
+        assert!(code == Some(4) && text.contains(&format!("does not go with {option}")) && text.contains(why), "{text}");
+    }
+    let (text, code) = said(&["make", "a", "--image", "small", "--boundary", "landlock"]);
+    assert!(code == Some(4) && text.contains("does not go with --image"), "{text}");
+    let (text, code) = said(&["make", "a", "--boundary", "walls"]);
+    assert!(code == Some(4) && text.contains("a box is held by `namespaces` or by `landlock`"), "{text}");
+    assert_eq!(said(&["make", "a", "--of", folder, "--boundary", "landlock"]).1, Some(0));
+    let work = fs::canonicalize(dir.join("data/cardboard/boxes/a/files")).unwrap();
+    let (listed, _) = said(&["list"]);
+    let copied = format!("held by Landlock, on this machine's programs, with a copy of {folder} at {}", work.display());
+    assert!(listed.contains(&copied), "{listed}");
+
+    // A command starts in the box's copy of the folder, which lies where the box is kept, and runs this machine's
+    // programs. What it writes is in the copy, and the folder is as it was.
+    let sh = |script: &str| inside(&dir, "a", &[], &["sh", "-c", script]);
+    assert_eq!(sh("pwd; cat said; echo $HOME; echo $TMPDIR"), {
+        let kept = work.parent().unwrap().display();
+        (format!("{}\nfrom the folder\n{kept}/home\n{kept}/tmp", work.display()), Some(0))
+    });
+    assert_eq!(
+        sh("echo by the box > said && echo new > made && mkdir -p deep/er && rm old && touch ~/kept $TMPDIR/t").1,
+        Some(0)
+    );
+    assert_eq!(fs::read_to_string(repo.join("said")).unwrap(), "from the folder\n");
+    assert!(!repo.join("made").exists() && repo.join("old").exists());
+    // What it changed is where the copy and the folder differ, as a list and as a patch.
+    let (listed, code) = said(&["changed", "a"]);
+    let lines: Vec<String> = listed.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    let at = |file: &str| format!("{}/{file}", work.display());
+    let want = [
+        format!("added {}", at("deep/er/")),
+        format!("added {}", at("made")),
+        format!("deleted {}", at("old")),
+        format!("changed {}", at("said")),
+    ];
+    assert_eq!((lines, code), (want.to_vec(), Some(0)));
+    let (patch, _) = said(&["diff", "a"]);
+    assert!(patch.contains("--- a/said\n+++ b/said\n@@ -1 +1 @@\n-from the folder\n+by the box"), "{patch}");
+    // It has no layers, so nothing of it is marked, and what would take a network or a gate is not there yet.
+    for words in [&["mark", "a"][..], &["fork", "a", "b"], &["back", "a", "0"]] {
+        let (text, code) = said(words);
+        assert!(code == Some(4) && text.contains("a is held by Landlock, and such a box has no marks yet"), "{text}");
+    }
+    for option in ["--network", "--ask"] {
+        let (text, code) = said(&["in", "a", option, "--", "true"]);
+        assert!(code == Some(4) && text.contains(&format!("leave out {option}")), "{text}");
+    }
+    let (text, code) = said(&["port", "a", "8080"]);
+    assert!(code == Some(4) && text.contains("no network of its own"), "{text}");
+
+    // What it is held from, tried from inside against a file, a folder and a process out here. A file of this
+    // user's that the box was not given is neither read nor changed in any way, and neither is the process.
+    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+    let pid = other.id().to_string();
+    let (checked, code) =
+        inside(&dir, "a", &[], &["python3", "-S", "alone.py", secret.to_str().unwrap(), outside.to_str().unwrap(), &pid]);
+    assert_eq!(code, Some(0), "{checked}");
+    let answer = |name: &str| {
+        let line = checked.lines().find_map(|line| line.strip_prefix(&format!("{name}: ")));
+        line.unwrap_or_else(|| panic!("nothing about {name} in:\n{checked}")).to_string()
+    };
+    // Where this program answers the calls that Landlock does not hold, a file outside is refused as Landlock
+    // refuses one. Where nobody can answer them, they are refused whatever they name.
+    let (of_a_file, of_a_process) = if answered { ("EACCES", "done") } else { ("EPERM", "ESRCH") };
+    let held = [
+        ("read", "EACCES"),
+        ("list", "EACCES"),
+        ("write", "EACCES"),
+        ("make", "EACCES"),
+        ("rename", "EACCES"),
+        ("read through a link", "EACCES"),
+        ("mode", of_a_file),
+        ("times", of_a_file),
+        ("owner", of_a_file),
+        ("watch", of_a_file),
+        ("mode through a link", of_a_file),
+        ("mode by a way up", of_a_file),
+        ("watch on this machine's programs", of_a_file),
+        ("emptied by being opened", "EACCES"),
+        ("opened for neither reading nor writing", "EINVAL"),
+        ("pair of sockets that send to a name", "ESOCKTNOSUPPORT"),
+        ("the terminal of whoever started it", "ENXIO"),
+        ("a session of its own", "done True"),
+        ("flags of a file", "ENOTTY"),
+        ("how much of a file is left", "done"),
+        ("attribute", "ENOTSUP"),
+        ("attributes", "ENOTSUP"),
+        ("shared memory", "ENOSYS"),
+        ("queue", "ENOSYS"),
+        ("limit of another", "ESRCH"),
+        ("priority of another", "ESRCH"),
+        ("processor of another", "ESRCH"),
+        ("priority of everything", if answered { "EPERM" } else { "ESRCH" }),
+        ("memory of another", "EACCES"),
+        ("internet socket", "EAFNOSUPPORT"),
+        ("local socket", "EAFNOSUPPORT"),
+        ("namespace", "EPERM"),
+        ("typing into a terminal", "EPERM"),
+        // Its own, which it has as any program has: a pair of sockets, and its own limit and priority.
+        ("pair of sockets", "done"),
+        ("its own limit", "done"),
+        ("its own priority", "done"),
+        ("limit of its child", of_a_process),
+    ];
+    for (name, want) in held {
+        assert_eq!(answer(name), want, "{name} in:\n{checked}");
+    }
+    // What an older Landlock does not hold is refused by another error or, for a signal, not at all, which
+    // `cardboard machine` says.
+    for name in ["cut short", "link"] {
+        assert_ne!(answer(name), "done", "{name}");
+    }
+    if version >= 6 {
+        assert_eq!(answer("signal"), "EPERM");
+    }
+    let own = [
+        ("its own mode", "done 0o640"),
+        ("its own mode, by an open file", "done 0o604"),
+        ("its own times", "done 7"),
+        ("its own owner", "done"),
+        ("its own watch", "done"),
+        ("priority of its child", "done 3"),
+    ];
+    for (name, want) in own {
+        let refused = if name.ends_with("child") { "ESRCH" } else { "EPERM" };
+        assert_eq!(answer(name), if answered { want } else { refused }, "{name} in:\n{checked}");
+    }
+    let is = fs::metadata(&secret).unwrap();
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "not the box's\n");
+    assert_eq!((is.permissions().mode() & 0o7777, is.modified().unwrap()), (0o600, written));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    let scheduled = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    assert_eq!(scheduled.rsplit_once(") ").unwrap().1.split(' ').nth(16), Some("0"), "{scheduled}");
+    let limits = fs::read_to_string(format!("/proc/{pid}/limits")).unwrap();
+    let files = limits.lines().find(|line| line.starts_with("Max open files")).unwrap();
+    assert!(!files.split_whitespace().any(|word| word == "64"), "{files}");
+    other.kill().unwrap();
+    other.wait().unwrap();
+
+    // Its limits are a cgroup's, as any box's.
+    let big = "x = bytearray(300 << 20); print(len(x))";
+    let (text, code) = inside(&dir, "a", &["--memory", "64"], &["python3", "-S", "-c", big]);
+    assert!(code == Some(137) && text.contains("a went over its 64 MB of memory"), "{text}");
+
+    // A second command beside one that runs is under the same boundary and in the same cgroup, and a stop reaches
+    // the first.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["sleep", "30"]);
+    until("the first command to run", || running.exists());
+    let (text, code) = sh(&format!("cat made && cat {}", secret.display()));
+    assert!(code == Some(1) && text.starts_with("new\n") && text.contains("Permission denied"), "{text}");
+    let (theirs, _) = sh("cat /proc/self/cgroup");
+    let ours = fs::read_to_string(&running).unwrap();
+    assert!(ours.trim().ends_with(theirs.trim_start_matches("0::")), "{theirs} is not {ours}");
+    let (text, code) = inside(&dir, "a", &["--memory", "64"], &["true"]);
+    assert!(code == Some(4) && text.contains("leave out --memory"), "{text}");
+    let began = std::time::Instant::now();
+    assert_eq!(said(&["stop", "a"]), ("stopped: a".to_string(), Some(0)));
+    first.wait().unwrap();
+    assert!(began.elapsed() < std::time::Duration::from_secs(5), "the command was not told to end");
+
+    // Its work is taken into the folder as any box's. What was done in the folder since the box was put up is not
+    // the box's work, and stays as it is: a file made there, and one written again that the box only read.
+    fs::write(repo.join("since"), "made out here since\n").unwrap();
+    fs::write(repo.join("alone.py"), "written again out here\n").unwrap();
+    let (text, code) = said(&["take", "a"]);
+    assert!(code == Some(0) && text.starts_with(&format!("taken out of a into {folder}")), "{text}");
+    assert_eq!(fs::read_to_string(repo.join("said")).unwrap(), "by the box\n");
+    assert!(repo.join("deep/er").is_dir() && repo.join("made").exists() && !repo.join("old").exists());
+    assert_eq!(fs::read_to_string(repo.join("since")).unwrap(), "made out here since\n");
+    assert_eq!(fs::read_to_string(repo.join("alone.py")).unwrap(), "written again out here\n");
+    // And then nothing of it is left to take.
+    let (listed, _) = said(&["changed", "a"]);
+    assert!(!listed.contains(&at("said")) && !listed.contains(&at("made")) && !listed.contains("alone.py"), "{listed}");
+    let (record, _) = said(&["log", "a"]);
+    assert!(record.lines().next().unwrap().contains("put up to be held by Landlock"), "{record}");
+
+    // When the program that holds the box is ended before its command, nothing tells what the command started to
+    // end. It is ended by whoever next asks after the box, and the box is taken apart.
+    let mut first = started(&dir, "a", &[], &["sh", "-c", "sleep 300 & sleep 300"]);
+    let left = || fs::read_to_string(fs::read_to_string(&running).unwrap_or_default().trim().to_string() + "/cgroup.procs");
+    until("both of its processes to run", || left().is_ok_and(|processes| processes.lines().count() >= 3));
+    let processes: Vec<String> = left().unwrap().lines().map(String::from).collect();
+    first.kill().unwrap();
+    first.wait().unwrap();
+    until("the command to end with its program", || left().is_ok_and(|processes| processes.lines().count() <= 2));
+    let alive = |pid: &String| fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z"));
+    assert!(processes.iter().any(alive), "nothing was left running, so nothing is shown here");
+    assert_eq!(said(&["drop", "a"]).1, Some(0));
+    until("what was left to end", || !processes.iter().any(alive));
+    assert!(!dir.join("data/cardboard/boxes/a").exists());
+}

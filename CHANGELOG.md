@@ -115,6 +115,18 @@ has been a repository of its own since 2026-12-28.
 - A box's home folder is sealed by a mark, stood on by a fork and brought back by going back, as its work and
   its system are. It was one folder for the life of the box, and a fork began with an empty one.
 - `cardboard list`, `drop`, `machine`.
+- `cardboard make NAME [--of DIR] --boundary landlock` puts up a box that stands in no namespace, for machines
+  that forbid them: on this machine's programs and a whole copy of the folder, held by Landlock, by a filter that
+  refuses what namespaces would have held, and by cardboard itself, which answers from outside the calls about a
+  file's mode, owner, times and watches that Landlock does not hold. Where a program can have no listener for its
+  calls, as in WSL 2, those are refused, and `CARDBOARD_CALLS=refused` asks for that anywhere. `changed`, `diff`
+  and `take` tell what the box changed since its copy was made, by what was written down of the copy then, and
+  leave alone what became of the folder meanwhile, also when the work is taken a second time. Such a box has no image, no network and no marks yet, and
+  needs a cgroup. `cardboard machine` says whether this machine can hold one and which way its calls go.
+- `cardboard take` no longer takes a file away where the box left a pipe, a socket or a device in its place, which
+  it writes nowhere.
+- A box that is written down as running while nobody holds it has what is left of its sandbox ended by whoever
+  next asks after it.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.
 - The sandbox is a library too, `cardboard::sandbox`, which shaketable's copies and checks run in.

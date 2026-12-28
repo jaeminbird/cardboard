@@ -171,6 +171,14 @@ pub fn told(kept: &str) -> String {
             };
             let frozen = line.get("frozen").and_then(Value::as_bool).unwrap_or(false);
             let work = if frozen { format!("a copy of {work}, as it was then") } else { work };
+            // A box that is held by Landlock runs this machine's programs and works on a copy where the box is kept.
+            if text("boundary") == Some("landlock") {
+                let of = text("of").map_or("an empty folder".to_string(), |of| format!("a copy of {of}"));
+                return format!(
+                    "put up to be held by Landlock, on this machine's programs, with {of} at {}",
+                    text("shown").unwrap_or("?")
+                );
+            }
             let from = line.get("from").map_or(String::new(), |from| {
                 let at = mark(from.get("mark").and_then(Value::as_u64));
                 format!(", as a fork of {} at {at}", from.get("box").and_then(Value::as_str).unwrap_or("a box"))

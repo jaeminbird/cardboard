@@ -1,11 +1,13 @@
 //! One throwaway sandbox: bubblewrap for files, network and processes, a cgroup for limits and usage.
 
 mod bwrap;
+mod calls;
 mod cgroup;
 pub mod direct;
 mod filter;
 pub mod inside;
 mod join;
+pub mod landlock;
 pub mod places;
 pub mod proxy;
 pub mod secret;
@@ -13,7 +15,7 @@ pub mod tty;
 
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
 pub use cgroup::{Bound, Cgroups, NO_LIMIT, bound, free_mb, raise, sleep, wake, words};
-pub use join::{forward, join};
+pub use join::{Joined, forward, join};
 pub use proxy::{Allow, Listed};
 
 use bwrap::bwrap;
@@ -94,6 +96,10 @@ pub struct Place<'a> {
     /// What the home folder lies over, from the bottom up: what was sealed of it before. Without any, the home
     /// folder is `keep/home` itself.
     pub home: &'a [PathBuf],
+    /// Held by Landlock and the filter alone, in no namespace of its own: for a machine that forbids them. Nothing
+    /// is mounted then. The work is a folder of this machine at its own path, the system is this machine's, and
+    /// of the rest of a place only its tools, its variables and where a command starts are used.
+    pub alone: bool,
 }
 
 /// A system that is a sandbox's own: layers that are only read, with a folder on top that takes what is written to
@@ -228,7 +234,8 @@ pub fn run(
 /// one, and a deleted one, which an overlay has to note in the folder.
 pub fn probe(keep: Option<&Path>) -> Result<(), String> {
     let work = Path::new(places::WORK);
-    let nothing = Place { layers: &[], tools: &[], env: &[], root: None, system: None, work, start: None, home: &[] };
+    let nothing =
+        Place { layers: &[], tools: &[], env: &[], root: None, system: None, work, start: None, home: &[], alone: false };
     let mut c = bwrap(&nothing, false);
     let mut script = "true";
     if let Some(keep) = keep {
@@ -442,7 +449,19 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             libc::signal(signal, handler);
         }
     }
+    // Where the sandbox is, for whoever asks while it runs, and which cgroup that is, should the name be given
+    // to another later. Both go when this function is left, however it is left.
+    struct Noted(PathBuf, PathBuf);
+    impl Drop for Noted {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+            let _ = fs::remove_file(&self.1);
+        }
+    }
     let note = keep.join("cgroup");
+    let noted = Noted(note.clone(), keep.join("cgroup.is"));
+    let which = fs::metadata(&group.0).map(|is| is.ino()).map_err(during(group.0.display()))?;
+    fs::write(&noted.1, which.to_string()).map_err(during(noted.1.display()))?;
     fs::write(&note, group.0.as_os_str().as_bytes()).map_err(during(note.display()))?;
     // /tmp on disk: kept in memory it would count against the limit. It starts empty every time.
     let (home, tmp) = (keep.join("home"), keep.join("tmp"));
@@ -515,148 +534,158 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     }
     env.extend(place.env.iter().cloned());
     let place = &Place { env: &env, ..*place };
-    let mut c = bwrap(place, false);
-    if as_root {
-        c.arg("--ro-bind").arg(&apt).arg("/run/apt.conf");
-    }
-    // A system of the sandbox's own keeps its /etc. The two files a sandbox needs its own of are laid over it from
-    // out here, so that they are in no layer: the one that names this host, and the one that says where names are
-    // asked, which the sandbox's first program writes.
-    if let Some(system) = place.system {
-        // What an earlier command with values or rules left where a system keeps its list of authorities: an empty
-        // file, which this side laid its own list over. Left there, a command with neither would find its system's
-        // list empty.
-        for list in secret::LISTS {
-            let left = system.top.join(list.trim_start_matches('/'));
-            if left.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
-                let _ = fs::remove_file(&left);
-            }
-        }
-        // Every place where something is mounted is made real in the box's own top, which lies over every layer:
-        // an image, or what the box's root wrote, may hold a link there, and a mount would follow it.
-        for folder in places::FOLDERS {
-            places::real(&system.top, folder, true)?;
-        }
-        for file in places::FILES {
-            places::real(&system.top, file, false)?;
-        }
-        for tool in place.tools {
-            places::real(&system.top, tool, true)?;
-        }
-        let (hosts, resolver) = (keep.join("hosts"), keep.join("resolv.conf"));
-        fs::write(&hosts, "127.0.0.1 localhost\n::1 localhost ip6-localhost\n").map_err(during(hosts.display()))?;
-        fs::write(&resolver, "").map_err(during(resolver.display()))?;
-        c.arg("--ro-bind").arg(&hosts).arg("/etc/hosts").arg("--bind").arg(&resolver).arg("/etc/resolv.conf");
-    }
-    // The system takes writes from root alone. For any other command it is closed once everything is in place:
-    // /work, the home folder and /tmp are mounts of their own and stay open.
-    let closed: &[&str] = if place.system.is_some() && !as_root { &["--remount-ro", "/"] } else { &[] };
-    // What the sandbox's first program is told about whom it starts the command as.
-    let who: &[&str] = match place.system {
-        Some(system) if system.as_root => &["--as", "root"],
-        Some(_) => &["--as", "system"],
-        None => &[],
-    };
-    // The home folder: what was sealed of it before, with `keep/home` on top, or that folder alone.
-    for layer in place.home {
-        c.arg("--overlay-src").arg(layer);
-    }
-    match place.home.is_empty() {
-        true => c.arg("--bind").arg(&home).arg("/home/user"),
-        false => {
-            let beside = keep.join("home-work");
-            fs::create_dir_all(&beside).map_err(during(beside.display()))?;
-            c.arg("--overlay").arg(&home).arg(&beside).arg("/home/user")
-        }
-    };
-    c.arg("--bind").arg(&tmp).arg("/tmp");
-    // Where the work is shown is a place something is mounted at, and is made real as the others are: in the home
-    // folder or in /tmp when it lies in one of them, which are folders of this machine's that are mounted there, and
-    // else in the top of the box's system.
-    // The folder a command starts in is made the same way, so that it is there and no link leads out of it.
-    for folder in [Some(place.work), place.start].into_iter().flatten() {
-        let below = |own: &str| folder.strip_prefix(own).ok();
-        match (below("/home/user"), below("/tmp"), place.system) {
-            (Some(rest), _, _) => places::real(&home, rest, true)?,
-            (_, Some(rest), _) => places::real(&tmp, rest, true)?,
-            (_, _, Some(system)) => places::real(&system.top, folder, true)?,
-            _ => {}
-        }
-    }
-    // After the home folder and /tmp, for the same reason: mounted before them, it would lie under them.
-    for l in place.layers {
-        c.arg("--overlay-src").arg(l);
-    }
-    // With nothing under it, the work is the folder itself: an overlay needs something to lie on.
-    match place.layers.is_empty() {
-        true => c.arg("--bind").arg(keep.join("files")).arg(place.work),
-        false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg(place.work),
-    };
-    c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.start.unwrap_or(place.work));
-    // The same program under the names a command in the sandbox knows it by, and the folder its questions go
-    // through.
-    c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--ro-bind").arg(&exe).arg("/run/bin/cardboard");
-    c.arg("--bind").arg(&ask).arg("/run/ask");
-    if let Some((_, theirs)) = &proxied {
-        let theirs = theirs.as_raw_fd();
-        for &f in place.of_the_host(&["/etc/pki", "/etc/ca-certificates"]) {
-            c.args(["--ro-bind-try", f, f]);
-        }
-        if secure.is_some() {
-            // The list under a name of its own, and in place of the system's list wherever the copy's system keeps
-            // one, for the programs that ask no variable.
-            c.arg("--ro-bind").arg(&authorities).arg(secret::LIST);
-            // Where the system keeps such a list as a file that no link leads to: in a box's system, in the highest
-            // layer that has anything at that path; else under a root, or on this machine.
-            let outside = place.root.map_or(Path::new("/"), |root| root.path());
-            let kept = |list: &str| match place.system {
-                Some(system) => {
-                    let has = |layer: &&PathBuf| layer.join(list.trim_start_matches('/')).symlink_metadata().is_ok();
-                    system.layers.iter().rev().find(has).is_some_and(|layer| places::plain_file(layer, list))
-                }
-                None => places::plain_file(outside, list),
-            };
-            for list in secret::LISTS {
-                // In a box the place is made real in its top first, as every place is that something is laid over.
-                if kept(list) {
-                    if let Some(system) = place.system {
-                        places::real(&system.top, list, false)?;
-                    }
-                    c.arg("--ro-bind").arg(&authorities).arg(list);
-                }
-            }
-        }
-        c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--proxy", &theirs.to_string()]);
-        // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find this socket open.
-        unsafe {
-            c.pre_exec(move || match libc::fcntl(theirs, libc::F_SETFD, 0) {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
-            });
-        }
-    } else if means.network {
-        // pasta makes this process root in a user namespace of its own, so the sandbox is told who its user really is.
-        // SAFETY: these only read numbers and can't fail.
-        let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
-        c.arg("--share-net");
-        // Root in a box stays root: it was said so where the system was laid out.
-        if !as_root {
-            c.args(["--uid", &user.to_string(), "--gid", &group.to_string()]);
-        }
-        for &f in place.of_the_host(&["/etc/nsswitch.conf", "/etc/pki", "/etc/ca-certificates"]) {
-            c.args(["--ro-bind-try", f, f]);
-        }
-        c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--resolver", RESOLVER]);
+    let alone = place.alone;
+    // In a sandbox that stands in no namespace, the calls that Landlock does not hold are answered here: the
+    // command hands over the file they come through, by the one end of this, before it becomes the command.
+    let answering = if alone { Some(UnixStream::pair().map_err(during("a socket for the command"))?) } else { None };
+    let holds = landlock::held(place, &home, &tmp, &group.0);
+    let mut c = if let Some((_, theirs)) = &answering {
+        landlock::command(&exe, place, &home, &tmp, theirs, command)
     } else {
-        c.args(closed).args(["--", "/run/inside", "inside"]).args(who);
-    }
-    c.arg("--").args(command);
-    let mut c = if means.network { pasta(&c)? } else { c };
+        let mut c = bwrap(place, false);
+        if as_root {
+            c.arg("--ro-bind").arg(&apt).arg("/run/apt.conf");
+        }
+        // A system of the sandbox's own keeps its /etc. The two files a sandbox needs its own of are laid over it from
+        // out here, so that they are in no layer: the one that names this host, and the one that says where names are
+        // asked, which the sandbox's first program writes.
+        if let Some(system) = place.system {
+            // What an earlier command with values or rules left where a system keeps its list of authorities: an empty
+            // file, which this side laid its own list over. Left there, a command with neither would find its system's
+            // list empty.
+            for list in secret::LISTS {
+                let left = system.top.join(list.trim_start_matches('/'));
+                if left.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
+                    let _ = fs::remove_file(&left);
+                }
+            }
+            // Every place where something is mounted is made real in the box's own top, which lies over every layer:
+            // an image, or what the box's root wrote, may hold a link there, and a mount would follow it.
+            for folder in places::FOLDERS {
+                places::real(&system.top, folder, true)?;
+            }
+            for file in places::FILES {
+                places::real(&system.top, file, false)?;
+            }
+            for tool in place.tools {
+                places::real(&system.top, tool, true)?;
+            }
+            let (hosts, resolver) = (keep.join("hosts"), keep.join("resolv.conf"));
+            fs::write(&hosts, "127.0.0.1 localhost\n::1 localhost ip6-localhost\n").map_err(during(hosts.display()))?;
+            fs::write(&resolver, "").map_err(during(resolver.display()))?;
+            c.arg("--ro-bind").arg(&hosts).arg("/etc/hosts").arg("--bind").arg(&resolver).arg("/etc/resolv.conf");
+        }
+        // The system takes writes from root alone. For any other command it is closed once everything is in place:
+        // /work, the home folder and /tmp are mounts of their own and stay open.
+        let closed: &[&str] = if place.system.is_some() && !as_root { &["--remount-ro", "/"] } else { &[] };
+        // What the sandbox's first program is told about whom it starts the command as.
+        let who: &[&str] = match place.system {
+            Some(system) if system.as_root => &["--as", "root"],
+            Some(_) => &["--as", "system"],
+            None => &[],
+        };
+        // The home folder: what was sealed of it before, with `keep/home` on top, or that folder alone.
+        for layer in place.home {
+            c.arg("--overlay-src").arg(layer);
+        }
+        match place.home.is_empty() {
+            true => c.arg("--bind").arg(&home).arg("/home/user"),
+            false => {
+                let beside = keep.join("home-work");
+                fs::create_dir_all(&beside).map_err(during(beside.display()))?;
+                c.arg("--overlay").arg(&home).arg(&beside).arg("/home/user")
+            }
+        };
+        c.arg("--bind").arg(&tmp).arg("/tmp");
+        // Where the work is shown is a place something is mounted at, and is made real as the others are: in the home
+        // folder or in /tmp when it lies in one of them, which are folders of this machine's that are mounted there, and
+        // else in the top of the box's system.
+        // The folder a command starts in is made the same way, so that it is there and no link leads out of it.
+        for folder in [Some(place.work), place.start].into_iter().flatten() {
+            let below = |own: &str| folder.strip_prefix(own).ok();
+            match (below("/home/user"), below("/tmp"), place.system) {
+                (Some(rest), _, _) => places::real(&home, rest, true)?,
+                (_, Some(rest), _) => places::real(&tmp, rest, true)?,
+                (_, _, Some(system)) => places::real(&system.top, folder, true)?,
+                _ => {}
+            }
+        }
+        // After the home folder and /tmp, for the same reason: mounted before them, it would lie under them.
+        for l in place.layers {
+            c.arg("--overlay-src").arg(l);
+        }
+        // With nothing under it, the work is the folder itself: an overlay needs something to lie on.
+        match place.layers.is_empty() {
+            true => c.arg("--bind").arg(keep.join("files")).arg(place.work),
+            false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg(place.work),
+        };
+        c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.start.unwrap_or(place.work));
+        // The same program under the names a command in the sandbox knows it by, and the folder its questions go
+        // through.
+        c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--ro-bind").arg(&exe).arg("/run/bin/cardboard");
+        c.arg("--bind").arg(&ask).arg("/run/ask");
+        if let Some((_, theirs)) = &proxied {
+            let theirs = theirs.as_raw_fd();
+            for &f in place.of_the_host(&["/etc/pki", "/etc/ca-certificates"]) {
+                c.args(["--ro-bind-try", f, f]);
+            }
+            if secure.is_some() {
+                // The list under a name of its own, and in place of the system's list wherever the copy's system keeps
+                // one, for the programs that ask no variable.
+                c.arg("--ro-bind").arg(&authorities).arg(secret::LIST);
+                // Where the system keeps such a list as a file that no link leads to: in a box's system, in the highest
+                // layer that has anything at that path; else under a root, or on this machine.
+                let outside = place.root.map_or(Path::new("/"), |root| root.path());
+                let kept = |list: &str| match place.system {
+                    Some(system) => {
+                        let has = |layer: &&PathBuf| layer.join(list.trim_start_matches('/')).symlink_metadata().is_ok();
+                        system.layers.iter().rev().find(has).is_some_and(|layer| places::plain_file(layer, list))
+                    }
+                    None => places::plain_file(outside, list),
+                };
+                for list in secret::LISTS {
+                    // In a box the place is made real in its top first, as every place is that something is laid over.
+                    if kept(list) {
+                        if let Some(system) = place.system {
+                            places::real(&system.top, list, false)?;
+                        }
+                        c.arg("--ro-bind").arg(&authorities).arg(list);
+                    }
+                }
+            }
+            c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--proxy", &theirs.to_string()]);
+            // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find this socket open.
+            unsafe {
+                c.pre_exec(move || match libc::fcntl(theirs, libc::F_SETFD, 0) {
+                    0 => Ok(()),
+                    _ => Err(std::io::Error::last_os_error()),
+                });
+            }
+        } else if means.network {
+            // pasta makes this process root in a user namespace of its own, so the sandbox is told who its user really is.
+            // SAFETY: these only read numbers and can't fail.
+            let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
+            c.arg("--share-net");
+            // Root in a box stays root: it was said so where the system was laid out.
+            if !as_root {
+                c.args(["--uid", &user.to_string(), "--gid", &group.to_string()]);
+            }
+            for &f in place.of_the_host(&["/etc/nsswitch.conf", "/etc/pki", "/etc/ca-certificates"]) {
+                c.args(["--ro-bind-try", f, f]);
+            }
+            c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--resolver", RESOLVER]);
+        } else {
+            c.args(closed).args(["--", "/run/inside", "inside"]).args(who);
+        }
+        c.arg("--").args(command);
+        if means.network { pasta(&c)? } else { c }
+    };
     within(&mut c, &group)?;
     // A stop that a terminal sends goes to every program of this one's group, and what makes the sandbox would end
     // of it, and the sandbox with it, before the command was told anything. In a group of its own it is told
     // nothing by the terminal, and the command is told by this program.
-    if means.gently {
+    // A sandbox in no namespace starts a session of its own, which is a group of its own too.
+    if means.gently && !alone {
         c.process_group(0);
     }
     // Ctrl-C and `kill` end the sandbox, not this program, which then tidies up as it would anyway.
@@ -685,6 +714,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let (proxy, theirs) = proxied.unzip();
     let over_disk = AtomicBool::new(false);
     let ended = AtomicBool::new(false);
+    // The process of the command itself, where that is the one that is started here.
+    let started = std::sync::atomic::AtomicU32::new(0);
     let status = std::thread::scope(|scope| {
         let (done, wait) = std::sync::mpsc::channel::<()>();
         if let Some(asked) = means.asked {
@@ -696,7 +727,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             });
         }
         if let Some((hears, _)) = &told {
-            let (group, mut hears, ended) = (&group, hears, &ended);
+            let (group, mut hears, ended, started) = (&group, hears, &ended, &started);
             scope.spawn(move || {
                 let mut word = [0u8; 1];
                 // One byte for a stop, and another one when the command has ended. A stop that comes as the command
@@ -707,8 +738,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 // The command is told what this program was told. Its process is found by its number out here.
                 let signal = STOPPED_BY.load(Ordering::Relaxed);
                 // SAFETY: a signal to a process of this user's own, by its number.
-                let passed =
-                    join::command_process(&group.0).is_ok_and(|pid| unsafe { libc::kill(pid as libc::pid_t, signal) } == 0);
+                // In a sandbox that stands in no namespace it is the process this program started.
+                let command = match started.load(Ordering::Relaxed) {
+                    0 => join::command_process(&group.0),
+                    pid => Ok(pid),
+                };
+                let passed = command.is_ok_and(|pid| unsafe { libc::kill(pid as libc::pid_t, signal) } == 0);
                 // Then it has a while to end by itself. A second stop, or the end of the while, ends everything.
                 let mut wait = [libc::pollfd { fd: hears.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
                 // SAFETY: one entry, as said.
@@ -743,7 +778,30 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 }
             });
         }
-        let status = c.spawn().and_then(|mut child| {
+        if answering.is_some() {
+            calls::adopts();
+        }
+        let begun = c.spawn();
+        if begun.is_err() && answering.is_some() {
+            calls::releases();
+        }
+        let status = begun.and_then(|mut child| {
+            if let Some((ours, theirs)) = answering {
+                started.store(child.id(), Ordering::Relaxed);
+                drop(theirs);
+                // A command that could not be held says so and ends, and hands nothing over. Neither does one
+                // whose calls are refused where they could be answered.
+                match proxy::take(&ours) {
+                    Ok(listener) => {
+                        let (held, ended, first) = (holds, &ended, child.id());
+                        scope.spawn(move || {
+                            calls::answer(&listener, &held, ended, first);
+                            calls::releases();
+                        });
+                    }
+                    Err(_) => calls::releases(),
+                }
+            }
             // From here on only the sandbox holds the other end, so the proxy sees it go.
             drop(theirs);
             if stopped() {
@@ -771,12 +829,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         None => TOLD.store(-1, Ordering::Relaxed),
     }
     drop(told);
-    let _ = fs::remove_file(&note);
+    drop(noted);
     // The kernel leaves this unreadable, which would stop anyone from deleting the folder.
     for beside in ["work/work", "home-work/work"] {
         let _ = fs::set_permissions(keep.join(beside), fs::Permissions::from_mode(0o700));
     }
-    let status = status.map_err(|e| format!("bwrap: {e}"))?;
+    let status = status.map_err(|e| format!("{}: {e}", if alone { "starting the command" } else { "bwrap" }))?;
     let (allowed, refused) = proxy.map(proxy::Proxy::end).unwrap_or_default();
     Ok(Stayed {
         code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),

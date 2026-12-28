@@ -155,6 +155,32 @@ program for that processor among the files of its release.
   started 8,355 and 8,359 when it was refused one. What its limit on processes counts was not looked into.
 - Two hundred at once were not taken with Sandlock or Firejail.
 
+## A box held by Landlock, beside a box in namespaces, Firejail, Docker, Podman and no sandbox
+
+Taken on 2026-12-28 on the development machine, three rounds, all three given: 20 processors, 15.9 GB, kernel
+6.18 in WSL 2, ext4, Landlock in its seventh version, Docker and Podman with `ubuntu:26.04` already there,
+Firejail with `--noprofile --net=none`. On this machine a box held by Landlock has the calls that Landlock does
+not hold refused and not answered; with them answered it was not measured. The folder was `/usr/include` copied
+once: 2,603 files, 30 MB. Each figure is one command with its start, but for the first row, which is twenty. The
+work was done once in each before anything was timed.
+
+| | No sandbox | Firejail | A box held by Landlock | A box in namespaces | `docker run --rm` | `podman run --rm` |
+|---|---|---|---|---|---|---|
+| Twenty commands, one after the other | 0.01, 0.01, 0.01 s | 0.03, 0.03, 0.03 s | 0.25, 0.20, 0.25 s | 1.44, 1.19, 1.25 s | 6.23, 6.21, 6.45 s | 5.85, 6.33, 6.20 s |
+| 5,000 files of 2 bytes made, read and removed | 0.07, 0.07, 0.07 s | 0.07, 0.07, 0.07 s | 0.08, 0.15, 0.13 s | 0.19, 0.17, 0.18 s | 0.41, 0.38, 0.37 s | 0.42, 0.39, 0.39 s |
+| Counting to 300,000 in the shell | 0.21, 0.21, 0.21 s | 0.21, 0.21, 0.21 s | 0.26, 0.25, 0.25 s | 0.29, 0.26, 0.26 s | 0.50, 0.55, 0.50 s | 0.50, 0.45, 0.53 s |
+| Reading the tree | 0.03, 0.03, 0.03 s | 0.03, 0.03, 0.03 s | 0.08, 0.07, 0.12 s | 0.12, 0.10, 0.11 s | 0.33, 0.33, 0.36 s | 0.28, 0.34, 0.34 s |
+
+Putting a box up on that folder and taking it apart: 0.01 s and under 0.01 s in namespaces, in all three rounds,
+and 0.08 s and 0.02 s held by Landlock, in all three, which copies the folder and reads every file of it once
+for its checksum.
+
+- **A command in a box held by Landlock starts sooner than in a box in namespaces** on this machine, and both far
+  sooner than a container that is made for each command. Firejail and no sandbox are sooner than either.
+- **Firejail and Docker and Podman wrote to the folder itself here.** A box wrote to its own top or its own copy.
+- Not measured: a folder of a size that takes long to copy, a file system that shares what two files hold, and
+  any of it on a hosted runner or on ARM64.
+
 ## Boxes, measured as cardboard: earlier rounds
 
 From an image's name to a command in it, with the image not yet fetched, beside `docker run` of the same image

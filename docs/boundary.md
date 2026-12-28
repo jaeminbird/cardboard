@@ -1,6 +1,7 @@
 # What holds a box
 
-A box is held by three things at once. Each is put on before the command starts, covers everything the command
+A box is held by three things at once. (Where namespaces are forbidden it is held another way, by
+[Landlock](#where-namespaces-are-forbidden-a-box-held-by-landlock).) Each is put on before the command starts, covers everything the command
 starts and a command that joins, and can't be taken off from inside.
 
 1. **Namespaces.** The box has its own processes, its own mounts, its own network with nothing in it, its own host
@@ -53,7 +54,7 @@ that joins, and can't be taken off from inside.
 | `bpf`, `perf_event_open`, `userfaultfd` | Tools for looking into the kernel and for holding it still at a chosen moment | not permitted |
 | `io_uring_setup`, `io_uring_enter`, `io_uring_register` | A large and young part of the kernel that no build needs | no such call, as on a kernel without it: programs go back to what they did before |
 | `add_key`, `request_key`, `keyctl` | The kernel's store of keys | not permitted |
-| `mount`, `umount2`, `pivot_root`, `open_tree`, `move_mount`, `fsopen`, `fsconfig`, `fsmount`, `fspick`, `mount_setattr`, `open_by_handle_at`, `fanotify_init`, `syslog`, `kexec_load`, `kexec_file_load`, `init_module`, `finit_module`, `delete_module` | A box has no right to any of them as it is. The filter is the second lock | not permitted |
+| `mount`, `umount2`, `pivot_root`, `open_tree`, `move_mount`, `fsopen`, `fsconfig`, `fsmount`, `fspick`, `mount_setattr`, `open_tree_attr`, `open_by_handle_at`, `fanotify_init`, `syslog`, `kexec_load`, `kexec_file_load`, `init_module`, `finit_module`, `delete_module` | A box has no right to any of them as it is. The filter is the second lock | not permitted |
 | `socket` for any family but local sockets, IPv4, IPv6 and netlink | The other families are not kept apart by a network of the box's own. Among them are the sockets to a hypervisor, which a box with no network could open before, and those to the kernel's ciphers and to radio and bus hardware | family not supported |
 | A netlink socket for anything but routing | Its other kinds set up firewalls, auditing and encryption in the kernel, which is where several of its faults were | protocol not supported |
 | `socketpair` for any family but local sockets | Asking for a pair of another family makes the kernel load that family's code | family not supported |
@@ -68,13 +69,127 @@ that joins, and can't be taken off from inside.
   stops. On ARM64 a 32-bit program does not run in a box.
 - `strace -f` in a box shows a refused call with its error, which is how to tell that the filter was the reason.
 
+## Where namespaces are forbidden: a box held by Landlock
+
+Inside most containers no program may make a namespace, and the box above does not start. There a box is put up
+with `cardboard make NAME --of DIR --boundary landlock`. It stands in no namespace and nothing is mounted for it.
+
+- **Its programs are this machine's,** read and run where they are: `/usr` and what links into it, the few files
+  of `/etc` that programs read to find their libraries, certificates, time zone and users, `/proc`, and the
+  devices that hold nothing.
+- **Its work is a whole copy of `DIR`,** in the folder where the box is kept, and that is where a command starts.
+  Where the file system can share what two files hold, nothing is copied but names. Beside it the box has a home
+  folder and a folder for temporary files. Those three are all it can write to.
+- **`cardboard changed`, `diff` and `take` tell what the box changed since its copy was made.** The copy is
+  written down when the box is put up, every file with its checksum and with the time the kernel last saw it
+  change, which no program sets. What became of the folder meanwhile is not the box's work: `take` writes the
+  box's work into the folder and leaves the rest of it as it is, and then writes the copy down anew, so that
+  taking a second time undoes nothing that was done to the folder in between. A file whose mode alone the box
+  changed gets that mode where the folder still holds what the copy holds, and is left alone where it was
+  written again out here.
+- **A command starts in a session of its own,** so the terminal of whoever started it is not its to open.
+
+Four things hold it, each put on before the command starts and each covering everything the command starts and a
+command that joins:
+
+1. **Landlock,** the kernel's own lock for a program without rights. Nothing of this machine's files is opened
+   to be read but what is named above, and no file is made, renamed, linked or removed outside the three folders,
+   or opened there to be written. From its fourth version on, no connection is made or taken over TCP, which the
+   filter sees to in every version by leaving the box no socket to make one with. From its sixth version on, no
+   signal reaches a process outside the box. No process outside is looked into, at any version.
+2. **The filter on calls,** with the list above and more, since nothing else stands in for the namespaces: see the
+   table below.
+3. **This program, outside,** which answers the calls about a file that Landlock does not hold.
+4. **A cgroup,** for memory, processes and processor time, as for any box.
+
+### What Landlock does not hold, and who does
+
+Landlock holds what a program opens. It was tried what a box can do with Landlock and the list above alone, on the
+development machine (kernel 6.18, Landlock in its seventh version, one run): from inside, a file of this user's
+that the box could not open had its mode changed from 600 to 666, its times set, its group changed and an
+attribute written and read; a folder outside was watched for what was made in it; shared memory, a queue and a
+semaphore were made that every program of the machine could find; and a process outside had its limit on open
+files lowered, its priority changed and its processor chosen. None of that is opening a file.
+
+| A box held by Landlock asks for | Answer |
+|---|---|
+| `unshare`, `setns`, and a new process with a namespace of its own | not permitted |
+| `clone3` | no such call: what it asks for is written where a filter can't read, and a C library then starts its process the older way |
+| A socket of any family but netlink for routing | family not supported |
+| A pair of local sockets of a kind that can send to a socket by its name. A pair that is each other's end for good is had: a stream, or packets in order | kind of socket not supported |
+| Typing into a terminal (`TIOCSTI`, `TIOCLINUX`) | not permitted |
+| Anything else that is asked of an open file (`ioctl`), but what terminals, pipes and sockets are asked, sharing what two files hold, and reading a file's flags and where it lies. So a file's flags are not set and no snapshot of a folder is made: those go by the user's rights, which a file that may only be read still gives | not for this (`ENOTTY`) |
+| A file's flags by its name: `file_getattr`, `file_setattr` | no such call |
+| Opening a file for neither reading nor writing. Landlock asks what a file is opened for and holds those two, so a file that is opened for neither is opened whatever it is: any terminal of yours, to be asked things, or any file, to be locked | not a way to open (`EINVAL`) |
+| `openat2`, which says how it opens where a filter can't read | no such call: programs open the older way |
+| Shared memory, queues and semaphores by a number or a name: the twelve calls of System V and the six of `mq_open` | no such call |
+| An extended attribute by a file's name, and setting or removing one in any way | not supported, as on a file system that keeps none |
+| A file's mode, owner or times, and a watch on a file: `chmod`, `fchmod`, `fchmodat`, `fchmodat2`, `chown`, `fchown`, `lchown`, `fchownat`, `utime`, `utimes`, `futimesat`, `utimensat`, `inotify_add_watch` | answered outside, see below |
+| Another process's limits, priority or processor: `prlimit64`, `sched_setaffinity`, `sched_setscheduler`, `sched_setparam`, `sched_setattr`, `setpriority`, `ioprio_set`. About itself a process asks the kernel | answered outside: one of the box's own processes is the kernel's to answer for, and any other is not there |
+| Where Landlock is older than its third version, which holds neither: cutting a file short by its name, and emptying one by opening it only to be read | not permitted; not allowed |
+| Anything at all, from a 32-bit program | no such call |
+
+**Answered outside** means that the filter stops the call and hands it to cardboard, out here. cardboard opens
+what the call names, as the kernel would have for the caller: from the folder the caller is in or the file it has
+open, through whatever links and ways up the path takes. It looks at where that led. Where it led into one of the
+box's three folders, cardboard makes the change itself, to the file it has open, so the caller has no second
+chance to name another. Where it led anywhere else, the answer is the one Landlock gives: permission denied. That
+goes for a watch too: on this machine's programs it would tell which of them the rest of the machine opens.
+
+**Where nobody can listen, those calls are refused.** The kernel gives a program one listener for its calls, and
+on some machines every program has one already: WSL 2 is one. `cardboard machine` says which way it is. In a box
+there, no file's mode, owner or times is changed after the file is made, nothing is watched, and a process sets
+limits and priority for itself alone. That holds as much, and less works: `chmod +x` and `touch -d` fail, `cp -a`
+and `tar` say that they could not keep a time, and what a linker writes is not marked as a program. Setting
+`CARDBOARD_CALLS=refused` asks for the same on any machine.
+
+### What such a box sees that a box in namespaces does not
+
+- **Whether a path is there.** A box can ask of any path your user can reach whether it is a file, how large, how
+  old and whose, and where a link leads. It can enter a folder. It can not list a folder, open a file or read an
+  attribute outside what it was given.
+- **Which programs run, and more of the machine.** `/proc` shows the names and command lines of this machine's
+  processes, and nothing of them that takes the right to look into a process. It also shows the machine's
+  connections, its mounts and how its kernel was started.
+- **This machine's own `/etc/passwd`, `/etc/group` and `/etc/hosts`.**
+- **Signals, at a Landlock older than its sixth version** (a kernel before 6.12): a box can send one to any
+  process of your user. `cardboard machine` says so on such a machine.
+
+### Three things that are not as in namespaces
+
+- **A folder of its copy that a box made unreadable stops `changed`, `diff` and `take`,** which say so and how to
+  put it right. What lies under it is not taken for deleted.
+
+- **A command that joins is held apart from the first.** Each is under a lock of its own, so from Landlock's sixth
+  version on neither can signal the other's processes or look into them. They share the files and the cgroup.
+- **When cardboard itself is killed,** only the first process of the command ends with it. What that process
+  started goes on, held as before and with nobody answering its calls, until the box is next asked after: a new
+  command in it, `cardboard stop` or `drop` ends what was left.
+
+### What such a box does not have
+
+- No image, and so no root: its system is this machine's.
+- No network, no hosts, values or requests, and no asking from inside. Those need the gate to stand where a box
+  with no network of its own can reach it and nothing else, which is not built.
+- No marks, forks or going back: it has no layers. And no `cardboard port`.
+- No memory shared by a name (`/dev/shm`), so Python's `multiprocessing` has no locks, and no terminals of its
+  own to hand out.
+- It needs a cgroup, as every box does: a systemd user session, or a cgroup of this program's own to divide. The
+  inside of most containers has neither, so it does not start there yet.
+
+What was run of this: the tests put up such a box and try the lines of the table from inside, against a file, a
+folder and a process outside. The decisions of the answering are tested against calls of the test's own. The
+handing over of a call by the kernel was not run: the development machine is WSL 2. Nothing was run on a kernel
+whose Landlock is older than its seventh version, so what the filter does there in Landlock's place is tested as
+a filter and not as a box.
+
 ## What a box is not
 
 - **It shares this machine's kernel.** It limits the damage of mistakes and of an agent that was talked into
   something. It is not the place for code you believe was written to break out: a fault in the kernel that the
   filter does not cover is a way out. A boundary with a kernel of its own is stage 5 of [the design](design.md).
-- **It does not start where user namespaces are forbidden,** such as inside most containers. A boundary that needs
-  none is stage 3.
+- **A box in namespaces does not start where user namespaces are forbidden,** such as inside most containers. A
+  box held by Landlock needs none, see above, and holds less apart.
 - **`/work` stands on your folder as it is.** Change the folder while a box stands on it and the box sees a mix.
   What a box writes never reaches the folder. `cardboard make --of DIR --frozen` puts the box on a copy of the
   folder as it is at that moment instead.

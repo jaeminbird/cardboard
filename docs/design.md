@@ -119,7 +119,7 @@ Each one ships by itself and leaves shaketable working.
 |---|---|
 | 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard machine`. A repository of its own since 2026-12-28 |
 | 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Old marks are laid together when a box stands on more layers than one mount takes. Planned: shaketable's copies as boxes |
-| 3. The Landlock boundary | Planned |
+| 3. The Landlock boundary | Begun: `cardboard make --boundary landlock` puts up a box in no namespace, on this machine's programs and a whole copy of the folder, held by Landlock, a longer filter, and this program answering the calls about a file that Landlock does not hold; see [`boundary.md`](boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock). Planned: a box without a cgroup, which is what the inside of most containers needs, then a network through the gate, and marks |
 | 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did, and asking from inside for a host, for a request, for a higher limit and for the use of a value that was offered |
 | 5. A machine of its own | Planned |
 
@@ -148,7 +148,7 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
 | Layers | Merging old marks into a new layer, with what they delete carried along | Done |
 | Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Done: `make --of DIR --frozen`, see [`agents.md`](agents.md#the-folder-as-it-was) |
-| Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Planned, stage 3 |
+| Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Begun: the filter refuses what namespaces would have held, and what Landlock's version on the machine does not hold yet. Found on the way: Landlock holds no change to a file's mode, owner or times, so those calls are answered outside |
 | Boundaries | libkrun as the first machine to try, with the box's top inside the guest | Planned, stage 5 |
 
 What the notes say cardboard should leave alone: being an OCI runtime, speaking Docker's API, building Dockerfiles,
