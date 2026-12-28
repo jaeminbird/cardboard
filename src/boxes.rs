@@ -330,6 +330,31 @@ pub fn back(name: &str, n: u32) -> Result<String, String> {
     })
 }
 
+/// The marks of a box as a program reads them: each with the mark it lies over, and whether the box's tops lie over
+/// it (`here`) or over one that came from it (`under`).
+pub fn marks(name: &str) -> Result<Vec<serde_json::Value>, String> {
+    let found = found(name)?;
+    let under: Vec<u32> = found.made.under().iter().map(|m| m.n).collect();
+    let one = |m: &Mark| {
+        let here = (found.made.at == Some(m.n)).then_some(true);
+        let below = (here.is_none() && under.contains(&m.n)).then_some(true);
+        json!({"n": m.n, "over": m.parent, "when": m.when, "label": m.label, "layer": m.layer, "here": here, "under": below})
+    };
+    Ok(found.made.marks.iter().map(one).collect())
+}
+
+/// A box as a program reads it: what it stands on, the mark its tops lie over, and whether a command runs in it.
+pub fn standing(found: &Found) -> serde_json::Value {
+    let mut line = put_up(&found.made);
+    let running = fs::read_to_string(found.dir.join("cgroup")).is_ok_and(|cgroup| Path::new(cgroup.trim()).exists());
+    line["name"] = json!(found.name);
+    line["made"] = json!(found.made.made);
+    line["at"] = json!(found.made.at);
+    line["marks"] = json!(found.made.marks.len());
+    line["running"] = json!(running.then_some(true));
+    line
+}
+
 /// `cardboard history NAME`: the marks of a box, which of them its tops lie over, and whether it has written since.
 pub fn history(name: &str) -> Result<Vec<String>, String> {
     let found = found(name)?;

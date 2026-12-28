@@ -73,6 +73,11 @@ fn lean(value: Value) -> Option<Value> {
     }
 }
 
+/// One line for a program to read, as the lines of a record are written: what has nothing in it is left out.
+pub fn line(of: Value) -> String {
+    lean(of).unwrap_or(Value::Object(Map::new())).to_string()
+}
+
 /// The lines of a record as they are kept, the oldest first. A box that was put up before boxes kept one has none.
 pub fn kept(dir: &Path) -> Vec<String> {
     let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();

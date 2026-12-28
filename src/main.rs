@@ -16,7 +16,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image add NAME --from DIR|ARCHIVE|-
       take an image in: the files of a Linux, from a folder or from an archive of one, as
       `docker export` writes, or from such an archive on standard input
-  cardboard image list
+  cardboard image list [--json]
   cardboard image drop NAME
 
   cardboard make NAME [--image IMAGE] [--of DIR [--same-path]]
@@ -60,9 +60,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard back NAME N
       the box holds what it held at mark N again, or what it stood on at first for 0. What it wrote since
       its last mark is sealed first, so nothing is lost
-  cardboard history NAME
+  cardboard history NAME [--json]
       the marks of a box. * is the one its top lies over, | those under that one
-  cardboard changed NAME [FROM [TO]]
+  cardboard changed NAME [FROM [TO]] [--json]
       the files the box added, changed and deleted, by the paths the box knows: from mark FROM to mark TO,
       without TO to what the box holds now, and without both since it was put up
   cardboard diff NAME [FROM [TO]]
@@ -78,11 +78,14 @@ cardboard: boxes for coding agents, quick to put up and take apart
       used, the hosts it asked for and the values that were put in, each mark with what it sealed, each
       fork and each going back. Times are UTC. It is kept outside the box, and no command runs that
       could not be written into it. With --json, the lines as they are kept, each one JSON object
-  cardboard list
+  cardboard list [--json]
   cardboard drop NAME...
       take boxes apart: what they wrote is deleted, and what they stood on is not touched
-  cardboard machine
+  cardboard machine [--json]
       what this machine has for boxes, and what to do about what is missing
+
+With --json, what a command lists is written for a program to read: one JSON object in a line, with what has
+nothing in it left out. `log` and `asked` take it too.
 
 exit codes: the command's own from `in`; 0 done; 3 this machine lacks something a box needs;
             4 the words were not understood or the thing is not there
@@ -91,6 +94,19 @@ exit codes: the command's own from `in`; 0 done; 3 this machine lacks something 
 /// A line to standard output, for a caller that may have closed it.
 fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// One line for a program that reads what this one lists: an object as JSON, without what has nothing in it.
+fn told(line: serde_json::Value) -> String {
+    cardboard::record::line(line)
+}
+
+/// The words without `--json`, and whether it was among them: a list is then written for a program to read, one
+/// object in a line.
+fn for_a_program(words: &[String]) -> (Vec<String>, bool) {
+    let rest: Vec<String> = words.iter().filter(|word| *word != "--json").cloned().collect();
+    let asked = rest.len() != words.len();
+    (rest, asked)
 }
 
 /// The value that follows an option.
@@ -111,14 +127,19 @@ fn images(words: &[String]) -> Result<i32, String> {
             image::pull(&name, &reference, image)?;
             say(&format!("image: {name}"));
         }
-        [verb] if verb == "list" => {
+        [verb, rest @ ..] if verb == "list" && (rest.is_empty() || rest == ["--json"]) => {
             for i in image::all()? {
-                say(&format!("{}  {}  from {}", i.name, i.made, i.from));
+                say(&match rest.is_empty() {
+                    true => format!("{}  {}  from {}", i.name, i.made, i.from),
+                    false => {
+                        told(serde_json::json!({"name": i.name, "made": i.made, "from": i.from, "checksum": i.checksum}))
+                    }
+                });
             }
         }
         [verb, name] if verb == "drop" => image::drop(name)?,
         _ => {
-            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image list, or image drop NAME";
+            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image list [--json], or image drop NAME";
             return Err(how.into());
         }
     }
@@ -210,7 +231,7 @@ fn first_line(program: &str, word: &str) -> Option<String> {
 
 /// `cardboard machine`: what this machine has for each way of holding a box. 0 when a box can be put up here, 3 when
 /// not.
-fn machine() -> i32 {
+fn machine(json: bool) -> i32 {
     // First, because it may start this program again: where the cgroup has to come from systemd, that is tried with
     // a program of no consequence before this one is handed over to it.
     let limits = sandbox::Cgroups::here().or_else(|_| {
@@ -223,9 +244,13 @@ fn machine() -> i32 {
     });
     let mut missing = 0;
     let mut line = |state: &str, what: &str, how: &str| {
-        say(&format!("{state:<8} {what}"));
-        for more in how.lines() {
-            say(&format!("           {more}"));
+        if json {
+            say(&told(serde_json::json!({"state": state, "what": what, "how": (!how.is_empty()).then_some(how)})));
+        } else {
+            say(&format!("{state:<8} {what}"));
+            for more in how.lines() {
+                say(&format!("           {more}"));
+            }
         }
         missing += usize::from(state == "missing");
     };
@@ -285,9 +310,10 @@ fn machine() -> i32 {
         (Err(_), true) => line("note", "/dev/kvm is here and not for this user: the group `kvm` may open it", ""),
         (Err(_), false) => line("note", "/dev/kvm is not here", ""),
     }
-    match missing {
-        0 => say("boxes can be put up on this machine"),
-        _ => say("boxes can't be put up on this machine yet"),
+    match (json, missing) {
+        (true, _) => say(&told(serde_json::json!({"boxes": missing == 0}))),
+        (false, 0) => say("boxes can be put up on this machine"),
+        (false, _) => say("boxes can't be put up on this machine yet"),
     }
     if missing == 0 { 0 } else { 3 }
 }
@@ -301,8 +327,12 @@ fn run(words: &[String]) -> Result<i32, String> {
         "image" => images(rest),
         "make" => make(rest),
         "in" => enter(rest),
-        "list" => {
+        "list" if rest.is_empty() || rest == ["--json"] => {
             for b in boxes::all()? {
+                if !rest.is_empty() {
+                    say(&told(boxes::standing(&b)));
+                    continue;
+                }
                 let system =
                     b.made.image.as_deref().map_or("this machine's programs".to_string(), |i| format!("the image {i}"));
                 let work = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| of.display().to_string());
@@ -328,6 +358,14 @@ fn run(words: &[String]) -> Result<i32, String> {
             say(&boxes::back(&rest[0], n)?);
             Ok(0)
         }
+        "history" if rest.len() == 2 && rest.contains(&"--json".to_string()) => {
+            let (rest, _) = for_a_program(rest);
+            let name = rest.first().ok_or("name the box: cardboard history NAME [--json]")?;
+            for mark in boxes::marks(name)? {
+                say(&told(mark));
+            }
+            Ok(0)
+        }
         "history" if rest.len() == 1 => {
             let lines = boxes::history(&rest[0])?;
             if lines.is_empty() {
@@ -338,7 +376,9 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
             Ok(0)
         }
-        "changed" | "diff" if !rest.is_empty() && rest.len() <= 3 => {
+        "changed" | "diff" if !for_a_program(rest).0.is_empty() && for_a_program(rest).0.len() <= 3 => {
+            let (rest, json) = for_a_program(rest);
+            let (rest, json) = (&rest[..], json && verb == "changed");
             let how = format!("cardboard {verb} NAME [FROM [TO]]");
             let mark =
                 |word: &String| word.parse::<u32>().map_err(|_| format!("`{word}` is not the number of a mark: {how}"));
@@ -347,11 +387,15 @@ fn run(words: &[String]) -> Result<i32, String> {
                 return boxes::changes(&rest[0], from.unwrap_or(0), to, false, |changes| {
                     let line = |under: &Path, change: &cardboard::changed::Change| {
                         let how = match change.how {
-                            cardboard::changed::How::Added => "added  ",
+                            cardboard::changed::How::Added => "added",
                             cardboard::changed::How::Changed => "changed",
                             cardboard::changed::How::Deleted => "deleted",
                         };
-                        say(&cardboard::record::safe(&format!("{how}  {}", under.join(&change.path).display())));
+                        let path = under.join(&change.path).display().to_string();
+                        say(&match json {
+                            true => told(serde_json::json!({"how": how, "path": path})),
+                            false => cardboard::record::safe(&format!("{how:<7}  {path}")),
+                        });
                     };
                     changes.system.iter().for_each(|change| line(Path::new("/"), change));
                     changes.work.iter().for_each(|change| line(&changes.work_at, change));
@@ -432,7 +476,7 @@ fn run(words: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "drop" if !rest.is_empty() => boxes::drop(rest).map(|()| 0),
-        "machine" if rest.is_empty() => Ok(machine()),
+        "machine" if rest.is_empty() || rest == ["--json"] => Ok(machine(!rest.is_empty())),
         "help" | "--help" | "-h" => {
             say(USAGE.trim_end());
             Ok(0)

@@ -123,6 +123,20 @@ fn a_box_has_a_system_of_its_own_and_root_in_it() {
         listed.contains("on the image small, with ") && listed.contains("b  ") && listed.lines().count() == 2,
         "{listed}"
     );
+    // The same for a program: an object in a line for each box, and for each thing this machine has or lacks.
+    let lines = |words: &[&str]| -> Vec<serde_json::Value> {
+        out(&cardboard(&dir, words)).lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    };
+    let boxes = lines(&["list", "--json"]);
+    assert_eq!(boxes.len(), 2);
+    assert_eq!(
+        (boxes[0]["name"].as_str(), boxes[0]["image"].as_str(), boxes[0]["of"].as_str()),
+        (Some("a"), Some("small"), repo.to_str())
+    );
+    assert!(boxes[1].get("of").is_none() && boxes[1].get("running").is_none() && boxes[1]["marks"] == 0, "{boxes:?}");
+    let has = lines(&["machine", "--json"]);
+    assert!(has.len() > 4 && has[..has.len() - 1].iter().all(|line| line["state"].is_string() && line["what"].is_string()));
+    assert_eq!(has[has.len() - 1], serde_json::json!({"boxes": true}));
     for (words, why) in [
         (vec!["image", "drop", "small"], "2 boxes stand on the image small: a, b; drop them first"),
         (vec!["image", "add", "small", "--from", linux.to_str().unwrap()], "there is an image called small already"),
@@ -233,6 +247,9 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("made: a\n", format!("fetching {image}\n").as_str()));
     let listed = out(&cardboard(&dir, &["image", "list"]));
     assert!(listed.starts_with("small:1  ") && listed.trim_end().ends_with(&format!("from {image}")), "{listed}");
+    let listed: serde_json::Value = serde_json::from_str(&out(&cardboard(&dir, &["image", "list", "--json"]))).unwrap();
+    assert_eq!((listed["name"].as_str(), listed["from"].as_str()), (Some("small:1"), Some(image.as_str())));
+    assert!(listed["checksum"].as_str().is_some_and(|sum| sum.starts_with("sha256:")), "{listed}");
     // The second part lies over the first: what it deleted is gone, and the folder it started anew holds its own.
     assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/os"]).0, "the first part's");
     assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/new"]).0, "the second part's");
@@ -472,6 +489,14 @@ fn a_mark_seals_what_a_box_wrote_and_a_fork_stands_on_it() {
             && lines[3].ends_with("over mark 3  \"before going back to 1\""),
         "{history}"
     );
+    // The same for a program, with the mark each lies over and where the box is among them.
+    let marks: Vec<serde_json::Value> =
+        out(&cardboard(&dir, &["history", "a", "--json"])).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(marks.len(), 4);
+    assert_eq!((marks[0]["n"].as_u64(), marks[0]["label"].as_str(), marks[0].get("over")), (Some(1), Some("set up"), None));
+    assert!(marks[0]["here"] == true && marks[0].get("under").is_none() && marks[1].get("here").is_none(), "{marks:?}");
+    assert_eq!((marks[3]["over"].as_u64(), marks[3]["label"].as_str()), (Some(3), Some("before going back to 1")));
+    assert!(marks.iter().all(|mark| mark["layer"].is_string() && mark["when"].is_string()));
     // Forward again to what it held last, and back to what it stood on at first.
     assert_eq!(said(&["back", "a", "4"]).0, "a holds what it held at mark 4");
     assert_eq!(probe("a", &["read", "/work/of-a"]), "a");
@@ -903,6 +928,9 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
     let first = "added    /usr/bin/tool\nadded    /work/new\nchanged  /work/src/a\ndeleted  /work/src/b";
     assert_eq!(said(&["changed", "a"]).0, first);
+    let for_a_program = "{\"how\":\"added\",\"path\":\"/usr/bin/tool\"}\n{\"how\":\"added\",\"path\":\"/work/new\"}\n\
+                         {\"how\":\"changed\",\"path\":\"/work/src/a\"}\n{\"how\":\"deleted\",\"path\":\"/work/src/b\"}";
+    assert_eq!(said(&["changed", "a", "--json"]).0, for_a_program);
     // Sealed by a mark it is the same list. What is written after the mark is told apart from what came before.
     assert_eq!(said(&["mark", "a"]).0, "a@1");
     assert_eq!(said(&["changed", "a"]).0, first);
