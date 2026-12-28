@@ -330,8 +330,8 @@ pub fn serve(
             }
         };
         loop {
-            // An address that was asked for from inside and given meanwhile is listened on from here on. A name
-            // needs nothing: it gets its address when it is asked for.
+            // What was asked for from inside and given meanwhile is listened on from here on: an address, and
+            // another port of a name that has its address already. A new name gets its address when it is asked for.
             if let (true, Some(direct)) = (allow.asking, &mut direct) {
                 direct.written_out(&allow.now());
             }
@@ -467,6 +467,12 @@ fn reply(client: &mut TcpStream, status: &str, text: &str) -> io::Result<()> {
     );
     client.write_all(head.as_bytes())?;
     client.write_all(body.as_bytes())
+}
+
+/// Whether a host as it is written on a list is this machine itself or a neighbour on its wire: `localhost`, or
+/// such an address written out. Whoever starts a sandbox may put that on its list. A sandbox does not ask for it.
+pub fn this_machine(place: &str) -> bool {
+    split(place).is_some_and(|(host, _)| host == "localhost" || host.parse::<IpAddr>().is_ok_and(near))
 }
 
 /// Whether an address is this machine itself or a neighbour on the same wire, such as the address at which a hosted
@@ -605,6 +611,23 @@ mod tests {
             ("10.0.0.70", 443, false),
         ] {
             assert_eq!(allow.allows(host, port), want, "{host}:{port}");
+        }
+    }
+
+    #[test]
+    fn a_host_that_is_this_machine_is_known_as_it_is_written() {
+        for (place, want) in [
+            ("localhost", true),
+            ("LOCALHOST:6379", true),
+            ("127.0.0.1:8080", true),
+            ("[::1]:80", true),
+            ("169.254.169.254", true),
+            ("0.0.0.0:22", true),
+            ("10.0.0.7:5432", false),
+            ("localhost.example.com", false),
+            ("api.example.com:443", false),
+        ] {
+            assert_eq!(this_machine(place), want, "{place}");
         }
     }
 

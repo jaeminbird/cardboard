@@ -309,7 +309,9 @@ fn without_the_sandboxes_own(top: &Path, made: &Made) {
     // over the layers below: taking that away would bring back what it hid.
     let (work, start) = (made.work(), made.start());
     let own = [Some(work), start.as_deref()].into_iter().flatten().map(|folder| folder.strip_prefix("/").unwrap_or(folder));
-    let mounted = places::FOLDERS.iter().map(Path::new).chain(own);
+    // And the folders that were made for the lists of authorities, where a system keeps one.
+    let of_lists = sandbox::secret::LISTS.iter().filter_map(|list| Path::new(list.trim_start_matches('/')).parent());
+    let mounted = places::FOLDERS.iter().map(Path::new).chain(own).chain(of_lists);
     let mut folders: Vec<PathBuf> = mounted.flat_map(|f| f.ancestors().map(PathBuf::from)).collect();
     folders.retain(|f| !f.as_os_str().is_empty());
     folders.sort_by_key(|f| std::cmp::Reverse(f.components().count()));

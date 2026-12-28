@@ -53,6 +53,13 @@ has been a repository of its own since 2026-12-28.
   begin with one.
 - A command in a box that works on no folder of yours starts in the folder its image names, as it does in a
   container. It is made where the image does not have it.
+- Found by a second reading of these changes, and fixed before any release: raising a limit could end the box
+  it was raised for, and a number too large to count in bytes could lower it; a box could ask for this machine's
+  own `localhost`; a port given later to a host that had its address was not listened on; a file name with a
+  line break in it could write lines of its own into a patch; a stop from a terminal ended a box at once; a
+  socket in a mark brought back the file it hid when marks were laid together, and a file its owner had closed
+  to reading stopped them from being laid together; a command without values found its system's list of
+  authorities empty after a command with one.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

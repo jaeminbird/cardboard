@@ -40,8 +40,8 @@ a protocol. In a box that is the same command line with a few words in front:
   hosts that were asked for and refused, which values were put into how many requests.
 - **It ends as the command ends:** with its exit code, or with 128 and the number of the signal that ended it.
 - **When its input is closed, the command sees the end of it** and can finish as it would anywhere.
-- **A stop is passed on to the command first.** `kill`, a terminal that goes away, and Ctrl-C where cardboard is
-  not on a terminal reach cardboard as a signal, and the command is sent the same one. It then has ten seconds to
+- **A stop is passed on to the command first.** `kill`, a terminal that goes away, and Ctrl-C where the command
+  has no terminal of its own reach cardboard as a signal, and the command is sent the same one. It then has ten seconds to
   write down what it has to and end by itself, which is what a container has under `docker stop`. After that, or
   at a second stop, everything in the box is ended.
 - **A command that joined is passed the stop that its own `cardboard in` was sent,** and the box's first command

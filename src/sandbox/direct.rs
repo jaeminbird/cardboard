@@ -205,14 +205,23 @@ impl Direct {
         Ok(direct)
     }
 
-    /// Listens for every address that is written out on the list and not listened for yet.
+    /// Listens for what the list names and is not listened for yet: every address that is written out on it, and
+    /// every port of a name that has its address already. A list grows where a box may ask.
     pub fn written_out(&mut self, allow: &Allow) {
         for (address, ports) in allow.addresses() {
-            let host = address.to_string();
-            let new: Vec<u16> =
-                ports.into_iter().filter(|port| !self.open.iter().any(|(_, h, p)| *h == host && p == port)).collect();
-            self.listen(address, &host, &new);
+            self.more(address, &address.to_string(), ports);
         }
+        let given: Vec<(String, Ipv4Addr)> = self.given.iter().map(|(name, address)| (name.clone(), *address)).collect();
+        for (name, address) in given {
+            self.more(address, &name, allow.ports(&name).unwrap_or_default());
+        }
+    }
+
+    /// Listens for a host on those of these ports that are not listened on for it yet.
+    fn more(&mut self, address: Ipv4Addr, host: &str, ports: Vec<u16>) {
+        let new: Vec<u16> =
+            ports.into_iter().filter(|port| !self.open.iter().any(|(_, h, p)| h == host && p == port)).collect();
+        self.listen(address, host, &new);
     }
 
     /// Listens on an address of the copy's own for a host, on each of these ports. A port that something in the copy
@@ -233,8 +242,10 @@ impl Direct {
         if name == "localhost" || (!name.is_empty() && name == self.this_machine) {
             return Found::At(Ipv4Addr::LOCALHOST);
         }
-        if let Some(address) = self.given.get(name) {
-            return Found::At(*address);
+        if let Some(address) = self.given.get(name).copied() {
+            // It may have been given another port since it got its address.
+            self.more(address, name, allow.ports(name).unwrap_or_default());
+            return Found::At(address);
         }
         let Some(ports) = allow.ports(name) else {
             // Questions about addresses, which programs ask about their own, are not a host asked for.

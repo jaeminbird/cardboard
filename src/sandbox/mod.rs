@@ -496,6 +496,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     // out here, so that they are in no layer: the one that names this host, and the one that says where names are
     // asked, which the sandbox's first program writes.
     if let Some(system) = place.system {
+        // What an earlier command with values or rules left where a system keeps its list of authorities: an empty
+        // file, which this side laid its own list over. Left there, a command with neither would find its system's
+        // list empty.
+        for list in secret::LISTS {
+            let left = system.top.join(list.trim_start_matches('/'));
+            if left.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
+                let _ = fs::remove_file(&left);
+            }
+        }
         // Every place where something is mounted is made real in the box's own top, which lies over every layer:
         // an image, or what the box's root wrote, may hold a link there, and a mount would follow it.
         for folder in places::FOLDERS {
@@ -605,6 +614,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     c.arg("--").args(command);
     let mut c = if means.network { pasta(&c)? } else { c };
     within(&mut c, &group)?;
+    // A stop that a terminal sends goes to every program of this one's group, and what makes the sandbox would end
+    // of it, and the sandbox with it, before the command was told anything. In a group of its own it is told
+    // nothing by the terminal, and the command is told by this program.
+    if means.gently {
+        c.process_group(0);
+    }
     // Ctrl-C and `kill` end the sandbox, not this program, which then tidies up as it would anyway.
     if let Some(log) = means.log {
         let open = || fs::OpenOptions::new().create(true).append(true).open(log).map_err(during(log.display()));
@@ -649,11 +664,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             });
         }
         if let Some((hears, _)) = &told {
-            let (group, mut hears) = (&group, hears);
+            let (group, mut hears, ended) = (&group, hears, &ended);
             scope.spawn(move || {
                 let mut word = [0u8; 1];
-                // One byte for a stop, and another one when the command has ended.
-                if hears.read(&mut word).unwrap_or(0) != 1 || word[0] != b's' {
+                // One byte for a stop, and another one when the command has ended. A stop that comes as the command
+                // ends finds nothing to pass on to, and nothing is looked for.
+                if hears.read(&mut word).unwrap_or(0) != 1 || word[0] != b's' || ended.load(Ordering::Relaxed) {
                     return;
                 }
                 // The command is told what this program was told. Its process is found by its number out here.

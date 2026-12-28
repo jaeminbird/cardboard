@@ -51,6 +51,9 @@ fn base(test: &str) -> PathBuf {
     }
     fs::write(dir.join("repo/said"), "from the folder\n").unwrap();
     fs::write(dir.join("linux/etc/os"), "the image's own\n").unwrap();
+    // Where a system keeps the authorities it trusts.
+    fs::create_dir_all(dir.join("linux/etc/ssl/certs")).unwrap();
+    fs::write(dir.join("linux/etc/ssl/certs/ca-certificates.crt"), "the image's own list\n").unwrap();
     fs::copy(&built().1, dir.join("linux/bin/probe")).unwrap();
     // As some systems have it: a folder that not even its owner may write to.
     Command::new("chmod").args(["555"]).arg(dir.join("linux/usr/bin")).status().unwrap();
@@ -388,6 +391,12 @@ fn a_second_command_joins_a_running_box_and_a_value_stays_outside() {
     };
     let (once, again) = (out(&secret("a")), out(&secret("a")));
     assert!(once.starts_with("cardboard-stand-in-") && once == again && !once.contains("real"), "{once}{again}");
+    // For such a command the box's list of authorities was this side's. The next command, which has no value to
+    // use, finds its system's own list again, and not the empty file the other list was laid over.
+    assert_eq!(
+        inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/ssl/certs/ca-certificates.crt"]).0,
+        "the image's own list"
+    );
     // What does not go together is said before anything runs.
     for (options, why) in [
         (vec!["--secret", "TOKEN@api.example.com", "--network"], "with the whole network open nothing stands on that way"),
@@ -793,8 +802,12 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     let in_box = |words: &[&str]| inside(&dir, "a", &[], words);
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
     assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let here = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    // A host that this test is, at an address of this machine that is not its loopback: a box does not ask for
+    // that one. Which address that is, is found without a packet being sent.
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let route = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    route.connect("192.0.2.1:9").expect("the test needs an address of this machine besides its loopback");
+    let here = format!("{}:{}", route.local_addr().unwrap().ip(), listener.local_addr().unwrap().port());
     fn asks<'a>(more: &[&'a str]) -> Vec<&'a str> {
         [&["/run/bin/cardboard", "ask", "host"][..], more].concat()
     }
@@ -867,6 +880,9 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     assert_eq!(in_box(&["/run/bin/cardboard", "ask", "memory", "512"]), has);
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "processes", "512", "--wait", "1"]);
     assert!(code == Some(2) && told.starts_with("no answer came, so this box stays at 256 processes"), "{told}");
+    // This machine itself is not asked for: whoever answered would read a host and open what listens out here.
+    let (told, code) = in_box(&asks(&["127.0.0.1:6379"]));
+    assert!(code == Some(1) && told.contains("a box does not ask for those"), "{told}");
     for (words, why) in [
         (vec!["answer", "a", "9", "yes"], "a is not asking 9, or no longer"),
         (vec!["answer", "a", "1", "yes"], "a is not asking 1, or no longer"),
@@ -903,10 +919,12 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         ("example.org:8080", "none", "nobody"),
         ("memory", "yes", "answer"),
         ("processes", "none", "nobody"),
+        ("127.0.0.1:6379", "no", "rule"),
     ];
     assert_eq!(short, want);
     assert_eq!((asked[3]["amount"].as_u64(), asked[3]["has"].as_u64()), (Some(2048), Some(1024)));
-    assert!(asked.iter().all(|line| line["id"] == command["id"] && line["seconds"].as_f64().is_some()), "{asked:?}");
+    let waited = |line: &&Value| line["by"] == "rule" || line["seconds"].as_f64().is_some();
+    assert!(asked.iter().all(|line| line["id"] == command["id"] && waited(line)), "{asked:?}");
     assert_eq!(asked[0]["why"].as_str(), Some("to reach the test"));
     let told = said(&["log", "a"]).0;
     let given = format!("asked for a way to {here} (in its own words: to reach the test): given");
@@ -1046,13 +1064,25 @@ fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
     stop(&first);
     assert_eq!(first.wait().unwrap().code(), Some(143));
     until("the box to be idle", || !running.exists());
+    // A stop that a terminal sends goes to every program of the group at once, as Ctrl-C does where the command's
+    // output is piped. What makes the sandbox is told nothing by it, and the command is told by cardboard.
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--", "/bin/probe", "until-told", "/work/from-a-terminal"]).process_group(0);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut grouped = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    until("the command to listen", || work.join("from-a-terminal.listens").exists());
+    assert!(Command::new("kill").args(["-INT", "--", &format!("-{}", grouped.id())]).status().unwrap().success());
+    assert_eq!(grouped.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("from-a-terminal")).unwrap(), "told to end");
+    until("the box to be idle", || !running.exists());
     // How each ended is in the record.
     let record = out(&cardboard(&dir, &["log", "a", "--json"]));
     let lines = record.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
     let mut codes: Vec<i64> =
         lines.filter(|line| line["what"] == "ended").map(|line| line["code"].as_i64().unwrap()).collect();
     codes.sort_unstable();
-    assert_eq!(codes, [0, 0, 137, 143], "{record}");
+    assert_eq!(codes, [0, 0, 0, 137, 143], "{record}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 

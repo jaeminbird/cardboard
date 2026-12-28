@@ -39,7 +39,8 @@ fn says(layer: &Path, path: &Path) -> Says {
         }
         let starts_anew = is.is_dir() && crate::boxes::made_anew(&at);
         if parts.peek().is_none() {
-            return Says::Has(Box::new((at, is)), starts_anew);
+            // A folder below one that starts anew holds nothing of the layers below either.
+            return Says::Has(Box::new((at, is)), anew || starts_anew);
         }
         if !is.is_dir() {
             return Says::Gone;
@@ -209,15 +210,25 @@ pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMu
     let (was, now) = (is(&change.before), is(&change.after));
     let link = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| is.file_type().is_symlink());
     let other = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| !is.is_file() && !is.file_type().is_symlink());
+    // A name with a line break in it would write lines of its own into the patch, where they would be read as the
+    // patch's: what a program in a box calls a file is not to say what happens to another one.
+    if shown.chars().any(char::is_control) {
+        aside(format!(
+            "{} has a line break or the like in its name, which a patch does not carry",
+            crate::record::safe(&shown)
+        ));
+        return Ok(());
+    }
     if link(&was) || link(&now) || other(&was) || other(&now) {
-        aside(match (&change.after, link(&now)) {
-            (Some(after), true) => {
+        let kind = |is: &Option<fs::Metadata>| if link(is) { "a link" } else { "neither a file nor a link" };
+        aside(match (&change.after, link(&now), other(&now)) {
+            (Some(after), true, _) => {
                 let leads = fs::read_link(after).map_or("?".into(), |to| to.display().to_string());
                 format!("{shown} is a link to {leads} now, which a patch does not carry")
             }
-            (None, _) => format!("{shown} was a link and is deleted, which a patch does not carry"),
-            (Some(_), false) if link(&was) => format!("{shown} was a link and is a file now, which a patch does not carry"),
-            (Some(_), false) => format!("{shown} is neither a file nor a link, which a patch does not carry"),
+            (Some(_), _, true) => format!("{shown} is neither a file nor a link, which a patch does not carry"),
+            (Some(_), _, false) => format!("{shown} was {} and is a file now, which a patch does not carry", kind(&was)),
+            (None, _, _) => format!("{shown} was {} and is deleted, which a patch does not carry", kind(&was)),
         });
         return Ok(());
     }
@@ -445,6 +456,14 @@ mod tests {
         assert_eq!(short(&all[..1], &all[1..]), ["Changed src/main.rs"]);
         // Nothing under it: everything is new.
         assert_eq!(short(&all[..1], &[]), ["Added said", "Added src/main.rs"]);
+        // A folder that starts anew hides what the layers below hold in the folders it has, at any depth.
+        let (upper, lower) = (dir.join("upper"), dir.join("lower"));
+        write(lower.join("a/b/below"), "below");
+        anew(upper.join("a"));
+        write(upper.join("a/b/above"), "above");
+        let both = [upper, lower];
+        assert_eq!(names(&Stack(&both), "a/b"), ["above"]);
+        assert_eq!(short(&both[..1], &both[1..]), ["Added a/b/above", "Deleted a/b/below"]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -515,6 +534,12 @@ mod tests {
         fs::write(top.join("blob"), [0u8, 159, 146, 150, 0, 1]).unwrap();
         std::os::unix::fs::symlink("/etc/passwd", top.join("link")).unwrap();
         delete(top.join("gone"));
+        // A name that would write lines of its own into a patch, and a pipe where a link was.
+        write(top.join("sly\n--- a/said\n+++ b/said"), "x\n");
+        std::os::unix::fs::symlink("said", folder.join("pipe")).unwrap();
+        let pipe = std::ffi::CString::new(top.join("pipe").as_os_str().as_bytes()).unwrap();
+        // SAFETY: a string that ends in a zero.
+        assert_eq!(unsafe { libc::mknod(pipe.as_ptr(), libc::S_IFIFO | 0o644, 0) }, 0);
         let (mut out, mut aside) = (vec![], vec![]);
         for change in between(std::slice::from_ref(&top), std::slice::from_ref(&folder)) {
             patch(&change, &mut out, &mut |said| aside.push(said)).unwrap();
@@ -532,6 +557,8 @@ mod tests {
             [
                 "blob is not text, which a patch does not carry",
                 "link is a link to /etc/passwd now, which a patch does not carry",
+                "pipe is neither a file nor a link, which a patch does not carry",
+                "sly\\n--- a/said\\n+++ b/said has a line break or the like in its name, which a patch does not carry",
                 "tool is new and may be run as a program, which a patch does not say: `chmod +x` it after",
             ]
         );

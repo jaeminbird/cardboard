@@ -26,6 +26,10 @@ const LONGEST: u64 = 600;
 const MOST: u32 = 50;
 const REFUSED_ENOUGH: u32 = 2;
 
+/// No more than this is asked for of anything: as megabytes it is four million million bytes, and no machine has
+/// more processes. A number that no machine can mean is no asking.
+const MOST_OF_ANYTHING: u64 = 1 << 22;
+
 /// What the box is to write.
 const HOW: &str = "cardboard ask host HOST[:PORT] | memory MB | processes N  [--why WORDS] [--wait SECONDS]";
 
@@ -77,9 +81,12 @@ pub struct Asking {
 /// Reads the words that came from the box, which are the ones after `cardboard ask`.
 pub fn read(words: &[String]) -> Result<Asking, String> {
     let [kind, what, rest @ ..] = words else { return Err(format!("say what is asked for: {HOW}")) };
-    let amount = |of: Bound| match what.parse::<u64>().ok().filter(|amount| *amount > 0) {
+    let amount = |of: Bound| match what.parse::<u64>().ok().filter(|amount| (1..=MOST_OF_ANYTHING).contains(amount)) {
         Some(amount) => Ok(Wanted::More(of, amount)),
-        None => Err(format!("{kind} {what}: give a whole number above 0, which is what the box is to have: {HOW}")),
+        None => Err(format!(
+            "{kind} {what}: give a whole number above 0 and no more than {MOST_OF_ANYTHING}, which is what the box is to \
+             have: {HOW}"
+        )),
     };
     let wanted = match kind.as_str() {
         "host" => {
@@ -117,8 +124,11 @@ pub fn read(words: &[String]) -> Result<Asking, String> {
 /// Where the askings of one command wait for their answers: a folder of the box out here, with a file for each.
 pub struct Desk {
     dir: PathBuf,
-    /// How many were put here, and how often each thing was refused.
-    counted: Mutex<(u32, BTreeMap<String, u32>)>,
+    /// The number the box's last asking had, whichever of its commands it came from: a number is one asking's for
+    /// as long as the box stands, so that an answer meant for one is never taken for another's.
+    last: PathBuf,
+    /// How many were put here by this command, the number of the latest, and how often each thing was refused.
+    counted: Mutex<(u32, u32, BTreeMap<String, u32>)>,
 }
 
 /// How an asking ended.
@@ -140,7 +150,9 @@ impl Desk {
         let dir = desk(of_box);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        Ok(Desk { dir, counted: Mutex::default() })
+        let last = of_box.join("asked-last");
+        let before = fs::read_to_string(&last).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+        Ok(Desk { dir, last, counted: Mutex::new((0, before, BTreeMap::new())) })
     }
 
     /// Lays an asking on the desk under its number and waits for its answer, for as long as `waits` says somebody
@@ -283,18 +295,27 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         let why = "requests to it are held against --request, and asking does not change which may be made";
         return (1, format!("refused: {under} is not opened as a whole: {why}"));
     }
+    // Nor is this machine itself asked for, or its neighbour on the wire, by a name or by an address: whoever
+    // answers would read a host, and give a way to what listens out here.
+    if let Some(own) = host.filter(|host| crate::sandbox::proxy::this_machine(host)) {
+        kept(None, "no", "rule", None, None);
+        let why = "it is the machine this box is on, or its neighbour on the wire, and a box does not ask for those";
+        return (1, format!("refused: {own}: {why}. Whoever started the box can open it, with --allow"));
+    }
     // A host is counted by itself, and a limit by its kind: asking for a little less is asking again.
     let counted_as = host.map_or(wanted.kind().to_string(), String::from);
     let n = {
         let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
-        if counted.0 >= MOST || counted.1.get(&counted_as).is_some_and(|refused| *refused >= REFUSED_ENOUGH) {
+        if counted.0 >= MOST || counted.2.get(&counted_as).is_some_and(|refused| *refused >= REFUSED_ENOUGH) {
             drop(counted);
             kept(None, "no", "rule", None, None);
             let why = "it was refused before, or this command has asked too often; nobody was asked again";
             return (1, format!("refused: {shown}: {why}"));
         }
         counted.0 += 1;
-        counted.0
+        counted.1 += 1;
+        let _ = fs::write(&held.desk.last, counted.1.to_string());
+        counted.1
     };
     let mut line = json!({"n": n, "at": store::moment(), "command": held.command});
     if let (Some(line), Some(what)) = (line.as_object_mut(), what.as_object()) {
@@ -342,7 +363,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         }
         Answer::No => {
             let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
-            *counted.1.entry(counted_as).or_default() += 1;
+            *counted.2.entry(counted_as).or_default() += 1;
             drop(counted);
             kept(Some(n), "no", "answer", seconds, None);
             (1, format!("refused: {stays}"))
@@ -394,6 +415,7 @@ mod tests {
             (&["disk", "4096"][..], "`disk` can't be asked for; a host, memory and processes can"),
             (&["memory", "lots"][..], "memory lots: give a whole number above 0"),
             (&["processes", "0"][..], "processes 0: give a whole number above 0"),
+            (&["memory", "17592186044416"][..], "no more than 4194304"),
             (&["host", "*.example.com"][..], "is more than one place"),
             (&["host", "example.com:*"][..], "is more than one place"),
             (&["host", "https://example.com/x"][..], "takes the host alone: write `example.com`"),
@@ -442,6 +464,11 @@ mod tests {
         assert_eq!(ask(&["memory", "512"]), (0, "this box has 1024 MB of memory already".to_string()));
         assert_eq!(ask(&["host", "ruled.example:443"]).0, 1);
         assert_eq!(ask(&["host"]).0, 4);
+        // Nor is anybody asked for this machine itself, by whatever it is written as.
+        for own in ["localhost:6379", "127.0.0.1", "169.254.169.254", "[::1]:8080"] {
+            let (code, text) = ask(&["host", own]);
+            assert!(code == 1 && text.contains("a box does not ask for those"), "{own}: {text}");
+        }
         assert!(said.lock().unwrap().is_empty() && waiting(&dir).is_empty());
 
         // An asking is answered from another thread, as `cardboard answer` does from another program.
@@ -518,6 +545,10 @@ mod tests {
             .collect();
         let want = [
             "ruled.example:443 no rule",
+            "localhost:6379 no rule",
+            "127.0.0.1 no rule",
+            "169.254.169.254 no rule",
+            "[::1]:8080 no rule",
             "new.example yes answer",
             "other.example:8080 no answer",
             "other.example:8080 no answer",
@@ -530,8 +561,14 @@ mod tests {
         ];
         assert_eq!(short, want);
         assert!(lines.iter().all(|line| line["what"] == "asked" && line["id"] == "c0ffee00"));
-        assert_eq!((lines[1]["n"].as_u64(), lines[1]["why"].as_str()), (Some(1), Some("for the \u{1b}[2Jtest")));
-        assert_eq!((lines[7]["has"].as_u64(), lines[8]["problem"].as_str()), (Some(1024), Some("pids.max: no such file")));
+        assert_eq!((lines[5]["n"].as_u64(), lines[5]["why"].as_str()), (Some(1), Some("for the \u{1b}[2Jtest")));
+        assert_eq!((lines[11]["has"].as_u64(), lines[12]["problem"].as_str()), (Some(1024), Some("pids.max: no such file")));
+        // The next command of the box goes on counting where this one stopped: a number is one asking's.
+        let desk = Desk::open(&dir).unwrap();
+        let held = Held { desk: &desk, ..held };
+        let answerer = answers(9, true);
+        assert_eq!(serve(&held, &words(&["host", "later.example"]), &|| true).0, 0);
+        assert_eq!(answerer.join().unwrap().1, Ok("a way to later.example".to_string()));
         fs::remove_dir_all(dir).unwrap();
     }
 }
