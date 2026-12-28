@@ -1064,6 +1064,15 @@ fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
     stop(&first);
     assert_eq!(first.wait().unwrap().code(), Some(143));
     until("the box to be idle", || !running.exists());
+    // A stop that comes the moment the box is known to run a command is acted on all the same: when cardboard has
+    // ended, nothing is left that says a command runs there.
+    for _ in 0..5 {
+        let mut soon = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+        until("the command to be known of", || running.exists());
+        stop(&soon);
+        let _ = soon.wait();
+        assert!(!running.exists(), "a stop that came early left the box written down as running a command");
+    }
     // A stop that a terminal sends goes to every program of the group at once, as Ctrl-C does where the command's
     // output is piped. What makes the sandbox is told nothing by it, and the command is told by cardboard.
     use std::os::unix::process::CommandExt;
@@ -1082,7 +1091,9 @@ fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
     let mut codes: Vec<i64> =
         lines.filter(|line| line["what"] == "ended").map(|line| line["code"].as_i64().unwrap()).collect();
     codes.sort_unstable();
-    assert_eq!(codes, [0, 0, 0, 137, 143], "{record}");
+    // The five that were stopped early ended as they were stopped: with the box, or told like the others.
+    assert_eq!(codes[..4], [0, 0, 0, 137], "{record}");
+    assert!(codes.len() == 10 && codes[4..].iter().all(|code| [137, 143].contains(code)), "{record}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 

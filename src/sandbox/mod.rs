@@ -422,6 +422,16 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     if let Some(n) = cpus {
         group.put("cpu.max", &format!("{} 100000", (n * 100_000.0) as u64))?;
     }
+    // From here on a stop is this program's to act on. It is written down next that a command runs here, and a stop
+    // that ended this program where it stood would leave that standing. Until the sandbox is there a stop is only
+    // kept, and the sandbox is ended once it is.
+    let handler = end as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    // SAFETY: the handler only writes one byte to each file.
+    unsafe {
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::signal(signal, handler);
+        }
+    }
     let note = keep.join("cgroup");
     fs::write(&note, group.0.as_os_str().as_bytes()).map_err(during(note.display()))?;
     // /tmp on disk: kept in memory it would count against the limit. It starts empty every time.
@@ -641,13 +651,6 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             Some(place.ok_or("more sandboxes at once than this program keeps count of")?)
         }
     };
-    let handler = end as extern "C" fn(libc::c_int) as libc::sighandler_t;
-    // SAFETY: the handler only writes one byte to each file.
-    unsafe {
-        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::signal(signal, handler);
-        }
-    }
     // A stop may have come while this sandbox was still being made ready. The handler found nothing in it to end then,
     // so it is ended here, once its first process is in the cgroup.
     let (proxy, theirs) = proxied.unzip();
