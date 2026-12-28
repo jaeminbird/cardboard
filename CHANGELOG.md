@@ -48,6 +48,9 @@ has been a repository of its own since 2026-12-28.
   layers that were counted before: a box with fifty marks did not start.
 - `cardboard take NAME [FROM [TO]] [--to DIR]` writes a box's work into its folder or into another: what a
   patch carries and what it does not. Nothing is written through a link.
+- `cardboard mcp`: the commands as tools for a program that speaks the Model Context Protocol, over standard
+  input and output. It speaks the revision of 2026-07-28, which has no handshake, and the ones before it, which
+  begin with one.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

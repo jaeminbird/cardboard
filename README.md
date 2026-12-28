@@ -54,6 +54,8 @@ it.
 - **Asking from inside.** A command in a box that was entered with `--ask` asks for a host it was not given,
   with `cardboard ask host HOST --why WORDS`, or for more memory or processes, and waits. You answer with
   `cardboard answer`, and a program answers the same way. No answer is a no, and every asking is in the record.
+- **Tools for an agent.** `cardboard mcp` serves all of this to a program that speaks the Model Context Protocol:
+  an agent puts boxes up, runs commands in them, marks, forks, goes back and reads what changed, as tools.
 - **A place for the agent itself to run.** With `--same-path` your folder is at the path it has on your machine,
   and a command's standard input and output are its own, so an editor or a harness starts an agent or an MCP
   server as `cardboard in NAME -- PROGRAM`. See [`docs/agents.md`](docs/agents.md).

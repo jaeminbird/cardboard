@@ -87,6 +87,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
       take boxes apart: what they wrote is deleted, and what they stood on is not touched
   cardboard machine [--json]
       what this machine has for boxes, and what to do about what is missing
+  cardboard mcp
+      serve these commands as tools to a program that speaks the Model Context Protocol, over standard
+      input and output, until its input ends: an editor or a harness starts it as it starts any such server
 
 With --json, what a command lists is written for a program to read: one JSON object in a line, with what has
 nothing in it left out. `log` and `asked` take it too.
@@ -512,6 +515,7 @@ fn run(words: &[String]) -> Result<i32, String> {
         }
         "drop" if !rest.is_empty() => boxes::drop(rest).map(|()| 0),
         "machine" if rest.is_empty() || rest == ["--json"] => Ok(machine(!rest.is_empty())),
+        "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
         "help" | "--help" | "-h" => {
             say(USAGE.trim_end());
             Ok(0)

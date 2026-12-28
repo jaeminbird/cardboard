@@ -125,6 +125,44 @@ A command in a box is `cardboard in`: its output is the command's, its exit code
 is to know of it is in the record under the command's `id`. What a command lists is no interface to build on
 without `--json`: the words may change.
 
+## As tools, for an agent that speaks the Model Context Protocol
+
+`cardboard mcp` serves the same commands as tools, over standard input and output. An editor or a harness is told
+of it as of any such server, and its agent then works in boxes of its own making:
+
+```json
+{ "mcpServers": { "cardboard": { "command": "cardboard", "args": ["mcp"] } } }
+```
+
+| Tool | What it is |
+|---|---|
+| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path` |
+| `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
+| `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
+| `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json` |
+| `box_diff`, `box_take` | the box's work as a patch, and written into its folder |
+| `box_answer` | `cardboard answer`: `name`, `asking`, `yes` |
+
+- **A tool is the command.** Each call starts cardboard again with the words you would type, so a tool does what
+  the command does and nothing more, and the record of a box has it as it has any command.
+- **`box_run` gives what the command wrote and how it ended:** as text, and as `code`, `out`, `err` and
+  `stopped_for_time`. A command that ends with another code than 0 is no error of the tool. No more than the last
+  100 kB of each output is handed back. After `seconds`, 600 unless given, the command is stopped as a stop
+  stops it.
+- **A tool that could not do what it was asked says so as its result,** in the words the command says it in. Only
+  a tool that is not there is an error of the protocol.
+- **Calls run beside each other,** so a command in a box that asks for a host waits while another call,
+  `box_answer`, gives the answer. A call that the client takes back is stopped and gets no answer.
+- **Values stay where they are.** `secrets` names variables of the server's own surroundings. No value is ever a
+  tool's argument or in its result.
+- **Both eras of the protocol are spoken.** The revision of 2026-07-28 has no handshake: a request names its
+  version, and `server/discover` says what the server is. The revisions of 2025-11-25, 2025-06-18, 2025-03-26 and
+  2024-11-05 begin with `initialize`. Nothing is offered but tools.
+- The server ends when its input ends, and tells what still runs to end first.
+
+It has been run against a test that speaks both eras to it, on real boxes. It has not been run under an editor or
+an agent's harness.
+
 ## What has been run
 
 The tests run a program in a box that hands on what it reads, with every value a byte can have and more bytes than
