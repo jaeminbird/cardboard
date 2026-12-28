@@ -276,6 +276,12 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!(kept().len(), 2);
     assert!(cardboard(&dir, &["image", "drop", "again"]).status.success());
     assert!(kept().is_empty());
+    // A registry that says to slow down is asked again, for the list and for each part.
+    let o = cardboard(&dir, &["image", "pull", &format!("{host}/test/busy:1"), "--as", "busy"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("image: busy\n", ""));
+    assert_eq!(kept().len(), 2);
+    assert!(cardboard(&dir, &["image", "drop", "busy"]).status.success());
+    assert!(kept().is_empty());
     // A part that is not what the registry said it is: nothing of the image is kept, the parts that were right
     // neither.
     let blobs = dir.join("served/blobs");

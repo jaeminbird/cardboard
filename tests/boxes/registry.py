@@ -1,6 +1,8 @@
 """A registry of one image, for the tests of fetching: it serves what lies in a folder, and hands nothing out
 before it has been shown the pass that it hands out at /token.
 
+The same image is there as `test/busy` too, where the first time anything is asked for the answer is to slow down.
+
 Argument: the folder, with `index.json`, `manifest.json` and `blobs/HEX`. Prints `ready PORT`.
 """
 import hashlib
@@ -9,6 +11,7 @@ import pathlib
 import sys
 
 folder = pathlib.Path(sys.argv[1])
+asked = set()
 
 
 def named(file):
@@ -32,6 +35,11 @@ class Registry(http.server.BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer pass-1":
             at = f'Bearer realm="http://{self.headers["Host"]}/token",service="test",scope="repository:test/small:pull"'
             return self.send(401, b"{}", [("WWW-Authenticate", at)])
+        if "/test/busy/" in self.path:
+            if self.path not in asked:
+                asked.add(self.path)
+                return self.send(429, b"{}")
+            self.path = self.path.replace("/test/busy/", "/test/small/")
         index, manifest = folder / "index.json", folder / "manifest.json"
         if self.path == "/v2/test/small/manifests/1":
             return self.send(200, index.read_bytes(), [("Content-Type", "application/vnd.oci.image.index.v1+json")])

@@ -47,6 +47,11 @@ impl Settings {
     }
 }
 
+/// A registry that is busy, or says to slow down, is asked again: five times more, after one second, then two, four,
+/// eight and sixteen, or after as long as the registry says. Registries hold back whoever asks from an address that
+/// many ask from, which a machine in a data centre is.
+const AGAIN: [&str; 4] = ["--retry", "5", "--retry-max-time", "60"];
+
 /// How a part of an image is packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Packed {
@@ -81,7 +86,8 @@ impl Listed {
     /// away when this fails.
     pub fn stream(&self, named: &str, into: &mut dyn Write) -> Result<(), String> {
         let mut c = Command::new("curl");
-        c.args(["-sS", "-L", "-f", "--connect-timeout", "20"]);
+        // Asked again only where nothing of the part has come yet: a registry that is busy says so before it sends.
+        c.args(["-sS", "-L", "-f", "--connect-timeout", "20"]).args(AGAIN);
         if let Some(pass) = &self.pass {
             c.args(["-H", &format!("Authorization: Bearer {pass}")]);
         }
@@ -211,7 +217,8 @@ struct Answer {
 /// Asks for an address with `curl`, following where it is sent on.
 fn ask(url: &str, kinds: Option<&str>, pass: Option<&str>, into: &Path) -> Result<Answer, String> {
     let mut c = Command::new("curl");
-    c.args(["-sS", "-L", "--connect-timeout", "20", "--retry", "2", "-D", "-", "-w", "\n%{http_code}", "-o"]).arg(into);
+    c.args(["-sS", "-L", "--connect-timeout", "20"]).args(AGAIN);
+    c.args(["-D", "-", "-w", "\n%{http_code}", "-o"]).arg(into);
     if let Some(kinds) = kinds {
         c.args(["-H", &format!("Accept: {kinds}")]);
     }
