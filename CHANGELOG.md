@@ -47,6 +47,13 @@ has been a repository of its own since 2026-12-28.
   may ask is set up from the start of its command to have its requests read, where the machine has a list of the
   authorities it trusts. A host that is under rules is no longer said to be on the box's list when a command asks
   for it as a whole.
+- A layer that was just made, by a mark, by laying marks together or as a frozen copy, could be cleared away by
+  a `cardboard drop` of another box that ran at that moment, before its own box had written it down. Whoever
+  makes a layer known and whoever clears layers hold one lock for that now. A frozen copy is made under another
+  name until it is whole. What a clearing could not remove, and a copy whose maker is gone, go at the next one.
+- `cardboard make --of DIR --frozen` refuses a folder that holds cardboard's own store.
+- `cardboard take` removes a folder that the box removed from the deepest folder up and only while each is empty,
+  so a file that is written into it at that moment stays.
 - A request with an `Upgrade` line to a host whose requests are under rules is answered with 403 and not passed
   on: after it, what followed on the connection was read by nobody and held against no rule. A rule is written
   back with an IPv6 address in brackets, and holds nothing that moves a terminal.

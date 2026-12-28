@@ -1931,6 +1931,13 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     let folder = repo.to_str().unwrap();
     let (_, told, code) = all(&["make", "none", "--frozen"]);
     assert!(code == Some(4) && told.contains("name the folder with --of"), "{told}");
+    // A folder that holds the store itself would be copied into its own copy, and is not copied at all.
+    let (_, told, code) = all(&["make", "none", "--of", dir.to_str().unwrap(), "--frozen"]);
+    assert!(code == Some(4) && told.contains("holds cardboard's own store"), "{told}");
+    assert!(
+        !dir.join("data/cardboard/layers").exists()
+            || fs::read_dir(dir.join("data/cardboard/layers")).unwrap().next().is_none()
+    );
     assert_eq!(all(&["make", "a", "--of", folder, "--frozen"]).0, "made: a\n");
     let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
     assert_eq!((listed["of"].as_str(), listed["frozen"].as_bool()), (Some(folder), Some(true)));
@@ -1965,8 +1972,17 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     assert_eq!(all(&["drop", "a"]).2, Some(0));
     assert_eq!(sees("b", "cat /work/said"), "from the folder");
     assert!(all(&["log", "b"]).0.contains(&format!("a copy of {folder} at /work, as it was then")));
+    // What was left in the store by a clearing that was cut short, and by a copy whose maker is gone, goes at the
+    // next clearing. A copy that is being made by a program that is still there stays: no box knows it yet.
+    let (gone, dead) = (store.join(".gone-0123456789abcdef"), store.join(".frozen-999999999-0123456789abcdef"));
+    let live = store.join(format!(".frozen-{}-0123456789abcdef", std::process::id()));
+    for left in [&gone, &dead, &live] {
+        fs::create_dir_all(left.join("work")).unwrap();
+        fs::write(left.join("work/file"), "left").unwrap();
+    }
     assert_eq!(all(&["drop", "b"]).2, Some(0));
-    assert_eq!(layers(), 0);
+    assert!(!gone.exists() && !dead.exists() && live.join("work/file").exists());
+    assert_eq!(layers(), 1);
 }
 
 #[test]

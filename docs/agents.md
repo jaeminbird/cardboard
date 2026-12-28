@@ -115,9 +115,14 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   on the way lies on another branch, and `changed` says so.
 - **A folder of the work is named for itself where no file names it:** an empty folder that the box made, and a
   folder that it removed, each with a `/` at its end. Of folders that were removed one inside the other, the
-  highest is named. `take` makes the one and removes the other, unless the folder holds a file by then that the
-  box did not have. A patch carries neither, and says so. A folder that only lost its files is still there, in
-  the box and after `take`. Of a box's system, folders are not named.
+  highest is named. `take` makes the one and removes the other. A folder goes once the files that `changed`
+  lists under it are deleted, from the deepest folder up and only while each is empty, and stays where it holds
+  a file that is not on that list. With a box on a frozen copy, or with `--to` another folder, that is every file
+  the box never had. A box that stands on the folder itself sees the folder as it is now: a file that you put
+  into a folder the box had removed is hidden from the box with the rest, is listed as deleted, and is deleted
+  by `take`. `cardboard changed` says so beforehand. A patch carries neither kind of folder, and says so. A
+  folder that only lost its files is still there, in the box and after `take`. Of a box's system, folders are
+  not named.
 
 ## A command that goes on
 
