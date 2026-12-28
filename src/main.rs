@@ -23,8 +23,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
-  cardboard in NAME [OPTIONS] -- COMMAND [ARG]...
-      run a command in the box and wait for it. It ends with the command's exit code
+  cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]
+      run a command in the box and wait for it. It ends with the command's exit code. Without a command,
+      the one the box's image names is run, or a shell. The image's variables are the command's, under
+      the ones given here
     --as-root         the command is root in the box: it may install packages and change the box's system,
                       and what it changes is the box's own. Needs a box with an image
     --network         a way out to the network. Without it there is none
@@ -118,10 +120,11 @@ fn make(words: &[String]) -> Result<i32, String> {
 }
 
 fn enter(words: &[String]) -> Result<i32, String> {
-    let how = "cardboard in NAME [OPTIONS] -- COMMAND [ARG]...";
-    let dashes = words.iter().position(|w| w == "--").ok_or(format!("put `--` before the command: {how}"))?;
-    let (before, command) = (&words[..dashes], &words[dashes + 1..]);
-    if command.is_empty() {
+    let how = "cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]";
+    // Without a command, the one the box's image names, or a shell.
+    let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
+    let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
+    if dashes < words.len() && command.is_empty() {
         return Err(format!("no command after `--`: {how}"));
     }
     let (mut name, mut room, mut allow) = (None, boxes::Room::default(), vec![]);
@@ -158,6 +161,7 @@ fn enter(words: &[String]) -> Result<i32, String> {
                 room.env.push((key.to_string(), value.to_string()));
             }
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
+            _ if !w.starts_with('-') => return Err(format!("put `--` before the command: {how}")),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }

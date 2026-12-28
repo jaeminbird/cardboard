@@ -21,6 +21,15 @@ pub struct Image {
     /// The checksum of what the registry said it is made of, for one that was fetched.
     #[serde(default)]
     pub checksum: Option<String>,
+    /// What the image says of itself, for one that was fetched: a folder or an archive says nothing.
+    #[serde(default)]
+    pub settings: crate::fetch::Settings,
+}
+
+/// What an image says of itself.
+pub fn settings(name: &str) -> crate::fetch::Settings {
+    let read = |dir: PathBuf| serde_json::from_slice::<Image>(&fs::read(dir.join("image.json")).ok()?).ok();
+    at(name).ok().and_then(read).map(|image| image.settings).unwrap_or_default()
 }
 
 fn at(name: &str) -> Result<PathBuf, String> {
@@ -39,9 +48,12 @@ pub fn files(name: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// What is known of an image besides its files: its checksum and what it says of itself, where it was fetched.
+type Known = (Option<String>, crate::fetch::Settings);
+
 /// Takes an image in under a name: makes its folder, fills it with `fill`, gives the files their owner's write bit,
 /// and writes down what it is. Nothing is left of one that was not taken in whole.
-fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Option<String>, String>) -> Result<(), String> {
+fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Known, String>) -> Result<(), String> {
     let dir = at(name)?;
     if dir.join("image.json").exists() {
         return Err(format!("there is an image called {name} already; `cardboard image drop {name}` removes it"));
@@ -50,22 +62,22 @@ fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Option<String
     store::remove(&dir);
     let files = dir.join("files");
     fs::create_dir_all(&files).map_err(|e| format!("{}: {e}", files.display()))?;
-    let whole = fill(&files).and_then(|checksum| {
+    let whole = fill(&files).and_then(|known| {
         writable(&files)?;
         let holds = |name: &str| files.join(name).symlink_metadata().is_ok();
         match holds("usr") || holds("bin") {
-            true => Ok(checksum),
+            true => Ok(known),
             false => Err("it holds neither `usr` nor `bin`, so it is not the top of a Linux".to_string()),
         }
     });
-    let checksum = match whole {
-        Ok(checksum) => checksum,
+    let (checksum, settings) = match whole {
+        Ok(known) => known,
         Err(e) => {
             store::remove(&dir);
             return Err(format!("{from} was not taken in as {name}: {e}"));
         }
     };
-    let image = Image { name: name.to_string(), from: from.to_string(), made: store::now(), checksum };
+    let image = Image { name: name.to_string(), from: from.to_string(), made: store::now(), checksum, settings };
     let text = serde_json::to_vec(&image).map_err(|e| e.to_string())?;
     // Written last: an image without it was never whole.
     fs::write(dir.join("image.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
@@ -87,7 +99,7 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
                 within(files)?.args(UNPACK).args(["-f", "-"]).stdin(archive).output().map_err(|e| format!("bwrap: {e}"))?;
             said(&o, "unpacking")?;
         }
-        Ok(None)
+        Ok((None, Default::default()))
     })
 }
 
@@ -96,11 +108,11 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
 pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> Result<(), String> {
     take(name, as_given, |files| {
         let parts = files.with_file_name("parts");
-        let fetched = crate::fetch::parts(reference, &parts).and_then(|(layers, checksum)| {
-            for (n, layer) in layers.iter().enumerate() {
-                lay(layer, files, n == 0, n + 1 == layers.len())?;
+        let fetched = crate::fetch::parts(reference, &parts).and_then(|fetched| {
+            for (n, layer) in fetched.parts.iter().enumerate() {
+                lay(layer, files, n == 0, n + 1 == fetched.parts.len())?;
             }
-            Ok(Some(checksum))
+            Ok((Some(fetched.checksum), fetched.settings))
         });
         store::remove(&parts);
         fetched

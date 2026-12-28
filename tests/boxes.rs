@@ -185,8 +185,14 @@ fn registry(dir: &Path) -> (std::process::Child, String) {
         fs::rename(&archive, served.join("blobs").join(name.trim_start_matches("sha256:"))).unwrap();
         layers.push(format!(r#"{{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": "{name}"}}"#));
     }
-    fs::write(served.join("manifest.json"), format!(r#"{{"schemaVersion": 2, "layers": [{}]}}"#, layers.join(", ")))
-        .unwrap();
+    // What the image says of itself: two variables, and the command that is run when none is given.
+    let settings = dir.join("settings.json");
+    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image"], "Cmd": ["/bin/probe", "env", "GREETING"]}}"#;
+    fs::write(&settings, said).unwrap();
+    let named = sum(&settings);
+    fs::rename(&settings, served.join("blobs").join(named.trim_start_matches("sha256:"))).unwrap();
+    let list = format!(r#"{{"schemaVersion": 2, "config": {{"digest": "{named}"}}, "layers": [{}]}}"#, layers.join(", "));
+    fs::write(served.join("manifest.json"), list).unwrap();
     let processor = if cfg!(target_arch = "x86_64") { "amd64" } else { "arm64" };
     let index = format!(
         r#"{{"schemaVersion": 2, "manifests": [
@@ -226,6 +232,14 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert!(!files.join("etc/.wh.old").exists() && !files.join("usr/keep/.wh..wh..opq").exists());
     // Root in the box writes where the image came without a write bit.
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "x"]).0, "written");
+    // Without a command, the one the image names is run, with the image's variables. A command by its name alone is
+    // found where the image says programs are, and a variable given here stands over the image's.
+    let o = cardboard(&dir, &["in", "a"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("from the image\n", ""));
+    assert_eq!(inside(&dir, "a", &[], &["probe", "env", "GREETING"]).0, "from the image");
+    assert_eq!(inside(&dir, "a", &["--env", "GREETING=from here"], &["probe", "env", "GREETING"]).0, "from here");
+    let o = cardboard(&dir, &["in", "a", "probe", "id"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("put `--` before the command"), "{}", err(&o));
     // A second box on it fetches nothing, and it can be fetched under another name.
     let o = cardboard(&dir, &["make", "b", "--image", "small:1"]);
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("made: b\n", ""));
@@ -239,7 +253,9 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert!(o.status.code() == Some(4) && err(&o).contains("is not the name of an image"), "{}", err(&o));
     // A part that is not what the registry said it is: nothing of the image is kept.
     let blobs = dir.join("served/blobs");
-    let part = fs::read_dir(&blobs).unwrap().next().unwrap().unwrap().path();
+    let mut parts: Vec<PathBuf> = fs::read_dir(&blobs).unwrap().map(|entry| entry.unwrap().path()).collect();
+    parts.sort_by_key(|part| std::cmp::Reverse(fs::metadata(part).unwrap().len()));
+    let part = parts.remove(0);
     fs::write(&part, "something else").unwrap();
     let o = cardboard(&dir, &["image", "pull", &image, "--as", "changed"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("is not what the registry said it is"), "{}", err(&o));

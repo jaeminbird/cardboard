@@ -396,7 +396,18 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         None => None,
     };
     let layers: Vec<&PathBuf> = made.of.iter().chain(&sealed.1).collect();
-    let place = Place { layers: &layers, tools: &room.tools, env: &room.env, root: None, system: system.as_ref() };
+    // What the image says of itself: its variables, under the ones given here, and the command that is run when
+    // none is given. Without either, a shell.
+    let settings = made.image.as_deref().map(image::settings).unwrap_or_default();
+    let named = |pair: &String| pair.split_once('=').map(|(name, value)| (name.to_string(), value.to_string()));
+    let env: Vec<(String, String)> = settings.env.iter().filter_map(named).chain(room.env.iter().cloned()).collect();
+    let shell = ["sh".to_string()];
+    let command = match (command.is_empty(), settings.command.is_empty()) {
+        (false, _) => command,
+        (true, false) => &settings.command[..],
+        (true, true) => &shell[..],
+    };
+    let place = Place { layers: &layers, tools: &room.tools, env: &env, root: None, system: system.as_ref() };
     // Each value's stand-in is the box's own and the same for every command in it.
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;

@@ -11,6 +11,50 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// What an image says of itself: how a command in it is meant to be started.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Settings {
+    /// Variables, each as `NAME=VALUE`.
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// The command that is run when none is given: the image's entry point and its arguments.
+    #[serde(default)]
+    pub command: Vec<String>,
+    /// The folder the image means its command to start in. A box starts in `/work`, and this is kept to be known.
+    #[serde(default)]
+    pub workdir: Option<String>,
+    /// The user the image means its command to be. A box's command is you, or root when asked: this is kept to be
+    /// known.
+    #[serde(default)]
+    pub user: Option<String>,
+}
+
+impl Settings {
+    /// Out of what a registry keeps as an image's configuration.
+    fn read(config: &Value) -> Settings {
+        let words = |of: &Value| -> Vec<String> {
+            of.as_array().map(|all| all.iter().filter_map(|w| w.as_str().map(String::from)).collect()).unwrap_or_default()
+        };
+        let own = &config["config"];
+        let text = |of: &Value| of.as_str().filter(|t| !t.is_empty()).map(String::from);
+        Settings {
+            env: words(&own["Env"]).into_iter().filter(|v| v.contains('=')).collect(),
+            command: words(&own["Entrypoint"]).into_iter().chain(words(&own["Cmd"])).collect(),
+            workdir: text(&own["WorkingDir"]),
+            user: text(&own["User"]),
+        }
+    }
+}
+
+/// What was fetched of an image.
+pub struct Fetched {
+    /// Its parts, in the order they are laid one over the other.
+    pub parts: Vec<PathBuf>,
+    /// The checksum of the image's own list.
+    pub checksum: String,
+    pub settings: Settings,
+}
+
 /// An image as a registry knows it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Reference {
@@ -153,8 +197,8 @@ pub fn checksum(file: &Path) -> Result<String, String> {
 }
 
 /// Fetches the parts of an image into `folder`, in the order they are laid one over the other, each held against its
-/// checksum. Gives the files and the checksum of the image's own list.
-pub fn parts(image: &Reference, folder: &Path) -> Result<(Vec<PathBuf>, String), String> {
+/// checksum, and what the image says of itself.
+pub fn parts(image: &Reference, folder: &Path) -> Result<Fetched, String> {
     fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let base = image.base();
     let mut pass: Option<String> = None;
@@ -223,7 +267,18 @@ pub fn parts(image: &Reference, folder: &Path) -> Result<(Vec<PathBuf>, String),
         }
         files.push(file);
     }
-    Ok((files, sum))
+    // What the image says of itself is one more thing the registry keeps by its checksum. An image without it is
+    // an image all the same.
+    let mut settings = Settings::default();
+    if let Some(named) = own["config"]["digest"].as_str() {
+        let file = folder.join("settings");
+        get(&format!("{base}/blobs/{named}"), None, &file)?;
+        if checksum(&file)? != named {
+            return Err(format!("what the image says of itself is not what the registry said it is: {named} was named"));
+        }
+        settings = Settings::read(&json(&file)?);
+    }
+    Ok(Fetched { parts: files, checksum: sum, settings })
 }
 
 #[cfg(test)]
@@ -250,6 +305,22 @@ mod tests {
         assert_eq!(short(&format!("alpine@{sum}")), "alpine-abababababab");
         assert_eq!(Reference::read("ubuntu").unwrap().base(), "https://registry-1.docker.io/v2/library/ubuntu");
         assert_eq!(Reference::read("127.0.0.1:5000/a").unwrap().base(), "http://127.0.0.1:5000/v2/a");
+    }
+
+    #[test]
+    fn an_image_says_how_its_command_is_started() {
+        let config: Value = serde_json::from_str(
+            r#"{"architecture": "amd64", "config": {"Env": ["PATH=/usr/local/bin:/usr/bin", "LANG=C.UTF-8", "odd"],
+                "Entrypoint": ["python3"], "Cmd": ["-q"], "WorkingDir": "/app", "User": ""}}"#,
+        )
+        .unwrap();
+        let read = Settings::read(&config);
+        assert_eq!(read.env, ["PATH=/usr/local/bin:/usr/bin", "LANG=C.UTF-8"]);
+        assert_eq!(
+            (read.command, read.workdir, read.user),
+            (vec!["python3".to_string(), "-q".into()], Some("/app".into()), None)
+        );
+        assert_eq!(Settings::read(&serde_json::json!({})), Settings::default());
     }
 
     #[test]

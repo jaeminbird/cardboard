@@ -29,6 +29,10 @@ $ cardboard drop fix try-2                               # gone, and neither the
   its checksum and unpacked in a sandbox that can write to the image's own folder and nothing else. An image also
   comes from a folder or from an archive such as `docker export` writes (`cardboard image add`). Images that want a
   password are not fetched yet.
+- **What an image says of itself is honoured:** its variables are the command's, under the ones you give, and
+  `cardboard in NAME` with no command runs the one the image names, or a shell. Two things an image says are kept
+  and not followed: its folder to start in, since a box starts in `/work`, and its user, since a box's command is
+  you, or root when you ask.
 - **A box** has the image's system at `/` and your folder at `/work`, each under a top of its own that takes what
   the box writes. Putting one up takes milliseconds and copies nothing.
 - **Root in a box** is root over the box's own system: it installs with apt, apk or dnf, and what it installs is in
