@@ -121,6 +121,87 @@ jobs:
           podman run --rm -i --pids-limit 256 "$IMAGE" python3 - threads < "$RUNNER_TEMP/limits.py" | last
           if test -n "$GVISOR"; then docker run --rm -i $GVISOR --pids-limit 256 "$IMAGE" python3 - threads < "$RUNNER_TEMP/limits.py" | last; fi
           "$CARDBOARD" drop limits
+      # The tools that put no image under a command and hold it on the machine's own system: Sandlock and Firejail.
+      # Where one can't be had, its rows are left out and the log says so.
+      - name: Sandlock and Firejail
+        run: |
+          if sudo apt-get install -y -q firejail > /dev/null 2>&1 && firejail --version | head -1; then
+            echo "FIREJAIL=firejail" >> "$GITHUB_ENV"
+          else
+            echo "== Firejail could not be installed on this runner: its rows are not taken"
+          fi
+          mkdir -p "$RUNNER_TEMP/sandlock"
+          url=https://github.com/multikernel/sandlock/releases/download/v0.9.3/sandlock-x86_64-unknown-linux-gnu.tar.gz
+          sum=0b9027de497586b277f433ab0310f76ea475936474866d5d11e0df6291bac8b6
+          if curl -fsSL -o "$RUNNER_TEMP/sandlock.tar.gz" "$url" &&
+             echo "$sum  $RUNNER_TEMP/sandlock.tar.gz" | sha256sum -c - > /dev/null &&
+             tar -xzf "$RUNNER_TEMP/sandlock.tar.gz" -C "$RUNNER_TEMP/sandlock" &&
+             sandlock=$(find "$RUNNER_TEMP/sandlock" -type f -name sandlock | head -1) && "$sandlock" --version; then
+            echo "SANDLOCK=$sandlock" >> "$GITHUB_ENV"
+          else
+            echo "== Sandlock 0.9.3 could not be fetched, or was not the file of 2026-12-26: its rows are not taken"
+          fi
+      # Work again, with this machine's own Python and no image: with nothing around it, in a box, under Sandlock and
+      # under Firejail. Each has a folder of its own to write in. A box writes to a layer over its folder and has no
+      # network and 4 GB. Sandlock is given the same: a work folder that is copied on a write and thrown away, and
+      # 4 GB. Firejail has no network, no profile, and writes to the folder itself. Four pieces of work, each timed
+      # by the program that does it: many small files read and written, a tree read, twenty thousand files made,
+      # read and removed, and counting.
+      - name: Work on this machine's own programs, beside no sandbox, Sandlock and Firejail
+        run: |
+          cat > "$RUNNER_TEMP/own.py" <<'EOF'
+          import compileall, os, subprocess, sys, sysconfig, time
+          def timed(name, work):
+              began = time.perf_counter()
+              work()
+              print(f"{name} {time.perf_counter() - began:.2f} s", flush=True)
+          library = sysconfig.get_path("stdlib")
+          sys.pycache_prefix = os.path.abspath("compiled")
+          def files():
+              os.makedirs("small", exist_ok=True)
+              for i in range(20_000):
+                  with open(f"small/{i}", "w") as f:
+                      f.write("x" * 100)
+              for i in range(20_000):
+                  with open(f"small/{i}") as f:
+                      f.read()
+              for i in range(20_000):
+                  os.remove(f"small/{i}")
+          timed("compile", lambda: compileall.compile_dir(library, quiet=2, force=True))
+          timed("read", lambda: subprocess.run(f"tar -cf - {library} /usr/include | cat > /dev/null", shell=True, stderr=subprocess.DEVNULL))
+          timed("files", files)
+          timed("count", lambda: sum(i * i for i in range(30_000_000)))
+          EOF
+          own=$RUNNER_TEMP/own
+          mkdir -p "$own/bare" "$own/boxed" "$own/sandlock" "$own/firejail"
+          # Sandlock with the words it took on a hosted runner on 2026-12-27, and what else a call gives it.
+          locked() {
+            name=$1; word=$2; shift 2
+            mkdir -p "$own/tmp-$name"
+            ( cd "$own/sandlock" && "$SANDLOCK" run --name "$name" -r /usr -r /lib -r /lib64 -r /bin -r /etc -r /proc -r /dev -w /dev/null \
+                -w "$own/tmp-$name" --workdir "$own/sandlock" -w "$own/sandlock" --fs-storage "$own/store-$name" --on-exit abort \
+                --on-error abort --cwd "$own/sandlock" "$@" --clean-env --env "PATH=/usr/bin:/bin" --env "TMPDIR=$own/tmp-$name" \
+                -- /usr/bin/python3 - $word )
+          }
+          echo "== own programs: no sandbox"
+          ( cd "$own/bare" && /usr/bin/python3 - < "$RUNNER_TEMP/own.py" )
+          echo "== own programs: cardboard"
+          "$CARDBOARD" make own --of "$own/boxed"
+          "$CARDBOARD" in own --memory 4096 -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py"
+          "$CARDBOARD" drop own
+          if test -n "$SANDLOCK"; then
+            echo "== own programs: Sandlock"
+            locked work "" -m 4096M < "$RUNNER_TEMP/own.py" || echo "== Sandlock ended with $?"
+            last() { tail -1; }
+            echo "== memory, the megabytes a program held when it was stopped with 512 asked for, and the threads it had started when it was refused one with 256 asked for: Sandlock"
+            locked memory memory -m 512M < "$RUNNER_TEMP/limits.py" 2> /dev/null | last
+            locked threads threads -P 256 < "$RUNNER_TEMP/limits.py" 2> /dev/null | last
+          fi
+          if test -n "$FIREJAIL"; then
+            echo "== own programs: Firejail"
+            ( cd "$own/firejail" && firejail --quiet --noprofile --net=none -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py" ) ||
+              echo "== Firejail ended with $?"
+          fi
       # Two hundred at once, each running a program that waits: how long until all of them run, what the machine has
       # less of memory while they do, and how long until all are gone. What is free is read from /proc/meminfo after
       # what the kernel only keeps for speed is given back.
