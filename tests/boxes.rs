@@ -1929,3 +1929,41 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     assert_eq!(all(&["drop", "b"]).2, Some(0));
     assert_eq!(layers(), 0);
 }
+
+#[test]
+fn a_folder_that_a_box_made_or_removed_is_listed_and_taken_out_with_its_work() {
+    let dir = base("folders");
+    let repo = dir.join("repo");
+    fs::create_dir_all(repo.join("old/deep")).unwrap();
+    fs::write(repo.join("old/deep/file"), "x\n").unwrap();
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    assert_eq!(all(&["make", "a", "--of", repo.to_str().unwrap()]).0, "made: a\n");
+    // A folder with nothing in it is made, one with a file in it, and a folder is removed with all it held.
+    let does = "mkdir -p /work/build/out /work/src && echo x > /work/src/new && rm -r /work/old && echo done";
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", does]).0, "done");
+    // The empty folder is named for itself, the removed one too, and the one with a file by its file.
+    let listed = "added    /work/build/out/\ndeleted  /work/old/\ndeleted  /work/old/deep/file\nadded    /work/src/new\n";
+    assert_eq!(all(&["changed", "a"]).0, listed);
+    let for_a_program = all(&["changed", "a", "--json"]).0;
+    assert!(
+        for_a_program.starts_with("{\"how\":\"added\",\"path\":\"/work/build/out/\",\"folder\":true}\n"),
+        "{for_a_program}"
+    );
+    // A patch carries the files, and says which folders it does not carry.
+    let (patch, beside, _) = all(&["diff", "a"]);
+    assert!(patch.contains("+++ b/src/new") && patch.contains("--- a/old/deep/file"), "{patch}");
+    assert!(
+        beside.contains("build/out/ is a folder that was made and holds nothing, which a patch does not carry"),
+        "{beside}"
+    );
+    assert!(beside.contains("old/ is a folder that was removed, which a patch does not carry"), "{beside}");
+    // Sealed by a mark it is the same list, and taken out the folder is what the box holds.
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    assert_eq!(all(&["changed", "a", "0", "1"]).0, listed);
+    assert_eq!(all(&["take", "a"]).2, Some(0));
+    assert!(repo.join("build/out").is_dir() && !repo.join("old").exists() && repo.join("src/new").is_file());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}

@@ -111,7 +111,11 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
 - **A file that was written again with what it held is no change,** and a file whose mode changed is one.
 - **From one mark to another only where the one leads up to the other.** After `cardboard back`, what was sealed
   on the way lies on another branch, and `changed` says so.
-- Folders are not named for themselves: an empty folder that was made or removed is in neither.
+- **A folder of the work is named for itself where no file names it:** an empty folder that the box made, and a
+  folder that it removed, each with a `/` at its end. Of folders that were removed one inside the other, the
+  highest is named. `take` makes the one and removes the other, unless the folder holds a file by then that the
+  box did not have. A patch carries neither, and says so. A folder that only lost its files is still there, in
+  the box and after `take`. Of a box's system, folders are not named.
 
 ## A command that goes on
 
@@ -186,7 +190,7 @@ line, with what has nothing in it left out:
 |---|---|
 | `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `at` (the mark its tops lie over), `marks`, and `running` while a command runs in it |
 | `cardboard history NAME --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
-| `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path` |
+| `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
 | `cardboard log NAME --json` | thing the box did, see [`record.md`](record.md) |
 | `cardboard asked NAME --json` | asking that waits, see [`gate.md`](gate.md#asking-from-inside) |
 | `cardboard image list --json` | image: `name`, `made`, `from`, `checksum` |

@@ -41,6 +41,10 @@ has been a repository of its own since 2026-12-28.
   `git apply` and `patch -p1` take in your folder.
 - Every request to a host whose requests are read has a line in the record: its method, its host and its path
   up to a `?`, which values were put in, and the status it was refused with when it was not sent on.
+- `cardboard changed` names a folder of the work for itself where no file names it: an empty folder that the box
+  made, and a folder that it removed, each with a `/` at its end. `cardboard take` makes the one and removes the
+  other, unless it holds a file by then that the box did not have. `cardboard diff` says that a patch carries
+  neither.
 - `cardboard make NAME --of DIR --frozen`: the box stands on a copy of the folder as it is now, and what is
   changed in the folder afterwards is not seen in it. The copy is a layer that a fork shares. It shares what the
   files hold with the folder where the file system can do that, and is a whole copy where it can't.

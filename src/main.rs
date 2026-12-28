@@ -81,7 +81,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
       the marks of a box. * is the one its top lies over, | those under that one
   cardboard changed NAME [FROM [TO]] [--json]
       the files the box added, changed and deleted, by the paths the box knows: from mark FROM to mark TO,
-      without TO to what the box holds now, and without both since it was put up
+      without TO to what the box holds now, and without both since it was put up. An empty folder that
+      it made in its work, and a folder that it removed there, is named with a / at its end
   cardboard diff NAME [FROM [TO]]
       the same for the box's work, as a patch: in your folder, `cardboard diff NAME | git apply` or
       `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
@@ -427,9 +428,13 @@ fn run(words: &[String]) -> Result<i32, String> {
                             cardboard::changed::How::Changed => "changed",
                             cardboard::changed::How::Deleted => "deleted",
                         };
-                        let path = under.join(&change.path).display().to_string();
+                        // A folder for itself is known by the stroke at its end.
+                        let stroke = if change.folder { "/" } else { "" };
+                        let path = format!("{}{stroke}", under.join(&change.path).display());
                         say(&match json {
-                            true => told(serde_json::json!({"how": how, "path": path})),
+                            true => {
+                                told(serde_json::json!({"how": how, "path": path, "folder": change.folder.then_some(true)}))
+                            }
                             false => cardboard::record::safe(&format!("{how:<7}  {path}")),
                         });
                     };

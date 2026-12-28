@@ -769,7 +769,12 @@ pub fn changes<T>(
             |at: &PathBuf| at.starts_with(&top) && at.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0);
         !(own.iter().any(|file| Path::new(file) == change.path) && change.after.as_ref().is_some_and(empty_in_top))
     });
-    let work = crate::changed::between(&work_upper, &work_lower);
+    // The work's folders are named for themselves too: an empty one that was made, and one that is gone. The
+    // system's are not: the sandbox makes folders of its own there, for what it mounts.
+    let mut work = crate::changed::between(&work_upper, &work_lower);
+    work.extend(crate::changed::folders(&work_upper, &work_lower));
+    let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
+    work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
     then(&Changes { of: made.of.clone(), work_at: made.work().to_path_buf(), system, work })
 }
 
