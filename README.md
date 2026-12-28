@@ -47,15 +47,15 @@ What holds a box, and what a box is not, is in [`docs/boundary.md`](docs/boundar
 
 ## How it compares
 
-One round each on a hosted runner, from an image's name to a command in it with the image not yet fetched:
+Two rounds on hosted runners, from an image's name to a command in it with the image not yet fetched:
 
 | Image | Parts | cardboard | `docker run` |
 |---|--:|--:|--:|
-| Ubuntu 26.04 | 1 | 2.00 s | 2.00 s |
-| Python 3.13, slim | 4 | 1.64 s | 4.57 s |
-| Node 24 | 8 | 7.82 s | 29.13 s |
+| Ubuntu 26.04 | 1 | 2.00 s, 1.45 s | 2.00 s, 1.70 s |
+| Python 3.13, slim | 4 | 1.64 s, 1.67 s | 4.57 s, 4.10 s |
+| Node 24 | 8 | 7.82 s, 6.33 s | 29.1 s, 49.2 s |
 
-A second box on a fetched image and its first command took 0.02 to 0.11 s, where `docker run` took 0.25 s. A mark
+A second box on a fetched image and its first command took 0.02 to 0.11 s, where `docker run` took 0.18 to 0.26 s. A mark
 of 4,000 files and 200 MB took 0.019 s, and a fork 0.005 s. Work inside the sandbox ran at 1.09 to 1.25 times the
 speed of no sandbox across three machines, where Docker ran at 1.18 to 1.36 times, gVisor at 3.6 times and
 Sandlock at 9 to 19 times. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken

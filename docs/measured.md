@@ -6,21 +6,24 @@ GitHub's hosted runners (4 processors, 16 GB, Ubuntu 26.04), so that anyone can 
 ## Boxes, measured as cardboard
 
 From an image's name to a command in it, with the image not yet fetched, beside `docker run` of the same image
-from the same registry. Hosted runner, 2026-12-28, in the `box` job of `ci.yml`, which takes them again on every
-change:
+from the same registry. Two rounds on 2026-12-28, each on a hosted runner of its own, in the `box` job of `ci.yml`,
+which takes them again on every change:
 
 | Image | Parts | cardboard | `docker run` |
 |---|--:|--:|--:|
-| Alpine 3.25 | 1 | 0.88 s | 1.29 s in the round before; 30 s in this one, the first thing Docker did on the machine |
-| Ubuntu 26.04 | 1 | 2.00 s | 2.00 s |
-| Python 3.13, slim | 4 | 1.64 s | 4.57 s |
-| Node 24 | 8 | 7.82 s | 29.13 s |
+| Alpine 3.25 | 1 | 0.88 s, 0.89 s | 30.4 s, 1.46 s |
+| Ubuntu 26.04 | 1 | 2.00 s, 1.45 s | 2.00 s, 1.70 s |
+| Python 3.13, slim | 4 | 1.64 s, 1.67 s | 4.57 s, 4.10 s |
+| Node 24 | 8 | 7.82 s, 6.33 s | 29.1 s, 49.2 s |
 
-- A second box on a fetched image and its first command: 0.02 to 0.11 s, where `docker run` took 0.25 to 0.26 s.
-- A second Python, 3.12, on the same Debian as the first: 1.28 s, with three parts fetched and one that was there.
-- Installing git as root in a box: 17.3 s on Ubuntu 26.04 with apt, 1.0 s on Alpine 3.25 with apk, 18.1 s on
-  Fedora 43 with dnf. In the experiment before cardboard was built, the same in a Docker container took 14.5 s,
-  1.2 s and 15.3 s.
+- Alpine is the first image in the job, so Docker's time for it has in it whatever Docker does the first time it
+  is used on a machine. In the first round that was 30 s. It is no measure of fetching.
+- A second box on a fetched image and its first command: 0.02 to 0.11 s, where `docker run` took 0.18 to 0.26 s.
+- A second Python, 3.12, on the same Debian as the first: 1.28 s and 1.07 s, with three parts fetched and one that
+  was there.
+- Installing git as root in a box: 17.3 s and 13.9 s on Ubuntu 26.04 with apt, 1.0 s and 1.0 s on Alpine 3.25 with
+  apk, 18.1 s and 16.3 s on Fedora 43 with dnf. In the experiment before cardboard was built, the same in a Docker
+  container took 14.5 s, 1.2 s and 15.3 s.
 - Why Docker took as long as it did with the larger images was not looked into.
 
 On the development machine (WSL 2, one round each), with an Ubuntu 26.04 image and a folder of 1.15 GB in 42,668
