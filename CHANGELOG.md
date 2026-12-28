@@ -18,7 +18,8 @@ has been a repository of its own since 2026-12-28.
   `/work`, each under a layer of the box's own. An image that is not here is fetched.
 - `cardboard in NAME [OPTIONS] [-- COMMAND]`: a command in the box, as you or with `--as-root` as root over the
   box's own system, which installs with apt, apk and dnf. Without a command, the one the image names, or a shell.
-  The image's variables are the command's. A second `in` joins a running box.
+  The image's variables are the command's, but for `HOME`, which is the box's own home folder. A second `in`
+  joins a running box.
 - `--network`, `--allow HOST`, `--request 'METHODS HOST/PATH'` and `--secret NAME@HOST`: what a box may reach, held
   outside it.
 - `--memory`, `--processes`, `--cpus`, `--disk`, `--env`, `--tool`.
@@ -41,6 +42,16 @@ has been a repository of its own since 2026-12-28.
   `git apply` and `patch -p1` take in your folder.
 - Every request to a host whose requests are read has a line in the record: its method, its host and its path
   up to a `?`, which values were put in, and the status it was refused with when it was not sent on.
+- In a box that was entered with `--ask`, `cardboard ask request 'METHODS HOST/PATH'` asks for one kind of request
+  to a host. On a yes that request may be made, and anything else to the host is answered with 403. A box that
+  may ask is set up from the start of its command to have its requests read, where the machine has a list of the
+  authorities it trusts. A host that is under rules is no longer said to be on the box's list when a command asks
+  for it as a whole.
+- A request with an `Upgrade` line to a host whose requests are under rules is answered with 403 and not passed
+  on: after it, what followed on the connection was read by nobody and held against no rule. A rule is written
+  back with an IPv6 address in brackets, and holds nothing that moves a terminal.
+- `cardboard port NAME PORT --stay` says where it listens and is over, and the port stays until the box's command
+  ends. As a tool of `cardboard mcp` it is `box_port`.
 - `cardboard changed` names a folder of the work for itself where no file names it: an empty folder that the box
   made, and a folder that it removed, each with a `/` at its end. `cardboard take` makes the one and removes the
   other, unless it holds a file by then that the box did not have. `cardboard diff` says that a patch carries

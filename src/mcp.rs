@@ -76,7 +76,7 @@ macro_rules! runs {
             Takes(
                 "ask",
                 "boolean",
-                "Let a command in the box ask for a host or a higher limit, to be answered with box_answer.",
+                "Let a command in the box ask for a host, a request or a higher limit, to be answered with box_answer.",
             ),
             Takes("env", "map", "Variables for the command."),
             Takes("memory_mb", "integer", "The memory it may hold. 1024 unless given."),
@@ -86,7 +86,7 @@ macro_rules! runs {
     };
 }
 
-static TOOLS: [Tool; 19] = [
+static TOOLS: [Tool; 20] = [
     Tool {
         name: "box_make",
         title: "Put a box up",
@@ -142,6 +142,18 @@ static TOOLS: [Tool; 19] = [
         says: "Ends the command a box is running: it is told to end and has ten seconds. The box and what it wrote stay.",
         takes: &[NAME],
         needs: &["name"],
+    },
+    Tool {
+        name: "box_port",
+        title: "Reach a port of a box",
+        says: "Passes a port of this machine, at 127.0.0.1, on to a port in the box, until the box's command ends, and \
+               says which port it is: for a server that box_start started. It leads into the box and not out of it.",
+        takes: &[
+            NAME,
+            Takes("port", "integer", "The port in the box."),
+            Takes("at", "integer", "The port of this machine. A free one unless given."),
+        ],
+        needs: &["name", "port"],
     },
     Tool {
         name: "box_mark",
@@ -377,6 +389,14 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             words.extend(["said".to_string(), named("name")?, "--last".to_string(), last.to_string()]);
         }
         "box_stop" => words.extend(["stop".to_string(), named("name")?]),
+        "box_port" => {
+            let port = number("port")?.ok_or("`port` is the port in the box")?;
+            words.extend(["port".to_string(), named("name")?, port.to_string()]);
+            if let Some(at) = number("at")? {
+                words.extend(["--at".to_string(), at.to_string()]);
+            }
+            words.push("--stay".into());
+        }
         "box_mark" => {
             words.extend(["mark".to_string(), named("name")?]);
             words.extend(text("label")?);
@@ -770,6 +790,11 @@ mod tests {
         assert_eq!(said("box_said", json!({"name": "a"})), Ok("said a --last 200".to_string()));
         assert_eq!(said("box_said", json!({"name": "a", "last": 5})), Ok("said a --last 5".to_string()));
         assert_eq!(said("box_stop", json!({"name": "a"})), Ok("stop a".to_string()));
+        assert_eq!(said("box_port", json!({"name": "a", "port": 3000})), Ok("port a 3000 --stay".to_string()));
+        assert_eq!(
+            said("box_port", json!({"name": "a", "port": 3000, "at": 8080})),
+            Ok("port a 3000 --at 8080 --stay".to_string())
+        );
         assert_eq!(said("box_mark", json!({"name": "a", "label": "set up"})), Ok("mark a set up".to_string()));
         assert_eq!(said("box_fork", json!({"name": "a", "new": "b"})), Ok("fork a b".to_string()));
         assert_eq!(said("box_back", json!({"name": "a", "mark": 2})), Ok("back a 2".to_string()));

@@ -60,8 +60,8 @@ it.
   and deleted, since it was put up or between any two marks. `cardboard diff NAME | git apply`, in your folder,
   brings the box's work out as a patch, and `cardboard take NAME` writes all of it there.
 - **Asking from inside.** A command in a box that was entered with `--ask` asks for a host it was not given,
-  with `cardboard ask host HOST --why WORDS`, for more memory or processes, or for the use of a value you
-  offered it, and waits. You answer with `cardboard answer`, and a program answers the same way. No answer is a
+  with `cardboard ask host HOST --why WORDS`, for one kind of request to a host, for more memory or processes,
+  or for the use of a value you offered it, and waits. You answer with `cardboard answer`, and a program answers the same way. No answer is a
   no, and every asking is in the record.
 - **Tools for an agent.** `cardboard mcp` serves all of this to a program that speaks the Model Context Protocol:
   an agent puts boxes up, runs commands in them, marks, forks, goes back and reads what changed, as tools.
@@ -96,12 +96,22 @@ Two hundred at once, each running a program that waits:
   1.42 s and 2.29 s, where Docker took 1.55 s and 2.53 s, Podman 1.55 s and 2.58 s, and gVisor 1.86 s and 2.92 s.
 - A program was stopped at 502 MB of the 512 it was given and at 253 of 256 processes, where Docker and Podman
   stopped it at 503 and 255.
+- One idle box by itself held 2,116 kB in the program that stays for it and 1.2 MB in its cgroup, in both rounds.
+  A Docker container held 11,096 kB and 10,920 kB in its shim and 0.6 MB in its cgroup, and a Podman container
+  519 kB and 517 kB in `conmon` and 0.3 MB and 0.6 MB in its cgroup: less than a box.
+- On the machine's own programs, which is where Sandlock and Firejail run: 5,000 small files made, read and
+  removed took 0.43 s and 0.27 s in a box, 0.28 s and 0.18 s with no sandbox, 0.33 s and 0.19 s under Firejail,
+  which writes to the folder itself, and 61 s and 35 s under Sandlock 0.9.3 with its work folder copied on a
+  write, as a box's is. The other three pieces of work, and the limits, are in
+  [`docs/measured.md`](docs/measured.md).
 - Twenty commands one after the other in a box that stands took 0.5 to 1.0 s, where `docker run` took 5.8 to 8.5 s
   and `podman run` 2.7 to 4.3 s (three earlier rounds). A mark of 4,000 files and 200 MB took 0.019 s, and a fork
   0.005 s, on the development machine.
 
-Node 24 in the second round is the one place where another tool was the sooner. [`docs/measured.md`](docs/measured.md)
-has all of it, with where each number was taken, what was not looked into and what has not been measured.
+Where another tool did better: `docker run` was the sooner for Ubuntu in the second round, and `podman run` for
+Node 24; one idle Podman container held less than one idle box; and with no image, no sandbox and Firejail read
+a tree and made files a little quicker than a box did. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken, what was not
+looked into and what has not been measured.
 
 ## Building it
 
@@ -119,13 +129,13 @@ there is no library of your machine's.
 ## What it needs
 
 Linux with user namespaces, bubblewrap 0.11 or later, and a systemd user session for the limits. Fetching an image
-takes `curl` and `tar`, and a patch of a box's work takes `diff`. `cardboard machine` says what your machine has and what to do about what is missing. A
-released program carries a bubblewrap of its own for the systems whose own is too old or missing.
+takes `curl` and `tar`, and a patch of a box's work takes `diff`. `cardboard machine` says what your machine has
+and what to do about what is missing. A released program carries a bubblewrap of its own for the systems whose
+own is too old or missing.
 
 ## Not there yet
 
-Asking from inside for a request, a boundary for machines that forbid
-namespaces, and a machine of its own for code you do not trust at all.
+A boundary for machines that forbid namespaces, and a machine of its own for code you do not trust at all.
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 
 ## Licence

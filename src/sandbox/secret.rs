@@ -19,7 +19,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// One value: the variable it is named by, what the copy is given in its place, and the hosts it is for.
 #[derive(Clone)]
@@ -179,8 +179,18 @@ struct Rule {
 }
 
 /// The requests a copy may make to the hosts that are named with them. To such a host nothing else is passed on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Rules(Vec<Rule>);
+/// They are one list wherever they were handed on to, and it can grow while a command runs: a command that asks
+/// for a request and is given it has it from its next request on.
+#[derive(Clone, Debug, Default)]
+pub struct Rules(Arc<RwLock<Vec<Rule>>>);
+
+impl PartialEq for Rules {
+    fn eq(&self, other: &Rules) -> bool {
+        self.all() == other.all()
+    }
+}
+
+impl Eq for Rules {}
 
 /// Whether a text is what a pattern describes, in which `*` stands for any run of characters, none included.
 fn fits(pattern: &[u8], text: &[u8]) -> bool {
@@ -228,23 +238,50 @@ impl Rules {
             if path.contains(char::is_whitespace) || path.contains('?') {
                 return Err(format!("--request {word}: a path has no space in it, and what follows a `?` is not looked at"));
             }
+            // A rule is shown to whoever answers for it, and written into records: it is letters a line holds.
+            if path.chars().any(char::is_control) {
+                let shown = crate::record::safe(word);
+                return Err(format!("--request {shown}: a path has nothing in it that is not a letter or a sign"));
+            }
             rules.push(Rule { methods, host, port, path: path.to_string() });
         }
-        Ok(Rules(rules))
+        Ok(Rules(Arc::new(RwLock::new(rules))))
+    }
+
+    /// The rules as they are now.
+    fn all(&self) -> Vec<Rule> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all().is_empty()
+    }
+
+    /// How many there are.
+    pub fn count(&self) -> usize {
+        self.all().len()
     }
 
     /// The hosts that are under rules, each with its port: the copy has to be able to reach them.
     pub fn hosts(&self) -> Allow {
-        self.0.iter().fold(Allow::default(), |all, rule| all.and(&Allow::one(&rule.host, rule.port)))
+        self.all().iter().fold(Allow::default(), |all, rule| all.and(&Allow::one(&rule.host, rule.port)))
     }
 
     /// The names of those hosts.
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(|rule| rule.host.as_str())
+    pub fn names(&self) -> Vec<String> {
+        self.all().into_iter().map(|rule| rule.host).collect()
+    }
+
+    /// More rules, which hold from the next request on, on a connection that stands as on a new one.
+    pub fn add(&self, more: &Rules) {
+        let more = more.all();
+        self.0.write().unwrap_or_else(|e| e.into_inner()).extend(more);
+    }
+
+    /// Whether every one of these is among them, as it is written.
+    pub fn has(&self, these: &Rules) -> bool {
+        let own = self.all();
+        these.all().iter().all(|one| own.contains(one))
     }
 
     /// Each rule as it is written, for a record: `GET,POST api.example.com/v1/*`, with the port where it is not 443.
@@ -253,12 +290,12 @@ impl Rules {
             let methods = if rule.methods.is_empty() { "*".to_string() } else { rule.methods.join(",") };
             format!("{methods} {}{}", place(&rule.host, rule.port), rule.path)
         };
-        self.0.iter().map(one).collect()
+        self.all().iter().map(one).collect()
     }
 
     /// Whether requests to this host and port are held against rules.
     fn cover(&self, host: &str, port: u16) -> bool {
-        self.0.iter().any(|rule| rule.host == host && rule.port == port)
+        self.all().iter().any(|rule| rule.host == host && rule.port == port)
     }
 
     /// Holds a request against the rules of its host. `target` is what the request's first line asks for.
@@ -281,7 +318,7 @@ impl Rules {
                 && (rule.methods.is_empty() || rule.methods.iter().any(|m| m == method))
                 && fits(rule.path.as_bytes(), path.as_bytes())
         };
-        if self.0.iter().any(|rule| fitting(&rule)) {
+        if self.all().iter().any(|rule| fitting(&rule)) {
             return Ok(());
         }
         let asked = format!("{method} {}{path}", place(host, port));
@@ -330,9 +367,11 @@ fn bad(why: &str) -> Refused {
     refused("400 Bad Request", why.to_string())
 }
 
-/// A host as it is written in a rule: with its port, unless that is the usual one.
+/// A host as it is written in a rule: with its port, unless that is the usual one. An address with colons in it
+/// stands in brackets, so that what is shown reads back as the same host and port.
 fn place(host: &str, port: u16) -> String {
-    if port == 443 { host.to_string() } else { format!("{host}:{port}") }
+    let host = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
+    if port == 443 { host } else { format!("{host}:{port}") }
 }
 
 /// What follows the first lines of a request.
@@ -493,6 +532,13 @@ fn first_lines(
     if !for_this_host {
         let why = format!("the request names another host than {host}, which is the one this connection is to");
         return Err(refused("421 Misdirected Request", why));
+    }
+    // After a request that asks for another protocol, nothing on the connection is read here: where requests are
+    // held against rules, what followed it would be held against none.
+    if another && rules.cover(host, port) {
+        let why = "the request asks for another protocol on its connection, after which nothing is read: to a host whose \
+                   requests are under rules it is not passed on";
+        return Err(refused("403 Forbidden", why.to_string()));
     }
     lengths.dedup();
     let next = match (&lengths[..], chunked, another) {
@@ -814,6 +860,8 @@ pub struct Secure {
     authority: Authority,
     /// Who is told of each request that is read.
     each: Option<Arc<Each>>,
+    /// Whether a command in the copy may ask for what it was not given: a request on no rule is then told how.
+    asks: bool,
     /// The requests that were on no rule, each once, and how many there were.
     kept_back: Mutex<(Vec<String>, u64)>,
     /// The connections to hosts under rules that were closed unread, each kind once.
@@ -824,12 +872,25 @@ pub struct Secure {
     not_taken: Mutex<BTreeMap<String, String>>,
 }
 
+/// Whether requests can be read on this machine at all: whether it has a list of the authorities it trusts, to tell
+/// a host from a stranger by. A box that may ask for a request is set up to have its requests read from the start,
+/// where that can be done, since a command can't be told to trust an authority later.
+pub fn readable() -> bool {
+    Authority::new().is_ok()
+}
+
 impl Secure {
     pub fn new(secrets: &Secrets, rules: &Rules) -> Result<Secure, String> {
         let (secrets, rules, authority) = (secrets.clone(), rules.clone(), Authority::new()?);
         let (put_in, not_taken, kept_back, closed) =
             (Mutex::default(), Mutex::default(), Mutex::default(), Mutex::default());
-        Ok(Secure { secrets, rules, authority, each: None, put_in, not_taken, kept_back, closed })
+        Ok(Secure { secrets, rules, authority, each: None, asks: false, put_in, not_taken, kept_back, closed })
+    }
+
+    /// The same, for a copy whose commands may ask for what they were not given.
+    pub fn asking(mut self, asks: bool) -> Secure {
+        self.asks = asks;
+        self
     }
 
     /// The same, with somebody who is told of each request as it is read.
@@ -889,7 +950,7 @@ impl Secure {
 
     /// Whether any rule names this host, on whatever port.
     pub(super) fn ruled(&self, host: &str) -> bool {
-        self.rules.names().any(|name| name == host)
+        self.rules.names().iter().any(|name| name == host)
     }
 
     /// Notes a connection that was closed unread, for the end.
@@ -1167,10 +1228,18 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
                     let refused = read.as_ref().err().map(|refused| refused.status);
                     each(&Seen { method: &method, path: &path, host: &place(host, port), refused, values: &values });
                 }
-                let read = read.inspect_err(|refused| {
+                let read = read.map_err(|mut refused| {
                     if let Some(asked) = &refused.on_no_rule {
                         secure.keeps_back(asked.clone());
+                        // A refusal says how to ask, where there is somebody to ask.
+                        if secure.asks {
+                            refused.why = format!(
+                                "{asked} is not among the requests this box may make. `cardboard ask request '{asked}' \
+                                 --why WORDS` asks for it"
+                            );
+                        }
                     }
+                    refused
                 })?;
                 let mut put_in = secure.put_in.lock().unwrap_or_else(|e| e.into_inner());
                 for name in names {
@@ -1323,6 +1392,20 @@ mod tests {
         let why = all.hold("api.example.com", 443, "DELETE", "/repos/me/app?x=1").unwrap_err().why;
         assert!(why.contains("DELETE api.example.com/repos/me/app is not among the requests this box may make"), "{why}");
         assert!(fits(b"/a/*/c", b"/a/b/c") && fits(b"*", b"") && fits(b"/a*", b"/a") && !fits(b"/a/*/c", b"/a/b/d"));
+        // A request that fits a rule and asks for another protocol is not passed on: what followed it on the
+        // connection would be read by nobody. To a host that no rule names it goes, and is followed no further.
+        let upgrade = |host: &str| format!("GET /repos/me/app HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n\r\n");
+        let read = |host: &str| first_lines(upgrade(host).as_bytes(), host, 443, &[], &all, &mut |_| {});
+        let refused = read("api.example.com").unwrap_err();
+        assert!(refused.status == "403 Forbidden" && refused.why.contains("asks for another protocol"), "{}", refused.why);
+        assert_eq!(read("elsewhere.example.com").unwrap().1, Next::Unread);
+        // A rule is written back as it reads: an address with colons in it in brackets, with and without a port.
+        let written = |rule: &str| rules(&[rule]).unwrap().written().join(" ");
+        assert_eq!(written("GET [2001:db8::1]:8443/x"), "GET [2001:db8::1]:8443/x");
+        assert_eq!(written("GET [2001:db8::1]/x"), "GET [2001:db8::1]/x");
+        assert_eq!(written(&written("get,POST api.example.com:8443")), "GET,POST api.example.com:8443/*");
+        // And it holds nothing that moves a terminal.
+        assert!(rules(&["GET api.example.com/v1/\u{1b}[2J"]).is_err_and(|why| !why.contains('\u{1b}')));
 
         for (word, why) in [
             ("api.example.com/x", "name the methods, the host and the path"),

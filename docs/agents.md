@@ -74,7 +74,9 @@ a protocol. In a box that is the same command line with a few words in front:
 - **Its home folder,** `/home/user`, is the box's own, as its work and its system are. An agent keeps what it
   knows of its own work there. A mark seals what was written to it, a fork has it as the first box had it, and
   going back to a mark brings it back as it was then, so that what the agent remembers and what the files hold
-  are of the same moment. It is in no list of what changed and in no patch: those are about your folder.
+  are of the same moment. It is in no list of what changed and in no patch: those are about your folder. An
+  image that names another home (`HOME=/root`) means its own user's, which is not followed: `HOME` in a box is
+  `/home/user` unless you give another with `--env`.
 - **A key for its model** is best named with `--secret NAME@HOST`: the agent then holds a stand-in, and the value
   is put in on the way to that host. That works for a key that is sent in a header or in the address. A sign-in
   that lives in a file in your own home folder is not in the box.
@@ -164,15 +166,19 @@ fix: port 3000 of the box is at 127.0.0.1:41873 until its command ends
   connection on to that port in the box.
 - It runs for as long as the box's command does and ends by itself when that has ended. Stop it sooner as you
   stop any program.
+- With `--stay` the command says where it listens and is over, and the port stays until the box's command ends:
+  for a script, or an agent, that goes on to use the port.
 - It leads into the box and not out of it: nothing in the box reaches this machine through it.
 - The record of the box has a line for it.
 
 ## What it needs and was not given
 
 Enter the box with `--ask`, and the agent can ask for a host while it works,
-`cardboard ask host HOST --why WORDS`, for more memory or more processes than the box was given, and for the
-use of a value you offered with `--offer NAME@HOST`, which is then put in for that host and no other. The refusal it gets for a host that is not on its list names that command,
-so an agent that reads what its tools print finds it by itself. You answer with `cardboard answer`.
+`cardboard ask host HOST --why WORDS`, for one kind of request to a host and nothing else of it,
+`cardboard ask request 'POST HOST/PATH'`, for more memory or more processes than the box was given, and for the
+use of a value you offered with `--offer NAME@HOST`, which is then put in for that host and no other. The
+refusal it gets for a host that is not on its list names the command to ask with, so an agent that reads what
+its tools print finds it by itself. You answer with `cardboard answer`.
 See [`gate.md`](gate.md#asking-from-inside).
 
 ## What it did
@@ -212,6 +218,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | Tool | What it is |
 |---|---|
 | `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen` |
+| `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
@@ -226,8 +233,8 @@ of it as of any such server, and its agent then works in boxes of its own making
   100 kB of each output is handed back. After `seconds`, 600 unless given, the command is stopped as a stop
   stops it.
 - **A command that is to go on is started with `box_start`,** which comes back at once: a server, or what takes
-  longer than a call should. `box_said` reads what it has said so far, `box_run` runs commands beside it, and
-  `box_stop` ends it.
+  longer than a call should. `box_said` reads what it has said so far, `box_run` runs commands beside it,
+  `box_port` says where a port of it is reached from this machine, and `box_stop` ends it.
 - **A tool that could not do what it was asked says so as its result,** in the words the command says it in. Only
   a tool that is not there is an error of the protocol.
 - **Calls run beside each other,** so a command in a box that asks for a host waits while another call,

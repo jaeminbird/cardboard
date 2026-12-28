@@ -61,6 +61,56 @@ container, in both rounds. Under gVisor that program gave no number, and why was
 - With Podman, no longer than five minutes was waited for the last of the 200, and four never ran.
 - gVisor was not taken 200 at once.
 
+**One of each by itself,** on the Python image, running a program that waits, with no network. Taken in a later
+run of the same workflow that day, two rounds on two runners like the ones above. Two things are read for each:
+the memory of its cgroup, and the proportional set size of the one program outside the cgroup that stays for as
+long as it runs.
+
+| | cardboard | Docker | Podman |
+|---|--:|--:|--:|
+| The program that stays for it | 2,116 kB, 2,116 kB: cardboard itself | 11,096 kB, 10,920 kB: its shim | 519 kB, 517 kB: `conmon` |
+| Its cgroup | 1,155,072 bytes, 1,167,360 bytes | 655,360 bytes, 614,400 bytes | 335,872 bytes, 561,152 bytes |
+
+- A Podman container held less than a box, by both figures. What the 1.2 MB of a box's cgroup is made of beside
+  the program that waits was not looked into.
+- Docker's daemon, which all its containers share, is in neither figure.
+- These are one of each. Two hundred together are in the table above, where the containers had a network and
+  the boxes had none: the two do not say the same thing, and neither was worked out from the other.
+
+## A box on the machine's own programs, beside Sandlock, Firejail and no sandbox
+
+Sandlock and Firejail put no image under a command: they hold it on the machine's own system. So does a box that
+is put up without an image, and that is where the three are held against each other, and against nothing at all.
+Taken on 2026-12-28 with `.github/workflows/measure.yml` on a branch named `measure/part-1`, two rounds, each on
+a hosted runner of its own: 2 processors, 7,931 MB and 7,930 MB, Ubuntu 26.04 with kernel 7.0.0-1024-azure,
+Sandlock 0.9.3, Firejail 0.9.72. Both figures are given, the first round's first.
+
+Four pieces of work with the runner's own Python, each timed by the program that does it, and done once before
+any of it was timed, so that no tool was the one that read the files from the disk:
+
+| | No sandbox | cardboard | Sandlock, its work folder copied on a write | Sandlock, writing to the folder | Firejail |
+|---|--:|--:|--:|--:|--:|
+| Python's library compiled: many small files read and written | 0.84 s, 1.36 s | 0.87 s, 1.36 s | 1.51 s, 1.97 s | 1.20 s, 1.80 s | 0.86 s, 1.33 s |
+| Python's library and `/usr/include` read into an archive that is thrown away | 0.24 s, 0.23 s | 0.31 s, 0.29 s | 2.39 s, 2.29 s | 2.26 s, 2.14 s | 0.20 s, 0.23 s |
+| 5,000 files of 100 bytes made, read and removed | 0.28 s, 0.18 s | 0.43 s, 0.27 s | 61.07 s, 35.17 s | 1.34 s, 1.24 s | 0.33 s, 0.19 s |
+| Thirty million squares added up | 0.95 s, 1.61 s | 0.97 s, 1.50 s | 0.92 s, 1.48 s | 0.90 s, 1.47 s | 0.94 s, 1.47 s |
+
+- What each was given. A box: a layer of its own over the folder, so that nothing it writes reaches the folder,
+  no network, 4 GB, and its filter on calls. Sandlock in the third column: the same promise about the folder, by
+  copying on a write, and 4 GB. Sandlock in the fourth column and Firejail write into the folder itself. Firejail
+  had no network and no profile, and no limit on memory.
+- Where a box was behind: reading the tree, and making the files, where no sandbox and Firejail were the
+  quicker in both rounds. Of the three that were quick it is the only one that writes to a layer. Why reading
+  was slower was not looked into. In compiling and in counting the three were close: Firejail was the quickest
+  in three of those four timings, no sandbox in one, and a box in none.
+- In the run before this one the same work was done with 20,000 files, and without doing it once first. One
+  round got through it: 515 s under Sandlock with its work folder copied on a write, where it took 0.74 s with
+  no sandbox, 1.21 s in a box and 0.74 s under Firejail. The other round was stopped while Sandlock was at it.
+- Limits under Sandlock, with 512 MB and 256 processes asked for, as they were read for the others above: the
+  program that takes memory was stopped at 505 MB in both rounds, and the program that starts threads had
+  started 8,359 and 8,358 when it was refused one. What its limit on processes counts was not looked into.
+- Two hundred at once were not taken with Sandlock or Firejail.
+
 ## Boxes, measured as cardboard: earlier rounds
 
 From an image's name to a command in it, with the image not yet fetched, beside `docker run` of the same image
@@ -113,6 +163,8 @@ entries:
 | A command in a box that lies over 21 marks | 0.041 s |
 | Going back to the first mark | 0.003 s |
 | Two boxes taken apart | 0.032 s |
+| A box put up on a frozen copy of a folder of 1.2 GB in 40,241 files, on ext4, where it is a whole copy: three rounds on another day, with the files in memory already and a build that is not optimised | 0.94 s, 0.95 s, 1.24 s |
+| The same box put up on the folder itself, that day | 0.003 s |
 
 Laying marks together, on the same machine (one round, a build that is not optimised, ext4, the store under a
 home folder): the 56th mark of a box was the first for which the line was too long. It laid 47 marks together,
@@ -185,8 +237,9 @@ when it would be too long.
 ## What has not been measured
 
 - The twelve tasks in a box on an image, and anything beside no sandbox at all for a box on an image.
-- Sandlock and Firejail beside a box on an image. gVisor two hundred at once.
-- What one idle box holds, apart from the 200 together.
+- Sandlock and Firejail two hundred at once. gVisor two hundred at once.
+- A frozen copy on a file system that shares what two files hold, where it should copy names alone.
+- One idle box with a network, and what the 1.2 MB of an idle box's cgroup is.
 - Fetching beside Docker with its other image store.
 - What a command costs with the record kept against without it, on one machine.
 - Anything on ARM64 but the test suite.

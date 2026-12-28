@@ -215,7 +215,7 @@ fn registry(dir: &Path) -> (Served, String) {
     }
     // What the image says of itself: two variables, and the command that is run when none is given.
     let settings = dir.join("settings.json");
-    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image"], "Cmd": ["/bin/probe", "env", "GREETING"],
+    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image", "HOME=/root"], "Cmd": ["/bin/probe", "env", "GREETING"],
         "WorkingDir": "/srv/app"}}"#;
     fs::write(&settings, said).unwrap();
     let named = sum(&settings);
@@ -276,6 +276,9 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     let o = cardboard(&dir, &["in", "a"]);
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("from the image\n", ""));
     assert_eq!(inside(&dir, "a", &[], &["probe", "env", "GREETING"]).0, "from the image");
+    // But for the home folder: the image means its own user's, and the box's is the one a command can write to.
+    assert_eq!(inside(&dir, "a", &[], &["probe", "env", "HOME"]).0, "/home/user");
+    assert_eq!(inside(&dir, "a", &["--env", "HOME=/srv/app"], &["probe", "env", "HOME"]).0, "/srv/app");
     assert_eq!(inside(&dir, "a", &["--env", "GREETING=from here"], &["probe", "env", "GREETING"]).0, "from here");
     // A command starts in the folder the image names for it, which is made where the image does not have it. In a
     // box that works on a folder of yours, it starts in that.
@@ -859,7 +862,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     assert!(code == Some(2) && told.starts_with("no answer came, so example.org:8080 stays closed"), "{told}");
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "disk", "4096"]);
     assert!(
-        code == Some(4) && told.contains("`disk` can't be asked for; a host, memory, processes and a value can"),
+        code == Some(4) && told.contains("`disk` can't be asked for; a host, a request, memory, processes and a value can"),
         "{told}"
     );
     // More memory than the box was given: asked for with what it has beside it, and its limit is raised on a yes.
@@ -1103,13 +1106,31 @@ fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
 /// A host of this test's own that speaks TLS at 127.0.0.1: the list of authorities that names it, the port it
 /// listens on, and the first lines of every request that reached it. It is set up with the ciphers cardboard itself
 /// uses, which rustls marks as dated.
-#[allow(deprecated)]
 fn a_host_that_is_read(dir: &Path) -> (PathBuf, u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    a_host_at(dir, "127.0.0.1")
+}
+
+/// An address of this machine that is not its loopback, where it has one: what it would send from, were it to
+/// send. Nothing is sent to find it.
+fn an_address_of_this_machine() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(own) if !own.is_loopback() && !own.is_link_local() && !own.is_unspecified() => {
+            Some(own.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The same host, listening at an address of this machine that is given.
+#[allow(deprecated)]
+fn a_host_at(dir: &Path, address: &str) -> (PathBuf, u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
     // A certificate that signs for itself, which is then the one authority the test tells cardboard to trust.
     let key = rcgen::KeyPair::generate().unwrap();
-    let own = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap().self_signed(&key).unwrap();
+    let own = rcgen::CertificateParams::new(vec![address.to_string()]).unwrap().self_signed(&key).unwrap();
     let trusted = dir.join("trusted.pem");
     fs::write(&trusted, own.pem()).unwrap();
     let key = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
@@ -1120,7 +1141,7 @@ fn a_host_that_is_read(dir: &Path) -> (PathBuf, u16, std::sync::Arc<std::sync::M
         .with_single_cert(vec![own.der().clone()], key)
         .unwrap();
     let settings = Arc::new(settings);
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = std::net::TcpListener::bind((address, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let got = Arc::new(Mutex::new(vec![]));
     let heard = got.clone();
@@ -1416,7 +1437,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     );
     let listed = old.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() == 19 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
+    assert!(tools.len() == 20 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
     assert!(
         listed["result"].get("resultType").is_none() && tools.iter().all(|tool| tool["inputSchema"]["type"] == "object")
     );
@@ -1504,7 +1525,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "cardboard");
     let listed = new.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}));
     let result = &listed["result"];
-    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(19)));
+    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(20)));
     assert!(result["ttlMs"].is_u64() && result["cacheScope"] == "public", "{listed}");
     let dropped = new.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
         {"name": "box_drop", "arguments": {"names": ["a"]}, "_meta": meta}}));
@@ -1564,10 +1585,27 @@ fn a_port_of_a_box_is_reached_from_this_machine_while_its_command_runs() {
     };
     until("the program in the box to answer", || answer().is_ok_and(|heard| heard == "from the box\n"));
     assert_eq!(answer().unwrap(), "from the box\n");
+    // With --stay the command says where it listens and is over, and the port is passed on all the same.
+    let o = cardboard(&dir, &["port", "a", "8080", "--stay"]);
+    let stays = out(&o);
+    let stays = stays
+        .trim()
+        .strip_prefix("a: port 8080 of the box is at ")
+        .and_then(|rest| rest.strip_suffix(" until its command ends"));
+    let stays = stays.unwrap_or_else(|| panic!("it said {:?} and {:?}", out(&o), err(&o))).to_string();
+    assert!(o.status.code() == Some(0) && stays.starts_with("127.0.0.1:") && stays != at, "{stays}");
+    let mut heard = String::new();
+    std::net::TcpStream::connect(&stays).and_then(|mut there| there.read_to_string(&mut heard)).unwrap();
+    assert_eq!(heard, "from the box\n");
+    // A port of this machine that is taken is said at once, by the command that was asked.
+    let taken = &stays["127.0.0.1:".len()..];
+    let o = cardboard(&dir, &["port", "a", "8080", "--at", taken, "--stay"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains(taken), "{:?} {:?}", out(&o), err(&o));
     // It is passed on for as long as the box's command runs, and ends by itself when that has ended.
     assert!(Command::new("kill").arg(server.id().to_string()).status().unwrap().success());
     let _ = server.wait();
     assert_eq!(passing.wait().unwrap().code(), Some(0));
+    until("the port that stayed to be gone", || std::net::TcpStream::connect(&stays).is_err());
     let record = out(&cardboard(&dir, &["log", "a"]));
     assert!(
         record.contains(&format!("port 8080 of the box passed on from port {} of this machine", &at["127.0.0.1:".len()..])),
@@ -1896,6 +1934,7 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     assert_eq!(all(&["make", "a", "--of", folder, "--frozen"]).0, "made: a\n");
     let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
     assert_eq!((listed["of"].as_str(), listed["frozen"].as_bool()), (Some(folder), Some(true)));
+    assert!(all(&["list"]).0.contains(&format!("with a copy of {folder} at /work")));
 
     // The folder goes on changing out here: a file is written again, one is made and one is deleted.
     fs::write(repo.join("src/lib"), "changed out here\n").unwrap();
@@ -1965,5 +2004,147 @@ fn a_folder_that_a_box_made_or_removed_is_listed_and_taken_out_with_its_work() {
     assert_eq!(all(&["changed", "a", "0", "1"]).0, listed);
     assert_eq!(all(&["take", "a"]).2, Some(0));
     assert!(repo.join("build/out").is_dir() && !repo.join("old").exists() && repo.join("src/new").is_file());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
+    use serde_json::Value;
+    let dir = base("asked-request");
+    let (trusted, port, got) = a_host_that_is_read(&dir);
+    let host = format!("127.0.0.1:{port}");
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    // The box may read what lies under /ok on the host. What else it needs of the host, it asks for.
+    let rule = format!("GET {host}/ok/*");
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--ask", "--request", &rule, "--", "sleep", "60"]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("SSL_CERT_FILE", &trusted);
+    let mut first = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the first command to run", || running.exists());
+    let in_box = |line: &str| inside(&dir, "a", &[], &["sh", "-c", line]);
+    let answered = |method: &str, path: &str| {
+        in_box(&format!(r#"curl -sS -m 10 -o /dev/null -w "%{{http_code}}" -X {method} "https://{host}{path}""#)).0
+    };
+    assert_eq!((answered("GET", "/ok/1").as_str(), answered("POST", "/hook").as_str()), ("200", "403"));
+    // The refusal names the command to ask with, so a program that reads what it is told finds it by itself.
+    let refusal = in_box(&format!(r#"curl -sS -m 10 -X POST "https://{host}/hook""#)).0;
+    assert!(refusal.contains(&format!("`cardboard ask request 'POST {host}/hook' --why WORDS` asks for it")), "{refusal}");
+    // It asks for the one request, which is shown out here as it is written.
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box(&format!("cardboard ask request 'POST {host}/hook' --why 'to tell it'")));
+        let shown = format!("1  the request POST {host}/hook  (in the box's own words: to tell it)");
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        let given = format!("a has the request POST {host}/hook for as long as its command runs");
+        assert_eq!(said(&["answer", "a", "1", "yes"]).0, given);
+        let (told, code) = asker.join().unwrap();
+        assert!(code == Some(0) && told.starts_with(&format!("given: POST {host}/hook may be made")), "{told}");
+    });
+    // That request goes from then on, and nothing else of the host does: not another path, and not another method.
+    assert_eq!(answered("POST", "/hook"), "200");
+    assert_eq!((answered("POST", "/other").as_str(), answered("GET", "/hook").as_str()), ("403", "403"));
+    assert_eq!(
+        in_box(&format!("cardboard ask request 'POST {host}/hook'")).0,
+        format!("POST {host}/hook may be made already")
+    );
+    // The host as a whole is not asked for, and neither is a place of this machine that no rule names.
+    let (told, code) = in_box(&format!("cardboard ask host {host}"));
+    assert!(code == Some(1) && told.contains("is not opened as a whole"), "{told}");
+    let (told, code) = in_box("cardboard ask request 'GET 127.0.0.1:9/admin'");
+    assert!(code == Some(1) && told.contains("a box does not ask for those"), "{told}");
+    // The host got the two requests that were passed on, and none of the three that were not.
+    let heard = got.lock().unwrap().clone();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0].starts_with("GET /ok/1 ") && heard[1].starts_with("POST /hook "), "{heard:?}");
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+
+    // The record: the asking with its answer, the two that nobody was asked about, and each request as it was read.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines: Vec<Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let of = |what: &str| -> Vec<&Value> { lines.iter().filter(|line| line["what"] == what).collect() };
+    let asked: Vec<String> =
+        of("asked").iter().map(|line| format!("{} {} {}", line["for"], line["answer"], line["by"])).collect();
+    assert_eq!(asked, [r#""request" "yes" "answer""#, r#""host" "no" "rule""#, r#""request" "no" "rule""#]);
+    assert_eq!(of("asked")[0]["request"].as_str(), Some(format!("POST {host}/hook").as_str()));
+    let requests: Vec<String> =
+        of("request").iter().map(|line| format!("{} {} {}", line["method"], line["path"], line["refused"])).collect();
+    let want = [
+        r#""GET" "/ok/1" null"#,
+        r#""POST" "/hook" "403 Forbidden""#,
+        r#""POST" "/hook" "403 Forbidden""#,
+        r#""POST" "/hook" null"#,
+        r#""POST" "/other" "403 Forbidden""#,
+        r#""GET" "/hook" "403 Forbidden""#,
+    ];
+    assert_eq!(requests, want);
+    let told = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        told.contains(&format!("asked for the request POST {host}/hook (in its own words: to tell it): given")),
+        "{told}"
+    );
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_box_that_was_given_no_request_asks_for_one_and_its_host_is_reached_for_that_alone() {
+    // A box does not ask for this machine's loopback, so the host of this test listens at another address of the
+    // machine, where it has one.
+    let Some(own) = an_address_of_this_machine() else {
+        eprintln!("this machine has no address but its loopback: a request to a host that no rule named was not asked for");
+        return;
+    };
+    let dir = base("asked-first-request");
+    let (trusted, port, got) = a_host_at(&dir, &own);
+    let host = format!("{own}:{port}");
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    // Entered with --ask and nothing else: no host, no rule and no value. It is set up to have requests read all
+    // the same, since it may come to ask for one.
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--ask", "--", "sleep", "60"]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("SSL_CERT_FILE", &trusted);
+    let mut first = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the first command to run", || running.exists());
+    let in_box = |line: &str| inside(&dir, "a", &[], &["sh", "-c", line]);
+    let answered = |method: &str, address: &str| {
+        let asks = format!(
+            r#"curl -s -m 10 -o /dev/null -w "%{{http_code}}" -X {method} "{address}"; echo " and curl ended with $?""#
+        );
+        in_box(&asks).0
+    };
+    // Before it asks, the host is not reached at all.
+    assert_ne!(answered("GET", &format!("https://{host}/ok/1")), "200 and curl ended with 0");
+    assert!(got.lock().unwrap().is_empty());
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box(&format!("cardboard ask request 'GET {host}/ok/*' --why 'to read it'")));
+        let shown = format!("1  the request GET {host}/ok/*  (in the box's own words: to read it)");
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        assert!(cardboard(&dir, &["answer", "a", "1", "yes"]).status.success());
+        let (told, code) = asker.join().unwrap();
+        let given =
+            format!("given: GET {host}/ok/* may be made for as long as its command runs. Any other request to {host} is");
+        assert!(code == Some(0) && told.starts_with(&given), "{told}");
+    });
+    // The request it asked for goes, read on its way. Nothing else of the host does: not another method, not
+    // another path, not the same path in the clear, and not another port.
+    assert_eq!(answered("GET", &format!("https://{host}/ok/1")), "200 and curl ended with 0");
+    assert_eq!(answered("POST", &format!("https://{host}/ok/1")), "403 and curl ended with 0");
+    assert_eq!(answered("GET", &format!("https://{host}/other")), "403 and curl ended with 0");
+    assert_eq!(answered("GET", &format!("http://{host}/ok/1")), "403 and curl ended with 0");
+    assert_ne!(answered("GET", &format!("https://{own}:{}/ok/1", port.wrapping_add(1))), "200 and curl ended with 0");
+    let heard = got.lock().unwrap().clone();
+    assert!(heard.len() == 1 && heard[0].starts_with("GET /ok/1 "), "{heard:?}");
+    // The host as a whole is not asked for once it is under a rule.
+    let (told, code) = in_box(&format!("cardboard ask host {host}"));
+    assert!(code == Some(1) && told.contains("is not opened as a whole"), "{told}");
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
