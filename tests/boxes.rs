@@ -2270,3 +2270,42 @@ fn a_mark_that_cannot_be_written_down_leaves_what_the_box_wrote_where_it_lay() {
     assert_eq!(all(&["changed", "a", "0", "1"]).0, "added    /work/kept\n");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn a_mark_that_was_stopped_midway_has_what_it_moved_put_back_and_kept_until_then() {
+    let dir = base("cut-short");
+    let repo = dir.join("repo");
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    assert_eq!(all(&["make", "a", "--of", repo.to_str().unwrap()]).0, "made: a\n");
+    assert_eq!(all(&["make", "other"]).0, "made: other\n");
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo written > /work/kept && echo done"]).0, "done");
+    // What a mark leaves that was stopped after it had moved the box's work into a layer and before the box had
+    // written that layer down: the note of which layer it was, the work in it, and an empty top in its place.
+    let (layers, of_box) = (dir.join("data/cardboard/layers"), dir.join("data/cardboard/boxes/a"));
+    let layer = layers.join("0123456789abcdef");
+    fs::create_dir_all(&layer).unwrap();
+    fs::rename(of_box.join("files"), layer.join("work")).unwrap();
+    fs::create_dir(of_box.join("files")).unwrap();
+    fs::write(of_box.join("sealing"), "0123456789abcdef").unwrap();
+    // Another box is taken apart, which clears the layers that no box names. This one is named by the note.
+    assert_eq!(all(&["drop", "other"]).2, Some(0));
+    assert_eq!(fs::read_to_string(layer.join("work/kept")).unwrap(), "written\n");
+    // The next command in the box finds its work where it lay, and nothing is left of the mark that was not made.
+    assert_eq!(inside(&dir, "a", &[], &["cat", "/work/kept"]).0, "written");
+    assert!(!layer.exists() && !of_box.join("sealing").exists());
+    assert_eq!(all(&["history", "a"]).0, "");
+    // A mark seals it as that one would have.
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    assert_eq!(all(&["changed", "a", "0", "1"]).0, "added    /work/kept\n");
+    // And a mark that was stopped after the box had written it down, with only its note left: the mark stands.
+    let marks: serde_json::Value = serde_json::from_str(&all(&["history", "a", "--json"]).0).unwrap();
+    let sealed = marks["layer"].as_str().unwrap().to_string();
+    fs::write(of_box.join("sealing"), &sealed).unwrap();
+    assert_eq!(all(&["fork", "a", "b"]).2, Some(0));
+    assert!(!of_box.join("sealing").exists() && layers.join(&sealed).join("work/kept").exists());
+    assert_eq!(inside(&dir, "b", &[], &["cat", "/work/kept"]).0, "written");
+    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
+}
