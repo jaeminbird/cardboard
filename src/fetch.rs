@@ -187,8 +187,17 @@ pub fn parts(image: &Reference, folder: &Path) -> Result<(Vec<PathBuf>, String),
         let text = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
         serde_json::from_slice(&text).map_err(|e| format!("what the registry said of the image can't be read: {e}"))
     };
+    // What the registry says the image is made of is held against the checksum it was asked for by, where it was
+    // asked for by one: the parts are held against that list, so the list has to be the one that was meant.
+    let meant = |named: &str, list: &Path| match checksum(list)? {
+        found if found == named => Ok(()),
+        found => Err(format!("the registry answered for {named} with something else, {found}")),
+    };
     let list = folder.join("list");
     get(&format!("{base}/manifests/{}", image.version), Some(KINDS), &list)?;
+    if image.version.starts_with("sha256:") {
+        meant(&image.version, &list)?;
+    }
     let mut own = json(&list)?;
     if own["manifests"].is_array() {
         let this = for_this_machine(&own).ok_or(format!(
@@ -198,6 +207,7 @@ pub fn parts(image: &Reference, folder: &Path) -> Result<(Vec<PathBuf>, String),
             std::env::consts::ARCH
         ))?;
         get(&format!("{base}/manifests/{this}"), Some(KINDS), &list)?;
+        meant(&this, &list)?;
         own = json(&list)?;
     }
     let sum = checksum(&list)?;

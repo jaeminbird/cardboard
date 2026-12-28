@@ -17,7 +17,11 @@ made: fix
 $ cardboard in fix -- make test                          # as you, in the image's system, in a copy of the folder
 $ cardboard in fix --as-root --network -- apt-get install -y ripgrep
 $ cardboard in fix -- rg --version                       # what root installed is the box's own
-$ cardboard drop fix                                     # gone, and neither the image nor the folder was touched
+$ cardboard mark fix set up                              # sealed: a rename, nothing is copied
+fix@1
+$ cardboard fork fix try-2                               # a second box on the same layers
+$ cardboard back fix 1                                   # what it held at the mark, and nothing is lost
+$ cardboard drop fix try-2                               # gone, and neither the image nor the folder was touched
 ```
 
 - **An image** is the files of a Linux, kept once and only read. It is fetched by its name the first time a box
@@ -33,11 +37,30 @@ $ cardboard drop fix                                     # gone, and neither the
 - **Values that stay outside,** `--secret NAME@HOST`, and **only the requests you name,** `--request 'GET HOST/PATH'`,
   as shaketable's copies have them: the same code. See [`../docs/copies.md`](../docs/copies.md#a-value-the-copy-uses-and-never-holds).
 - **Limits:** `--memory`, `--processes`, `--cpus` and `--disk`, the first three held by a cgroup.
+- **A mark** seals what the box wrote since the mark before, the system and the work alike, as a layer that is
+  never written to again, and lays an empty top over it. **A fork** is a second box over the same layers. **Going
+  back** says which mark the top lies over, after sealing what was there, so nothing is lost. `cardboard history`
+  lists the marks. None of these copies a file. A layer is kept for as long as a box knows it.
+- **A link in an image leads no mount out of the box.** Before every command, each place where the box mounts
+  something is made a real folder or file in the box's own top, whatever an image or the box's root left there.
 - **A second command joins a running box:** the same files, network and limits. In a box whose command is root it
   is root too.
 
-On the development machine an Ubuntu 26.04 image was taken in in 1.7 s, a box on it was put up in 2 ms, its first
-command ran in 0.04 s, and three boxes were taken apart in 5 ms. One round each.
+On the development machine, one round each, with an Ubuntu 26.04 image and a folder of 1.15 GB in 42,668 entries:
+
+| | |
+|---|--:|
+| A box put up on the image and the folder | 0.005 s |
+| Its first command | 0.05 s |
+| A mark, with 4,000 files and 200 MB written since the last | 0.019 s |
+| A fork, and the fork's first command | 0.005 s, 0.044 s |
+| A command in a box that lies over 21 marks | 0.041 s |
+| Going back to the first mark | 0.003 s |
+| Two boxes taken apart | 0.032 s |
+
+On a hosted runner, from an image's name to a command in it with the image not yet fetched: 0.73 s for Alpine 3.25
+where `docker run` took 1.29 s, and 1.71 s for Ubuntu 26.04 where it took 1.53 s. A second box on a fetched image
+and its first command: 0.04 to 0.06 s, where `docker run` took 0.29 to 0.30 s. One round each.
 
 ## What it needs
 
@@ -48,5 +71,6 @@ the box's first program is cardboard, and in an image there is no library of thi
 
 ## Not there yet
 
-Marks and forks, images that want a password, the boundary of Landlock alone, and the machine of its own. The
+Images that want a password, merging old marks into one (a top lies over 100 at most), what changed in a box as
+a list and as a diff, a mark of what is in memory, the boundary of Landlock alone, and the machine of its own. The
 design says in which stage each comes.

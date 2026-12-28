@@ -328,3 +328,131 @@ fn a_second_command_joins_a_running_box_and_a_value_stays_outside() {
     }
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn a_link_in_an_image_leads_no_mount_out_of_the_box() {
+    let dir = base("links");
+    let (linux, outside) = (dir.join("linux"), dir.join("outside"));
+    fs::create_dir_all(&outside).unwrap();
+    // An image that has links to a folder of this machine at the places where a box mounts its own.
+    for place in ["work", "tmp", "home", "run", "proc"] {
+        std::os::unix::fs::symlink(&outside, linux.join(place)).unwrap();
+    }
+    fs::remove_dir_all(linux.join("etc")).unwrap();
+    std::os::unix::fs::symlink(&outside, linux.join("etc")).unwrap();
+    assert!(cardboard(&dir, &["image", "add", "linked", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "linked"]).status.success());
+    for who in [&[][..], &["--as-root"]] {
+        for place in ["/work/x", "/tmp/x", "/home/user/x"] {
+            assert_eq!(inside(&dir, "a", who, &["/bin/probe", "write", place, "by the box"]).0, "written", "{place}");
+        }
+    }
+    // Root in the box lays a link of its own at such a place, and the next command still mounts in the box.
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "something of the box's landed outside it");
+    let top = dir.join("data/cardboard/boxes/a/system/top");
+    let _ = fs::remove_dir_all(top.join("tmp"));
+    std::os::unix::fs::symlink(&outside, top.join("tmp")).unwrap();
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "write", "/tmp/y", "again"]).0, "written");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "a link in the box's own top led a mount outside");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_mark_seals_what_a_box_wrote_and_a_fork_stands_on_it() {
+    let dir = base("marks");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat()).0;
+
+    // Nothing written, nothing to mark. Then work and an install, sealed as the first mark.
+    assert_eq!(said(&["mark", "a"]).0, "a has written nothing yet, so there is nothing to mark");
+    assert_eq!(probe("a", &["write", "/work/one", "first"]), "written");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
+    assert_eq!(said(&["mark", "a", "set", "up"]), ("a@1".to_string(), Some(0)));
+    assert_eq!(said(&["mark", "a"]).0, "a@1: nothing has changed since");
+    // The box's tops are empty again, and it holds what it held.
+    let top = dir.join("data/cardboard/boxes/a");
+    assert_eq!(fs::read_dir(top.join("files")).unwrap().count(), 0);
+    assert_eq!(
+        (probe("a", &["read", "/work/one"]), probe("a", &["read", "/usr/bin/tool"])),
+        ("first".into(), "installed".into())
+    );
+    // A second mark with a file made and a file of the folder deleted.
+    assert_eq!(probe("a", &["write", "/work/two", "second"]), "written");
+    assert_eq!(probe("a", &["remove", "/work/said"]), "removed");
+    assert_eq!(said(&["mark", "a"]).0, "a@2");
+
+    // A fork stands on both marks and on nothing of what the first box writes afterwards, and the other way round.
+    assert_eq!(probe("a", &["write", "/work/unsealed", "sealed by the fork"]), "written");
+    assert_eq!(said(&["fork", "a", "b"]), ("made: b, on what a holds".to_string(), Some(0)));
+    for (path, want) in [
+        ("/work/one", "first"),
+        ("/work/two", "second"),
+        ("/usr/bin/tool", "installed"),
+        ("/work/unsealed", "sealed by the fork"),
+    ] {
+        assert_eq!(probe("b", &["read", path]), want, "{path}");
+    }
+    assert_eq!(probe("b", &["there", "/work/said"]), "false");
+    assert_eq!(probe("b", &["write", "/work/of-b", "b"]), "written");
+    assert_eq!(probe("a", &["write", "/work/of-a", "a"]), "written");
+    assert_eq!(
+        (probe("a", &["there", "/work/of-b"]), probe("b", &["there", "/work/of-a"])),
+        ("false".into(), "false".into())
+    );
+
+    // Back to the first mark: what came after is not held, and is not lost either.
+    assert_eq!(said(&["back", "a", "1"]).0, "a holds what it held at mark 1. What it held before is mark 4");
+    assert_eq!(
+        (probe("a", &["there", "/work/two"]), probe("a", &["read", "/work/said"])),
+        ("false".into(), "from the folder".into())
+    );
+    assert_eq!(probe("a", &["read", "/usr/bin/tool"]), "installed");
+    let history = said(&["history", "a"]).0;
+    let lines: Vec<&str> = history.lines().collect();
+    assert_eq!(lines.len(), 4, "{history}");
+    assert!(lines[0].starts_with("*   1  ") && lines[0].ends_with("over the start  \"set up\""), "{history}");
+    assert!(lines[1].starts_with("    2  ") && lines[1].ends_with("over mark 1"), "{history}");
+    assert!(
+        lines[2].ends_with("over mark 2  \"before the fork to b\"")
+            && lines[3].ends_with("over mark 3  \"before going back to 1\""),
+        "{history}"
+    );
+    // Forward again to what it held last, and back to what it stood on at first.
+    assert_eq!(said(&["back", "a", "4"]).0, "a holds what it held at mark 4");
+    assert_eq!(probe("a", &["read", "/work/of-a"]), "a");
+    assert_eq!(said(&["back", "a", "0"]).0, "a holds what it stood on at first");
+    assert_eq!(
+        (probe("a", &["there", "/work/one"]), probe("a", &["there", "/usr/bin/tool"])),
+        ("false".into(), "false".into())
+    );
+    assert_eq!(probe("a", &["read", "/work/said"]), "from the folder");
+    // Neither the image nor the folder was written to by any of it.
+    assert!(repo.join("said").exists() && !repo.join("one").exists() && !linux.join("usr/bin/tool").exists());
+
+    for (words, why) in [
+        (vec!["back", "a", "9"], "a has no mark 9"),
+        (vec!["back", "a", "first"], "is not the number of a mark"),
+        (vec!["fork", "a", "b"], "there is a box called b already"),
+        (vec!["mark", "nope"], "no box called nope"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    // The layers are kept for as long as a box knows them. The first box gone, the fork still stands.
+    let layers = || fs::read_dir(dir.join("data/cardboard/layers")).unwrap().count();
+    assert_eq!(layers(), 4);
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert_eq!(layers(), 3, "the layer only the first box knew is still there, or one the fork stands on is gone");
+    assert_eq!(
+        (probe("b", &["read", "/work/two"]), probe("b", &["read", "/usr/bin/tool"])),
+        ("second".into(), "installed".into())
+    );
+    assert!(cardboard(&dir, &["drop", "b"]).status.success());
+    assert_eq!(layers(), 0);
+}

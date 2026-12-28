@@ -9,7 +9,14 @@ pub fn home() -> Result<PathBuf, String> {
     let dir = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
     let dir =
         dir.or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share"))).ok_or("HOME isn't set")?;
-    Ok(dir.join("cardboard"))
+    let home = dir.join("cardboard");
+    // The user's alone: a box's root can give a file of its own the bit that runs it as its owner, and out here
+    // its owner is this user. Nobody else is to reach such a file.
+    if !home.exists() {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+    }
+    Ok(home)
 }
 
 /// A name that is safe as a folder's and easy to type: letters, digits, and `.`, `_`, `-` and `:` after the first.

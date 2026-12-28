@@ -1,6 +1,11 @@
 //! A box: a system of its own at `/`, from an image, and a folder of yours at `/work`, each with a top that takes
 //! what the box's commands write and belongs to the box alone. Putting one up writes down what it stands on and
 //! copies nothing. Taking it apart deletes its tops.
+//!
+//! A mark seals the tops: what the box wrote since the mark before becomes a layer that is never written to again,
+//! and a new, empty top is laid over it. That is a rename. A fork is a second box over the same layers, and going
+//! back to a mark is saying which mark the top lies over. No layer is ever changed, so a box can stand on any of
+//! them while another does.
 
 use crate::sandbox::secret::{Rules, Secrets};
 use crate::sandbox::{self, Allow, Cgroups, Limits, Means, Place, System};
@@ -18,6 +23,56 @@ pub struct Made {
     /// The folder shown at `/work`, under the box's own writes. Without one `/work` starts empty.
     pub of: Option<PathBuf>,
     pub made: String,
+    /// Every mark this box has made or was forked with, in the order they were made.
+    #[serde(default)]
+    pub marks: Vec<Mark>,
+    /// The mark the box's tops lie over now. None: nothing but the image and the folder.
+    #[serde(default)]
+    pub at: Option<u32>,
+}
+
+/// What a box had written between two moments, sealed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mark {
+    pub n: u32,
+    /// The mark this one lies over.
+    pub parent: Option<u32>,
+    /// The layer that holds it, in the store: a folder with `system`, `work` or both.
+    pub layer: String,
+    pub when: String,
+    pub label: Option<String>,
+}
+
+/// No more marks than this lie under one top. An overlay takes its layers as one line of text of a fixed length:
+/// 100 were mounted in the experiments and 400 were not.
+const DEEPEST: usize = 100;
+
+impl Made {
+    /// The marks the tops lie over, the oldest first.
+    fn under(&self) -> Vec<&Mark> {
+        let (mut chain, mut next) = (vec![], self.at);
+        while let Some(mark) = next.and_then(|n| self.marks.iter().find(|m| m.n == n)) {
+            chain.push(mark);
+            next = mark.parent;
+            if chain.len() > self.marks.len() {
+                break;
+            }
+        }
+        chain.reverse();
+        chain
+    }
+}
+
+/// Where a layer is kept.
+fn layer(id: &str) -> Result<PathBuf, String> {
+    Ok(store::home()?.join("layers").join(id))
+}
+
+/// Writes down what a box stands on, whole or not at all.
+fn save(dir: &Path, made: &Made) -> Result<(), String> {
+    let (new, file) = (dir.join("box.json.new"), dir.join("box.json"));
+    let text = serde_json::to_vec(made).map_err(|e| e.to_string())?;
+    fs::write(&new, text).and_then(|()| fs::rename(&new, &file)).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 pub struct Found {
@@ -76,10 +131,164 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>) -> Result<(), St
     for part in ["files", "work", "home", "system/top", "system/work"] {
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let made = Made { image, of, made: store::now() };
-    let text = serde_json::to_vec(&made).map_err(|e| e.to_string())?;
     // Written last: a box without it was never put up.
-    fs::write(dir.join("box.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
+    save(&dir, &Made { image, of, made: store::now(), marks: vec![], at: None })
+}
+
+/// A box that nothing runs in, held for as long as the lock lives.
+fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
+    let found = found(name)?;
+    let lock = fs::File::create(found.dir.join("lock")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
+    // SAFETY: an open file, which whoever called keeps for as long as the box has to stand still.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(format!("{name} is running a command; {to} once it has ended"));
+    }
+    Ok((found, lock))
+}
+
+/// Whether a folder has been made anew over what lay under it, which an overlay notes on the folder.
+fn made_anew(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else { return false };
+    let mut value = [0u8; 1];
+    // SAFETY: two strings that end in a zero, and room for the one byte the kernel writes.
+    let n = unsafe { libc::lgetxattr(path.as_ptr(), c"user.overlay.opaque".as_ptr(), value.as_mut_ptr().cast(), 1) };
+    n == 1 && value[0] == b'y'
+}
+
+/// Takes out of a system's top what the sandbox put there for itself: the empty files it lays its own over, and the
+/// folders it mounts in, where nothing else is in them. What is left is what the box's commands wrote.
+fn without_the_sandboxes_own(top: &Path) {
+    use crate::sandbox::places;
+    let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
+    for file in places::FILES.iter().copied().chain(lists) {
+        let at = top.join(file);
+        if at.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
+            let _ = fs::remove_file(&at);
+        }
+    }
+    // Deepest first. A folder that still holds something is not removed, and neither is one that was made anew
+    // over the layers below: taking that away would bring back what it hid.
+    let mut folders: Vec<PathBuf> =
+        places::FOLDERS.iter().flat_map(|f| Path::new(f).ancestors().map(PathBuf::from)).collect();
+    folders.retain(|f| !f.as_os_str().is_empty());
+    folders.sort_by_key(|f| std::cmp::Reverse(f.components().count()));
+    folders.dedup();
+    for folder in folders {
+        let at = top.join(&folder);
+        if at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !made_anew(&at) {
+            let _ = fs::remove_dir(&at);
+        }
+    }
+}
+
+/// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it. None when it has
+/// written nothing.
+fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
+    let dir = &found.dir;
+    let (system, work) = (dir.join("system/top"), dir.join("files"));
+    without_the_sandboxes_own(&system);
+    let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
+    let (has_system, has_work) = (holds(&system), holds(&work));
+    if !has_system && !has_work {
+        return Ok(None);
+    }
+    if found.made.under().len() >= DEEPEST {
+        return Err(format!(
+            "{} stands on {DEEPEST} marks, which is as many as one top lies over; fork it, or go back to an earlier mark",
+            found.name
+        ));
+    }
+    let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
+    let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
+    let kept = layer(&id)?;
+    let during = |e: std::io::Error| format!("{}: {e}", kept.display());
+    fs::create_dir_all(&kept).map_err(during)?;
+    for (top, part, has) in [(&system, "system", has_system), (&work, "work", has_work)] {
+        if has {
+            fs::rename(top, kept.join(part)).map_err(during)?;
+            fs::create_dir(top).map_err(during)?;
+        }
+    }
+    // What an overlay kept beside each top is of the mount that is over, and the next one starts clean.
+    for beside in [dir.join("system/work"), dir.join("work")] {
+        store::remove(&beside);
+        fs::create_dir_all(&beside).map_err(during)?;
+    }
+    // A file that runs as its owner would run as this user out here. In a layer nobody is to find one.
+    let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&kept).output();
+    let mark = Mark { n, parent: found.made.at, layer: id, when: store::now(), label: label.map(String::from) };
+    found.made.marks.push(mark);
+    found.made.at = Some(n);
+    save(dir, &found.made)?;
+    Ok(Some(n))
+}
+
+/// `cardboard mark NAME [WORDS]`: seals what the box wrote since its last mark.
+pub fn mark(name: &str, label: Option<&str>) -> Result<String, String> {
+    let (mut found, _held) = idle(name, "mark it")?;
+    Ok(match (seal(&mut found, label)?, found.made.at) {
+        (Some(n), _) => format!("{name}@{n}"),
+        (None, Some(at)) => format!("{name}@{at}: nothing has changed since"),
+        (None, None) => format!("{name} has written nothing yet, so there is nothing to mark"),
+    })
+}
+
+/// `cardboard fork NAME NEW`: a second box over the same layers. What the first has written since its last mark is
+/// sealed first, so that both stand on it. Nothing is copied.
+pub fn fork(name: &str, new: &str) -> Result<(), String> {
+    let dir = at(new)?;
+    if dir.join("box.json").exists() {
+        return Err(format!("there is a box called {new} already; `cardboard drop {new}` takes it apart"));
+    }
+    let (mut found, _held) = idle(name, "fork it")?;
+    seal(&mut found, Some(&format!("before the fork to {new}")))?;
+    store::remove(&dir);
+    for part in ["files", "work", "home", "system/top", "system/work"] {
+        fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    // The fork knows the marks it stands on, and none of the first box's other ones.
+    let marks = found.made.under().into_iter().cloned().collect();
+    let made =
+        Made { image: found.made.image.clone(), of: found.made.of.clone(), made: store::now(), marks, at: found.made.at };
+    save(&dir, &made)
+}
+
+/// `cardboard back NAME N`: the box's tops lie over mark N again, or over nothing but the image and the folder for
+/// 0. What it wrote since its last mark is sealed first, as a mark of its own, so nothing is lost.
+pub fn back(name: &str, n: u32) -> Result<String, String> {
+    let (mut found, _held) = idle(name, "go back")?;
+    if n != 0 && !found.made.marks.iter().any(|m| m.n == n) {
+        return Err(format!("{name} has no mark {n}; `cardboard history {name}` lists its marks"));
+    }
+    let kept = seal(&mut found, Some(&format!("before going back to {n}")))?;
+    found.made.at = (n != 0).then_some(n);
+    save(&found.dir, &found.made)?;
+    let before = kept.map_or(String::new(), |k| format!(". What it held before is mark {k}"));
+    Ok(match n {
+        0 => format!("{name} holds what it stood on at first{before}"),
+        n => format!("{name} holds what it held at mark {n}{before}"),
+    })
+}
+
+/// `cardboard history NAME`: the marks of a box, which of them its tops lie over, and whether it has written since.
+pub fn history(name: &str) -> Result<Vec<String>, String> {
+    let found = found(name)?;
+    let under: Vec<u32> = found.made.under().iter().map(|m| m.n).collect();
+    let mut lines = vec![];
+    for m in &found.made.marks {
+        let here = if found.made.at == Some(m.n) {
+            "*"
+        } else if under.contains(&m.n) {
+            "|"
+        } else {
+            " "
+        };
+        let over = m.parent.map_or("the start".to_string(), |p| format!("mark {p}"));
+        let label = m.label.as_ref().map_or(String::new(), |l| format!("  \"{l}\""));
+        lines.push(format!("{here} {:>3}  {}  over {over}{label}", m.n, m.when));
+    }
+    Ok(lines)
 }
 
 /// What a command in a box may use and reach.
@@ -167,15 +376,26 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // What the tops lie over: the image and the folder, and above them the layers of the marks, the oldest lowest.
+    let mut sealed = (vec![], vec![]);
+    for mark in made.under() {
+        let kept = layer(&mark.layer)?;
+        for (part, layers) in [("system", &mut sealed.0), ("work", &mut sealed.1)] {
+            if kept.join(part).is_dir() {
+                layers.push(kept.join(part));
+            }
+        }
+    }
     let system = match &made.image {
         Some(image) => {
             sandbox::starts_anywhere()?;
             let (top, work) = (dir.join("system/top"), dir.join("system/work"));
-            Some(System { layers: vec![image::files(image)?], top, work, as_root: room.as_root })
+            let layers = [image::files(image)?].into_iter().chain(sealed.0).collect();
+            Some(System { layers, top, work, as_root: room.as_root })
         }
         None => None,
     };
-    let layers: Vec<&PathBuf> = made.of.iter().collect();
+    let layers: Vec<&PathBuf> = made.of.iter().chain(&sealed.1).collect();
     let place = Place { layers: &layers, tools: &room.tools, env: &room.env, root: None, system: system.as_ref() };
     // Each value's stand-in is the box's own and the same for every command in it.
     let mut secrets = room.secrets.clone();
@@ -232,6 +452,16 @@ pub fn drop(names: &[String]) -> Result<(), String> {
         // The mark of a box that is whole goes first: what is left if this is cut short is no box.
         let _ = fs::remove_file(dir.join("box.json"));
         store::remove(dir);
+    }
+    // The layers that no box knows any more go with them. A layer is taken out of the store by a rename first, so
+    // that a box that is put up meanwhile finds it whole or not at all.
+    let known: Vec<String> = all()?.iter().flat_map(|b| b.made.marks.iter().map(|m| m.layer.clone())).collect();
+    let layers = store::home()?.join("layers");
+    for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
+        let gone = layers.join(format!(".gone-{id}"));
+        if fs::rename(layers.join(&id), &gone).is_ok() {
+            store::remove(&gone);
+        }
     }
     Ok(())
 }

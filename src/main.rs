@@ -42,6 +42,17 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --tool DIR        a folder of this machine, shown at the same path and read-only, with its bin on the PATH
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env. It ends when the first command does
+  cardboard mark NAME [WORDS]...
+      seal what the box wrote since its last mark, as a layer that is never written to again. A rename:
+      nothing is copied. Prints NAME@N
+  cardboard fork NAME NEW
+      a second box over the same layers as the first, with a top of its own. What the first wrote since its
+      last mark is sealed first. Nothing is copied
+  cardboard back NAME N
+      the box holds what it held at mark N again, or what it stood on at first for 0. What it wrote since
+      its last mark is sealed first, so nothing is lost
+  cardboard history NAME
+      the marks of a box. * is the one its top lies over, | those under that one
   cardboard list
   cardboard drop NAME...
       take boxes apart: what they wrote is deleted, and what they stood on is not touched
@@ -262,6 +273,32 @@ fn run(words: &[String]) -> Result<i32, String> {
                     b.made.image.as_deref().map_or("this machine's programs".to_string(), |i| format!("the image {i}"));
                 let work = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| of.display().to_string());
                 say(&format!("{}  {}  on {system}, with {work} at /work", b.name, b.made.made));
+            }
+            Ok(0)
+        }
+        "mark" if !rest.is_empty() => {
+            let label = (rest.len() > 1).then(|| rest[1..].join(" "));
+            say(&boxes::mark(&rest[0], label.as_deref())?);
+            Ok(0)
+        }
+        "fork" if rest.len() == 2 => {
+            boxes::fork(&rest[0], &rest[1])?;
+            say(&format!("made: {}, on what {} holds", rest[1], rest[0]));
+            Ok(0)
+        }
+        "back" if rest.len() == 2 => {
+            let n =
+                rest[1].parse().map_err(|_| format!("`{}` is not the number of a mark: cardboard back NAME N", rest[1]))?;
+            say(&boxes::back(&rest[0], n)?);
+            Ok(0)
+        }
+        "history" if rest.len() == 1 => {
+            let lines = boxes::history(&rest[0])?;
+            if lines.is_empty() {
+                eprintln!("{} has no marks yet: `cardboard mark {}` makes one", rest[0], rest[0]);
+            }
+            for line in lines {
+                say(&line);
             }
             Ok(0)
         }

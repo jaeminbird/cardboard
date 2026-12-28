@@ -6,6 +6,7 @@ pub mod direct;
 mod filter;
 pub mod inside;
 mod join;
+pub mod places;
 pub mod proxy;
 pub mod secret;
 pub mod tty;
@@ -455,16 +456,16 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     // out here, so that they are in no layer: the one that names this host, and the one that says where names are
     // asked, which the sandbox's first program writes.
     if let Some(system) = place.system {
-        // Something is laid over three files of /etc. An image may have a link there that leads nowhere, which
-        // nothing can be laid over, so the box's top gets a file of its own at each place.
-        let etc = system.top.join("etc");
-        fs::create_dir_all(&etc).map_err(during(etc.display()))?;
-        for name in ["hosts", "resolv.conf", "localtime"] {
-            let file = etc.join(name);
-            if !file.symlink_metadata().is_ok_and(|is| is.is_file()) {
-                let _ = fs::remove_file(&file);
-                fs::write(&file, "").map_err(during(file.display()))?;
-            }
+        // Every place where something is mounted is made real in the box's own top, which lies over every layer:
+        // an image, or what the box's root wrote, may hold a link there, and a mount would follow it.
+        for folder in places::FOLDERS {
+            places::real(&system.top, folder, true)?;
+        }
+        for file in places::FILES {
+            places::real(&system.top, file, false)?;
+        }
+        for tool in place.tools {
+            places::real(&system.top, &tool.to_string_lossy(), true)?;
         }
         let (hosts, resolver) = (keep.join("hosts"), keep.join("resolv.conf"));
         fs::write(&hosts, "127.0.0.1 localhost\n::1 localhost ip6-localhost\n").map_err(during(hosts.display()))?;
@@ -496,8 +497,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             let image = place.system.and_then(|system| system.layers.first().map(PathBuf::as_path));
             let top = image.or(place.root.map(|root| root.path())).unwrap_or(Path::new("/"));
             for list in secret::LISTS {
-                let there = top.join(list.trim_start_matches('/'));
-                if there.symlink_metadata().is_ok_and(|is| is.is_file()) {
+                // Where the system keeps such a list as a file that no link leads to. In a box the place is made
+                // real in its top first, as every place is that something is laid over.
+                if places::plain_file(top, list) {
+                    if let Some(system) = place.system {
+                        places::real(&system.top, list, false)?;
+                    }
                     c.arg("--ro-bind").arg(&authorities).arg(list);
                 }
             }

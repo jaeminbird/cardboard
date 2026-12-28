@@ -17,6 +17,6 @@ pub mod boxes;
 pub mod count;
 pub mod fetch;
 pub mod image;
-mod kept;
+pub(crate) mod kept;
 pub mod sandbox;
 pub mod store;
