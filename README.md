@@ -96,12 +96,21 @@ Two hundred at once, each running a program that waits:
   1.42 s and 2.29 s, where Docker took 1.55 s and 2.53 s, Podman 1.55 s and 2.58 s, and gVisor 1.86 s and 2.92 s.
 - A program was stopped at 502 MB of the 512 it was given and at 253 of 256 processes, where Docker and Podman
   stopped it at 503 and 255.
+- One idle box by itself held 2,116 kB in the program that stays for it and 1.2 MB in its cgroup, in both rounds.
+  A Docker container held 11,096 kB and 10,920 kB in its shim and 0.6 MB in its cgroup, and a Podman container
+  519 kB and 517 kB in `conmon` and 0.3 MB and 0.6 MB in its cgroup: less than a box.
+- On the machine's own programs, which is where Sandlock and Firejail run: 5,000 small files made, read and
+  removed took 0.43 s and 0.27 s in a box, 0.28 s and 0.18 s with no sandbox, 0.33 s and 0.19 s under Firejail,
+  which writes to the folder itself, and 61 s and 35 s under Sandlock 0.9.3 with its work folder copied on a
+  write, as a box's is. The other three pieces of work, and the limits, are in
+  [`docs/measured.md`](docs/measured.md).
 - Twenty commands one after the other in a box that stands took 0.5 to 1.0 s, where `docker run` took 5.8 to 8.5 s
   and `podman run` 2.7 to 4.3 s (three earlier rounds). A mark of 4,000 files and 200 MB took 0.019 s, and a fork
   0.005 s, on the development machine.
 
-Another tool was the sooner in two places, both in the second round: `docker run` for Ubuntu, and `podman run`
-for Node 24. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken, what was not
+Where another tool did better: `docker run` was the sooner for Ubuntu in the second round, and `podman run` for
+Node 24; one idle Podman container held less than one idle box; and with no image, no sandbox and Firejail read
+a tree and made files a little quicker than a box did. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken, what was not
 looked into and what has not been measured.
 
 ## Building it
