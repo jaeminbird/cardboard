@@ -111,7 +111,7 @@ pub fn agent(link: RawFd) -> i32 {
         // An address that was written out on the list is made the copy's own first. One of the range is already.
         let own = address.is_loopback() || local(address, 32).is_ok();
         let made = match (own, ask[0]) {
-            (false, _) => Err(io::Error::other("not an address of the copy's own")),
+            (false, _) => Err(io::Error::other("not an address of the box's own")),
             (true, UDP) => UdpSocket::bind((address, port)).map(OwnedFd::from),
             (true, _) => TcpListener::bind((address, port)).map(OwnedFd::from),
         };
@@ -176,11 +176,11 @@ impl Direct {
         let wait = Some(Duration::from_secs(5));
         link.set_read_timeout(wait).and_then(|()| link.set_write_timeout(wait)).map_err(during("the socket"))?;
         let pid = super::join::command_process(cgroup)?;
-        let network = File::open(format!("/proc/{pid}/ns/net")).map_err(during("the copy's network"))?;
+        let network = File::open(format!("/proc/{pid}/ns/net")).map_err(during("the box's network"))?;
         // SAFETY: asks an open namespace file for the user namespace that owns it. The answer is a new open file.
         let owner = unsafe { libc::ioctl(network.as_raw_fd(), 0xb701 as _) };
         if owner < 0 {
-            return Err(format!("the owner of the copy's network: {}", io::Error::last_os_error()));
+            return Err(format!("the owner of the box's network: {}", io::Error::last_os_error()));
         }
         // SAFETY: just opened by the kernel for this process, owned by nobody yet.
         let owner = unsafe { OwnedFd::from_raw_fd(owner) };
@@ -188,9 +188,9 @@ impl Direct {
         hand(link.as_raw_fd(), owner.as_raw_fd())
             .and_then(|()| hand(link.as_raw_fd(), network.as_raw_fd()))
             .and_then(|()| (&link).read_exact(&mut entered))
-            .map_err(during("the copy's network"))?;
+            .map_err(during("the box's network"))?;
         if entered != [0] {
-            return Err("the copy's network could not be entered".into());
+            return Err("the box's network could not be entered".into());
         }
         let mut name = [0u8; 256];
         // SAFETY: a buffer of this function's own, with its length.

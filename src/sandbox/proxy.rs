@@ -462,7 +462,7 @@ fn answer(mut client: TcpStream, allow: &Allow, log: &Path, asked: &Asked, secur
     note(log, asked, &address(&host, port), allowed);
     if !allowed {
         let why =
-            format!("{host}:{port} is not among the hosts this copy may reach. Whoever started it can add --allow {host}");
+            format!("{host}:{port} is not among the hosts this box may reach. Whoever started it can add --allow {host}");
         return reply(&mut client, "403 Forbidden", &why);
     }
     // A request in the clear to a host whose requests are under rules: nothing of it could be held against them.

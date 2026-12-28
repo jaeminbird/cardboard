@@ -633,7 +633,10 @@ fn a_box_keeps_one_record_of_what_it_did() {
     };
     assert_eq!(gated(&["/bin/probe", "connect", &here]).0, "HTTP/1.1 200 Connection established");
     let (answer, told) = gated(&["/bin/probe", "connect", "pypi.org:443"]);
-    assert_eq!(answer, "HTTP/1.1 403 Forbidden");
+    assert_eq!(
+        answer,
+        "HTTP/1.1 403 Forbidden: cardboard: pypi.org:443 is not among the hosts this box may reach. Whoever started it can add --allow pypi.org"
+    );
     assert!(told.contains("a asked for hosts it may not reach: pypi.org:443"), "{told}");
     let running = dir.join("data/cardboard/boxes/a/cgroup");
     let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
