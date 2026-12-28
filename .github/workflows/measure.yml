@@ -230,6 +230,21 @@ jobs:
           "$CARDBOARD" make own --of "$own/boxed"
           "$CARDBOARD" in own --memory 4096 -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py"
           "$CARDBOARD" drop own
+          # The same box made by a copy of the system's bubblewrap that lies elsewhere. On Ubuntu the system's own
+          # runs under an AppArmor profile, by its path, and so does what it starts: every file a program opens is
+          # looked at. A copy elsewhere is under none, and this runner lets any program make a sandbox.
+          mkdir -p "$own/elsewhere" "$own/boxed-again"
+          cp "$(command -v bwrap)" "$own/elsewhere/bwrap"
+          cat /proc/self/attr/current 2> /dev/null | sed 's/^/== this step runs under: /' || true
+          echo "== own programs: cardboard, with a bubblewrap that no AppArmor profile is for"
+          ( export PATH="$own/elsewhere:$PATH"
+            "$CARDBOARD" make again --of "$own/boxed-again" &&
+            "$CARDBOARD" in again -- sh -c 'echo "== in the box it runs under: $(cat /proc/self/attr/current 2> /dev/null)"' &&
+            "$CARDBOARD" in again --memory 4096 -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py" &&
+            "$CARDBOARD" drop again ) || echo "== that bubblewrap could not make a box here: $?"
+          "$CARDBOARD" make third --of "$own/boxed-again"
+          "$CARDBOARD" in third -- sh -c 'echo "== in a box of the system bubblewrap it runs under: $(cat /proc/self/attr/current 2> /dev/null)"' || true
+          "$CARDBOARD" drop third
           if test -n "$SANDLOCK"; then
             echo "== own programs: Sandlock, its work folder copied on a write"
             locked work copied "" -m 4096M < "$RUNNER_TEMP/own.py" || echo "== Sandlock ended with $?"
