@@ -54,9 +54,11 @@ has been a repository of its own since 2026-12-28.
 - `cardboard make --of DIR --frozen` refuses a folder that holds cardboard's own store.
 - `cardboard take` removes a folder that the box removed from the deepest folder up and only while each is empty,
   so a file that is written into it at that moment stays.
-- A mark that could not be written down, on a full disk for one, left what the box had written in a layer that no
-  box knew, which the next `cardboard drop` cleared away. What was moved is moved back, and the mark says that
-  nothing was sealed.
+- A mark that could not be written down, on a full disk for one, or that was stopped midway, left what the box
+  had written in a layer that no box knew, which the next `cardboard drop` cleared away. A box now notes which
+  layer a mark is moving its work into before anything is moved. A layer that is so noted is not cleared, and
+  what was moved is put back: at once when the mark fails, and before the box's next command or mark when the
+  mark was stopped.
 - `cardboard said NAME --follow` goes on printing what a started command says, until the box's command is over.
 - What a command that was started with `cardboard start` says counts as what its box holds on disk, so a box with
   `--disk` can't fill the machine's disk by what it prints.

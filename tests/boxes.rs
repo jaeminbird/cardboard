@@ -1932,10 +1932,25 @@ fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_sto
     // What it had said by the time it was looked at is kept, which is more than it may hold and not much more.
     assert!(kept > 20 << 20 && kept < 400 << 20, "{kept} bytes were kept");
     until("the box to be idle", || !dir.join("data/cardboard/boxes/a/cgroup").exists());
-    // A command that is started next has a file of its own to say things in.
-    assert_eq!(all(&["start", "a", "--", "sh", "-c", "echo again; sleep 60"]).0, "started: a\n");
-    until("the second command to speak", || all(&["said", "a"]).0 == "again\n");
+    // A command that is started next has a file of its own to say things in, and whoever follows what the one
+    // before said goes on with that file from its start, however much the one before had said.
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", "echo first; sleep 60"]).0, "started: a\n");
+    let mut c = Command::new(&built().0);
+    c.args(["said", "a", "--follow"]).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut following = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    until("the first of the two to speak", || all(&["said", "a"]).0 == "first\n");
+    // Stopped and started again within one look of whoever follows, as nearly as a test can.
+    let again = "echo again, and more of it than the one before said; sleep 60";
     assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", again]).0, "started: a\n");
+    until("the second command to speak", || all(&["said", "a"]).0 == "again, and more of it than the one before said\n");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
+    // It may have ended between the two, when it looked while the box ran nothing. Followed through, it has both.
+    let mut followed = String::new();
+    std::io::Read::read_to_string(following.stdout.as_mut().unwrap(), &mut followed).unwrap();
+    let _ = following.wait();
+    assert!(followed == "first\n" || followed == "first\nagain, and more of it than the one before said\n", "{followed:?}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 
@@ -2269,4 +2284,60 @@ fn a_mark_that_cannot_be_written_down_leaves_what_the_box_wrote_where_it_lay() {
     assert_eq!(all(&["mark", "a"]).0, "a@1\n");
     assert_eq!(all(&["changed", "a", "0", "1"]).0, "added    /work/kept\n");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_mark_that_was_stopped_midway_has_what_it_moved_put_back_and_kept_until_then() {
+    let dir = base("cut-short");
+    let repo = dir.join("repo");
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    assert_eq!(all(&["make", "a", "--of", repo.to_str().unwrap()]).0, "made: a\n");
+    assert_eq!(all(&["make", "other"]).0, "made: other\n");
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo written > /work/kept && echo done"]).0, "done");
+    // What a mark leaves that was stopped after it had moved the box's work into a layer and before the box had
+    // written that layer down: the note of which layer it was, the work in it, and an empty top in its place.
+    let (layers, of_box) = (dir.join("data/cardboard/layers"), dir.join("data/cardboard/boxes/a"));
+    let layer = layers.join("0123456789abcdef");
+    fs::create_dir_all(&layer).unwrap();
+    fs::rename(of_box.join("files"), layer.join("work")).unwrap();
+    fs::create_dir(of_box.join("files")).unwrap();
+    fs::write(of_box.join("sealing"), "0123456789abcdef").unwrap();
+    // Another box is taken apart, which clears the layers that no box names. This one is named by the note.
+    assert_eq!(all(&["drop", "other"]).2, Some(0));
+    assert_eq!(fs::read_to_string(layer.join("work/kept")).unwrap(), "written\n");
+    // Asked what the box changed, it is put back first, or the list would say that the box wrote nothing.
+    assert_eq!(all(&["changed", "a"]).0, "added    /work/kept\n");
+    assert!(!layer.exists() && !of_box.join("sealing").exists());
+    // Left so once more, with something written into the top meanwhile, which only a hand from out here could do:
+    // nothing is laid over it, and what is said names where the work is and what to do.
+    fs::create_dir_all(&layer).unwrap();
+    fs::rename(of_box.join("files"), layer.join("work")).unwrap();
+    fs::create_dir(of_box.join("files")).unwrap();
+    fs::write(of_box.join("files/stray"), "not the box's").unwrap();
+    fs::write(of_box.join("sealing"), "0123456789abcdef").unwrap();
+    let (_, told, code) = all(&["mark", "a"]);
+    assert!(
+        code == Some(4) && told.contains("was stopped midway") && told.contains("move it there, or take the box apart"),
+        "{told}"
+    );
+    assert_eq!(fs::read_to_string(layer.join("work/kept")).unwrap(), "written\n");
+    fs::remove_file(of_box.join("files/stray")).unwrap();
+    // The next command in the box finds its work where it lay, and nothing is left of the mark that was not made.
+    assert_eq!(inside(&dir, "a", &[], &["cat", "/work/kept"]).0, "written");
+    assert!(!layer.exists() && !of_box.join("sealing").exists());
+    assert_eq!(all(&["history", "a"]).0, "");
+    // A mark seals it as that one would have.
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    assert_eq!(all(&["changed", "a", "0", "1"]).0, "added    /work/kept\n");
+    // And a mark that was stopped after the box had written it down, with only its note left: the mark stands.
+    let marks: serde_json::Value = serde_json::from_str(&all(&["history", "a", "--json"]).0).unwrap();
+    let sealed = marks["layer"].as_str().unwrap().to_string();
+    fs::write(of_box.join("sealing"), &sealed).unwrap();
+    assert_eq!(all(&["fork", "a", "b"]).2, Some(0));
+    assert!(!of_box.join("sealing").exists() && layers.join(&sealed).join("work/kept").exists());
+    assert_eq!(inside(&dir, "b", &[], &["cat", "/work/kept"]).0, "written");
+    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
 }

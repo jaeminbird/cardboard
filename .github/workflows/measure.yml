@@ -260,6 +260,31 @@ jobs:
             ( cd "$own/firejail" && timeout 900 firejail --quiet --noprofile --net=none -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py" ) ||
               echo "== Firejail ended with $?"
           fi
+      # Counting alone, which opens no file: with nothing around it, in a box, and in a box made by a bubblewrap that
+      # no AppArmor profile is for, three times each and in turns, so that what one of them took is not what the
+      # runner happened to be doing at that moment. A box was behind at counting in some rounds and level in others.
+      - name: Counting, in turns
+        run: |
+          cat > "$RUNNER_TEMP/count.py" <<'EOF'
+          import time
+          began = time.perf_counter()
+          sum(i * i for i in range(30_000_000))
+          print(f"{time.perf_counter() - began:.2f} s", flush=True)
+          EOF
+          turns=$RUNNER_TEMP/turns
+          mkdir -p "$turns/elsewhere" "$turns/one" "$turns/other"
+          cp "$(command -v bwrap)" "$turns/elsewhere/bwrap"
+          "$CARDBOARD" make counts --of "$turns/one"
+          ( export PATH="$turns/elsewhere:$PATH"; "$CARDBOARD" make counts-outside --of "$turns/other" )
+          for turn in 1 2 3; do
+            echo "== counting, turn $turn: no sandbox, a box, a box outside AppArmor, a box with no limit on memory asked for"
+            /usr/bin/python3 - < "$RUNNER_TEMP/count.py"
+            "$CARDBOARD" in counts --memory 4096 -- /usr/bin/python3 - < "$RUNNER_TEMP/count.py"
+            ( export PATH="$turns/elsewhere:$PATH"
+              "$CARDBOARD" in counts-outside --memory 4096 -- /usr/bin/python3 - < "$RUNNER_TEMP/count.py" ) || echo "not taken"
+            "$CARDBOARD" in counts -- /usr/bin/python3 - < "$RUNNER_TEMP/count.py"
+          done
+          "$CARDBOARD" drop counts counts-outside
       # One of each, running a program that waits and with no network, and what is held for it alone: the memory of
       # its cgroup, and of the one program outside it that stays for as long as it runs (cardboard itself, Docker's
       # shim, Podman's conmon), read as its proportional set size. Docker's daemon, which all its containers share,

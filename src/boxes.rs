@@ -251,15 +251,65 @@ const BEING_MADE: &str = ".making-";
 /// as long as what is handed back lives: whoever clears layers takes a folder of that name that nobody holds for
 /// one whose maker is gone. The hold is the kernel's and ends with the program, wherever that program ran.
 fn being_made(id: &str) -> Result<(PathBuf, fs::File), String> {
+    use std::os::unix::fs::MetadataExt;
     let new = store::home()?.join("layers").join(format!("{BEING_MADE}{id}"));
     let during = |e: std::io::Error| format!("{}: {e}", new.display());
-    fs::create_dir_all(&new).map_err(during)?;
-    let held = fs::File::open(&new).map_err(during)?;
-    // SAFETY: an open folder of this function's making.
-    match unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } {
-        0 => Ok((new, held)),
-        _ => Err(during(std::io::Error::last_os_error())),
+    // Made, opened and then held: in between, whoever clears layers may have found it held by nobody and removed
+    // it. So it is looked at again once it is held, and made again when the folder that is held is not the one
+    // that lies there.
+    for _ in 0..8 {
+        fs::create_dir_all(&new).map_err(during)?;
+        let Ok(held) = fs::File::open(&new) else { continue };
+        // SAFETY: an open folder of this function's making.
+        let ours = unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        let same = |one: fs::Metadata, other: fs::Metadata| (one.dev(), one.ino()) == (other.dev(), other.ino());
+        if ours && held.metadata().and_then(|one| Ok(same(one, fs::metadata(&new)?))).unwrap_or(false) {
+            return Ok((new, held));
+        }
     }
+    Err(format!("{}: it could not be held while it is made", new.display()))
+}
+
+/// The file in a box's folder that names the layer a mark is moving the box's tops into, from before the first of
+/// them is moved until the box has written the mark down. A mark that is cut short in between, by an error or by
+/// a stop, leaves what the box wrote in a layer that no box names: with this file there, the layer is not cleared
+/// away, and what was moved is put back by whoever holds the box next.
+const SEALING: &str = "sealing";
+
+/// Puts back what a mark moved and did not get to write down, for a box that is held. Nothing to do for a box
+/// whose last mark went through.
+fn put_back(dir: &Path, made: &Made) -> Result<(), String> {
+    let noted = dir.join(SEALING);
+    let Ok(id) = fs::read_to_string(&noted) else { return Ok(()) };
+    let id = id.trim();
+    let plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
+    if plain && !made.marks.iter().any(|mark| mark.layer == id) {
+        let kept = layer(id)?;
+        for (top, part) in [("system/top", "system"), ("files", "work"), ("home", "home")] {
+            let (top, moved) = (dir.join(top), kept.join(part));
+            if moved.is_dir() {
+                // The top that was made in its place holds nothing: no command has run in the box since.
+                let _ = fs::remove_dir(&top);
+                fs::rename(&moved, &top).map_err(|e| {
+                    format!(
+                        "a mark of this box was stopped midway, and what it had moved could not be put back: {}: {e}. \
+                         It is kept in {}, and nothing is done to the box until it lies in {} again: move it there, or \
+                         take the box apart with `cardboard drop`, which gives it up",
+                        top.display(),
+                        moved.display(),
+                        top.display()
+                    )
+                })?;
+            } else if !top.is_dir() {
+                fs::create_dir_all(&top).map_err(|e| format!("{}: {e}", top.display()))?;
+            }
+        }
+        let _ = fs::remove_dir(&kept);
+    }
+    for beside in ["system/work", "work", "home-work"] {
+        let _ = fs::create_dir_all(dir.join(beside));
+    }
+    fs::remove_file(&noted).map_err(|e| format!("{}: {e}", noted.display()))
 }
 
 /// Puts a box up. With `same_path` the folder is shown at the path it has on this machine, in place of `/work`.
@@ -386,7 +436,9 @@ fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
         return Err(format!("{name} is running a command; {to} once it has ended"));
     }
     // Read again now that it is held: it may have been marked meanwhile, or taken apart, by whoever held it before.
-    Ok((self::found(name)?, lock))
+    let found = self::found(name)?;
+    put_back(&found.dir, &found.made)?;
+    Ok((found, lock))
 }
 
 /// Whether a folder has been made anew over what lay under it, which an overlay notes on the folder.
@@ -470,6 +522,10 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let _known = layers_held(false)?;
     let tops = [(&system, "system", has_system), (&work, "work", has_work), (&home, "home", has_home)];
     let (label_kept, over) = (label.map(String::from), found.made.at);
+    // Which layer the tops are moved into is written down in the box's folder first. Cut short from here on, by an
+    // error or by a stop, the mark leaves the box's work in a layer that no box names: the note keeps that layer
+    // from being cleared away, and has the work put back.
+    fs::write(dir.join(SEALING), &id).map_err(|e| format!("{}: {e}", dir.join(SEALING).display()))?;
     let sealed = (|| -> Result<(), String> {
         fs::create_dir_all(&kept).map_err(during)?;
         for (top, part, has) in tops {
@@ -491,19 +547,19 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
         save(dir, &found.made)
     })();
     if let Err(why) = sealed {
-        // The box has not written the mark down, and a layer that no box has written down goes at the next clearing
-        // of layers. What was moved into it is the box's work, so it is moved back to where it lay.
         found.made.marks.retain(|mark| mark.n != n);
         found.made.at = over;
-        for (top, part, has) in tops {
-            if has && kept.join(part).is_dir() {
-                let _ = fs::remove_dir(top);
-                let _ = fs::rename(kept.join(part), top);
-            }
-        }
-        let _ = fs::remove_dir(&kept);
-        return Err(format!("{why}. Nothing was sealed: what {} wrote lies where it lay", found.name));
+        return Err(match put_back(dir, &found.made) {
+            Ok(()) => format!("{why}. Nothing was sealed: what {} wrote lies where it lay", found.name),
+            // The note stays, and with it the layer: the work is put back the next time the box is held.
+            Err(e) => format!(
+                "{why}. Nothing was sealed, and what {} wrote could not be put back yet ({e}): it is kept, and is put \
+                 back before the box's next command or mark",
+                found.name
+            ),
+        });
     }
+    let _ = fs::remove_file(dir.join(SEALING));
     // What the layer holds is what the box wrote and deleted since the mark before.
     let record::Changed { written, deleted, paths } = record::changed(&kept, found.made.work());
     let line =
@@ -550,10 +606,18 @@ fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
         return Err(format!("{}: {e}", kept.display()));
     }
     let n = chain[last].n;
+    let mut before = None;
     if let Some(mark) = found.made.marks.iter_mut().find(|mark| mark.n == n) {
-        mark.whole = Some(id.clone());
+        before = mark.whole.replace(id.clone());
     }
-    save(&found.dir, &found.made)?;
+    if let Err(e) = save(&found.dir, &found.made) {
+        // Not written down, so not stood on: the box goes on as it was, and the layer goes.
+        if let Some(mark) = found.made.marks.iter_mut().find(|mark| mark.n == n) {
+            mark.whole = before;
+        }
+        store::remove(&kept);
+        return Err(e);
+    }
     keep(&found.dir, &found.name, "laid_together", json!({"up_to": n, "layers": ids.len(), "layer": id}));
     eprintln!(
         "{}: its marks up to {n} were laid together as one layer to stand on, since one top lies over no more layers \
@@ -802,7 +866,17 @@ pub fn changes<T>(
 ) -> Result<T, String> {
     let (found, _held) = match still {
         Some(to) => idle(name, to).map(|(found, held)| (found, Some(held)))?,
-        None => (self::found(name)?, None),
+        None => {
+            // Read without holding the box, so that it can be asked while a command runs. But a mark that was
+            // stopped midway has left the box's work in a layer that no mark names, and the list would say that
+            // nothing was written: the box is held for a moment to have that put back. A box that is running a
+            // command can't be held, and has had it put back by that command.
+            let found = self::found(name)?;
+            match found.dir.join(SEALING).exists() {
+                true => idle(name, "ask again").map_or((found, None), |(found, _held)| (found, None)),
+                false => (found, None),
+            }
+        }
     };
     let made = &found.made;
     let how = format!("`cardboard history {name}` lists its marks");
@@ -905,6 +979,9 @@ pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
         return Err(running_already(name));
     }
     let said = found.dir.join("said");
+    // A file of its own, and not the last one made empty: whoever is following what the last command said sees that
+    // this is another file, and follows it from its start.
+    let _ = fs::remove_file(&said);
     let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
     let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
     let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
@@ -1103,6 +1180,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     // The box is this command's from here on, and is read again: a mark or a going back may have come in between.
     // Gone back to a mark from long ago, it may stand on more layers than one top lies over, and room is made.
     let mut held = found(name)?;
+    put_back(&dir, &held.made)?;
     make_room(&mut held, 0)?;
     let made = held.made;
     // What the tops lie over: the image and the folder, and above them the layers of the marks, the oldest lowest.
@@ -1300,7 +1378,10 @@ pub fn drop(names: &[String]) -> Result<(), String> {
         // may take long: a mark or a box that is made meanwhile waits for this and for no more.
         let _alone = layers_held(true)?;
         let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
-        let of_a_box = |b: &Found| b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).collect::<Vec<_>>();
+        let sealing = |b: &Found| fs::read_to_string(b.dir.join(SEALING)).ok().map(|id| id.trim().to_string());
+        let of_a_box = |b: &Found| {
+            b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).chain(sealing(b)).collect::<Vec<_>>()
+        };
         let known: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
         for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
             let _ = fs::rename(layers.join(&id), layers.join(format!(".gone-{id}")));
@@ -1310,13 +1391,17 @@ pub fn drop(names: &[String]) -> Result<(), String> {
     // was being made by a program that is gone: one that nobody holds.
     for left in fs::read_dir(&layers).into_iter().flatten().flatten() {
         let name = left.file_name().to_string_lossy().into_owned();
-        let held_by_nobody = || {
-            // SAFETY: an open folder, let go when this ends.
-            fs::File::open(left.path())
-                .is_ok_and(|folder| unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0)
-        };
-        if name.starts_with(".gone-") || (name.starts_with(BEING_MADE) && held_by_nobody()) {
+        if name.starts_with(".gone-") {
             store::remove(&left.path());
+        } else if name.starts_with(BEING_MADE)
+            && let Ok(folder) = fs::File::open(left.path())
+            // SAFETY: an open folder, which is held until it is removed.
+            && unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0
+        {
+            // Held while it is removed: a maker that opened it a moment ago and has not held it yet finds it held, or
+            // finds, once it holds it, that it is no longer the folder that lies there, and makes it again.
+            store::remove(&left.path());
+            std::mem::drop(folder);
         }
     }
     Ok(())

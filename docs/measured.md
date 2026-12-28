@@ -137,8 +137,13 @@ program for that processor among the files of its release.
 - **At counting a box was behind on x86-64 in this run,** 1.67 s and 1.70 s where no sandbox took 1.42 s and
   1.51 s, and level with it when made outside AppArmor. In the three runs before, a box was level with no
   sandbox at counting in four rounds on x86-64 and behind it in two (2.27 s to 1.82 s, and 2.25 s to 1.79 s).
-  On ARM64 it took 1.64 s and 2.30 s in this run, where no sandbox took 1.62 s and 2.21 s. Why was not found.
-  Counting opens no file.
+  On ARM64 it took 1.64 s and 2.30 s in this run, where no sandbox took 1.62 s and 2.21 s. Counting by itself
+  is not slower in a box. In one more run on x86-64, two rounds, it was done alone, three times each and in
+  turns: 1.48 s, 1.41 s and 1.41 s with no sandbox, 1.40 s, 1.40 s and 1.41 s in a box, and 1.42 s each time in
+  a box made outside AppArmor, in the first round, and in the second 0.94 s, 0.90 s and 0.90 s, 0.94 s, 0.90 s
+  and 0.91 s, and 1.00 s, 0.91 s and 0.89 s. In the table it is counted by the program that has just made and
+  removed the files. What of that work was still going on in a box, and took time from the counting on a runner
+  of two processors, was not looked into.
 - **At compiling the box outside AppArmor was the slowest of the quick ones,** in all four rounds. Why was not
   looked into.
 - **Sandlock's copy-on-write.** In the first run of that day the files were 20,000, and nothing was done once
