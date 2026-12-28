@@ -58,8 +58,9 @@ it.
   and deleted, since it was put up or between any two marks. `cardboard diff NAME | git apply`, in your folder,
   brings the box's work out as a patch, and `cardboard take NAME` writes all of it there.
 - **Asking from inside.** A command in a box that was entered with `--ask` asks for a host it was not given,
-  with `cardboard ask host HOST --why WORDS`, or for more memory or processes, and waits. You answer with
-  `cardboard answer`, and a program answers the same way. No answer is a no, and every asking is in the record.
+  with `cardboard ask host HOST --why WORDS`, for more memory or processes, or for the use of a value you
+  offered it, and waits. You answer with `cardboard answer`, and a program answers the same way. No answer is a
+  no, and every asking is in the record.
 - **Tools for an agent.** `cardboard mcp` serves all of this to a program that speaks the Model Context Protocol:
   an agent puts boxes up, runs commands in them, marks, forks, goes back and reads what changed, as tools.
 - **A place for the agent itself to run.** With `--same-path` your folder is at the path it has on your machine,
@@ -121,7 +122,7 @@ released program carries a bubblewrap of its own for the systems whose own is to
 
 ## Not there yet
 
-Images that want a password, asking from inside for a value or a request, a boundary for machines that forbid
+Images that want a password, asking from inside for a request, a boundary for machines that forbid
 namespaces, and a machine of its own for code you do not trust at all.
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 

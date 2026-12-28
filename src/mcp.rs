@@ -90,6 +90,11 @@ static TOOLS: [Tool; 16] = [
                 "Values it may use and never hold: NAME@HOST, where NAME is a variable of this server's own.",
             ),
             Takes(
+                "offers",
+                "strings",
+                "Values as with `secrets`, put in only once a command in the box has asked for their use. Needs `ask`.",
+            ),
+            Takes(
                 "ask",
                 "boolean",
                 "Let a command in the box ask for a host or a higher limit, to be answered with box_answer.",
@@ -294,7 +299,8 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                     words.push(option.into());
                 }
             }
-            for (name, option) in [("allow", "--allow"), ("requests", "--request"), ("secrets", "--secret")] {
+            let lists = [("allow", "--allow"), ("requests", "--request"), ("secrets", "--secret"), ("offers", "--offer")];
+            for (name, option) in lists {
                 for value in list(name)? {
                     words.extend([option.to_string(), value]);
                 }

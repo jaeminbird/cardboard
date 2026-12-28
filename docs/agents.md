@@ -115,7 +115,8 @@ fix: port 3000 of the box is at 127.0.0.1:41873 until its command ends
 ## What it needs and was not given
 
 Enter the box with `--ask`, and the agent can ask for a host while it works,
-`cardboard ask host HOST --why WORDS`, and for more memory or more processes than the box was given. The refusal it gets for a host that is not on its list names that command,
+`cardboard ask host HOST --why WORDS`, for more memory or more processes than the box was given, and for the
+use of a value you offered with `--offer NAME@HOST`, which is then put in for that host and no other. The refusal it gets for a host that is not on its list names that command,
 so an agent that reads what its tools print finds it by itself. You answer with `cardboard answer`.
 See [`gate.md`](gate.md#asking-from-inside).
 
@@ -156,7 +157,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | Tool | What it is |
 |---|---|
 | `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path` |
-| `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
+| `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
 | `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json` |
 | `box_diff`, `box_take` | the box's work as a patch, and written into its folder |

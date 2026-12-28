@@ -31,7 +31,7 @@ const REFUSED_ENOUGH: u32 = 2;
 const MOST_OF_ANYTHING: u64 = 1 << 22;
 
 /// What the box is to write.
-const HOW: &str = "cardboard ask host HOST[:PORT] | memory MB | processes N  [--why WORDS] [--wait SECONDS]";
+const HOW: &str = "cardboard ask host HOST[:PORT] | memory MB | processes N | value NAME  [--why WORDS] [--wait SECONDS]";
 
 /// What can be asked for.
 #[derive(Debug, PartialEq, Eq)]
@@ -40,6 +40,9 @@ pub enum Wanted {
     Host(String, Allow),
     /// More of something the box has a limit on: so many megabytes of memory, or so many processes.
     More(Bound, u64),
+    /// The use of a value that was offered to the box, by the name of its variable. The value stays out here, and
+    /// the hosts it is put in for are the ones whoever started the box named: the box names none.
+    Value(String),
 }
 
 /// So much of something a box has a limit on, as it is said.
@@ -57,6 +60,7 @@ impl Wanted {
             Wanted::Host(..) => "host",
             Wanted::More(Bound::Memory, _) => "memory",
             Wanted::More(Bound::Processes, _) => "processes",
+            Wanted::Value(_) => "value",
         }
     }
 
@@ -65,6 +69,7 @@ impl Wanted {
         match self {
             Wanted::Host(host, _) => format!("a way to {host}"),
             Wanted::More(of, amount) => so_much(*of, *amount),
+            Wanted::Value(name) => format!("the use of {name}"),
         }
     }
 }
@@ -101,7 +106,16 @@ pub fn read(words: &[String]) -> Result<Asking, String> {
         }
         "memory" => amount(Bound::Memory)?,
         "processes" => amount(Bound::Processes)?,
-        _ => return Err(format!("`{kind}` can't be asked for; a host, memory and processes can: {HOW}")),
+        "value" => {
+            let named = !what.is_empty()
+                && !what.starts_with(|c: char| c.is_ascii_digit())
+                && what.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !named {
+                return Err(format!("value {what}: name the variable whose value is to be used: {HOW}"));
+            }
+            Wanted::Value(what.clone())
+        }
+        _ => return Err(format!("`{kind}` can't be asked for; a host, memory, processes and a value can: {HOW}")),
     };
     let (mut why, mut wait) = (None, WAIT);
     let mut rest = rest.iter();
@@ -202,6 +216,10 @@ fn shown(asking: &Value) -> String {
     match asking["for"].as_str() {
         Some("memory") => so_much(Bound::Memory, amount),
         Some("processes") => so_much(Bound::Processes, amount),
+        Some("value") => {
+            let hosts: Vec<&str> = asking["hosts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            format!("the use of {} on the way to {}", asking["value"].as_str().unwrap_or("?"), hosts.join(", "))
+        }
         _ => format!("a way to {}", asking["host"].as_str().unwrap_or("?")),
     }
 }
@@ -234,6 +252,9 @@ pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool) -> Result<String, St
     Ok(shown(&asking))
 }
 
+/// Says of a value that was offered to a box, by its name, which hosts it is for and whether it is put in already.
+pub type Offer<'a> = dyn Fn(&str) -> Option<(Vec<String>, bool)> + Sync + 'a;
+
 /// What an asking needs of the command it came from.
 pub struct Held<'a> {
     pub desk: &'a Desk,
@@ -249,6 +270,10 @@ pub struct Held<'a> {
     /// What the box has of a limit now, where that can be said, and how the limit is raised.
     pub has: &'a (dyn Fn(Bound) -> Option<u64> + Sync),
     pub raise: &'a (dyn Fn(Bound, u64) -> Result<(), String> + Sync),
+    /// A value that was offered to the box, by its name: the hosts it is for, and whether it is put in already.
+    /// And how it is given: from then on it is put in, and its hosts are handed back to be reached.
+    pub offer: &'a Offer<'a>,
+    pub give: &'a (dyn Fn(&str) -> Option<Allow> + Sync),
     /// Tells whoever started the box that something is asked. Without one, nothing is said.
     pub notice: &'a (dyn Fn(&str) + Sync),
 }
@@ -261,7 +286,19 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         Ok(asking) => asking,
         Err(how) => return (4, format!("cardboard ask: {how}")),
     };
-    let (wanted, shown) = (&asking.wanted, asking.wanted.shown());
+    let (wanted, mut shown) = (&asking.wanted, asking.wanted.shown());
+    // A value is asked for by its name. What it is for was said out here, and is shown as it was said.
+    let offered = match wanted {
+        Wanted::Value(name) => match (held.offer)(name) {
+            Some((_, true)) => return (0, format!("{name} is put into this box's requests already")),
+            Some((hosts, false)) => {
+                shown = format!("{shown} on the way to {}", hosts.join(", "));
+                Some(hosts)
+            }
+            None => None,
+        },
+        _ => None,
+    };
     // What it has already is given without a word to anyone.
     let has = match wanted {
         Wanted::Host(host, list) if held.listed.now().covers(list) => {
@@ -272,12 +309,15 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
             Some(has) if has >= *amount => return (0, format!("this box has {} already", so_much(*of, has))),
             has => has,
         },
+        Wanted::Value(_) => None,
     };
-    let (host, amount) = match wanted {
-        Wanted::Host(host, _) => (Some(host.as_str()), None),
-        Wanted::More(_, amount) => (None, Some(*amount)),
+    let (host, amount, value) = match wanted {
+        Wanted::Host(host, _) => (Some(host.as_str()), None, None),
+        Wanted::More(_, amount) => (None, Some(*amount), None),
+        Wanted::Value(name) => (None, None, Some(name.as_str())),
     };
-    let what = json!({"for": wanted.kind(), "host": host, "amount": amount, "has": has, "why": asking.why});
+    let what = json!({"for": wanted.kind(), "host": host, "amount": amount, "has": has, "value": value,
+        "hosts": offered, "why": asking.why});
     let kept = |n: Option<u32>, answer: &str, by: &str, seconds: Option<f64>, problem: Option<&str>| {
         let mut line =
             json!({"id": held.command, "n": n, "answer": answer, "by": by, "seconds": seconds, "problem": problem});
@@ -295,6 +335,13 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         let why = "requests to it are held against --request, and asking does not change which may be made";
         return (1, format!("refused: {under} is not opened as a whole: {why}"));
     }
+    // A value that was not offered is no value of this box's to ask for: a box does not choose among the
+    // variables of whoever started it.
+    if let (Some(name), None) = (value, &offered) {
+        kept(None, "no", "rule", None, None);
+        let offer = format!("Whoever started the box offers one, with --offer {name}@HOST");
+        return (1, format!("refused: {name} is no value this box may ask for the use of. {offer}"));
+    }
     // Nor is this machine itself asked for, or its neighbour on the wire, by a name or by an address: whoever
     // answers would read a host, and give a way to what listens out here.
     if let Some(own) = host.filter(|host| crate::sandbox::proxy::this_machine(host)) {
@@ -303,7 +350,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         return (1, format!("refused: {own}: {why}. Whoever started the box can open it, with --allow"));
     }
     // A host is counted by itself, and a limit by its kind: asking for a little less is asking again.
-    let counted_as = host.map_or(wanted.kind().to_string(), String::from);
+    let counted_as = host.or(value).map_or(wanted.kind().to_string(), String::from);
     let n = {
         let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
         if counted.0 >= MOST || counted.2.get(&counted_as).is_some_and(|refused| *refused >= REFUSED_ENOUGH) {
@@ -339,6 +386,9 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         (Wanted::Host(host, _), _) => format!("{host} stays closed to this box"),
         (Wanted::More(of, _), Some(has)) => format!("this box stays at {}", so_much(*of, has)),
         (Wanted::More(..), None) => "this box stays as it is".to_string(),
+        (Wanted::Value(name), _) => {
+            format!("{name} is not put in, and what this box holds in its place is known to no host")
+        }
     };
     match answer {
         Answer::Yes => {
@@ -349,6 +399,18 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
                 }
                 Wanted::More(of, amount) => (held.raise)(*of, *amount)
                     .map(|()| format!("given: this box has {} for as long as its command runs", so_much(*of, *amount))),
+                Wanted::Value(name) => match (held.give)(name) {
+                    Some(hosts) => {
+                        // Its hosts are reached from now on, and on the way to them it is put in.
+                        held.listed.add(&hosts);
+                        let for_hosts = offered.clone().unwrap_or_default().join(", ");
+                        Ok(format!(
+                            "given: {name} is put into this box's requests to {for_hosts} for as long as its command \
+                             runs. The variable {name} holds a stand-in for it, as it did before"
+                        ))
+                    }
+                    None => Err(format!("{name} is no longer offered")),
+                },
             };
             match done {
                 Ok(told) => {
@@ -412,7 +474,8 @@ mod tests {
         for (asked, why) in [
             (&[][..], "say what is asked for"),
             (&["host"][..], "say what is asked for"),
-            (&["disk", "4096"][..], "`disk` can't be asked for; a host, memory and processes can"),
+            (&["disk", "4096"][..], "`disk` can't be asked for; a host, memory, processes and a value can"),
+            (&["value", "2FAST"][..], "value 2FAST: name the variable"),
             (&["memory", "lots"][..], "memory lots: give a whole number above 0"),
             (&["processes", "0"][..], "processes 0: give a whole number above 0"),
             (&["memory", "17592186044416"][..], "no more than 4194304"),
@@ -447,6 +510,17 @@ mod tests {
             }
             Bound::Processes => Err("pids.max: no such file".to_string()),
         };
+        // One value that was offered, for one host, and one that is put in from the start.
+        let put_in = Mutex::new(false);
+        let offer = |name: &str| match name {
+            "TOKEN" => Some((vec!["api.example.com".to_string()], *put_in.lock().unwrap())),
+            "FROM_THE_START" => Some((vec!["other.example".to_string()], true)),
+            _ => None,
+        };
+        let give = |name: &str| {
+            *put_in.lock().unwrap() = name == "TOKEN";
+            (name == "TOKEN").then(|| Allow::read(&words(&["api.example.com"])).unwrap())
+        };
         let held = Held {
             desk: &desk,
             of_box: &dir,
@@ -456,6 +530,8 @@ mod tests {
             ruled: &ruled,
             has: &has,
             raise: &raise,
+            offer: &offer,
+            give: &give,
             notice: &notice,
         };
         let ask = |text: &[&str]| serve(&held, &words(text), &|| true);
@@ -563,10 +639,34 @@ mod tests {
         assert!(lines.iter().all(|line| line["what"] == "asked" && line["id"] == "c0ffee00"));
         assert_eq!((lines[5]["n"].as_u64(), lines[5]["why"].as_str()), (Some(1), Some("for the \u{1b}[2Jtest")));
         assert_eq!((lines[11]["has"].as_u64(), lines[12]["problem"].as_str()), (Some(1024), Some("pids.max: no such file")));
+        // The use of a value: by its name alone, shown with the hosts it was offered for. A yes gives its use and
+        // opens its hosts. A value that was not offered is asked of nobody, whatever a box calls it.
+        let answerer = answers(9, true);
+        let (code, text) = ask(&["value", "TOKEN", "--why", "to open the pull request"]);
+        assert!(code == 0 && text.starts_with("given: TOKEN is put into this box's requests to api.example.com"), "{text}");
+        let (shown, answered) = answerer.join().unwrap();
+        assert_eq!(
+            shown,
+            "9  the use of TOKEN on the way to api.example.com  (in the box's own words: to open the pull request)"
+        );
+        assert_eq!(answered, Ok("the use of TOKEN on the way to api.example.com".to_string()));
+        assert!(*put_in.lock().unwrap() && listed.now().covers(&Allow::read(&words(&["api.example.com"])).unwrap()));
+        assert_eq!(ask(&["value", "TOKEN"]), (0, "TOKEN is put into this box's requests already".to_string()));
+        assert_eq!(ask(&["value", "FROM_THE_START"]).0, 0);
+        let (code, text) = ask(&["value", "AWS_SECRET_ACCESS_KEY"]);
+        assert!(code == 1 && text.contains("is no value this box may ask for the use of"), "{text}");
+        assert_eq!(ask(&["value", "not a name"]).0, 4);
+        let lines: Vec<Value> = record::kept(&dir).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let last = &lines[lines.len() - 2..];
+        assert_eq!(
+            (last[0]["value"].as_str(), last[0]["answer"].as_str(), &last[0]["hosts"]),
+            (Some("TOKEN"), Some("yes"), &json!(["api.example.com"]))
+        );
+        assert_eq!((last[1]["value"].as_str(), last[1]["by"].as_str()), (Some("AWS_SECRET_ACCESS_KEY"), Some("rule")));
         // The next command of the box goes on counting where this one stopped: a number is one asking's.
         let desk = Desk::open(&dir).unwrap();
         let held = Held { desk: &desk, ..held };
-        let answerer = answers(9, true);
+        let answerer = answers(10, true);
         assert_eq!(serve(&held, &words(&["host", "later.example"]), &|| true).0, 0);
         assert_eq!(answerer.join().unwrap().1, Ok("a way to later.example".to_string()));
         fs::remove_dir_all(dir).unwrap();

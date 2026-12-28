@@ -256,6 +256,10 @@ pub fn told(kept: &str) -> String {
             let what = match text("for") {
                 Some("memory") => format!("{amount} MB of memory"),
                 Some("processes") => crate::count::of(amount as usize, "process"),
+                Some("value") => {
+                    let hosts = listed(&line, "hosts").unwrap_or_default();
+                    format!("the use of {} on the way to {hosts}", text("value").unwrap_or("?"))
+                }
                 _ => format!("a way to {}", text("host").unwrap_or("?")),
             };
             format!("{} asked for {what}{why}: {how}", text("id").unwrap_or("?"))

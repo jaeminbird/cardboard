@@ -49,6 +49,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       in the box, `cardboard ask host HOST[:PORT] --why WORDS`, and `cardboard ask memory
                       MB` or `processes N` for a higher limit. A yes holds for as long as the command
                       runs. No answer is a no. Not together with --network
+    --offer NAME@HOST   a value as with --secret, which is put in only once a command in the box has asked
+                      for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env. It ends when the first command does
   cardboard mark NAME [WORDS]...
@@ -184,7 +186,7 @@ fn enter(words: &[String]) -> Result<i32, String> {
         return Err(format!("no command after `--`: {how}"));
     }
     let (mut name, mut room, mut allow) = (None, boxes::Room::default(), vec![]);
-    let (mut secrets, mut requests) = (vec![], vec![]);
+    let (mut secrets, mut requests, mut offers) = (vec![], vec![], vec![]);
     let mut before = before.iter();
     while let Some(w) = before.next() {
         let whole =
@@ -194,6 +196,7 @@ fn enter(words: &[String]) -> Result<i32, String> {
         }
         match w.as_str() {
             "--secret" => secrets.push(value(&mut before, w)?.clone()),
+            "--offer" => offers.push(value(&mut before, w)?.clone()),
             "--request" => requests.push(value(&mut before, w)?.clone()),
             "--disk" => room.disk_mb = Some(whole(value(&mut before, w)?)?),
             "--cpus" => {
@@ -228,7 +231,14 @@ fn enter(words: &[String]) -> Result<i32, String> {
     if !allow.is_empty() {
         room.allow = Some(Allow::read(&allow)?);
     }
-    room.secrets = Secrets::read(&secrets, |variable| std::env::var(variable).ok())?;
+    if !offers.is_empty() && !room.ask {
+        return Err(
+            "a value that is offered is given when a command in the box asks for it: enter the box with --ask as well"
+                .into(),
+        );
+    }
+    let here = |variable: &str| std::env::var(variable).ok();
+    room.secrets = Secrets::read(&secrets, here)?.and(Secrets::offered(&offers, here)?)?;
     room.requests = Rules::read(&requests)?;
     boxes::run(name.ok_or(format!("name the box: {how}"))?, &room, command)
 }

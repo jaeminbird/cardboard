@@ -613,6 +613,7 @@ fn begins(
         });
         line["allow"] = json!(allow.map(Allow::written));
         line["values"] = json!(room.secrets.written());
+        line["offers"] = json!(room.secrets.offers());
         line["requests"] = json!(room.requests.written());
         line["tools"] = json!(tools);
         line["limits"] = json!({
@@ -851,6 +852,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         }
     });
     let ruled = |host: &str| room.requests.names().any(|under| under == host);
+    // The values of this command, of which the ones that were only offered are given when they are asked for.
+    let (offer, give) = (|name: &str| secrets.offer(name), |name: &str| secrets.give(name));
     // The box's limits are its cgroup's, which is found through the file that says where it is while it runs. What
     // a limit was raised to is kept, to be said should the box go over it.
     let note = dir.join("cgroup");
@@ -878,6 +881,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         ruled: &ruled,
         has: &has,
         raise: &raise,
+        offer: &offer,
+        give: &give,
         notice: &notice,
     });
     let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {

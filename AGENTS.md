@@ -36,7 +36,7 @@ src/sandbox/join.rs    a second command in a running sandbox
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes.rs     real boxes: sixteen tests, with a registry of their own (tests/boxes/registry.py), a small
+tests/boxes.rs     real boxes: seventeen tests, with a registry of their own (tests/boxes/registry.py), a small
                    static program that is run inside (tests/boxes/probe.rs), and a TLS host of their own
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an
                    agent in a box), record.md (what a box did), measured.md

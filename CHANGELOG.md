@@ -36,6 +36,9 @@ has been a repository of its own since 2026-12-28.
   `git apply` and `patch -p1` take in your folder.
 - Every request to a host whose requests are read has a line in the record: its method, its host and its path
   up to a `?`, which values were put in, and the status it was refused with when it was not sent on.
+- `cardboard in NAME --ask --offer NAME@HOST` offers a value: the box holds a stand-in, and the value is put in
+  and its host reached only once a command has asked with `cardboard ask value NAME` and was told yes. The box
+  names no host, and a variable that was not offered is asked of nobody.
 - In a box that was entered with `--ask`, `cardboard ask memory MB` and `cardboard ask processes N` ask for a
   higher limit. On a yes the limit of the running box is raised.
 - A stop that is sent to `cardboard in` is passed on to the command, which has ten seconds to end by itself

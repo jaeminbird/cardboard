@@ -858,7 +858,10 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     let (told, code) = in_box(&asks(&["example.org:8080", "--wait", "1"]));
     assert!(code == Some(2) && told.starts_with("no answer came, so example.org:8080 stays closed"), "{told}");
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "disk", "4096"]);
-    assert!(code == Some(4) && told.contains("`disk` can't be asked for; a host, memory and processes can"), "{told}");
+    assert!(
+        code == Some(4) && told.contains("`disk` can't be asked for; a host, memory, processes and a value can"),
+        "{told}"
+    );
     // More memory than the box was given: asked for with what it has beside it, and its limit is raised on a yes.
     let limit = || {
         let cgroup = PathBuf::from(fs::read_to_string(&running).unwrap().trim());
@@ -1625,4 +1628,94 @@ fn a_boxes_home_folder_is_sealed_forked_and_gone_back_to_with_the_rest() {
     assert_eq!(said(&["changed", "a"]), (String::new(), Some(0)));
     assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
     assert_eq!(fs::read_dir(&layers).unwrap().count(), 0);
+}
+
+#[test]
+fn a_command_asks_for_the_use_of_a_value_that_was_offered_and_never_holds_it() {
+    use serde_json::{Value, json};
+    let dir = base("offered");
+    let (trusted, port, got) = a_host_that_is_read(&dir);
+    let host = format!("127.0.0.1:{port}");
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    // A value is offered for one host and not given. The box's command waits, and commands that join it do the work.
+    let offer = format!("TOKEN@{host}");
+    let entered = |options: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args([&["in", "a"][..], options, &["--", "sleep", "60"]].concat());
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.env("TOKEN", "the real value").env("SSL_CERT_FILE", &trusted);
+        c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let without_asking = entered(&["--offer", &offer]).wait_with_output().unwrap();
+    assert!(without_asking.status.code() == Some(4) && err(&without_asking).contains("enter the box with --ask as well"));
+    let mut first = entered(&["--ask", "--offer", &offer]);
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the first command to run", || running.exists());
+    let in_box = |line: &str| inside(&dir, "a", &[], &["sh", "-c", line]);
+    // Before it is given, the box holds a stand-in, and the host the value is for is not reached at all.
+    assert!(in_box("echo $TOKEN").0.starts_with("cardboard-stand-in-"));
+    let (unreached, _) = in_box(&format!("curl -sS -m 5 -o /dev/null https://{host}/early; echo \"curl ended with $?\""));
+    assert!(!unreached.ends_with("curl ended with 0") && got.lock().unwrap().is_empty(), "{unreached}");
+    // It asks for the use of it, by the name alone. Out here that is shown with the host it was offered for.
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box("cardboard ask value TOKEN --why 'to call the host'"));
+        let shown = format!("1  the use of TOKEN on the way to {host}  (in the box's own words: to call the host)");
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        let given = format!("a has the use of TOKEN on the way to {host} for as long as its command runs");
+        assert_eq!(said(&["answer", "a", "1", "yes"]).0, given);
+        let (told, code) = asker.join().unwrap();
+        assert!(
+            code == Some(0) && told.starts_with(&format!("given: TOKEN is put into this box's requests to {host}")),
+            "{told}"
+        );
+    });
+    // From then on a request to that host goes, with the value put in on the way. The box still holds the stand-in.
+    let call = format!(
+        r#"until curl -sS -m 5 -H "Authorization: Bearer $TOKEN" https://{host}/ok 2> /dev/null; do sleep 0.1; done"#
+    );
+    assert_eq!(in_box(&call).0, "from a host");
+    let got = got.lock().unwrap().clone();
+    assert!(got.len() == 1 && got[0].contains("Bearer the real value\r\n"), "{got:?}");
+    assert!(in_box("echo $TOKEN").0.starts_with("cardboard-stand-in-"));
+    assert_eq!(in_box("cardboard ask value TOKEN"), ("TOKEN is put into this box's requests already".to_string(), Some(0)));
+    // A variable of whoever started the box that was not offered is asked of nobody.
+    let (told, code) = in_box("cardboard ask value HOME");
+    assert!(code == Some(1) && told.contains("HOME is no value this box may ask for the use of"), "{told}");
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+
+    // The record: what was offered, the asking and its answer, the request, and how often the value was put in. The
+    // value is nowhere in it.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines: Vec<Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let of = |what: &str| -> Vec<&Value> { lines.iter().filter(|line| line["what"] == what).collect() };
+    let command = of("command").into_iter().find(|line| line.get("joined").is_none()).unwrap();
+    assert_eq!((&command["offers"], command.get("values")), (&json!([offer]), None), "{command}");
+    let asked = of("asked");
+    assert_eq!(
+        (asked[0]["for"].as_str(), asked[0]["value"].as_str(), asked[0]["answer"].as_str()),
+        (Some("value"), Some("TOKEN"), Some("yes"))
+    );
+    assert_eq!(
+        (&asked[0]["hosts"], asked[1]["value"].as_str(), asked[1]["by"].as_str()),
+        (&json!([host]), Some("HOME"), Some("rule"))
+    );
+    let requests = of("request");
+    assert_eq!((requests.len(), requests[0]["path"].as_str(), &requests[0]["values"]), (1, Some("/ok"), &json!(["TOKEN"])));
+    let ended = of("ended").into_iter().find(|line| line["id"] == command["id"]).unwrap();
+    assert_eq!(ended["values"], json!([{"name": "TOKEN", "host": "127.0.0.1", "requests": 1}]));
+    assert!(!record.contains("the real value"), "{record}");
+    let told = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        told.contains(&format!(
+            "asked for the use of TOKEN on the way to {host} (in its own words: to call the host): given"
+        )),
+        "{told}"
+    );
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

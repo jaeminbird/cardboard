@@ -12,7 +12,8 @@ nothing that runs in the box can change it. There are four ways to give one, fro
 | `--secret NAME@HOST` | use a value on a host without ever holding it |
 
 The last three go together. None of them goes together with `--network`. And with `--ask`, a command in the box
-can [ask for a host or a higher limit](#asking-from-inside) that it was not given, and go on when you say yes.
+can [ask for a host, a higher limit or the use of a value](#asking-from-inside) that it was not given, and go on
+when you say yes.
 
 ## A list of hosts
 
@@ -150,8 +151,8 @@ the memory of anything that runs there.
 ## Asking from inside
 
 An agent finds out what it needs while it works. A box that was entered with `--ask` lets a command ask for a
-host it was not given, or for more memory or more processes than it was given. The command waits, you answer out
-here, and on a yes it goes on.
+host it was not given, for more memory or more processes than it was given, or for the use of a value that you
+offered it. The command waits, you answer out here, and on a yes it goes on.
 
 ```console
 $ cardboard in a1 --ask --allow api.example.com -- agent "Fix the build"
@@ -192,6 +193,13 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
 - **The command waits for the answer,** 300 seconds unless it says otherwise with `--wait SECONDS`, and 600 at
   most. **No answer is a no:** when the time runs out, or the program that asked goes away, the asking is taken
   back, and an answer that comes later is told so.
+- **The use of a value is asked for by its name, and only of the values you offered.**
+  `cardboard in a1 --ask --offer GH_TOKEN@api.github.com` offers one: the box holds a stand-in for it from the
+  start, as with `--secret`, and neither the value is put in nor its host reached until a command has run
+  `cardboard ask value GH_TOKEN` and you said yes. You are shown the host you named yourself:
+  `3  the use of GH_TOKEN on the way to api.github.com`. A box names no host for a value, so a yes can't send a
+  value anywhere but where you meant it. A variable of yours that you did not offer is asked of nobody. The
+  value itself is never an answer: it stays out here, as every value does.
 - **How it ends, for the program that asked:** 0 when it was given or the box had it already, 1 when it was
   refused, 2 when no answer came or nobody is there to ask, 4 when the words were not understood.
 - **A yes lasts as long as the command that the box runs:** the one that was started with `--ask`, and the
@@ -206,7 +214,7 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   never taken for another's, also not after the next command has begun.
 - **One at a time.** A second asking waits until the first has its answer.
 - **A program answers as a person does.** `cardboard asked NAME --json` prints each asking as one JSON object
-  with `n`, `at`, `command`, `for`, `why`, and `host` or `amount` and `has`, and
+  with `n`, `at`, `command`, `for`, `why`, and `host`, or `amount` and `has`, or `value` and `hosts`, and
   `cardboard answer NAME N yes|no` answers it.
 - **Every asking that was understood is in [the record](record.md),** with how it ended and who decided.
 
@@ -216,7 +224,7 @@ WSL 2, with a build that is not optimised). It has not been held against the ask
 
 ## What is not there yet
 
-Asking for a request, for a value, or for more disk or processor time. A yes that holds for the box and not for
+Asking for a request, or for more disk or processor time. Asking for a value that was not offered beforehand. A yes that holds for the box and not for
 one command, an answer given by a rule, and a refused connection that becomes an asking by itself. All of it is stage 4 of
 [the design](design.md). Every request to a host that is read has a line in
 [the record of what a box did](record.md).
