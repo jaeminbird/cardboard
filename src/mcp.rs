@@ -101,6 +101,11 @@ static TOOLS: [Tool; 19] = [
             ),
             Takes("folder", "string", "A folder of this machine to work on. What the box writes never reaches it."),
             Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
+            Takes(
+                "frozen",
+                "boolean",
+                "Stand on a copy of the folder as it is now: what changes in the folder later is not seen.",
+            ),
         ],
         needs: &["name"],
     },
@@ -320,8 +325,10 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                     words.extend([option.to_string(), value]);
                 }
             }
-            if flag("same_path")? {
-                words.push("--same-path".into());
+            for (name, option) in [("same_path", "--same-path"), ("frozen", "--frozen")] {
+                if flag(name)? {
+                    words.push(option.into());
+                }
             }
         }
         "box_run" | "box_start" => {
@@ -735,6 +742,10 @@ mod tests {
         assert_eq!(
             said("box_make", json!({"name": "a", "image": "ubuntu:26.04", "folder": "/home/me/app", "same_path": true})),
             Ok("make a --image ubuntu:26.04 --of /home/me/app --same-path".to_string())
+        );
+        assert_eq!(
+            said("box_make", json!({"name": "a", "folder": "/home/me/app", "frozen": true})),
+            Ok("make a --of /home/me/app --frozen".to_string())
         );
         let run = json!({"name": "a", "command": ["sh", "-c", "echo a b"], "as_root": true, "allow": ["pypi.org", "example.org:8080"],
             "env": {"CI": "1"}, "memory_mb": 2048, "ask": true, "secrets": ["KEY@api.example.com"]});

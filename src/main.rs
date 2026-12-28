@@ -21,12 +21,16 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image list [--json]
   cardboard image drop NAME
 
-  cardboard make NAME [--image IMAGE] [--of DIR [--same-path]]
+  cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
     --same-path       DIR is shown at the path it has on this machine, in place of /work, and commands start
                       there: a path that an agent or an editor holds means the same file in the box
+    --frozen          the box stands on a copy of DIR as it is now, and nothing you change in DIR afterwards
+                      is seen in it. Without it, change nothing in DIR that the box has read while a command
+                      runs. The copy shares what the files hold with DIR where the file system can do that,
+                      and is a whole copy where it can't
   cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and wait for it. It ends with the command's exit code. Without a command,
       the one the box's image names is run, or a shell. The image's variables are the command's, under
@@ -170,20 +174,21 @@ fn images(words: &[String]) -> Result<i32, String> {
 }
 
 fn make(words: &[String]) -> Result<i32, String> {
-    let how = "cardboard make NAME [--image IMAGE] [--of DIR [--same-path]]";
-    let (mut name, mut image, mut of, mut same_path) = (None, None, None, false);
+    let how = "cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]]";
+    let (mut name, mut image, mut of, mut same_path, mut frozen) = (None, None, None, false, false);
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
             "--image" => image = Some(value(&mut words, w)?),
             "--of" => of = Some(value(&mut words, w)?),
             "--same-path" => same_path = true,
+            "--frozen" => frozen = true,
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }
     let name = name.ok_or(format!("name the box: {how}"))?;
-    boxes::make(name, image.map(String::as_str), of.map(|dir| Path::new(dir.as_str())), same_path)?;
+    boxes::make(name, image.map(String::as_str), of.map(|dir| Path::new(dir.as_str())), same_path, frozen)?;
     say(&format!("made: {name}"));
     Ok(0)
 }

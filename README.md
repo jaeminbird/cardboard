@@ -36,7 +36,8 @@ it.
   part's folder and nothing else, and held against its checksum as it goes by. A part is kept once, under its
   checksum: two images that share a part share it on disk. A box stands on the parts as they are, so nothing is
   merged or copied. An image also comes from a folder or from an archive such as `docker export` writes.
-- **Your folder at `/work`,** under a layer of the box's own. What the box writes never reaches the folder.
+- **Your folder at `/work`,** under a layer of the box's own. What the box writes never reaches the folder. With
+  `--frozen` the box stands on a copy of the folder as it is now, so that you can go on working in it.
 - **Root inside, without root outside.** `--as-root` installs with apt, apk or dnf, and what it installs is in the
   box's layer. To a command that is not root the system is closed.
 - **Marks, forks and going back,** none of which copies a file. A mark seals what the box wrote as a layer that is

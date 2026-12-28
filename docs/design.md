@@ -147,7 +147,7 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | For agents | The same calls for programs: `--json` everywhere, then an MCP server | Done: `--json` on every command that lists or reads, and `cardboard mcp`, see [`agents.md`](agents.md#for-a-program-that-starts-boxes) |
 | Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
 | Layers | Merging old marks into a new layer, with what they delete carried along | Done |
-| Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Planned |
+| Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Done: `make --of DIR --frozen`, see [`agents.md`](agents.md#the-folder-as-it-was) |
 | Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Planned, stage 3 |
 | Boundaries | libkrun as the first machine to try, with the box's top inside the guest | Planned, stage 5 |
 

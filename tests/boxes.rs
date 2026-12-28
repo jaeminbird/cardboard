@@ -1877,3 +1877,55 @@ fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_sto
     assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
+    let dir = base("frozen");
+    let repo = dir.join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/lib"), "as it was\n").unwrap();
+    fs::write(repo.join(".hidden"), "hidden\n").unwrap();
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    let sees = |name: &str, line: &str| inside(&dir, name, &[], &["sh", "-c", line]).0;
+    let folder = repo.to_str().unwrap();
+    let (_, told, code) = all(&["make", "none", "--frozen"]);
+    assert!(code == Some(4) && told.contains("name the folder with --of"), "{told}");
+    assert_eq!(all(&["make", "a", "--of", folder, "--frozen"]).0, "made: a\n");
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!((listed["of"].as_str(), listed["frozen"].as_bool()), (Some(folder), Some(true)));
+
+    // The folder goes on changing out here: a file is written again, one is made and one is deleted.
+    fs::write(repo.join("src/lib"), "changed out here\n").unwrap();
+    fs::write(repo.join("new"), "made out here\n").unwrap();
+    fs::remove_file(repo.join("said")).unwrap();
+    // The box holds it as it was when the box was put up, hidden files too.
+    let as_it_was = "as it was\nfrom the folder\nhidden\nnothing new";
+    let reads = "cat /work/src/lib /work/said /work/.hidden; test -e /work/new || echo nothing new";
+    assert_eq!(sees("a", reads), as_it_was);
+    // What the box writes is its own and is listed against the copy, and a fork stands on the same copy.
+    assert_eq!(sees("a", "echo from the box > /work/src/lib && echo made > /work/made && echo done"), "done");
+    assert_eq!(all(&["changed", "a"]).0, "added    /work/made\nchanged  /work/src/lib\n");
+    assert_eq!(all(&["fork", "a", "b"]).2, Some(0));
+    assert_eq!(
+        sees("b", "cat /work/src/lib /work/said; test -e /work/new || echo nothing new"),
+        "from the box\nfrom the folder\nnothing new"
+    );
+    let store = dir.join("data/cardboard/layers");
+    let layers = || fs::read_dir(&store).unwrap().count();
+    // The copy and the mark the fork was made at.
+    assert_eq!(layers(), 2);
+    // Taken out, the box's work is written into the folder as it is now: what the box did not touch stays as it is.
+    assert_eq!(all(&["take", "a"]).2, Some(0));
+    let holds = |file: &str| fs::read_to_string(repo.join(file)).ok();
+    assert_eq!((holds("src/lib").as_deref(), holds("made").as_deref()), (Some("from the box\n"), Some("made\n")));
+    assert_eq!((holds("new").as_deref(), holds("said")), (Some("made out here\n"), None));
+    // The copy stays for as long as a box stands on it, and goes with the last one that does.
+    assert_eq!(all(&["drop", "a"]).2, Some(0));
+    assert_eq!(sees("b", "cat /work/said"), "from the folder");
+    assert!(all(&["log", "b"]).0.contains(&format!("a copy of {folder} at /work, as it was then")));
+    assert_eq!(all(&["drop", "b"]).2, Some(0));
+    assert_eq!(layers(), 0);
+}

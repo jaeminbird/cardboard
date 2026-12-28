@@ -25,6 +25,24 @@ $ cardboard in fix --allow api.example.com -- agent "Fix the failing test"
   A folder that lies in `/tmp` or in `/home/user` is shown, with the box's own `/tmp` or home folder around it.
   `--tool DIR` can't name a folder that holds the work or lies in it.
 
+## The folder as it was
+
+A box's work lies over your folder as the folder is, with nothing copied. That holds while the folder holds
+still. An overlay does not say what a box sees of a file that is changed under it once the box has read it: the
+old file, the new one, or neither. You go on working in the folder while an agent works for an hour in a box.
+
+`cardboard make NAME --of DIR --frozen` puts the box on a copy of the folder as it is at that moment.
+
+- **What you change in the folder afterwards is not seen in the box,** and what the box writes still never
+  reaches the folder. `--same-path` shows the copy at the folder's own path all the same.
+- **The copy costs what the file system makes it cost.** Where two files can share what they hold (Btrfs, XFS,
+  bcachefs), only names are written. On ext4 it is a whole copy, with the time and the room of one.
+- **It is a layer, as a mark's is.** A fork stands on the same copy, and the copy goes when the last box that
+  stands on it is dropped.
+- **Taking the work out writes into the folder as it is by then.** `cardboard take` writes the files the box
+  changed, and leaves alone what the box did not touch, your later changes among them. Where both of you changed
+  one file, the box's is written. `cardboard diff NAME | git apply` is the way that refuses instead.
+
 ## A program that speaks over standard input and output
 
 An editor starts an agent, and an agent starts an MCP server, as a program whose standard input and output carry
@@ -189,7 +207,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path` |
+| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen` |
 | `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |

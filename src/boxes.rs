@@ -26,6 +26,10 @@ pub struct Made {
     /// Where that folder is shown in the box, when it is not `/work`: the path it has on this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<PathBuf>,
+    /// The layer that holds that folder as it was when the box was put up, for a box that stands on such a copy
+    /// and not on the folder itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<String>,
     pub made: String,
     /// Every mark this box has made or was forked with, in the order they were made.
     #[serde(default)]
@@ -81,12 +85,20 @@ struct Stands {
     home: Vec<PathBuf>,
 }
 
+/// What a box's work lies over: its folder, or the copy of it that was taken when the box was put up.
+fn folder(made: &Made) -> Result<Option<PathBuf>, String> {
+    match &made.frozen {
+        Some(id) => Ok(Some(layer(id)?.join("work"))),
+        None => Ok(made.of.clone()),
+    }
+}
+
 fn stood_on(made: &Made) -> Result<Stands, String> {
     let system = match &made.image {
         Some(image) => image::layers(image)?,
         None => vec![],
     };
-    let mut stands = Stands { system, work: made.of.iter().cloned().collect(), home: vec![] };
+    let mut stands = Stands { system, work: folder(made)?.into_iter().collect(), home: vec![] };
     for id in made.stands_on() {
         let kept = layer(id)?;
         if made.image.is_some() && kept.join("system").is_dir() {
@@ -218,7 +230,8 @@ fn found(name: &str) -> Result<Found, String> {
 }
 
 /// Puts a box up. With `same_path` the folder is shown at the path it has on this machine, in place of `/work`.
-pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool) -> Result<(), String> {
+/// With `frozen` the box stands on a copy of the folder as it is now, and not on the folder.
+pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool, frozen: bool) -> Result<(), String> {
     let dir = at(name)?;
     if dir.join("box.json").exists() {
         return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
@@ -259,12 +272,37 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool)
             return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
         }
     };
+    // An overlay does not say what is seen of a folder that changes under it. A box that is to see the folder as it
+    // is now stands on a copy, which is a layer as a mark's is: a fork stands on the same one, and it goes when the
+    // last box that knows it does. Where the file system can share what two files hold, nothing is copied but names.
+    let frozen = match (frozen, &of) {
+        (false, _) => None,
+        (true, None) => return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into()),
+        (true, Some(folder)) => {
+            let id = crate::kept::hash((name, "frozen", store::now(), std::process::id()));
+            let kept = layer(&id)?;
+            let into = kept.join("work");
+            fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+            // `/.` so that the folder's entries land in the copy, hidden ones too.
+            let mut c = std::process::Command::new("cp");
+            c.args(["-a", "--reflink=auto", "--"]).arg(folder.join(".")).arg(&into);
+            let copied = c.output().map_err(|e| format!("cp: {e}")).and_then(|o| match o.status.success() {
+                true => Ok(()),
+                false => Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("cp failed").to_string()),
+            });
+            if let Err(why) = copied {
+                store::remove(&kept);
+                return Err(format!("--frozen: {} could not be copied: {why}", folder.display()));
+            }
+            Some(id)
+        }
+    };
     store::remove(&dir);
     for part in ["files", "work", "home", "system/top", "system/work"] {
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     // Written last: a box without it was never put up.
-    let made = Made { image, of, shown, made: store::now(), marks: vec![], at: None };
+    let made = Made { image, of, shown, frozen, made: store::now(), marks: vec![], at: None };
     save(&dir, &made)?;
     keep(&dir, name, "made", put_up(&made));
     Ok(())
@@ -273,7 +311,7 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool)
 /// What a record says of a box that was put up: what it stands on.
 fn put_up(made: &Made) -> serde_json::Value {
     let path = |path: &Option<PathBuf>| path.as_ref().map(|path| path.display().to_string());
-    json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown)})
+    json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown), "frozen": made.frozen.is_some().then_some(true)})
 }
 
 /// Adds a line to a box's record. A line that can't be written is said, and what was done stays done.
@@ -469,8 +507,9 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     }
     // The fork knows the marks it stands on, and none of the first box's other ones.
     let marks = found.made.under().into_iter().cloned().collect();
-    let Made { image, of, shown, at, .. } = &found.made;
-    let made = Made { image: image.clone(), of: of.clone(), shown: shown.clone(), made: store::now(), marks, at: *at };
+    let Made { image, of, shown, frozen, at, .. } = &found.made;
+    let (image, of, shown, frozen) = (image.clone(), of.clone(), shown.clone(), frozen.clone());
+    let made = Made { image, of, shown, frozen, made: store::now(), marks, at: *at };
     save(&dir, &made)?;
     let mut line = put_up(&made);
     line["from"] = json!({"box": name, "mark": at});
@@ -718,7 +757,7 @@ pub fn changes<T>(
     if let Some(image) = &made.image {
         system_lower.extend(image::layers(image)?.into_iter().rev());
     }
-    work_lower.extend(made.of.iter().cloned());
+    work_lower.extend(folder(made)?);
     // A box on this machine's programs has no system of its own to change.
     let mut system = if made.image.is_some() { crate::changed::between(&system_upper, &system_lower) } else { vec![] };
     // In a top that is not sealed yet lie the empty files the sandbox lays its own over. They are not the box's.
@@ -1123,8 +1162,8 @@ pub fn drop(names: &[String]) -> Result<(), String> {
     // The layers that no box knows any more go with them. A layer is taken out of the store by a rename first, so
     // that a box that is put up meanwhile finds it whole or not at all.
     let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
-    let known: Vec<String> =
-        all()?.iter().flat_map(|b| b.made.marks.iter().flat_map(of_a_mark).collect::<Vec<_>>()).collect();
+    let of_a_box = |b: &Found| b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).collect::<Vec<_>>();
+    let known: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
     let layers = store::home()?.join("layers");
     for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
         let gone = layers.join(format!(".gone-{id}"));
