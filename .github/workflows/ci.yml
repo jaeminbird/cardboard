@@ -111,9 +111,9 @@ jobs:
           ( time ( for n in $(seq $rounds); do docker run --rm -v "$PWD:$PWD" -w "$PWD" "$image" true; done ) ) 2>&1 | grep real
           if test -n "$podman"; then ( time ( for n in $(seq $rounds); do podman run --rm -v "$PWD:$PWD" -w "$PWD" "$image" true; done ) ) 2>&1 | grep real; fi
           echo "== $rounds commands one after the other beside a program that is running: cardboard, Docker, Podman"
-          "$cardboard" in agent -- sleep 600 &
-          running=$!
-          until test -e "$boxes/agent/cgroup"; do sleep 0.05; done
+          # Started and not waited for: the box runs it when `start` is over, and it says what it says into a file.
+          test "$("$cardboard" start agent -- sh -c 'echo standing; exec sleep 600')" = "started: agent"
+          test -e "$boxes/agent/cgroup"
           ( time ( for n in $(seq $rounds); do "$cardboard" in agent -- true; done ) ) 2>&1 | grep real
           docker run -d --rm --name beside -v "$PWD:$PWD" -w "$PWD" "$image" sleep 600 > /dev/null
           ( time ( for n in $(seq $rounds); do docker exec beside true; done ) ) 2>&1 | grep real
@@ -123,7 +123,9 @@ jobs:
             ( time ( for n in $(seq $rounds); do podman exec beside true; done ) ) 2>&1 | grep real
             podman rm -f beside > /dev/null
           fi
-          kill "$running"; wait "$running" || true
+          test "$("$cardboard" said agent)" = standing
+          ( time "$cardboard" stop agent ) 2>&1 | grep -E "real|stopped"
+          test ! -e "$boxes/agent/cgroup"
           # Every one of those commands is in the box's record, with how it ended.
           "$cardboard" log agent | tail -3
           test "$("$cardboard" log agent --json | grep -c '"what":"command"')" = "$("$cardboard" log agent --json | grep -c '"what":"ended"')"
