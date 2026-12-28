@@ -166,18 +166,24 @@ work was done once in each before anything was timed.
 
 | | No sandbox | Firejail | A box held by Landlock | A box in namespaces | `docker run --rm` | `podman run --rm` |
 |---|---|---|---|---|---|---|
-| Twenty commands, one after the other | 0.01, 0.01, 0.01 s | 0.03, 0.03, 0.03 s | 0.25, 0.20, 0.25 s | 1.44, 1.19, 1.25 s | 6.23, 6.21, 6.45 s | 5.85, 6.33, 6.20 s |
-| 5,000 files of 2 bytes made, read and removed | 0.07, 0.07, 0.07 s | 0.07, 0.07, 0.07 s | 0.08, 0.15, 0.13 s | 0.19, 0.17, 0.18 s | 0.41, 0.38, 0.37 s | 0.42, 0.39, 0.39 s |
-| Counting to 300,000 in the shell | 0.21, 0.21, 0.21 s | 0.21, 0.21, 0.21 s | 0.26, 0.25, 0.25 s | 0.29, 0.26, 0.26 s | 0.50, 0.55, 0.50 s | 0.50, 0.45, 0.53 s |
-| Reading the tree | 0.03, 0.03, 0.03 s | 0.03, 0.03, 0.03 s | 0.08, 0.07, 0.12 s | 0.12, 0.10, 0.11 s | 0.33, 0.33, 0.36 s | 0.28, 0.34, 0.34 s |
+| Twenty commands, one after the other | 0.01, 0.01, 0.01 s | 0.03, 0.02, 0.02 s | 0.37, 0.24, 0.20 s | 1.07, 1.06, 1.20 s | 6.45, 7.19, 6.82 s | 7.04, 7.57, 7.68 s |
+| 5,000 files of 2 bytes made, read and removed | 0.07, 0.07, 0.07 s | 0.08, 0.07, 0.08 s | 0.09, 0.13, 0.12 s | 0.19, 0.18, 0.16 s | 0.39, 0.42, 0.38 s | 0.41, 0.40, 0.42 s |
+| Counting to 300,000 in the shell | 0.21, 0.21, 0.21 s | 0.21, 0.21, 0.21 s | 0.25, 0.26, 0.25 s | 0.26, 0.26, 0.25 s | 0.53, 0.51, 0.49 s | 0.54, 0.58, 0.53 s |
+| Reading the tree | 0.03, 0.03, 0.03 s | 0.03, 0.03, 0.03 s | 0.09, 0.07, 0.05 s | 0.09, 0.11, 0.09 s | 0.34, 0.34, 0.34 s | 0.31, 0.35, 0.37 s |
 
 Putting a box up on that folder and taking it apart: 0.01 s and under 0.01 s in namespaces, in all three rounds,
-and 0.08 s and 0.02 s held by Landlock, in all three, which copies the folder and reads every file of it once
-for its checksum.
+and 0.09 s and 0.01, 0.02 and 0.02 s held by Landlock, which copies the folder and reads every file of it once
+for its checksum. Taken again when a command got a warden over it, which is what these figures are with.
 
 - **A command in a box held by Landlock starts sooner than in a box in namespaces** on this machine, and both far
   sooner than a container that is made for each command. Firejail and no sandbox are sooner than either.
 - **Firejail and Docker and Podman wrote to the folder itself here.** A box wrote to its own top or its own copy.
+- **Inside a container,** as root in a Docker container of `ubuntu:26.04` on the same machine, with no cgroup to
+  be had, three rounds: twenty commands took 0.05, 0.05 and 0.05 s in a box held by Landlock and 0.01 s in every
+  round with no sandbox; 5,000 small files 0.11 s in every round in a box and 0.10, 0.11 and 0.11 s with none;
+  reading a tree of 3,513 files 0.04, 0.05 and 0.04 s in a box and 0.04 s in every round with none. A box in
+  namespaces does not start in such a container. Firejail, Docker and Podman were not tried in one, so this
+  stands beside no sandbox alone.
 - Not measured: a folder of a size that takes long to copy, a file system that shares what two files hold, and
   any of it on a hosted runner or on ARM64.
 

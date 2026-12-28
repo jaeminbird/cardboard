@@ -121,8 +121,19 @@ has been a repository of its own since 2026-12-28.
   file's mode, owner, times and watches that Landlock does not hold. Where a program can have no listener for its
   calls, as in WSL 2, those are refused, and `CARDBOARD_CALLS=refused` asks for that anywhere. `changed`, `diff`
   and `take` tell what the box changed since its copy was made, by what was written down of the copy then, and
-  leave alone what became of the folder meanwhile, also when the work is taken a second time. Such a box has no image, no network and no marks yet, and
-  needs a cgroup. `cardboard machine` says whether this machine can hold one and which way its calls go.
+  leave alone what became of the folder meanwhile, also when the work is taken a second time. Such a box has no
+  image, no network and no marks yet. `cardboard machine` says whether this machine can hold one and which way
+  its calls go.
+- A box that is held by Landlock runs where no cgroup can be had, which is the inside of most containers: as
+  root in a Docker container it starts, and `cardboard machine` says that it can. Nothing limits its memory or
+  its processes there, which is said when a limit is asked for. Its copy of the folder is made by cardboard
+  itself and as whoever makes it, so that root, having given up its rights, can write to it, and so that it is
+  made the same where `cp` is BusyBox's.
+- A command in a box that is held by Landlock has a warden over it, from Landlock's sixth version on: its parent,
+  under a lock of its own, which ends everything the command started with one call when the command is over,
+  when it is told to, and when cardboard itself is gone. Nothing of the command's can signal it. Before, a box
+  with no cgroup could be outrun by a process that starts others quickly, and what a box had started lived on
+  when cardboard was killed.
 - `cardboard make NAME --agent claude` puts a box up with Claude Code in it: on the image it needs, entered with
   the hosts it talks to and no other, and with the agent, git and ripgrep installed, each fetched from where it
   comes from and no other host. Another agent is described by a file, which `--agent FILE` takes.

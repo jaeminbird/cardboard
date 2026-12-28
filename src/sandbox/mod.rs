@@ -14,7 +14,7 @@ pub mod secret;
 pub mod tty;
 
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
-pub use cgroup::{Bound, Cgroups, NO_LIMIT, bound, free_mb, raise, sleep, wake, words};
+pub use cgroup::{Bound, CGROUP, Cgroups, NO_LIMIT, Stand, bound, free_mb, raise, sleep, wake, words};
 pub use join::{Joined, forward, join};
 pub use proxy::{Allow, Listed};
 
@@ -538,7 +538,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     // In a sandbox that stands in no namespace, the calls that Landlock does not hold are answered here: the
     // command hands over the file they come through, by the one end of this, before it becomes the command.
     let answering = if alone { Some(UnixStream::pair().map_err(during("a socket for the command"))?) } else { None };
-    let holds = landlock::held(place, &home, &tmp, &group.0);
+    let mut holds = landlock::held(place, &home, &tmp, &group.0);
     let mut c = if let Some((_, theirs)) = &answering {
         landlock::command(&exe, place, &home, &tmp, theirs, command)
     } else {
@@ -714,6 +714,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let (proxy, theirs) = proxied.unzip();
     let over_disk = AtomicBool::new(false);
     let ended = AtomicBool::new(false);
+    // For whoever answers or minds a sandbox in no namespace: its other end is let go of when the command is over.
+    let (woken, mut wake) = match alone.then(std::io::pipe).and_then(Result::ok) {
+        Some((woken, wake)) => (Some(woken), Some(wake)),
+        None => (None, None),
+    };
+    let over = calls::Over { set: &ended, woken: woken.as_ref().map(|woken| woken.as_raw_fd()) };
     // The process of the command itself, where that is the one that is started here.
     let started = std::sync::atomic::AtomicU32::new(0);
     let status = std::thread::scope(|scope| {
@@ -786,18 +792,43 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             calls::releases();
         }
         let status = begun.and_then(|mut child| {
+            let mut warded = false;
             if let Some((ours, theirs)) = answering {
-                started.store(child.id(), Ordering::Relaxed);
                 drop(theirs);
+                // What was started says who is who: the command, which is told of a stop, and the warden over
+                // it, where there is one. One that could not get that far is the command itself.
+                let (command, warden) = landlock::told(&ours).unwrap_or((child.id(), 0));
+                started.store(command, Ordering::Relaxed);
+                holds.warden = warden;
+                let stands = !cgroup::real(&group.0);
+                warded = stands && warden > 0;
+                if stands {
+                    Stand::warded(&group.0, warden);
+                    // The session the command begins is its own number: for whoever finds this sandbox with
+                    // nobody holding it.
+                    Stand::began(&group.0, command);
+                }
+                // With no cgroup, what loses its parent stays this program's to take in until the last of the
+                // sandbox's processes is ended, which is after this, when the group goes. A warden takes them
+                // in first. Should it be ended before its work is done, they come here, and are found.
+                let takes_in = stands;
+                // The process this program waits for is its own child, which nobody else lets go of.
+                let first = child.id();
                 // A command that could not be held says so and ends, and hands nothing over. Neither does one
                 // whose calls are refused where they could be answered.
                 match proxy::take(&ours) {
                     Ok(listener) => {
-                        let (held, ended, first) = (holds, &ended, child.id());
+                        let (held, over) = (holds, &over);
                         scope.spawn(move || {
-                            calls::answer(&listener, &held, ended, first);
-                            calls::releases();
+                            calls::answer(&listener, &held, over, first);
+                            if !takes_in {
+                                calls::releases();
+                            }
                         });
+                    }
+                    Err(_) if takes_in => {
+                        let (held, over) = (holds, &over);
+                        scope.spawn(move || calls::minds(&held, over, first));
                     }
                     Err(_) => calls::releases(),
                 }
@@ -810,12 +841,19 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             if let Some(terminal) = &terminal {
                 terminal.pass(child.id());
             }
-            child.wait()
+            let ended = child.wait();
+            // A warden that was ended by a signal did not end by itself, which it does when its work is done. What
+            // its command started is then found by who started whom, when the group goes.
+            if warded && ended.as_ref().is_ok_and(|ended| ended.code().is_none()) {
+                Stand::unwarded(&group.0);
+            }
+            ended
         });
         // The terminal is the user's again before anything more is said on it.
         drop(terminal);
         let _ = done.send(());
         ended.store(true, Ordering::Relaxed);
+        drop(wake.take());
         if let Some((_, tell)) = &told {
             use std::io::Write;
             let mut tell: &std::io::PipeWriter = tell;

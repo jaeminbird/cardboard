@@ -177,6 +177,33 @@ jobs:
           "$cardboard" drop py older
           for image in $("$cardboard" image list | cut -d' ' -f1); do "$cardboard" image drop "$image"; done
           test -z "$(ls "$parts")"
+      # Where this boundary is for: as root in a container, with no namespace to be made and no cgroup to be had.
+      - name: A box held by Landlock is put up inside a container
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          mkdir -p "$RUNNER_TEMP/held" && echo here > "$RUNNER_TEMP/held/said"
+          docker run --rm --network none -v "$cardboard":/usr/local/bin/cardboard:ro -v "$RUNNER_TEMP/held":/held:ro \
+            "$LIBRARY"/alpine:3.25 sh -ec '
+              no() { if "$@" > /dev/null 2>&1; then echo "this went through, and should not have: $*"; exit 1; fi; }
+              cardboard machine | tee /dev/stderr | tail -1 | grep -q "with --boundary landlock"
+              cardboard make a --of /held --boundary landlock
+              test "$(cardboard in a -- cat said)" = here
+              cardboard in a -- sh -c "echo by the box > made"
+              cardboard changed a | grep -q "added .*/made"
+              # Nothing of the container outside its copy, no right in the kernel, and no limit that is not kept.
+              no cardboard in a -- cat /held/said
+              no cardboard in a -- cat /etc/shadow
+              no cardboard in a -- sh -c "echo x > /held/x || echo x > /root/x"
+              cardboard in a -- grep CapEff /proc/self/status | grep -q "0000000000000000"
+              no cardboard in a --memory 64 -- true
+              # What a command started ends with it, also what left its session, and a stop ends the rest.
+              cardboard in a -- sh -c "(setsid sleep 400 > /dev/null 2>&1 &); sleep 0.3"
+              sleep 0.5; no pgrep -x sleep
+              cardboard start a -- sh -c "sleep 300 & sleep 300"; sleep 0.5
+              test "$(cardboard in a -- cat made)" = "by the box"
+              cardboard stop a
+              sleep 0.5; no pgrep -x sleep
+              cardboard drop a'
   # The oldest Rust that Cargo.toml promises to build with.
   oldest-rust:
     runs-on: ubuntu-26.04
