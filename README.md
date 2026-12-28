@@ -100,8 +100,9 @@ Two hundred at once, each running a program that waits:
   and `podman run` 2.7 to 4.3 s (three earlier rounds). A mark of 4,000 files and 200 MB took 0.019 s, and a fork
   0.005 s, on the development machine.
 
-Node 24 in the second round is the one place where another tool was the sooner. [`docs/measured.md`](docs/measured.md)
-has all of it, with where each number was taken, what was not looked into and what has not been measured.
+Another tool was the sooner in two places, both in the second round: `docker run` for Ubuntu, and `podman run`
+for Node 24. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken, what was not
+looked into and what has not been measured.
 
 ## Building it
 
@@ -119,8 +120,9 @@ there is no library of your machine's.
 ## What it needs
 
 Linux with user namespaces, bubblewrap 0.11 or later, and a systemd user session for the limits. Fetching an image
-takes `curl` and `tar`, and a patch of a box's work takes `diff`. `cardboard machine` says what your machine has and what to do about what is missing. A
-released program carries a bubblewrap of its own for the systems whose own is too old or missing.
+takes `curl` and `tar`, and a patch of a box's work takes `diff`. `cardboard machine` says what your machine has
+and what to do about what is missing. A released program carries a bubblewrap of its own for the systems whose
+own is too old or missing.
 
 ## Not there yet
 
