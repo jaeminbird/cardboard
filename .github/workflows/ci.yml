@@ -123,6 +123,11 @@ jobs:
           # Every one of those commands is in the box's record, with how it ended.
           "$cardboard" log agent | tail -3
           test "$("$cardboard" log agent --json | grep -c '"what":"command"')" = "$("$cardboard" log agent --json | grep -c '"what":"ended"')"
+          # What the box wrote is listed, and comes out as a patch that this folder takes.
+          "$cardboard" in agent -- sh -c 'echo "written in a box" >> README.md && echo new > made-in-a-box'
+          "$cardboard" changed agent
+          "$cardboard" diff agent | git apply --check -
+          test ! -e made-in-a-box
           "$cardboard" drop agent
       # A box with no way out, in which pip finds out what it needs: it is refused, asks for the two hosts, is
       # given them from out here, and fetches a package. Then the record says what was asked and who decided.

@@ -61,6 +61,13 @@ cardboard: boxes for coding agents, quick to put up and take apart
       its last mark is sealed first, so nothing is lost
   cardboard history NAME
       the marks of a box. * is the one its top lies over, | those under that one
+  cardboard changed NAME [FROM [TO]]
+      the files the box added, changed and deleted, by the paths the box knows: from mark FROM to mark TO,
+      without TO to what the box holds now, and without both since it was put up
+  cardboard diff NAME [FROM [TO]]
+      the same for the box's work, as a patch: in your folder, `cardboard diff NAME | git apply` or
+      `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
+      error: links, files that are not text, and that a new file is a program. Needs diff
   cardboard asked NAME [--json]
       what the command in the box asks for now and waits to be answered, each with its number
   cardboard answer NAME N yes|no
@@ -258,6 +265,10 @@ fn machine() -> i32 {
         true => line("ok", "fetching an image by its name: curl and tar are here", ""),
         false => line("note", &format!("fetching an image by its name: {} is not installed", tools.join(" and ")), ""),
     }
+    match first_line("diff", "--version") {
+        Some(_) => line("ok", "a box's work as a patch: diff is here", ""),
+        None => line("note", "a box's work as a patch: diff is not installed", ""),
+    }
     // The two ways of holding a box that are still to come, so that it is known which this machine could have.
     // SAFETY: asks the kernel for a number and hands it nothing to write to.
     let landlock = unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<u8>(), 0usize, 1u32) };
@@ -325,6 +336,43 @@ fn run(words: &[String]) -> Result<i32, String> {
                 say(&line);
             }
             Ok(0)
+        }
+        "changed" | "diff" if !rest.is_empty() && rest.len() <= 3 => {
+            let how = format!("cardboard {verb} NAME [FROM [TO]]");
+            let mark =
+                |word: &String| word.parse::<u32>().map_err(|_| format!("`{word}` is not the number of a mark: {how}"));
+            let (from, to) = (rest.get(1).map(mark).transpose()?, rest.get(2).map(mark).transpose()?);
+            if verb == "changed" {
+                return boxes::changes(&rest[0], from.unwrap_or(0), to, false, |changes| {
+                    let line = |under: &Path, change: &cardboard::changed::Change| {
+                        let how = match change.how {
+                            cardboard::changed::How::Added => "added  ",
+                            cardboard::changed::How::Changed => "changed",
+                            cardboard::changed::How::Deleted => "deleted",
+                        };
+                        say(&cardboard::record::safe(&format!("{how}  {}", under.join(&change.path).display())));
+                    };
+                    changes.system.iter().for_each(|change| line(Path::new("/"), change));
+                    changes.work.iter().for_each(|change| line(&changes.work_at, change));
+                    Ok(0)
+                });
+            }
+            boxes::changes(&rest[0], from.unwrap_or(0), to, true, |changes| {
+                let mut out = std::io::stdout().lock();
+                for change in &changes.work {
+                    cardboard::changed::patch(change, &mut out, &mut |aside| {
+                        eprintln!("{}", cardboard::record::safe(&aside))
+                    })?;
+                }
+                if !changes.system.is_empty() {
+                    let files = cardboard::count::of(changes.system.len(), "file");
+                    eprintln!(
+                        "{files} of the box's system changed too, which a patch for your folder leaves out; `cardboard changed {}` names them",
+                        rest[0]
+                    );
+                }
+                Ok(0)
+            })
         }
         // In a box: what a command there asks of whoever started the box.
         "ask" => Ok(sandbox::inside::asks(rest)),

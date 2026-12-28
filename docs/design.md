@@ -116,7 +116,7 @@ Each one ships by itself and leaves shaketable working.
 | Stage | State |
 |---|---|
 | 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard machine`. A repository of its own since 2026-12-28 |
-| 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done. Planned: merging old marks into one, and shaketable's copies as boxes |
+| 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Planned: merging old marks into one, and shaketable's copies as boxes |
 | 3. The Landlock boundary | Planned |
 | 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did, and asking from inside for a host. Planned: asking for a request, a value and a limit, and in the record a line for each request |
 | 5. A machine of its own | Planned |

@@ -45,6 +45,9 @@ it.
 - **One record of what it did,** kept outside the box: each command with how it ended and what it used, the
   hosts it asked for, the values that were put in, each mark with the files it sealed. `cardboard log NAME` reads
   it, and `--json` gives it to a program. See [`docs/record.md`](docs/record.md).
+- **What a box changed, and its work as a patch.** `cardboard changed NAME` lists the files a box added, changed
+  and deleted, since it was put up or between any two marks. `cardboard diff NAME | git apply`, in your folder,
+  brings the box's work out.
 - **Asking from inside.** A command in a box that was entered with `--ask` asks for a host it was not given,
   with `cardboard ask host HOST --why WORDS`, and waits. You answer with `cardboard answer`, and a program
   answers the same way. No answer is a no, and every asking is in the record.
@@ -89,13 +92,13 @@ there is no library of your machine's.
 ## What it needs
 
 Linux with user namespaces, bubblewrap 0.11 or later, and a systemd user session for the limits. Fetching an image
-takes `curl` and `tar`. `cardboard machine` says what your machine has and what to do about what is missing. A
+takes `curl` and `tar`, and a patch of a box's work takes `diff`. `cardboard machine` says what your machine has and what to do about what is missing. A
 released program carries a bubblewrap of its own for the systems whose own is too old or missing.
 
 ## Not there yet
 
-Images that want a password, merging old marks into one (a top lies over 100 layers at most), what changed in a
-box as a diff, asking from inside for a value or a higher limit, a line in the record for each request, a boundary
+Images that want a password, merging old marks into one (a top lies over 100 layers at most), asking from
+inside for a value or a higher limit, a line in the record for each request, a boundary
 for machines that forbid namespaces, and a machine of its own for code you do not trust at all.
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 
