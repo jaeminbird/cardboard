@@ -26,6 +26,14 @@ fn main() {
             std::fs::write(path, "told to end").unwrap();
             return;
         }
+        // Listens on a port of the box, and says the same line to whoever connects.
+        ["serve", port] => {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", port.parse().unwrap())).unwrap();
+            for connection in listener.incoming() {
+                let _ = std::io::Write::write_all(&mut connection.unwrap(), b"from the box\n");
+            }
+            return;
+        }
         // Says in a file that it is there, and then hears no word to end.
         ["deaf", path] => {
             // SAFETY: 1 is the word for a signal that is not to be heard.
@@ -56,7 +64,7 @@ fn main() {
         }
         _ => Err(std::io::Error::other(
             "id, write PATH TEXT, read PATH, give PATH USER, there PATH, remove PATH, env NAME, where, connect HOST:PORT, \
-             wait SECONDS, pass, end CODE, until-told PATH or deaf PATH",
+             wait SECONDS, pass, end CODE, serve PORT, until-told PATH or deaf PATH",
         )),
     };
     match said {

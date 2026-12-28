@@ -270,6 +270,13 @@ pub fn told(kept: &str) -> String {
             let layers = crate::count::of(number("layers").unwrap_or(0) as usize, "layer");
             format!("{layers} up to {} laid together as one to stand on", mark(number("up_to")))
         }
+        Some("port") => {
+            format!(
+                "port {} of the box passed on from port {} of this machine",
+                number("inside").unwrap_or(0),
+                number("outside").unwrap_or(0)
+            )
+        }
         Some("back") => format!("back to {}", mark(number("to"))),
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
         _ => return safe(kept),

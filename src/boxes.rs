@@ -703,6 +703,23 @@ pub fn changes<T>(
     then(&Changes { of: made.of.clone(), work_at: made.work().to_path_buf(), system, work })
 }
 
+/// Listens on a port of this machine, at its own address alone, and passes every connection on to a port in the
+/// box, for as long as the box's command runs. `ready` is told the port once it listens: any free one for 0.
+pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> Result<(), String> {
+    let found = found(name)?;
+    let noted = fs::read_to_string(found.dir.join("cgroup")).map(|cgroup| PathBuf::from(cgroup.trim()));
+    let Some(cgroup) = noted.ok().filter(|cgroup| cgroup.exists()) else {
+        return Err(format!(
+            "{name} is not running a command, and a port of a box is there while one runs; start one with `cardboard in \
+             {name}` first"
+        ));
+    };
+    sandbox::forward(&cgroup, inside, outside, |port| {
+        keep(&found.dir, name, "port", json!({"inside": inside, "outside": port}));
+        ready(port);
+    })
+}
+
 /// What the command in a box asks for now and waits to be answered, the oldest first.
 pub fn asked(name: &str) -> Result<Vec<serde_json::Value>, String> {
     Ok(asking::waiting(&found(name)?.dir))

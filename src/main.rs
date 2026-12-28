@@ -73,6 +73,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
       write the box's work into your folder: what `changed` lists of the work is written or deleted
       there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
       Nothing is written through a link, and what the box's system gained is not taken
+  cardboard port NAME PORT [--at PORT]
+      reach a port of the box from this machine: listens at 127.0.0.1, on a free port or the one named with
+      --at, and passes every connection on to that port in the box, for as long as the box's command runs
   cardboard asked NAME [--json]
       what the command in the box asks for now and waits to be answered, each with its number
   cardboard answer NAME N yes|no
@@ -456,6 +459,18 @@ fn run(words: &[String]) -> Result<i32, String> {
                 say(&format!("taken out of {name} into {}: {files} written, {deleted} deleted", into.display()));
                 Ok(0)
             })
+        }
+        "port" if rest.len() == 2 || (rest.len() == 4 && rest[2] == "--at") => {
+            let how = "cardboard port NAME PORT [--at PORT]";
+            let port = |word: &String| {
+                word.parse::<u16>().ok().filter(|port| *port > 0).ok_or(format!("`{word}` is not a port: {how}"))
+            };
+            let (name, inside) = (&rest[0], port(&rest[1])?);
+            let outside = rest.get(3).map(port).transpose()?.unwrap_or(0);
+            boxes::port(name, inside, outside, |at| {
+                say(&format!("{name}: port {inside} of the box is at 127.0.0.1:{at} until its command ends"))
+            })?;
+            Ok(0)
         }
         // In a box: what a command there asks of whoever started the box.
         "ask" => Ok(sandbox::inside::asks(rest)),

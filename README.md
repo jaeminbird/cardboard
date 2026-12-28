@@ -48,7 +48,8 @@ it.
 - **Limits:** memory, processes, processor time and disk.
 - **What an image says of itself is honoured:** its variables, the command that `cardboard in NAME` runs when
   you give none, and the folder its commands start in, for a box that works on no folder of yours.
-- **A second command joins a running box:** the same files, network and limits.
+- **A second command joins a running box:** the same files, network and limits. `cardboard port NAME PORT` lets
+  you reach a port of the box from this machine, for a server that runs in it.
 - **One record of what it did,** kept outside the box: each command with how it ended and what it used, the
   hosts it asked for, each request to a host that is read, the values that were put in, each asking and who
   answered it, each mark with the files it sealed. `cardboard log NAME` reads

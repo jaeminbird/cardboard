@@ -1518,3 +1518,56 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(refused["error"]["code"].as_i64(), Some(-32602), "{refused}");
     assert_eq!(new.leaves(), Some(0));
 }
+
+#[test]
+fn a_port_of_a_box_is_reached_from_this_machine_while_its_command_runs() {
+    use std::io::{BufRead, Read};
+    let dir = base("port");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    // A box that runs nothing has no port to reach.
+    let o = cardboard(&dir, &["port", "a", "8080"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("a is not running a command"), "{}", err(&o));
+    // A program in the box listens on a port of the box, which has no network but its own.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut server = started(&dir, "a", &[], &["/bin/probe", "serve", "8080"]);
+    until("the command to run", || running.exists());
+    let mut c = Command::new(&built().0);
+    c.args(["port", "a", "8080"]).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut passing = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    std::io::BufReader::new(passing.stdout.take().unwrap()).read_line(&mut said).unwrap();
+    let at = said
+        .trim()
+        .strip_prefix("a: port 8080 of the box is at ")
+        .and_then(|rest| rest.strip_suffix(" until its command ends"));
+    let at = at.unwrap_or_else(|| panic!("it said {said:?}")).to_string();
+    assert!(at.starts_with("127.0.0.1:"), "{at}");
+    // From out here the program is reached at that port, more than once. It may take a moment to listen.
+    let answer = || {
+        let mut heard = String::new();
+        std::net::TcpStream::connect(&at).and_then(|mut there| there.read_to_string(&mut heard)).map(|_| heard)
+    };
+    until("the program in the box to answer", || answer().is_ok_and(|heard| heard == "from the box\n"));
+    assert_eq!(answer().unwrap(), "from the box\n");
+    // It is passed on for as long as the box's command runs, and ends by itself when that has ended.
+    assert!(Command::new("kill").arg(server.id().to_string()).status().unwrap().success());
+    let _ = server.wait();
+    assert_eq!(passing.wait().unwrap().code(), Some(0));
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        record.contains(&format!("port 8080 of the box passed on from port {} of this machine", &at["127.0.0.1:".len()..])),
+        "{record}"
+    );
+    for (words, why) in [
+        (vec!["port", "a", "http"], "`http` is not a port"),
+        (vec!["port", "a", "0"], "`0` is not a port"),
+        (vec!["port", "nope", "80"], "no box called nope"),
+    ] {
+        let o = cardboard(&dir, &words);
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{words:?}: {}", err(&o));
+    }
+    until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}

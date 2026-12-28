@@ -93,6 +93,23 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   on the way lies on another branch, and `changed` says so.
 - Folders are not named for themselves: an empty folder that was made or removed is in neither.
 
+## A port of the box, from this machine
+
+A box's network is its own, with nothing in it. A server that an agent starts in the box listens there and
+nowhere else. To look at it from out here:
+
+```console
+$ cardboard port fix 3000
+fix: port 3000 of the box is at 127.0.0.1:41873 until its command ends
+```
+
+- It listens at `127.0.0.1` alone, on a free port, or on the one you name with `--at PORT`, and passes every
+  connection on to that port in the box.
+- It runs for as long as the box's command does and ends by itself when that has ended. Stop it sooner as you
+  stop any program.
+- It leads into the box and not out of it: nothing in the box reaches this machine through it.
+- The record of the box has a line for it.
+
 ## What it needs and was not given
 
 Enter the box with `--ask`, and the agent can ask for a host while it works,
