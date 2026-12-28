@@ -1,0 +1,415 @@
+//! What a box changed between two moments: the files that were added, changed and deleted, and for its work the
+//! same as a patch. Nothing is mounted for it. The layers are read as an overlay reads them: the highest layer that
+//! has something at a path decides, a device numbered 0, 0 says that what lay below is deleted, and a folder with
+//! `user.overlay.opaque` set starts anew over what lay below it.
+
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs;
+use std::io::Read;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+/// What one layer says of a path.
+enum Says {
+    /// Nothing: the layers below decide.
+    Nothing,
+    /// That there is nothing there, whatever the layers below hold: it was deleted, a file lies where a folder would
+    /// have to be, or a folder on the way starts anew and does not have it.
+    Gone,
+    /// What is there, and whether it is a folder that starts anew, so that it holds nothing of the layers below.
+    Has(Box<(PathBuf, fs::Metadata)>, bool),
+}
+
+fn deleted(is: &fs::Metadata) -> bool {
+    is.file_type().is_char_device() && is.rdev() == 0
+}
+
+fn says(layer: &Path, path: &Path) -> Says {
+    let (mut at, mut anew) = (layer.to_path_buf(), false);
+    let mut parts = path.components().peekable();
+    if parts.peek().is_none() {
+        return at.symlink_metadata().map_or(Says::Nothing, |is| Says::Has(Box::new((at, is)), false));
+    }
+    while let Some(part) = parts.next() {
+        at.push(part);
+        let Ok(is) = at.symlink_metadata() else { return if anew { Says::Gone } else { Says::Nothing } };
+        if deleted(&is) {
+            return Says::Gone;
+        }
+        let starts_anew = is.is_dir() && crate::boxes::made_anew(&at);
+        if parts.peek().is_none() {
+            return Says::Has(Box::new((at, is)), starts_anew);
+        }
+        if !is.is_dir() {
+            return Says::Gone;
+        }
+        anew |= starts_anew;
+    }
+    Says::Nothing
+}
+
+/// Layers as one tree, the highest first.
+pub struct Stack<'a>(pub &'a [PathBuf]);
+
+impl Stack<'_> {
+    /// What lies at a path: the file, link or folder of the highest layer that has one there, unless a layer above
+    /// says it is gone. The path is from the top of the tree, without a `/` in front.
+    pub fn find(&self, path: &Path) -> Option<(PathBuf, fs::Metadata)> {
+        for layer in self.0 {
+            match says(layer, path) {
+                Says::Nothing => {}
+                Says::Gone => return None,
+                Says::Has(found, _) => return Some(*found),
+            }
+        }
+        None
+    }
+
+    /// The names in a folder, through all layers.
+    pub fn names(&self, folder: &Path) -> BTreeSet<OsString> {
+        let (mut names, mut hidden) = (BTreeSet::new(), BTreeSet::new());
+        for layer in self.0 {
+            match says(layer, folder) {
+                Says::Nothing => {}
+                Says::Gone => break,
+                Says::Has(found, anew) => {
+                    if !found.1.is_dir() {
+                        break;
+                    }
+                    for entry in fs::read_dir(&found.0).into_iter().flatten().flatten() {
+                        let gone = entry.path().symlink_metadata().is_ok_and(|is| deleted(&is));
+                        match (gone, hidden.contains(&entry.file_name())) {
+                            (true, _) => _ = hidden.insert(entry.file_name()),
+                            (false, false) => _ = names.insert(entry.file_name()),
+                            (false, true) => {}
+                        }
+                    }
+                    if anew {
+                        break;
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    /// Every file and link at a path or below it, by its path from the top.
+    fn files(&self, path: &Path, all: &mut BTreeSet<PathBuf>) {
+        match self.find(path) {
+            Some((_, is)) if is.is_dir() => {
+                for name in self.names(path) {
+                    self.files(&path.join(name), all);
+                }
+            }
+            Some(_) => _ = all.insert(path.to_path_buf()),
+            None => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    Added,
+    Changed,
+    Deleted,
+}
+
+/// One file or link that is not what it was.
+#[derive(Debug)]
+pub struct Change {
+    pub how: How,
+    /// Its path from the top of the tree it is in, without a `/` in front.
+    pub path: PathBuf,
+    /// Where it lies out here as it was, and as it is now.
+    pub before: Option<PathBuf>,
+    pub after: Option<PathBuf>,
+}
+
+/// Whether two files or links hold the same: the same kind, and the same bytes or the same place they lead to. A
+/// file that an overlay copied up because its times were touched is the same file.
+fn same(before: &(PathBuf, fs::Metadata), after: &(PathBuf, fs::Metadata)) -> bool {
+    let ((old, was), (new, is)) = (before, after);
+    if was.file_type().is_symlink() || is.file_type().is_symlink() {
+        return was.file_type().is_symlink() == is.file_type().is_symlink()
+            && fs::read_link(old).ok() == fs::read_link(new).ok();
+    }
+    if !was.is_file() || !is.is_file() || was.len() != is.len() || was.permissions().mode() != is.permissions().mode() {
+        return false;
+    }
+    let (Ok(mut old), Ok(mut new)) = (fs::File::open(old), fs::File::open(new)) else { return false };
+    let (mut one, mut other) = (vec![0u8; 64 << 10], vec![0u8; 64 << 10]);
+    loop {
+        match (old.read(&mut one), new.read(&mut other)) {
+            (Ok(0), Ok(0)) => return true,
+            // Two files of one length are read in the same steps.
+            (Ok(n), Ok(m)) if n == m && one[..n] == other[..m] => {}
+            _ => return false,
+        }
+    }
+}
+
+/// What a walk through the layers that were written finds: every path one of them says something about, and with a
+/// folder that was deleted or started anew everything that lay below it.
+fn written(layer: &Path, at: &Path, lower: &Stack, all: &mut BTreeSet<PathBuf>) {
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(layer.join(at)).into_iter().flatten().flatten().collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let path = at.join(entry.file_name());
+        let Ok(is) = entry.path().symlink_metadata() else { continue };
+        if is.is_dir() {
+            if crate::boxes::made_anew(&entry.path()) {
+                lower.files(&path, all);
+            }
+            written(layer, &path, lower, all);
+        } else {
+            // Deleted, or a file where a folder may have been: what lay below is gone with it.
+            lower.files(&path, all);
+            if !deleted(&is) {
+                all.insert(path);
+            }
+        }
+    }
+}
+
+/// The files and links that differ between two moments of one tree. `upper` are the layers written in between, the
+/// highest first, and `lower` what they lie over, the highest first. Folders are not named for themselves.
+pub fn between(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
+    let both: Vec<PathBuf> = upper.iter().chain(lower).cloned().collect();
+    let (was, now) = (Stack(lower), Stack(&both));
+    let mut paths = BTreeSet::new();
+    for layer in upper {
+        written(layer, Path::new(""), &was, &mut paths);
+    }
+    let file = |found: Option<(PathBuf, fs::Metadata)>| found.filter(|(_, is)| !is.is_dir());
+    let mut changes = vec![];
+    for path in paths {
+        let (before, after) = (file(was.find(&path)), file(now.find(&path)));
+        let how = match (&before, &after) {
+            (None, None) => continue,
+            (None, Some(_)) => How::Added,
+            (Some(_), None) => How::Deleted,
+            (Some(before), Some(after)) if same(before, after) => continue,
+            (Some(_), Some(_)) => How::Changed,
+        };
+        changes.push(Change { how, path, before: before.map(|(at, _)| at), after: after.map(|(at, _)| at) });
+    }
+    changes
+}
+
+/// A patch of one change, as `diff -u` writes it, with the names a patch is applied by: `a/PATH` and `b/PATH`.
+/// What a patch can't carry is told to `aside`: a link, a file that is not text, and that a new file is a program.
+pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMut(String)) -> Result<(), String> {
+    let shown = change.path.display().to_string();
+    // A name with a space in it ends at a tab, for the programs that read patches.
+    let label = |side: &str| {
+        if shown.contains(char::is_whitespace) { format!("{side}/{shown}\t") } else { format!("{side}/{shown}") }
+    };
+    let is = |at: &Option<PathBuf>| at.as_ref().and_then(|at| at.symlink_metadata().ok());
+    let (was, now) = (is(&change.before), is(&change.after));
+    let link = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| is.file_type().is_symlink());
+    let other = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| !is.is_file() && !is.file_type().is_symlink());
+    if link(&was) || link(&now) || other(&was) || other(&now) {
+        aside(match (&change.after, link(&now)) {
+            (Some(after), true) => {
+                let leads = fs::read_link(after).map_or("?".into(), |to| to.display().to_string());
+                format!("{shown} is a link to {leads} now, which a patch does not carry")
+            }
+            (None, _) => format!("{shown} was a link and is deleted, which a patch does not carry"),
+            (Some(_), false) if link(&was) => format!("{shown} was a link and is a file now, which a patch does not carry"),
+            (Some(_), false) => format!("{shown} is neither a file nor a link, which a patch does not carry"),
+        });
+        return Ok(());
+    }
+    if change.how == How::Added && now.as_ref().is_some_and(|is| is.permissions().mode() & 0o111 != 0) {
+        aside(format!("{shown} is new and may be run as a program, which a patch does not say: `chmod +x` it after"));
+    }
+    let nothing = PathBuf::from("/dev/null");
+    let side = |at: &Option<PathBuf>, name: &str| match at {
+        Some(at) => (at.clone(), label(name)),
+        None => (nothing.clone(), "/dev/null".to_string()),
+    };
+    let ((old, old_name), (new, new_name)) = (side(&change.before, "a"), side(&change.after, "b"));
+    let mut diff = std::process::Command::new("diff");
+    diff.arg("-u").arg("--label").arg(&old_name).arg("--label").arg(&new_name).arg("--").arg(old).arg(new);
+    let done = diff
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("diff: {e}; a patch is written by the program `diff`, which diffutils brings"))?;
+    match done.status.code() {
+        Some(0) | Some(1) => {}
+        // Not text: `diff` says so in one line, which is no patch.
+        Some(2) if done.stderr.is_empty() => {
+            aside(format!("{shown} is not text, which a patch does not carry"));
+            return Ok(());
+        }
+        _ => return Err(format!("diff: {}", String::from_utf8_lossy(&done.stderr).trim())),
+    }
+    if done.stdout.starts_with(b"Binary files ") {
+        aside(format!("{shown} is not text, which a patch does not carry"));
+        return Ok(());
+    }
+    out.write_all(&done.stdout).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cardboard-changed-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(at: PathBuf, text: &str) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(at, text).unwrap();
+    }
+
+    /// What an overlay leaves where something was deleted.
+    fn delete(at: PathBuf) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        let path = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a string that ends in a zero.
+        assert_eq!(unsafe { libc::mknod(path.as_ptr(), libc::S_IFCHR, 0) }, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    /// What an overlay notes on a folder that was deleted and made again.
+    fn anew(at: PathBuf) {
+        fs::create_dir_all(&at).unwrap();
+        let path = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+        // SAFETY: two strings that end in a zero and one byte.
+        let noted = unsafe { libc::lsetxattr(path.as_ptr(), c"user.overlay.opaque".as_ptr(), c"y".as_ptr().cast(), 1, 0) };
+        assert_eq!(noted, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    #[test]
+    fn layers_are_read_as_an_overlay_reads_them() {
+        let dir = scratch("stack");
+        let (folder, one, two) = (dir.join("folder"), dir.join("one"), dir.join("two"));
+        for (file, text) in [
+            ("said", "from the folder"),
+            ("src/main.rs", "fn main() {}"),
+            ("src/old.rs", "old"),
+            ("docs/a", "a"),
+            ("docs/b", "b"),
+            ("lib/x/y", "y"),
+        ] {
+            write(folder.join(file), text);
+        }
+        // The first layer changes a file, deletes one, and starts a folder anew with a file of its own.
+        write(one.join("src/main.rs"), "fn main() { run() }");
+        delete(one.join("src/old.rs"));
+        anew(one.join("docs"));
+        write(one.join("docs/c"), "c");
+        // The second deletes a folder, lays a file where a folder was, and brings back a file the first deleted.
+        delete(two.join("docs"));
+        write(two.join("lib"), "a file now");
+        write(two.join("src/old.rs"), "back");
+        write(two.join("new/deep/file"), "new");
+
+        let layers = [two.clone(), one.clone(), folder.clone()];
+        let (lower, upper) = (Stack(&layers[1..]), Stack(&layers));
+        let text = |stack: &Stack, path: &str| stack.find(Path::new(path)).and_then(|(at, _)| fs::read_to_string(at).ok());
+        // Over the folder and the first layer.
+        assert_eq!(text(&lower, "src/main.rs").as_deref(), Some("fn main() { run() }"));
+        assert_eq!(
+            (text(&lower, "src/old.rs"), text(&lower, "docs/a"), text(&lower, "docs/c").as_deref()),
+            (None, None, Some("c"))
+        );
+        assert_eq!(text(&lower, "said").as_deref(), Some("from the folder"));
+        let names = |stack: &Stack, folder: &str| -> Vec<String> {
+            stack.names(Path::new(folder)).into_iter().map(|name| name.to_string_lossy().into_owned()).collect()
+        };
+        assert_eq!(names(&lower, "docs"), ["c"]);
+        assert_eq!(names(&lower, "src"), ["main.rs"]);
+        assert_eq!(names(&lower, ""), ["docs", "lib", "said", "src"]);
+        // And over all three.
+        assert_eq!(
+            (text(&upper, "docs/c"), text(&upper, "lib/x/y"), text(&upper, "lib").as_deref()),
+            (None, None, Some("a file now"))
+        );
+        assert_eq!(text(&upper, "src/old.rs").as_deref(), Some("back"));
+        assert_eq!(names(&upper, ""), ["lib", "new", "said", "src"]);
+        assert_eq!(names(&upper, "src"), ["main.rs", "old.rs"]);
+        assert!(names(&upper, "docs").is_empty() && names(&upper, "lib").is_empty());
+
+        // What changed from the folder to now, from the folder to the first layer, and from the first to the second.
+        let short = |upper: &[PathBuf], lower: &[PathBuf]| -> Vec<String> {
+            between(upper, lower).iter().map(|change| format!("{:?} {}", change.how, change.path.display())).collect()
+        };
+        assert_eq!(
+            short(&layers[..2], &layers[2..]),
+            [
+                "Deleted docs/a",
+                "Deleted docs/b",
+                "Added lib",
+                "Deleted lib/x/y",
+                "Added new/deep/file",
+                "Changed src/main.rs",
+                "Changed src/old.rs"
+            ]
+        );
+        assert_eq!(
+            short(&layers[1..2], &layers[2..]),
+            ["Deleted docs/a", "Deleted docs/b", "Added docs/c", "Changed src/main.rs", "Deleted src/old.rs"]
+        );
+        assert_eq!(
+            short(&layers[..1], &layers[1..]),
+            ["Deleted docs/c", "Added lib", "Deleted lib/x/y", "Added new/deep/file", "Added src/old.rs"]
+        );
+        // A file that was written again with what it held is no change, and one whose mode changed is.
+        let three = dir.join("three");
+        write(three.join("said"), "from the folder");
+        write(three.join("src/main.rs"), "fn main() {}");
+        let all = [three.clone(), folder.clone()];
+        fs::set_permissions(three.join("src/main.rs"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(folder.join("src/main.rs"), fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(three.join("said"), fs::metadata(folder.join("said")).unwrap().permissions()).unwrap();
+        assert_eq!(short(&all[..1], &all[1..]), ["Changed src/main.rs"]);
+        // Nothing under it: everything is new.
+        assert_eq!(short(&all[..1], &[]), ["Added said", "Added src/main.rs"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_is_written_as_a_patch_that_applies_where_the_folder_is() {
+        let dir = scratch("patch");
+        let (folder, top) = (dir.join("folder"), dir.join("top"));
+        write(folder.join("said"), "one\ntwo\nthree\n");
+        write(folder.join("gone"), "was here\n");
+        write(folder.join("with space"), "a\n");
+        write(top.join("said"), "one\n2\nthree\n");
+        write(top.join("new/file"), "new\n");
+        write(top.join("with space"), "b\n");
+        write(top.join("tool"), "#!/bin/sh\n");
+        fs::set_permissions(top.join("tool"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(top.join("blob"), [0u8, 159, 146, 150, 0, 1]).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", top.join("link")).unwrap();
+        delete(top.join("gone"));
+        let (mut out, mut aside) = (vec![], vec![]);
+        for change in between(std::slice::from_ref(&top), std::slice::from_ref(&folder)) {
+            patch(&change, &mut out, &mut |said| aside.push(said)).unwrap();
+        }
+        let out = String::from_utf8(out).unwrap();
+        let want = "--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-was here\n\
+                    --- /dev/null\n+++ b/new/file\n@@ -0,0 +1 @@\n+new\n\
+                    --- a/said\n+++ b/said\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n\
+                    --- /dev/null\n+++ b/tool\n@@ -0,0 +1 @@\n+#!/bin/sh\n\
+                    --- a/with space\t\n+++ b/with space\t\n@@ -1 +1 @@\n-a\n+b\n";
+        assert_eq!(out, want);
+        // A link is said and not followed: nothing of the file it leads to is in the patch.
+        assert_eq!(
+            aside,
+            [
+                "blob is not text, which a patch does not carry",
+                "link is a link to /etc/passwd now, which a patch does not carry",
+                "tool is new and may be run as a program, which a patch does not say: `chmod +x` it after",
+            ]
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

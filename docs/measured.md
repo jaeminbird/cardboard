@@ -56,6 +56,19 @@ entries:
 | Going back to the first mark | 0.003 s |
 | Two boxes taken apart | 0.032 s |
 
+What a box changed, on the same machine (one round, with a build that is not optimised), over a folder of 1.5 GB
+in 51,303 entries:
+
+| | |
+|---|--:|
+| Listing three files changed and one added | 0.001 s |
+| Their patch, 25 lines | 0.003 s |
+| Listing 4,004 changes, after 4,000 small files were added | 0.043 s |
+| Their patch, 16,025 lines | 1.85 s |
+
+- Neither depends on what the folder holds, only on what the box wrote. A patch starts `diff` once for each file.
+- Not held against `docker container diff`, which lists and writes no patch, nor against `git status`.
+
 ## The sandbox, measured through shaketable
 
 A box is held by the sandbox that shaketable's copies run in: the same code, which was moved here. These were

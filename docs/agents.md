@@ -55,6 +55,33 @@ a protocol. In a box that is the same command line with a few words in front:
   is put in on the way to that host. That works for a key that is sent in a header or in the address. A sign-in
   that lives in a file in your own home folder is not in the box.
 
+## What it changed, and taking its work out
+
+What a box writes never reaches your folder. It comes out when you take it out.
+
+```console
+$ cardboard changed fix
+added    /usr/bin/rg
+added    /home/me/code/app/tests/test_parse.py
+changed  /home/me/code/app/src/parse.py
+$ cd ~/code/app && cardboard diff fix | git apply
+```
+
+- **`cardboard changed NAME [FROM [TO]]`** lists the files the box added, changed and deleted, by the paths the box
+  knows, its system's first. Without a mark it is everything since the box was put up, with what it has written
+  since its last mark. `FROM` and `TO` are marks: `cardboard changed fix 2` is what came after mark 2, and
+  `cardboard changed fix 1 2` what lies between the two. It can be asked while a command runs.
+- **`cardboard diff NAME [FROM [TO]]`** writes the same for the box's work as a patch, with paths as a patch for
+  your folder has them. `git apply` and `patch -p1` both take it. It needs the program `diff`, and a box in which
+  no command is running.
+- **What a patch does not carry is said on standard error:** a link, a file that is not text, and that a new file
+  may be run as a program. Nothing a link leads to is ever read. What the box's system gained is no part of a
+  patch for your folder; `changed` names it.
+- **A file that was written again with what it held is no change,** and a file whose mode changed is one.
+- **From one mark to another only where the one leads up to the other.** After `cardboard back`, what was sealed
+  on the way lies on another branch, and `changed` says so.
+- Folders are not named for themselves: an empty folder that was made or removed is in neither.
+
 ## What it needs and was not given
 
 Enter the box with `--ask`, and the agent can ask for a host while it works:

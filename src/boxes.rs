@@ -52,14 +52,9 @@ pub struct Mark {
 const DEEPEST: usize = 100;
 
 impl Made {
-    /// Where the box shows what it works on, and where its commands start.
-    pub fn work(&self) -> &Path {
-        self.shown.as_deref().unwrap_or(Path::new(sandbox::places::WORK))
-    }
-
-    /// The marks the tops lie over, the oldest first.
-    fn under(&self) -> Vec<&Mark> {
-        let (mut chain, mut next) = (vec![], self.at);
+    /// The marks that lead up to a mark, the oldest first, with the mark itself last. None for no mark at all.
+    fn up_to(&self, at: Option<u32>) -> Vec<&Mark> {
+        let (mut chain, mut next) = (vec![], at);
         while let Some(mark) = next.and_then(|n| self.marks.iter().find(|m| m.n == n)) {
             chain.push(mark);
             next = mark.parent;
@@ -69,6 +64,16 @@ impl Made {
         }
         chain.reverse();
         chain
+    }
+
+    /// Where the box shows what it works on, and where its commands start.
+    pub fn work(&self) -> &Path {
+        self.shown.as_deref().unwrap_or(Path::new(sandbox::places::WORK))
+    }
+
+    /// The marks the tops lie over, the oldest first.
+    fn under(&self) -> Vec<&Mark> {
+        self.up_to(self.at)
     }
 }
 
@@ -455,6 +460,79 @@ fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
     if let Err(e) = begun.record.note("ended", line) {
         eprintln!("{name}: how this command ended could not be written into its record: {e}");
     }
+}
+
+/// What a box changed between two moments, in its system and in its work.
+pub struct Changes {
+    /// Where the box shows its work, which the paths of the work's changes are below.
+    pub work_at: PathBuf,
+    pub system: Vec<crate::changed::Change>,
+    pub work: Vec<crate::changed::Change>,
+}
+
+/// What a box changed from mark `from`, or from what it stood on at first for 0, to mark `to`, or to what it holds
+/// now when none is named: what it wrote since its last mark is part of that. With `still`, the box is held idle
+/// while `then` reads the files the changes name, so that none of them is written to meanwhile.
+pub fn changes<T>(
+    name: &str,
+    from: u32,
+    to: Option<u32>,
+    still: bool,
+    then: impl FnOnce(&Changes) -> Result<T, String>,
+) -> Result<T, String> {
+    let (found, _held) = match still {
+        true => idle(name, "ask for its patch").map(|(found, held)| (found, Some(held)))?,
+        false => (self::found(name)?, None),
+    };
+    let made = &found.made;
+    let how = format!("`cardboard history {name}` lists its marks");
+    if let Some(n) = [Some(from), to].into_iter().flatten().find(|n| *n != 0 && !made.marks.iter().any(|m| m.n == *n)) {
+        return Err(format!("{name} has no mark {n}; {how}"));
+    }
+    // The marks that lead up to the later moment. The earlier one has to be among them, or the two are on
+    // different branches of what the box did and neither came from the other.
+    let chain = made.up_to(to.map_or(made.at, |n| (n != 0).then_some(n)));
+    let Some(after) = (match from {
+        0 => Some(0),
+        n => chain.iter().position(|mark| mark.n == n).map(|at| at + 1),
+    }) else {
+        let later = to.map_or("what it holds now".to_string(), |n| format!("mark {n}"));
+        return Err(format!(
+            "mark {from} of {name} does not lead up to {later}, so nothing changed from the one to the other; {how}"
+        ));
+    };
+    let mut layers: [(Vec<PathBuf>, Vec<PathBuf>); 2] = Default::default();
+    let [of_system, of_work] = &mut layers;
+    for (part, top, (upper, lower)) in [("system", "system/top", of_system), ("work", "files", of_work)] {
+        // The highest first: what is not sealed yet, then the marks from the latest down.
+        if to.is_none() {
+            upper.push(found.dir.join(top));
+        }
+        for (at, mark) in chain.iter().enumerate().rev() {
+            let kept = layer(&mark.layer)?.join(part);
+            if kept.is_dir() {
+                if at >= after { &mut *upper } else { &mut *lower }.push(kept);
+            }
+        }
+    }
+    let [(system_upper, mut system_lower), (work_upper, mut work_lower)] = layers;
+    if let Some(image) = &made.image {
+        system_lower.extend(image::layers(image)?.into_iter().rev());
+    }
+    work_lower.extend(made.of.iter().cloned());
+    // A box on this machine's programs has no system of its own to change.
+    let mut system = if made.image.is_some() { crate::changed::between(&system_upper, &system_lower) } else { vec![] };
+    // In a top that is not sealed yet lie the empty files the sandbox lays its own over. They are not the box's.
+    let top = found.dir.join("system/top");
+    let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
+    let own: Vec<&str> = sandbox::places::FILES.iter().copied().chain(lists).collect();
+    system.retain(|change| {
+        let empty_in_top =
+            |at: &PathBuf| at.starts_with(&top) && at.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0);
+        !(own.iter().any(|file| Path::new(file) == change.path) && change.after.as_ref().is_some_and(empty_in_top))
+    });
+    let work = crate::changed::between(&work_upper, &work_lower);
+    then(&Changes { work_at: made.work().to_path_buf(), system, work })
 }
 
 /// What the command in a box asks for now and waits to be answered, the oldest first.

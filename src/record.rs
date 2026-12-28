@@ -257,7 +257,7 @@ pub fn told(kept: &str) -> String {
 }
 
 /// A text with nothing in it that a terminal acts on.
-pub(crate) fn safe(text: &str) -> String {
+pub fn safe(text: &str) -> String {
     text.chars().flat_map(|c| if c.is_control() { c.escape_default().collect::<Vec<char>>() } else { vec![c] }).collect()
 }
 

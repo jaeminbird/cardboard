@@ -31,6 +31,9 @@ has been a repository of its own since 2026-12-28.
   `cardboard ask host HOST[:PORT] [--why WORDS] [--wait SECONDS]`, and waits. `cardboard asked NAME [--json]`
   lists what is asked and `cardboard answer NAME N yes|no` answers it. A yes adds the host for as long as the
   box's command runs. No answer is a no, and every asking is in the record.
+- `cardboard changed NAME [FROM [TO]]` lists the files a box added, changed and deleted, since it was put up or
+  between two marks, and `cardboard diff NAME [FROM [TO]]` writes the same for its work as a patch that
+  `git apply` and `patch -p1` take in your folder.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.
