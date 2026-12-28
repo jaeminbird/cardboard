@@ -1072,7 +1072,6 @@ fn refuse(copy: &mut Side, refused: &Refused) {
 /// connection of this side's own. What the host answers goes back as it comes. `early` is what the program had sent
 /// before this was called.
 pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &str, port: u16, secure: &Secure) {
-    let keys = secure.secrets.of(host, port);
     let begin = || -> Result<(Side, Side), String> {
         let shown = secure.authority.shows(host)?;
         let name = ServerName::try_from(host.to_string()).map_err(during(host))?;
@@ -1158,6 +1157,9 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             let mut out = vec![];
             let mut first = |raw: &[u8]| {
                 let mut names = std::collections::BTreeSet::new();
+                // The values for this host as they are now: one that was offered may have been given since the
+                // connection began, and is put in from the next request on.
+                let keys = secure.secrets.of(host, port);
                 let read =
                     first_lines(raw, host, port, &keys, &secure.rules, &mut |name| _ = names.insert(name.to_string()));
                 if let Some(each) = &secure.each {

@@ -4,6 +4,8 @@ before it has been shown the pass that it hands out at /token.
 The same image is there as `test/busy` too, where the first time anything is asked for the answer is to slow down.
 And as `test/private`, which is handed out only with the pass that /token hands to the name `user` with the
 password `the password`, and as `test/each-time`, which wants that name and password with every request.
+`test/elsewhere` and `test/option` say that their passes are handed out by a file of this machine, and by what
+curl would take for an option.
 
 Argument: the folder, with `index.json`, `manifest.json` and `blobs/HEX`. Prints `ready PORT`.
 """
@@ -39,6 +41,10 @@ class Registry(http.server.BaseHTTPRequestHandler):
             if shown == USER:
                 return self.send(200, b'{"token": "pass-of-user"}')
             return self.send(401 if shown else 200, b'{"token": "pass-1"}' if not shown else b"{}")
+        if "/test/elsewhere/" in self.path:
+            return self.send(401, b"{}", [("WWW-Authenticate", 'Bearer realm="file:///etc/hostname",service="test"')])
+        if "/test/option/" in self.path:
+            return self.send(401, b"url = file:///etc/hostname\n", [("WWW-Authenticate", 'Bearer realm="-K/etc/hostname"')])
         if "/test/each-time/" in self.path:
             if shown != USER:
                 return self.send(401, b"{}", [("WWW-Authenticate", 'Basic realm="test"')])

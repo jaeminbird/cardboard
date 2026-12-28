@@ -335,12 +335,31 @@ fn without_the_sandboxes_own(top: &Path, made: &Made) {
     }
 }
 
+/// Takes out of a home folder's top the folders the sandbox made there to show the work at, or to start commands
+/// in, where the box put nothing in them. They are made before every command, and a mark is of what the box wrote:
+/// with them left in, a box whose work is shown in its home folder would seal a mark of one empty folder each time.
+fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 2]) {
+    let own = shown.into_iter().flatten().filter_map(|folder| folder.strip_prefix("/home/user").ok());
+    let mut folders: Vec<PathBuf> = own.flat_map(|folder| folder.ancestors().map(PathBuf::from)).collect();
+    folders.retain(|folder| !folder.as_os_str().is_empty());
+    // Deepest first. A folder that holds something is not removed, and neither is one that was made anew.
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
+    folders.dedup();
+    for folder in folders {
+        let at = home.join(&folder);
+        if at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !made_anew(&at) {
+            let _ = fs::remove_dir(&at);
+        }
+    }
+}
+
 /// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it. None when it has
 /// written nothing.
 fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let dir = &found.dir.clone();
     let (system, work, home) = (dir.join("system/top"), dir.join("files"), dir.join("home"));
     without_the_sandboxes_own(&system, &found.made);
+    without_the_place_of_the_work(&home, [Some(found.made.work()), found.made.start().as_deref()]);
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
     let (has_system, has_work, has_home) = (holds(&system), holds(&work), holds(&home));
     if !has_system && !has_work && !has_home {
@@ -737,6 +756,17 @@ fn runs(dir: &Path) -> Option<PathBuf> {
     fs::read_to_string(dir.join("cgroup")).ok().map(|cgroup| PathBuf::from(cgroup.trim())).filter(|cgroup| cgroup.exists())
 }
 
+/// Set for the `cardboard in` that `cardboard start` starts: should a command have got into the box first, this one
+/// is not to join it and be waited for.
+const STARTED: &str = "CARDBOARD_STARTED";
+
+fn running_already(name: &str) -> String {
+    format!(
+        "{name} is running a command already: `cardboard in {name} -- COMMAND` runs one beside it, and `cardboard stop \
+         {name}` ends it"
+    )
+}
+
 /// `cardboard start NAME ...`: a command in the box that goes on when this program has ended. It is `cardboard in`
 /// with the same words, in a session of its own, with nothing to read, and with what it says kept in a file of the
 /// box. Comes back once the box runs the command, with nothing, or with the command's exit code when it has ended
@@ -746,17 +776,14 @@ pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
     use std::process::{Command, Stdio};
     let found = found(name)?;
     if runs(&found.dir).is_some() {
-        return Err(format!(
-            "{name} is running a command already: `cardboard in {name} -- COMMAND` runs one beside it, and `cardboard \
-             stop {name}` ends it"
-        ));
+        return Err(running_already(name));
     }
     let said = found.dir.join("said");
     let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
     let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
     let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
     let mut c = Command::new(me);
-    c.arg("in").arg(name).args(words).stdin(Stdio::null()).stdout(out).stderr(err);
+    c.arg("in").arg(name).args(words).env(STARTED, "1").stdin(Stdio::null()).stdout(out).stderr(err);
     // A session of its own: a terminal that closes, or a stop that is meant for whoever started it, is not its.
     // SAFETY: one call that is allowed between fork and exec.
     unsafe {
@@ -829,15 +856,19 @@ pub fn stop(name: &str) -> Result<bool, String> {
         false
     };
     // Told once, it tells its command and waits ten seconds. Told again, it ends the sandbox.
+    let mut told = false;
     for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
         let Some(pid) = holder() else {
+            // Held by no command: by a mark, a fork or a taking out, which is over in a moment, or by a command
+            // that was told to end and is ending.
             return match waited(3) {
-                true => Ok(true),
+                true => Ok(told),
                 false => Err(format!(
                     "{name} is in use, and by nothing that `cardboard in {name}` started; try again in a moment"
                 )),
             };
         };
+        told = true;
         // SAFETY: a signal to a process that was just read to be this program, holding this box.
         unsafe { libc::kill(pid, libc::SIGTERM) };
         if waited(seconds) {
@@ -895,6 +926,11 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
                     "{name} is running a command, and another one joins its sandbox: who it is, its limits and its \
                      network are the first one's, so leave out {option}"
                 ));
+            }
+            // A command that was started and is not waited for is the box's own, and joins nothing: whoever started
+            // it was told that the box runs it.
+            if std::env::var_os(STARTED).is_some() {
+                return Err(running_already(name));
             }
             let begun = begins(&dir, name, room, None, command, true)?;
             let start = made.start();
@@ -1097,4 +1133,28 @@ pub fn drop(names: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_the_work_is_shown_at_is_no_writing_of_the_box() {
+        let home = std::env::temp_dir().join(format!("cardboard-home-top-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("code/app")).unwrap();
+        fs::create_dir_all(home.join("srv/start")).unwrap();
+        fs::write(home.join("srv/kept"), "the box's").unwrap();
+        let shown = [Some(Path::new("/home/user/code/app")), Some(Path::new("/home/user/srv/start"))];
+        without_the_place_of_the_work(&home, shown);
+        // What the sandbox made is gone, with the way to it. A folder on the way that the box wrote in stays.
+        assert!(!home.join("code").exists() && !home.join("srv/start").exists());
+        assert_eq!(fs::read_to_string(home.join("srv/kept")).unwrap(), "the box's");
+        // Work that is shown elsewhere has nothing in a home folder's top, whatever lies there by that name.
+        fs::create_dir_all(home.join("work")).unwrap();
+        without_the_place_of_the_work(&home, [Some(Path::new("/work")), None]);
+        assert!(home.join("work").is_dir());
+        fs::remove_dir_all(home).unwrap();
+    }
 }

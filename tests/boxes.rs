@@ -1130,14 +1130,24 @@ fn a_host_that_is_read(dir: &Path) -> (PathBuf, u16, std::sync::Arc<std::sync::M
             std::thread::spawn(move || {
                 let Ok(mut session) = rustls::ServerConnection::new(settings) else { return };
                 let mut stream = rustls::Stream::new(&mut session, &mut client);
-                let (mut head, mut some) = (vec![], [0u8; 4096]);
-                while !head.windows(4).any(|end| end == b"\r\n\r\n") {
-                    match stream.read(&mut some) {
-                        Ok(n) if n > 0 => head.extend_from_slice(&some[..n]),
-                        _ => return,
+                // A request for /again is answered on a connection that stays, for a program that makes several
+                // requests on one. Any other is answered and the connection closed.
+                let mut head = loop {
+                    let (mut head, mut some) = (vec![], [0u8; 4096]);
+                    while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                        match stream.read(&mut some) {
+                            Ok(n) if n > 0 => head.extend_from_slice(&some[..n]),
+                            _ => return,
+                        }
                     }
-                }
-                heard.lock().unwrap().push(String::from_utf8_lossy(&head).into_owned());
+                    if !head.starts_with(b"GET /again") {
+                        break head;
+                    }
+                    heard.lock().unwrap().push(String::from_utf8_lossy(&head).into_owned());
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\nfrom a host\n");
+                    let _ = stream.flush();
+                };
+                heard.lock().unwrap().push(String::from_utf8_lossy(&std::mem::take(&mut head)).into_owned());
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nfrom a host\n");
                 stream.conn.send_close_notify();
                 let _ = stream.conn.write_tls(stream.sock);
@@ -1678,8 +1688,8 @@ fn a_command_asks_for_the_use_of_a_value_that_was_offered_and_never_holds_it() {
         r#"until curl -sS -m 5 -H "Authorization: Bearer $TOKEN" https://{host}/ok 2> /dev/null; do sleep 0.1; done"#
     );
     assert_eq!(in_box(&call).0, "from a host");
-    let got = got.lock().unwrap().clone();
-    assert!(got.len() == 1 && got[0].contains("Bearer the real value\r\n"), "{got:?}");
+    let reached = got.lock().unwrap().clone();
+    assert!(reached.len() == 1 && reached[0].contains("Bearer the real value\r\n"), "{reached:?}");
     assert!(in_box("echo $TOKEN").0.starts_with("cardboard-stand-in-"));
     assert_eq!(in_box("cardboard ask value TOKEN"), ("TOKEN is put into this box's requests already".to_string(), Some(0)));
     // A variable of whoever started the box that was not offered is asked of nobody.
@@ -1717,6 +1727,41 @@ fn a_command_asks_for_the_use_of_a_value_that_was_offered_and_never_holds_it() {
         )),
         "{told}"
     );
+
+    // A connection that stood before the yes. Here the host is read from the start, because a rule names it, so a
+    // program reaches it and is sent on with the stand-in. One that makes several requests on one connection, as
+    // most do, has the value put in from the request after the yes on, and not only on a connection it opens later.
+    let rule = format!("GET {host}/*");
+    let mut second = entered(&["--ask", "--request", &rule, "--offer", &offer]);
+    until("the second command to run", || running.exists());
+    let script = format!(
+        r#"
+import http.client, os, subprocess
+one = http.client.HTTPSConnection("127.0.0.1", {port})
+def get(path):
+    one.request("GET", path, headers={{"Authorization": "Bearer " + os.environ["TOKEN"]}})
+    return one.getresponse().read()
+get("/again/before")
+subprocess.run(["cardboard", "ask", "value", "TOKEN"], check=True, stdout=subprocess.DEVNULL)
+get("/again/after")
+print("both on one connection")
+"#
+    );
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| inside(&dir, "a", &[], &["python3", "-c", &script]));
+        let listed = || out(&cardboard(&dir, &["asked", "a"]));
+        until("the second asking to be listed", || listed().contains("the use of TOKEN"));
+        let n = listed().split_whitespace().next().unwrap().to_string();
+        assert_eq!(said(&["answer", "a", &n, "yes"]).1, Some(0));
+        assert_eq!(asker.join().unwrap(), ("both on one connection".to_string(), Some(0)));
+    });
+    let heard = got.lock().unwrap().clone();
+    let again: Vec<&String> = heard.iter().filter(|request| request.starts_with("GET /again")).collect();
+    assert_eq!(again.len(), 2, "{heard:?}");
+    assert!(again[0].contains("Bearer cardboard-stand-in-") && again[1].contains("Bearer the real value\r\n"), "{again:?}");
+    assert!(Command::new("kill").arg(second.id().to_string()).status().unwrap().success());
+    let _ = second.wait();
+    until("the box to be idle again", || !running.exists());
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 
@@ -1765,6 +1810,13 @@ fn an_image_that_wants_a_password_is_fetched_with_the_one_that_is_kept_for_its_r
     fs::remove_file(settings.join("config.json")).unwrap();
     let (told, code) = with(Some(&keeps(right)), &["image", "pull", &each_time, "--as", "each"]);
     assert_eq!((told.as_str(), code), ("image: each", Some(0)));
+    // What a registry says of where its passes are handed out is asked only when it is an address that is reached
+    // over TLS, or the registry itself on this machine: not a file of this machine, and not an option of curl's.
+    for (image, place) in [("elsewhere", "file:///etc/hostname"), ("option", "-K/etc/hostname")] {
+        let (told, code) = with(Some(&keeps(right)), &["image", "pull", &format!("{host}/test/{image}:1")]);
+        let named = told.contains(&format!("says its passes are handed out at `{place}"));
+        assert!(code == Some(4) && named && told.contains("which is not reached over TLS, so it was not asked"), "{told}");
+    }
     // An image that anyone is handed is fetched as before, whatever is kept, and the password is in no file of the
     // store: not with the image, and not in the box's record.
     let (told, code) = with(Some(&keeps(wrong)), &["image", "pull", &format!("{host}/test/small:1")]);
