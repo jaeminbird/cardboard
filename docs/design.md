@@ -51,8 +51,10 @@ takes the writes and belongs to the box alone.
   changed, as shaketable's marks are now.
 - **Installing** as root writes into the top of `/`. Sealed, that is a layer other boxes can stand on: an agent's
   set-up, done once.
-- **A stack stays short.** One overlay takes about a hundred layers by the means used here, so old step layers are
-  merged into one when a stack grows past a limit.
+- **A stack stays short.** An overlay is handed its layers as one line of text that has to fit into a page of
+  memory, so how many it takes depends on how long their paths are: about fifty in a store under a home folder.
+  When a box would stand on more, its older marks are laid together as one layer, with what they delete carried
+  along, and the box stands on that. The marks keep their own layers, so the box still goes back to each.
 
 ### 2. What holds a box is a boundary, and there are three
 
@@ -116,7 +118,7 @@ Each one ships by itself and leaves shaketable working.
 | Stage | State |
 |---|---|
 | 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard machine`. A repository of its own since 2026-12-28 |
-| 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Planned: merging old marks into one, and shaketable's copies as boxes |
+| 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Old marks are laid together when a box stands on more layers than one mount takes. Planned: shaketable's copies as boxes |
 | 3. The Landlock boundary | Planned |
 | 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did, and asking from inside for a host, for memory and for processes. Planned: asking for a request and a value |
 | 5. A machine of its own | Planned |
@@ -142,9 +144,9 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | For agents | The box as the place the agent itself runs: the folder at its outside path, nothing of cardboard's own on standard output | Done, see [`agents.md`](agents.md). Planned, next: a real agent run in a box from start to end |
 | For agents | The timeline, as lines of JSON outside the box: commands, file changes, connections, values put in | Done, see [`record.md`](record.md) |
 | For agents | Requests from inside: hosts and requests first, then values, then limits | Hosts, and the limits on memory and processes, are Done, see [`gate.md`](gate.md#asking-from-inside). Planned: requests, values |
-| For agents | The same calls for programs: `--json` everywhere, then an MCP server | Planned |
+| For agents | The same calls for programs: `--json` everywhere, then an MCP server | `--json` on every command that lists or reads is Done, see [`agents.md`](agents.md#for-a-program-that-starts-boxes). Planned: an MCP server |
 | Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
-| Layers | Merging old marks into a new layer, with what they delete carried along | Planned, stage 2 |
+| Layers | Merging old marks into a new layer, with what they delete carried along | Done |
 | Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Planned |
 | Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Planned, stage 3 |
 | Boundaries | libkrun as the first machine to try, with the box's top inside the guest | Planned, stage 5 |

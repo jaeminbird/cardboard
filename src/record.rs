@@ -73,6 +73,11 @@ fn lean(value: Value) -> Option<Value> {
     }
 }
 
+/// One line for a program to read, as the lines of a record are written: what has nothing in it is left out.
+pub fn line(of: Value) -> String {
+    lean(of).unwrap_or(Value::Object(Map::new())).to_string()
+}
+
 /// The lines of a record as they are kept, the oldest first. A box that was put up before boxes kept one has none.
 pub fn kept(dir: &Path) -> Vec<String> {
     let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
@@ -260,6 +265,10 @@ pub fn told(kept: &str) -> String {
             let how = text("refused").map_or(format!("sent on{values}"), |status| format!("not sent on: {status}"));
             let (method, path) = (text("method").unwrap_or("?"), text("path").unwrap_or(""));
             format!("{} asked {} for {method} {path}: {how}", text("id").unwrap_or("?"), text("host").unwrap_or("?"))
+        }
+        Some("laid_together") => {
+            let layers = crate::count::of(number("layers").unwrap_or(0) as usize, "layer");
+            format!("{layers} up to {} laid together as one to stand on", mark(number("up_to")))
         }
         Some("back") => format!("back to {}", mark(number("to"))),
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),

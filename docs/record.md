@@ -46,6 +46,7 @@ will come.
 | `asked` | A command asked from inside for a host or a higher limit, and that was settled | `id` of the command the box was running, `n` (the asking's number, when somebody was asked), `for` (`host`, `memory` or `processes`), `host`, or `amount` and what the box `has`, `why` (the box's own words), `answer` (`yes`, `no` or `none`), `by` (`answer`, `rule` or `nobody`), `seconds` it waited, and `problem` when a yes could not be done |
 | `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
 | `forked` | A second box was made over this one's layers | `to`, `mark` |
+| `laid_together` | A box stood on more layers than one mount takes, and its older marks were laid together | `up_to` (the last mark that is in it), `layers` (how many were laid together), `layer` |
 | `back` | The box went back | `to`, the mark it holds again. Without it, what it stood on at first |
 
 Of a command:

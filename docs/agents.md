@@ -99,6 +99,25 @@ Everything above is written down as it happens, outside the box: each command wi
 asked for, the values that were put in, and each mark with the files it sealed. `cardboard log NAME` reads it.
 See [`record.md`](record.md).
 
+## For a program that starts boxes
+
+A harness starts boxes with the same commands a person types. What it reads back comes as JSON, one object in a
+line, with what has nothing in it left out:
+
+| Command | One line for each |
+|---|---|
+| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `at` (the mark its tops lie over), `marks`, and `running` while a command runs in it |
+| `cardboard history NAME --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
+| `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path` |
+| `cardboard log NAME --json` | thing the box did, see [`record.md`](record.md) |
+| `cardboard asked NAME --json` | asking that waits, see [`gate.md`](gate.md#asking-from-inside) |
+| `cardboard image list --json` | image: `name`, `made`, `from`, `checksum` |
+| `cardboard machine --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `{"boxes": true}` or `false` |
+
+A command in a box is `cardboard in`: its output is the command's, its exit code the command's, and what else there
+is to know of it is in the record under the command's `id`. What a command lists is no interface to build on
+without `--json`: the words may change.
+
 ## What has been run
 
 The tests run a program in a box that hands on what it reads, with every value a byte can have and more bytes than

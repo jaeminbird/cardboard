@@ -40,6 +40,12 @@ has been a repository of its own since 2026-12-28.
   higher limit. On a yes the limit of the running box is raised.
 - A stop that is sent to `cardboard in` is passed on to the command, which has ten seconds to end by itself
   before everything in the box is ended. A second stop ends it at once. It used to be ended at once.
+- `--json` on `list`, `history`, `changed`, `image list` and `machine`, as on `log` and `asked`: one JSON object
+  in a line for a program to read.
+- A box has as many marks as are made. When it would stand on more layers than one mount takes, its older marks
+  are laid together as one layer to stand on, and each can still be gone back to. What bounds a mount is the
+  length of the line of text it is handed, about fifty layers in a store under a home folder, and not the hundred
+  layers that were counted before: a box with fifty marks did not start.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

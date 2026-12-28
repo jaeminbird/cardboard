@@ -56,6 +56,12 @@ entries:
 | Going back to the first mark | 0.003 s |
 | Two boxes taken apart | 0.032 s |
 
+Laying marks together, on the same machine (one round, a build that is not optimised, ext4, the store under a
+home folder): the 56th mark of a box was the first for which the line was too long. It laid 47 marks together,
+one of them of 4,000 files and 200 MB, in 0.136 s, where a mark that lays nothing together took 0.005 s. The
+store then held the 200 MB twice, since ext4 shares nothing between two files. A command in the box afterwards
+took 0.06 s.
+
 What a box changed, on the same machine (one round, with a build that is not optimised), over a folder of 1.5 GB
 in 51,303 entries:
 
@@ -111,6 +117,12 @@ this repository. Package managers as root in a sandbox of the user's own, which 
 of Landlock alone, which ran the twelve tasks at about native speed; what hosted runners and the development
 machine have for a machine of its own (KVM for root on x86-64 runners, none on ARM64); and how many layers one
 overlay takes (100 were mounted and 400 were not).
+
+That last number was taken with short paths, and it is not a number of layers. On 2026-12-28 a box with 50 marks
+did not start on the development machine: bubblewrap hands an overlay its layers as one line of text, with the
+folders it writes to, and at 4,629 characters the line was longer than a page of 4,096 bytes. In a store under a
+home folder that is about fifty layers. cardboard measures the line now, and lays a box's older marks together
+when it would be too long.
 
 ## What has not been measured
 
