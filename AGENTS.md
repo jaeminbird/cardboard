@@ -1,8 +1,7 @@
 # Working on cardboard
 
-Linux only. [`README.md`](README.md) says what it is, [`docs/design.md`](docs/design.md) why it is built this way and
-what comes next, and [`NOTES.md`](NOTES.md) where the work stands, what the owner decided and what went wrong
-before. Read `NOTES.md` first when you pick the work up.
+Linux only. [`README.md`](README.md) says what it is, and [`docs/design.md`](docs/design.md) why it is built this
+way, what is built of it and what comes next.
 
 ## Layout
 
@@ -34,7 +33,6 @@ packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is writt
 tests/boxes.rs     real boxes: five tests, with a registry of their own (tests/boxes/registry.py) and a small
                    static program that is run inside (tests/boxes/probe.rs)
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), measured.md
-research/          how it came about: dated folders, records of their day
 ```
 
 ## Commands

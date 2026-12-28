@@ -4,7 +4,7 @@
 //! the box's own top, which lies over every layer: whatever a layer has there, the sandbox finds what was put here.
 //!
 //! bubblewrap before 0.12.0 is reported to follow such links out of the root it is given (see
-//! `research/2026-12-27-cardboard/notes/boundaries.md`). This does not depend on which bubblewrap is used.
+//! the note on boundaries that `docs/design.md` names). This does not depend on which bubblewrap is used.
 
 use std::fs;
 use std::path::Path;

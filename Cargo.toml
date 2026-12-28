@@ -11,8 +11,8 @@ keywords = ["containers", "sandbox", "agents", "overlay", "rootless"]
 categories = ["command-line-utilities", "development-tools", "virtualization"]
 # Not on crates.io until the owner says so.
 publish = false
-# What a published crate should not carry: working notes and the workflows.
-exclude = ["/research", "/.github", "/NOTES.md"]
+# What a published crate should not carry.
+exclude = ["/.github"]
 
 [dependencies]
 libc = "0.2"
