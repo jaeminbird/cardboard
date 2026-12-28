@@ -1,0 +1,29 @@
+# Changelog
+
+## Unreleased
+
+What is there, none of it released yet. cardboard began on 2026-12-27 as a crate in shaketable's repository and
+has been a repository of its own since 2026-12-28.
+
+- `cardboard image pull IMAGE`, `image add NAME --from DIR|ARCHIVE|-`, `image list`, `image drop`. An image is
+  fetched by its name from its registry. Its parts are fetched and unpacked at the same time, each in a sandbox
+  that can write to that part's folder alone, held against its checksum as it goes by, and kept once under that
+  checksum. A registry that is busy is asked again.
+- `cardboard make NAME [--image IMAGE] [--of DIR]`: a box, with the image's system at `/` and the folder at
+  `/work`, each under a layer of the box's own. An image that is not here is fetched.
+- `cardboard in NAME [OPTIONS] [-- COMMAND]`: a command in the box, as you or with `--as-root` as root over the
+  box's own system, which installs with apt, apk and dnf. Without a command, the one the image names, or a shell.
+  The image's variables are the command's. A second `in` joins a running box.
+- `--network`, `--allow HOST`, `--request 'METHODS HOST/PATH'` and `--secret NAME@HOST`: what a box may reach, held
+  outside it.
+- `--memory`, `--processes`, `--cpus`, `--disk`, `--env`, `--tool`.
+- `cardboard mark`, `fork`, `back` and `history`: what a box wrote is sealed by a rename as a layer that is never
+  written to again, a second box stands on the same layers, and a box goes back to any mark with nothing lost.
+- `cardboard list`, `drop`, `machine`.
+- A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
+  that a link in an image decides nothing.
+- The sandbox is a library too, `cardboard::sandbox`, which shaketable's copies and checks run in.
+
+Changed when it became a repository of its own: `CARDBOARD_BWRAP` and `CARDBOARD_BWRAP_USE` are what
+`SHAKETABLE_BWRAP` and `SHAKETABLE_BWRAP_USE` were, and the stand-in for a value is spelled
+`cardboard-stand-in-...`.

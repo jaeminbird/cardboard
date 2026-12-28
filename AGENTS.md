@@ -1,0 +1,82 @@
+# Working on cardboard
+
+Linux only. [`README.md`](README.md) says what it is, [`docs/design.md`](docs/design.md) why it is built this way and
+what comes next, and [`NOTES.md`](NOTES.md) where the work stands, what the owner decided and what went wrong
+before. Read `NOTES.md` first when you pick the work up.
+
+## Layout
+
+```
+src/main.rs        the `cardboard` command: its usage text, its arguments, the exit code for each kind of error
+src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
+src/boxes.rs       boxes: make, in (and joining), mark, fork, back, history, list, drop
+src/image.rs       images: taken in from a folder or an archive, or fetched; the parts kept by checksum, what a
+                   part deletes turned into what an overlay reads, clearing parts no image is made of
+src/fetch.rs       a registry: an image's name, the pass, the list for this machine, a part streamed and held
+                   against its checksum, what an image says of itself
+src/store.rs       where images, parts, layers and boxes are kept, and names that are safe as folder names
+src/kept.rs        the cache folder, for what can be made again
+src/count.rs       a number with its noun, in the singular when there is one
+src/sandbox/mod.rs     one sandbox: what it is given (`Place`, `System`, `Means`), how it is started and what it
+                       says when it is over (`Stayed`)
+src/sandbox/bwrap.rs   the bubblewrap command line, the bubblewrap that is used (the system's or the carried one)
+src/sandbox/inside.rs  the first program in a sandbox, which is this program: who the command is, the filter, exec
+src/sandbox/filter.rs  the filter on calls, written out as BPF for x86-64, ARM64 and 32-bit x86
+src/sandbox/places.rs  every place a box mounts something, made real in the box's top before a command
+src/sandbox/cgroup.rs  the limits, through `systemd-run --user`
+src/sandbox/proxy.rs   the list of hosts, for programs that ask a proxy
+src/sandbox/direct.rs  the list of hosts, for programs that do not: names answered inside, sockets held outside
+src/sandbox/secret.rs  values that stay outside and requests that are named: the box's TLS ended outside it
+src/sandbox/join.rs    a second command in a running sandbox
+src/sandbox/tty.rs     the terminal a command gets when this program is on one
+build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
+packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
+tests/boxes.rs     real boxes: five tests, with a registry of their own (tests/boxes/registry.py) and a small
+                   static program that is run inside (tests/boxes/probe.rs)
+docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), measured.md
+research/          how it came about: dated folders, records of their day
+```
+
+## Commands
+
+CI runs exactly this, on Ubuntu 26.04:
+
+```
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo check --locked --target x86_64-unknown-linux-musl     # what a release is built for
+cargo test --locked
+```
+
+The tests start real sandboxes. They need bubblewrap 0.11 or later, python3, curl, tar, `systemd-run --user` and
+Rust's musl target (`rustup target add x86_64-unknown-linux-musl`), with which they build the static program that
+runs in a box. `cardboard machine` says whether a machine has what they need. Run them in a tree that is a git
+repository: the tests' folders lie under `target/`.
+
+The lint needs Linux too: one dependency, ring, has C code.
+
+## Rules
+
+- **No test reaches the network.** Fetching is tested against `tests/boxes/registry.py`. Real registries are for
+  the `box` job in CI, which is where the timings beside Docker come from.
+- **Every number names its machine and how many rounds it was.** What was not measured is said. No number is
+  worked out from two others.
+- **Held against several tools, never one:** Docker, Podman, gVisor, Sandlock, Firejail, Agent Substrate, whichever
+  a reader would otherwise reach for. And no section on what other tools do better: close the gap, or say once
+  what the design needs.
+- A message says what to write next, as one instruction.
+- A new option changes three places together: the usage text in `src/main.rs`, `README.md` or a file in `docs/`,
+  and `CHANGELOG.md`.
+- No new dependency unless it saves more than it costs. There are six.
+- After touching `src/sandbox/` or `src/fetch.rs`, rehearse the release (`gh workflow run release.yml`): it is the
+  only place where the program is built and the tests run on ARM64, and where the carried bubblewrap is used on
+  an Ubuntu whose own is too old.
+- Commit messages are plain sentences that say what changed. No emoji anywhere, and no line that names a tool as
+  an author.
+
+## Done means
+
+1. The commands above pass.
+2. What you did not run, you say you did not run.
+3. A change goes in by a branch and a pull request, merged after its checks have passed and not before:
+   `gh pr checks N --watch` ends with 0 and lists no failure.

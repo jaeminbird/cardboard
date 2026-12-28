@@ -1,0 +1,165 @@
+# cardboard: a container system built for agents
+
+Written on 2026-12-27 as the plan the owner agreed to in outline, in shaketable's repository, where cardboard began
+as a crate. It is kept up to date here: "Where it stands" below says what is built. The experiments it stands on are
+in [`../research/2026-12-27-cardboard/experiments.md`](../research/2026-12-27-cardboard/experiments.md).
+
+## What it is for
+
+The owner's words: "easy teardown and spinup like a copy w the benefits of a container", and "beat docker and
+sandlock on their own turf". And the name: cardboard, because a cardboard box is quick to put up and take apart,
+light, and can be made into whatever shape the task needs.
+
+Those are the three tests of every decision here:
+
+| Property | What it means here | Where it is measured |
+|---|---|---|
+| Quick to put up and take apart | A box from nothing to its first command in hundredths of a second, gone as fast | First command, 200 at once, ending 200 |
+| Light | One file to install, no daemon, no root, no image to build | What it adds to a clean machine |
+| Any shape | The same box on a machine with namespaces, without them, or behind its own kernel; from any image; with or without root inside | Which machines it starts on, and what each shape costs |
+
+## Why not go on from the copy
+
+shaketable's copy is one folder of changes over one built folder, in a sandbox made of namespaces. Two things the
+owner wants do not fit that:
+
+- **What a container has:** an image by name, root inside, installing as it goes. Each would be one more special
+  case beside the one folder of changes.
+- **Where Sandlock starts:** on a machine that forbids namespaces a copy has nothing to fall back on.
+
+So two parts of the design become things that can vary, where the copy had one fixed answer for each.
+
+## The design
+
+### 1. What a box holds is a stack of layers
+
+A layer is a folder of files and a few lines about it. There are three kinds:
+
+| Kind | Where it comes from | Written to? |
+|---|---|---|
+| Image | Unpacked from an image by its name, once, for every box that names it | Never |
+| Folder | A folder of yours, used where it lies: your built repository | Never by a box |
+| Step | The top of a box, sealed | Never again |
+
+A box is a short list of mounts. Each mount is a place in the box (`/`, `/work`), a stack of layers, and a top that
+takes the writes and belongs to the box alone.
+
+- **Putting a box up** is writing down its stacks. Nothing is copied.
+- **Forking** is a new box over the same stacks.
+- **A mark** seals the tops: each becomes a step layer and a new, empty top is laid over it. Between two commands
+  that is a rename. While a command runs the layers under it cannot change, so a mark then is a copy of what
+  changed, as shaketable's marks are now.
+- **Installing** as root writes into the top of `/`. Sealed, that is a layer other boxes can stand on: an agent's
+  set-up, done once.
+- **A stack stays short.** One overlay takes about a hundred layers by the means used here, so old step layers are
+  merged into one when a stack grows past a limit.
+
+### 2. What holds a box is a boundary, and there are three
+
+| Boundary | Made of | Starts where | Costs |
+|---|---|---|---|
+| Namespaces | bubblewrap, an overlay, a network of its own, a cgroup | Where user namespaces are allowed | Work 1.1 to 1.25 times no sandbox, the first command 0.02 to 0.03 s |
+| Landlock | Landlock, a seccomp filter, and a whole copy of the files | Wherever the kernel is 5.13 or later: also inside most containers, where the first does not start | Work at the speed of no sandbox; putting up 3 s and 1.3 GB for a 1.3 GB repository |
+| A machine of its own | A small virtual machine on KVM | Where `/dev/kvm` can be opened | Not measured yet |
+
+The same box, the same commands, the same gate. A box says which boundary it wants, or takes the first that this
+machine has. `cardboard machine` says which those are.
+
+Inside the namespace boundary a command is either the user it is outside, or root: id 0 in a namespace of one id,
+with the filter that answers "done" to `chown` and to becoming another user. That is enough for apt, apk and dnf
+(see the experiments). Where the machine has `newuidmap`, a range of ids can come later, for the programs that
+check what they were given.
+
+### 3. One gate outside every boundary
+
+What shaketable has already, moved to stand outside whichever boundary is in use: the list of hosts, the values
+that stay outside (`--secret`), the requests that may be made (`--request`). Two things are new:
+
+- **Requests from inside.** A command asks for a host, a value or more memory. Whoever started the box, a person or
+  a program, says yes or no. Every asking is kept.
+- **A timeline.** Every command, every change to the files and every request of a box, in one list.
+
+### 4. No daemon, no root
+
+As now: nothing runs while no command runs, everything a box is lies in files under the user's own folder, and the
+program is one static file.
+
+## What it is held against
+
+Each stage ends with these measured on hosted runners, in one table, beside Docker, Podman, gVisor and Sandlock:
+
+| | Now, as shaketable | Docker | Sandlock 0.9.3 | What cardboard has to reach |
+|---|--:|--:|--:|---|
+| Added to a clean machine | 0 packages, 2 MB | 43 packages, 109 MB | 0 packages, 14.5 MB | Stay under 5 MB |
+| The first command, in a new box | 0.03 s | 0.25 s with the image there | 0.01 s | 0.03 s by namespaces; as Sandlock by Landlock |
+| 200 serving | 8.8 s | 22.2 s | 7.2 to 7.5 s | No slower than now |
+| Ending 200 | 0.2 to 0.9 s | 9.5 s | 0.14 s | No slower than now |
+| The twelve tasks | 1.1 to 1.25 times | 1.2 to 1.4 times | 9 to 19 times | No slower than now |
+| From an image's name to a command in it | not there | measured with stage 1 | not there | No slower than `docker run` with the image not yet fetched |
+| Installing git as root inside | not there | 14.5 s on Ubuntu | not there | No slower than in a container |
+| Starts on a machine that forbids namespaces | no | no | yes | yes, by Landlock |
+
+## The stages
+
+Each one ships by itself and leaves shaketable working.
+
+| Stage | What is built | Done when |
+|---|---|---|
+| 1. Layers and boxes | A crate `cardboard` beside shaketable in one workspace: the layer store, an image by name, a box with `/` and `/work`, a command in it as the user or as root | `cardboard in NAME --image ubuntu:26.04 --as-root -- apt-get install -y git` works on a hosted runner, and the table above has its two new rows |
+| 2. Marks, forks and shaketable on top | Marks as sealed layers, fork, going back; shaketable's copies become boxes | shaketable's own tests pass on cardboard, and its history costs a rename where it cost a copy |
+| 3. The Landlock boundary | A box where namespaces are forbidden | The same commands pass inside a Docker container, where a copy does not start |
+| 4. The gate | Requests from inside, and the timeline | An agent asks for a host from inside, is given it, and the timeline shows it |
+| 5. A machine of its own | The third boundary | A box on KVM runs the twelve tasks, and its cost is in the table |
+
+## Where it stands, 2026-12-28
+
+| Stage | State |
+|---|---|
+| 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard machine`. A repository of its own since 2026-12-28 |
+| 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done. Planned: merging old marks into one, and shaketable's copies as boxes |
+| 3. The Landlock boundary | Planned |
+| 4. The gate | The hosts, the values and the requests are there for boxes. Planned: requests from inside, the timeline |
+| 5. A machine of its own | Planned |
+
+Measured against the table above, one round each on a hosted runner: from an image's name to a command in it with
+the image not yet fetched, 1.6 s for Python 3.13 where `docker run` took 4.6 s, 7.8 s for Node 24 where it took
+29.1 s, and 2.0 s for Ubuntu 26.04 where it took 2.0 s. Installing git as root in a box took 17.3 s on Ubuntu,
+1.0 s on Alpine and 18.1 s on Fedora. All of it is in [`measured.md`](measured.md).
+
+## What the research added
+
+Three notes were written from primary sources on 2026-12-27 and 28:
+[`boundaries.md`](../research/2026-12-27-cardboard/notes/boundaries.md),
+[`layers.md`](../research/2026-12-27-cardboard/notes/layers.md) and
+[`for-agents.md`](../research/2026-12-27-cardboard/notes/for-agents.md). Nothing in them was run. What was taken from them, and what is next:
+
+| From | What | State |
+|---|---|---|
+| Boundaries | A link in an image must not decide where a box mounts: every such place is made real in the box's top first | Done |
+| Boundaries | The filter: netlink for routing alone, socket pairs local alone, no out-of-band data, a ceiling on call numbers | Done |
+| Layers | The store is the user's alone; set-user-ID bits are dropped from a sealed layer; an image's own list is held against its checksum | Done |
+| Layers | Marks by rename, never changing a sealed layer, layers removed by a rename first | Done |
+| For agents | What an image says of itself is honoured: its variables and its command | Done |
+| For agents | The box as the place the agent itself runs: the folder at its outside path, nothing of cardboard's own on standard output | Planned, next |
+| For agents | The timeline, as lines of JSON outside the box: commands, file changes, connections, values put in | Planned, stage 4 |
+| For agents | Requests from inside: hosts and requests first, then values, then limits | Planned, stage 4 |
+| For agents | The same calls for programs: `--json` everywhere, then an MCP server | Planned |
+| Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
+| Layers | Merging old marks into a new layer, with what they delete carried along | Planned, stage 2 |
+| Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Planned |
+| Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Planned, stage 3 |
+| Boundaries | libkrun as the first machine to try, with the box's top inside the guest | Planned, stage 5 |
+
+What the notes say cardboard should leave alone: being an OCI runtime, speaking Docker's API, building Dockerfiles,
+lazy image formats that need a daemon or root, CRIU, and a supervisor that answers calls.
+
+What they found that nobody has in one tool: an image by name with root inside, no daemon, no root on the machine
+and no KVM, with the whole agent behind the gate. And two things they found nowhere: one way of asking from inside
+that covers hosts, values and limits alike, and one open list of everything a box did.
+
+## What is not decided
+
+- Which program is the small virtual machine: Firecracker, Cloud Hypervisor or libkrun. To be measured in stage 5.
+- When shaketable takes cardboard from this repository. It carries a copy of the crate as it was on 2026-12-28.
+- When the repository is made public, and whether the crate goes to crates.io. Both are the owner's to say.
+- The fleet across several machines, which is what Agent Substrate is. One machine first.

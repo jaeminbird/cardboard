@@ -1,0 +1,87 @@
+# What was measured
+
+Every number here is one round unless it says otherwise, with the machine it was taken on. Most were taken on
+GitHub's hosted runners (4 processors, 16 GB, Ubuntu 26.04), so that anyone can take them again.
+
+## Boxes, measured as cardboard
+
+From an image's name to a command in it, with the image not yet fetched, beside `docker run` of the same image
+from the same registry. Hosted runner, 2026-12-28, in the `box` job of `ci.yml`, which takes them again on every
+change:
+
+| Image | Parts | cardboard | `docker run` |
+|---|--:|--:|--:|
+| Alpine 3.25 | 1 | 0.88 s | 1.29 s in the round before; 30 s in this one, the first thing Docker did on the machine |
+| Ubuntu 26.04 | 1 | 2.00 s | 2.00 s |
+| Python 3.13, slim | 4 | 1.64 s | 4.57 s |
+| Node 24 | 8 | 7.82 s | 29.13 s |
+
+- A second box on a fetched image and its first command: 0.02 to 0.11 s, where `docker run` took 0.25 to 0.26 s.
+- A second Python, 3.12, on the same Debian as the first: 1.28 s, with three parts fetched and one that was there.
+- Installing git as root in a box: 17.3 s on Ubuntu 26.04 with apt, 1.0 s on Alpine 3.25 with apk, 18.1 s on
+  Fedora 43 with dnf. In the experiment before cardboard was built, the same in a Docker container took 14.5 s,
+  1.2 s and 15.3 s.
+- Why Docker took as long as it did with the larger images was not looked into.
+
+On the development machine (WSL 2, one round each), with an Ubuntu 26.04 image and a folder of 1.15 GB in 42,668
+entries:
+
+| | |
+|---|--:|
+| A box put up on the image and the folder | 0.005 s |
+| Its first command | 0.05 s |
+| A mark, with 4,000 files and 200 MB written since the last | 0.019 s |
+| A fork, and the fork's first command | 0.005 s, 0.044 s |
+| A command in a box that lies over 21 marks | 0.041 s |
+| Going back to the first mark | 0.003 s |
+| Two boxes taken apart | 0.032 s |
+
+## The sandbox, measured through shaketable
+
+A box is held by the sandbox that shaketable's copies run in: the same code, which was moved here. These were
+taken with `shaketable`, before cardboard had a command of its own. The scripts and the raw results are in
+shaketable's repository, under `bench/` and `bench/results/`. They have not been taken again with `cardboard`,
+and what differs is that a box on an image has one more overlay, for its system.
+
+**Work inside.** Twelve tasks of a developer's day (a build, a test suite, a search, an archive and the like), as
+a multiple of the same tasks with no sandbox:
+
+| | One at a time | Eight at once |
+|---|--:|--:|
+| No sandbox | 3.8 s | 26 s |
+| The sandbox | 4.7 s, 1.25 times | 33 s |
+| Docker | 5.1 s | 34 s |
+| Podman | 4.9 s | 36 s |
+| gVisor | 13.7 s | not taken |
+| Sandlock 0.9.3 | 73.5 s | 144 s |
+
+Across three machines the sandbox took 1.09 to 1.25 times the bare time and Docker 1.18 to 1.36 times.
+
+**Limits.** With 512 MB and 256 processes asked for: the sandbox, Docker and Podman stop a program at 496 MB and
+at about 255 threads. gVisor and Sandlock let 2,000 threads through.
+
+**What it adds to a clean Ubuntu 26.04.** shaketable with the sandbox: no packages, 2.0 MB fetched, 4.2 MB on
+disk. Sandlock: 14.5 MB fetched, 42 MB on disk. Docker from Ubuntu: 38 packages, 76 MB, 287 MB. Docker from
+Docker: 43 packages, 109 MB, 428 MB. Podman: 92 packages, 104 MB, 334 MB. Firejail: 94 packages, 88 MB, 399 MB.
+The first command after installing: 0.03 s, where Docker took 0.25 to 0.68 s and Podman 0.12 to 0.87 s.
+
+**Beside Agent Substrate,** which keeps agents in pods on Kubernetes, on gVisor or in small virtual machines, on
+a hosted runner: it took 2.1 GB and 7 minutes to install and ran 27 pods when idle. A new environment and its first
+command took 0.33 s, where the sandbox took 0.036 s. Fifty at once took 12.8 s after 4.3 s to create them, and 46
+of the 50 came up, where the sandbox took 1.55 s for 50. An idle environment held 12 to 20 MB, where the sandbox
+held 2.2 MB. Its suspend gives all of an environment's memory back, which nothing here does.
+
+## The experiments the design stands on
+
+In [`../research/2026-12-27-cardboard/experiments.md`](../research/2026-12-27-cardboard/experiments.md): package
+managers as root in a sandbox of the user's own, which calls they are refused and what makes them work; a boundary
+of Landlock alone, which ran the twelve tasks at about native speed; what hosted runners and the development
+machine have for a machine of its own (KVM for root on x86-64 runners, none on ARM64); and how many layers one
+overlay takes (100 were mounted and 400 were not).
+
+## What has not been measured
+
+- The twelve tasks, the limits and 200 at once in a box on an image.
+- Memory held by an idle box.
+- Fetching beside Podman, and beside Docker with its other image store.
+- Anything on ARM64 but the test suite.
