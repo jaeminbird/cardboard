@@ -32,8 +32,8 @@ const REFUSED_ENOUGH: u32 = 2;
 const MOST_OF_ANYTHING: u64 = 1 << 22;
 
 /// What the box is to write.
-const HOW: &str = "cardboard ask host HOST[:PORT] | request 'METHODS HOST/PATH' | memory MB | processes N | value NAME  \
-                   [--why WORDS] [--wait SECONDS]";
+const HOW: &str = "cardboard ask host HOST[:PORT] | request 'METHODS HOST/PATH' | memory MB | processes N | disk MB | cpus N \
+                   | value NAME  [--why WORDS] [--wait SECONDS]";
 
 /// What can be asked for.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,7 +55,24 @@ fn so_much(of: Bound, amount: u64) -> String {
     match of {
         Bound::Memory => format!("{amount} MB of memory"),
         Bound::Processes => crate::count::of(amount as usize, "process"),
+        Bound::Disk => format!("{amount} MB of disk"),
+        Bound::Cpus => format!("the time of {}", crate::count::of(amount as usize, "processor")),
     }
+}
+
+/// The word a limit is asked for by.
+fn word(of: Bound) -> &'static str {
+    match of {
+        Bound::Memory => "memory",
+        Bound::Processes => "processes",
+        Bound::Disk => "disk",
+        Bound::Cpus => "cpus",
+    }
+}
+
+/// The limit a word names.
+fn limit(word: &str) -> Option<Bound> {
+    [Bound::Memory, Bound::Processes, Bound::Disk, Bound::Cpus].into_iter().find(|of| self::word(*of) == word)
 }
 
 impl Wanted {
@@ -63,8 +80,7 @@ impl Wanted {
     fn kind(&self) -> &'static str {
         match self {
             Wanted::Host(..) => "host",
-            Wanted::More(Bound::Memory, _) => "memory",
-            Wanted::More(Bound::Processes, _) => "processes",
+            Wanted::More(of, _) => word(*of),
             Wanted::Value(_) => "value",
             Wanted::Request(..) => "request",
         }
@@ -120,8 +136,7 @@ pub fn read(words: &[String]) -> Result<Asking, String> {
             }
             Wanted::Host(list.written().join(","), list)
         }
-        "memory" => amount(Bound::Memory)?,
-        "processes" => amount(Bound::Processes)?,
+        "memory" | "processes" | "disk" | "cpus" => amount(limit(kind).unwrap_or(Bound::Memory))?,
         "value" => {
             let named = !what.is_empty()
                 && !what.starts_with(|c: char| c.is_ascii_digit())
@@ -137,7 +152,7 @@ pub fn read(words: &[String]) -> Result<Asking, String> {
             Wanted::Request(rule.written().join(", "), rule)
         }
         _ => {
-            return Err(format!("`{kind}` can't be asked for; a host, a request, memory, processes and a value can: {HOW}"));
+            return Err(format!("`{kind}` can't be asked for; a host, a request, a higher limit and a value can: {HOW}"));
         }
     };
     let (mut why, mut wait) = (None, WAIT);
@@ -237,8 +252,7 @@ pub fn waiting(of_box: &Path) -> Vec<Value> {
 fn shown(asking: &Value) -> String {
     let amount = asking["amount"].as_u64().unwrap_or(0);
     match asking["for"].as_str() {
-        Some("memory") => so_much(Bound::Memory, amount),
-        Some("processes") => so_much(Bound::Processes, amount),
+        Some(more) if limit(more).is_some() => so_much(limit(more).unwrap_or(Bound::Memory), amount),
         Some("request") => format!("the request {}", asking["request"].as_str().unwrap_or("?")),
         Some("value") => {
             let hosts: Vec<&str> = asking["hosts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -251,11 +265,7 @@ fn shown(asking: &Value) -> String {
 /// What the box has of it now, where what is asked for is more of something.
 fn where_it_has(asking: &Value) -> String {
     let has = |of| asking["has"].as_u64().map_or(String::new(), |has| format!(", where it has {}", so_much(of, has)));
-    match asking["for"].as_str() {
-        Some("memory") => has(Bound::Memory),
-        Some("processes") => has(Bound::Processes),
-        _ => String::new(),
-    }
+    asking["for"].as_str().and_then(limit).map_or(String::new(), has)
 }
 
 /// One asking as a person reads it. The words the box gave are shown as its own, and move no terminal.
@@ -340,6 +350,13 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
             return (0, format!("{host} is on this box's list already"));
         }
         Wanted::Host(..) => None,
+        // No limit on it was set for this box, so it has all there is and nothing is raised.
+        Wanted::More(of, _) if (held.has)(*of) == Some(crate::sandbox::NO_LIMIT) => {
+            return (
+                0,
+                format!("this box has no limit on its {}", if *of == Bound::Cpus { "processor time" } else { word(*of) }),
+            );
+        }
         Wanted::More(of, amount) => match (held.has)(*of) {
             Some(has) if has >= *amount => return (0, format!("this box has {} already", so_much(*of, has))),
             has => has,
@@ -569,7 +586,8 @@ mod tests {
         for (asked, why) in [
             (&[][..], "say what is asked for"),
             (&["host"][..], "say what is asked for"),
-            (&["disk", "4096"][..], "`disk` can't be asked for; a host, a request, memory, processes and a value can"),
+            (&["network", "all"][..], "`network` can't be asked for; a host, a request, a higher limit and a value can"),
+            (&["cpus", "0.5"][..], "cpus 0.5: give a whole number above 0"),
             (&["request", "GET"][..], "request GET: name the methods, the host and the path"),
             (&["request", "GET https://api.example.com/v1"][..], "leave out what stands before the host"),
             (&["request", "G3T", "api.example.com/v1"][..], "a method is a word such as GET"),
@@ -602,13 +620,25 @@ mod tests {
         let ruled = |host: &str| rules.names().iter().any(|under| under == host);
         // A box with 1024 MB of memory, and a limit on processes that nobody can read or raise.
         let memory = Mutex::new(1024u64);
-        let has = |of: Bound| (of == Bound::Memory).then(|| *memory.lock().unwrap());
+        // 2048 MB of disk, which is raised as memory is, and no limit on processor time at all.
+        let disk = Mutex::new(2048u64);
+        let has = |of: Bound| match of {
+            Bound::Memory => Some(*memory.lock().unwrap()),
+            Bound::Disk => Some(*disk.lock().unwrap()),
+            Bound::Cpus => Some(crate::sandbox::NO_LIMIT),
+            Bound::Processes => None,
+        };
         let raise = |of: Bound, to: u64| match of {
             Bound::Memory => {
                 *memory.lock().unwrap() = to;
                 Ok(())
             }
             Bound::Processes => Err("pids.max: no such file".to_string()),
+            Bound::Disk => {
+                *disk.lock().unwrap() = to;
+                Ok(())
+            }
+            Bound::Cpus => Err("nothing to raise".to_string()),
         };
         // One value that was offered, for one host, and one that is put in from the start.
         let put_in = Mutex::new(false);
@@ -765,16 +795,24 @@ mod tests {
             (Some("TOKEN"), Some("yes"), &json!(["api.example.com"]))
         );
         assert_eq!((last[1]["value"].as_str(), last[1]["by"].as_str()), (Some("AWS_SECRET_ACCESS_KEY"), Some("rule")));
+        // More disk is asked for as more memory is, beside what the box has. Where no limit was set there is none
+        // to raise, and nobody is asked.
+        let answerer = answers(10, true);
+        let (code, text) = ask(&["disk", "8192"]);
+        assert_eq!((code, text.as_str()), (0, "given: this box has 8192 MB of disk for as long as its command runs"));
+        assert_eq!(answerer.join().unwrap().0, "10  8192 MB of disk, where it has 2048 MB of disk");
+        assert_eq!(ask(&["disk", "4096"]), (0, "this box has 8192 MB of disk already".to_string()));
+        assert_eq!(ask(&["cpus", "8"]), (0, "this box has no limit on its processor time".to_string()));
         // One kind of request to a host: shown as it is written. A yes adds the rule and opens the host for that
         // alone, on a host that had no rule as on one that had.
         let one = |text: &str| Rules::read(&words(&[text])).unwrap();
-        let answerer = answers(10, true);
+        let answerer = answers(11, true);
         let (code, text) = ask(&["request", "GET api.new.example/v1/*", "--why", "to list them"]);
         let given = "given: GET api.new.example/v1/* may be made for as long as its command runs. Any other request to \
                      api.new.example:443 is answered with 403";
         assert_eq!((code, text.as_str()), (0, given));
         let (shown, answered) = answerer.join().unwrap();
-        assert_eq!(shown, "10  the request GET api.new.example/v1/*  (in the box's own words: to list them)");
+        assert_eq!(shown, "11  the request GET api.new.example/v1/*  (in the box's own words: to list them)");
         assert_eq!(answered, Ok("the request GET api.new.example/v1/*".to_string()));
         assert!(rules.has(&one("GET api.new.example/v1/*")) && listed.now().covers(&one("* api.new.example/").hosts()));
         assert_eq!(
@@ -782,12 +820,12 @@ mod tests {
             (0, "GET api.new.example/v1/* may be made already".to_string())
         );
         // Written as two words, and refused: nothing is added.
-        let answerer = answers(11, false);
+        let answerer = answers(12, false);
         let refused = (1, "refused: POST api.new.example/v1/items is answered with 403 as before".to_string());
         assert_eq!(ask(&["request", "post", "api.new.example/v1/items"]), refused);
         assert_eq!(answerer.join().unwrap().1, Ok("the request POST api.new.example/v1/items".to_string()));
         assert!(!rules.has(&one("POST api.new.example/v1/items")) && rules.count() == 2);
-        let answerer = answers(12, true);
+        let answerer = answers(13, true);
         assert_eq!(ask(&["request", "POST ruled.example/v1/items"]).0, 0);
         assert!(answerer.join().unwrap().1.is_ok() && rules.has(&one("POST ruled.example/v1/items")));
         // A host that is open as a whole is left so, and nobody is asked: a rule would close it to everything else.
@@ -821,7 +859,7 @@ mod tests {
         ];
         assert_eq!(last, want);
         // A request that was refused twice is not asked about a third time, however it is written the third time.
-        for n in [13, 14] {
+        for n in [14, 15] {
             let answerer = answers(n, false);
             assert_eq!(ask(&["request", "DELETE twice.example/v1/items"]).0, 1);
             assert!(answerer.join().unwrap().1.is_ok());
@@ -831,7 +869,7 @@ mod tests {
         // The next command of the box goes on counting where this one stopped: a number is one asking's.
         let desk = Desk::open(&dir).unwrap();
         let held = Held { desk: &desk, ..held };
-        let answerer = answers(15, true);
+        let answerer = answers(16, true);
         assert_eq!(serve(&held, &words(&["host", "later.example"]), &|| true).0, 0);
         assert_eq!(answerer.join().unwrap().1, Ok("a way to later.example".to_string()));
         fs::remove_dir_all(dir).unwrap();

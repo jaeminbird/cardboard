@@ -115,9 +115,14 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   on the way lies on another branch, and `changed` says so.
 - **A folder of the work is named for itself where no file names it:** an empty folder that the box made, and a
   folder that it removed, each with a `/` at its end. Of folders that were removed one inside the other, the
-  highest is named. `take` makes the one and removes the other, unless the folder holds a file by then that the
-  box did not have. A patch carries neither, and says so. A folder that only lost its files is still there, in
-  the box and after `take`. Of a box's system, folders are not named.
+  highest is named. `take` makes the one and removes the other. A folder goes once the files that `changed`
+  lists under it are deleted, from the deepest folder up and only while each is empty, and stays where it holds
+  a file that is not on that list. With a box on a frozen copy, or with `--to` another folder, that is every file
+  the box never had. A box that stands on the folder itself sees the folder as it is now: a file that you put
+  into a folder the box had removed is hidden from the box with the rest, is listed as deleted, and is deleted
+  by `take`. `cardboard changed` says so beforehand. A patch carries neither kind of folder, and says so. A
+  folder that only lost its files is still there, in the box and after `take`. Of a box's system, folders are
+  not named.
 
 ## A command that goes on
 
@@ -198,7 +203,7 @@ line, with what has nothing in it left out:
 | `cardboard history NAME --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
 | `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
 | `cardboard log NAME --json` | thing the box did, see [`record.md`](record.md) |
-| `cardboard asked NAME --json` | asking that waits, see [`gate.md`](gate.md#asking-from-inside) |
+| `cardboard asked NAME --json [--wait SECONDS]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one |
 | `cardboard image list --json` | image: `name`, `made`, `from`, `checksum` |
 | `cardboard machine --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `{"boxes": true}` or `false` |
 
@@ -222,7 +227,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
-| `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json` |
+| `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking |
 | `box_diff`, `box_take` | the box's work as a patch, and written into its folder |
 | `box_answer` | `cardboard answer`: `name`, `asking`, `yes` |
 

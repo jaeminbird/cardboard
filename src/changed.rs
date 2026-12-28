@@ -334,13 +334,27 @@ fn place_in(folder: &Path, path: &Path) -> Result<PathBuf, String> {
     Ok(folder.join(path))
 }
 
-/// Whether a folder holds anything but folders, at any depth. One that can't be read is taken to.
+/// Whether a folder holds anything but folders, at any depth. One that can't be read is taken to, and so is one
+/// with an entry in it that can't be.
 fn holds_files(folder: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(folder) else { return true };
-    entries.flatten().any(|entry| match entry.path().symlink_metadata() {
-        Ok(is) if is.is_dir() => holds_files(&entry.path()),
+    let Ok(mut entries) = fs::read_dir(folder) else { return true };
+    entries.any(|entry| match entry.and_then(|entry| Ok((entry.path(), entry.path().symlink_metadata()?))) {
+        Ok((at, is)) if is.is_dir() => holds_files(&at),
         _ => true,
     })
+}
+
+/// Removes a folder that holds nothing but folders, from the deepest up, each only when it is empty. A file that
+/// was written into it since it was looked at is therefore not removed, and neither is any folder above that file:
+/// nothing is deleted here that was not seen to be an empty folder at the moment it went.
+fn remove_folders(folder: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let at = entry?.path();
+        if at.symlink_metadata()?.is_dir() {
+            remove_folders(&at)?;
+        }
+    }
+    fs::remove_dir(folder)
 }
 
 /// Writes changes into a folder: what was deleted is deleted there, and what was added or changed is written there
@@ -354,7 +368,7 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
         // hold what the folder holds, and nothing of the folder is thrown away.
         Ok(is) if is.is_dir() => match holds_files(at) {
             true => Err(format!("{}: a folder lies there that still holds files, where the box has a file", at.display())),
-            false => fs::remove_dir_all(at).map_err(|e| format!("{}: {e}", at.display())),
+            false => remove_folders(at).map_err(|e| format!("{}: {e}", at.display())),
         },
         Ok(_) => fs::remove_file(at).map_err(|e| format!("{}: {e}", at.display())),
         Err(_) => Ok(()),
@@ -370,12 +384,13 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
             deleted += 1;
         }
     }
-    // A folder that was removed goes once its files are gone. One that holds a file the box did not have stays, with
-    // all it holds: nothing of the folder is thrown away.
+    // A folder that was removed goes once the files that are listed as deleted are gone. One that still holds a
+    // file then stays, with all it holds: nothing is thrown away that is not on the list. It may stay in part, where
+    // a file is written into it at this very moment.
     for change in changes.iter().filter(|change| change.how == How::Deleted && change.folder) {
         let at = into.join(&change.path);
         if !behind_a_link(&change.path) && at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !holds_files(&at) {
-            fs::remove_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+            let _ = remove_folders(&at);
         }
     }
     for change in changes.iter().filter(|change| change.how != How::Deleted) {
@@ -488,6 +503,20 @@ mod tests {
         assert!(into.join("made/empty").is_dir() && into.join("was-a-file").is_dir() && into.join("emptied").is_dir());
         assert!(!into.join("gone").exists() && into.join("kept/in/file").exists() && into.join("with/file").exists());
         assert!(into.join("anew/old/mine").exists() && !into.join("anew/old/file").exists());
+        // A folder is removed from the deepest up and only while it is empty: with a file in it, written since it
+        // was looked at, it stays, and so does every folder above the file. A link is no folder to go into.
+        let (tree, elsewhere) = (dir.join("tree"), dir.join("elsewhere"));
+        fs::create_dir_all(tree.join("a/b/c")).unwrap();
+        fs::create_dir_all(tree.join("a/d")).unwrap();
+        write(elsewhere.join("kept"), "not the tree's");
+        assert!(!holds_files(&tree));
+        write(tree.join("a/b/late"), "written since");
+        std::os::unix::fs::symlink(&elsewhere, tree.join("a/d/link")).unwrap();
+        assert!(holds_files(&tree) && remove_folders(&tree).is_err());
+        assert!(tree.join("a/b/late").exists() && elsewhere.join("kept").exists() && tree.join("a/d/link").exists());
+        fs::remove_file(tree.join("a/b/late")).unwrap();
+        fs::remove_file(tree.join("a/d/link")).unwrap();
+        assert!(remove_folders(&tree).is_ok() && !tree.exists() && elsewhere.join("kept").exists());
         // A patch carries no folder, and says so.
         let mut beside = vec![];
         for change in folders(&layers[..2], &layers[2..]) {

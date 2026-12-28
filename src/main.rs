@@ -54,8 +54,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --ask             a command in the box may ask for what it was not given, and waits for your answer:
                       in the box, `cardboard ask host HOST[:PORT] --why WORDS`, `cardboard ask request
                       'METHODS HOST/PATH'` for that request and no other to the host, and `cardboard ask
-                      memory MB` or `processes N` for a higher limit. A yes holds for as long as the command
-                      runs. No answer is a no. Not together with --network
+                      memory MB`, `processes N`, `disk MB` or `cpus N` for a higher limit. A yes holds for
+                      as long as the command runs. No answer is a no. Not together with --network
     --offer NAME@HOST   a value as with --secret, which is put in only once a command in the box has asked
                       for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
@@ -96,8 +96,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
       reach a port of the box from this machine: listens at 127.0.0.1, on a free port or the one named with
       --at, and passes every connection on to that port in the box, for as long as the box's command runs.
       With --stay it says where it listens and is over, and the port stays until the box's command ends
-  cardboard asked NAME [--json]
-      what the command in the box asks for now and waits to be answered, each with its number
+  cardboard asked NAME [--json] [--wait SECONDS]
+      what the command in the box asks for now and waits to be answered, each with its number. With --wait
+      it comes back as soon as something is asked, or after so many seconds, or when the box's command is
+      over: a program that started a box is told of an asking without looking again and again
   cardboard answer NAME N yes|no
       answer the asking that has this number
   cardboard log NAME [--json]
@@ -605,19 +607,42 @@ fn run(words: &[String]) -> Result<i32, String> {
         // In a box: what a command there asks of whoever started the box.
         "ask" => Ok(sandbox::inside::asks(rest)),
         "asked" if !rest.is_empty() => {
-            let (mut name, mut json) = (None, false);
-            for w in rest {
+            let how = "cardboard asked NAME [--json] [--wait SECONDS]";
+            let (mut name, mut json, mut wait) = (None, false, None);
+            let mut words = rest.iter();
+            while let Some(w) = words.next() {
                 match w.as_str() {
                     "--json" => json = true,
+                    "--wait" => {
+                        let seconds = value(&mut words, w)?;
+                        let most = seconds.parse::<u64>().ok().filter(|seconds| (1..=3600).contains(seconds));
+                        wait = Some(most.ok_or(format!("--wait {seconds}: give the seconds to wait, 3600 at most: {how}"))?);
+                    }
                     _ if !w.starts_with('-') && name.is_none() => name = Some(w),
-                    _ => return Err(format!("don't know `{w}`: cardboard asked NAME [--json]")),
+                    _ => return Err(format!("don't know `{w}`: {how}")),
                 }
             }
-            let name = name.ok_or("name the box: cardboard asked NAME [--json]")?;
-            let waiting = boxes::asked(name)?;
-            if waiting.is_empty() {
-                eprintln!("{name} asks for nothing now");
-            }
+            let name = name.ok_or(format!("name the box: {how}"))?;
+            let waiting = match wait {
+                None => {
+                    let waiting = boxes::asked(name)?;
+                    if waiting.is_empty() {
+                        eprintln!("{name} asks for nothing now");
+                    }
+                    waiting
+                }
+                Some(seconds) => {
+                    let (waiting, running) = boxes::asked_within(name, seconds)?;
+                    match (waiting.is_empty(), running) {
+                        (false, _) => {}
+                        (true, true) => {
+                            eprintln!("{name} asked for nothing in {}", cardboard::count::of(seconds as usize, "second"))
+                        }
+                        (true, false) => eprintln!("{name} runs no command that could ask"),
+                    }
+                    waiting
+                }
+            };
             for asking in waiting {
                 say(&if json { asking.to_string() } else { cardboard::asking::told(&asking) });
             }

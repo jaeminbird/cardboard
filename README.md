@@ -60,7 +60,7 @@ it.
   and deleted, since it was put up or between any two marks. `cardboard diff NAME | git apply`, in your folder,
   brings the box's work out as a patch, and `cardboard take NAME` writes all of it there.
 - **Asking from inside.** A command in a box that was entered with `--ask` asks for a host it was not given,
-  with `cardboard ask host HOST --why WORDS`, for one kind of request to a host, for more memory or processes,
+  with `cardboard ask host HOST --why WORDS`, for one kind of request to a host, for a higher limit,
   or for the use of a value you offered it, and waits. You answer with `cardboard answer`, and a program answers the same way. No answer is a
   no, and every asking is in the record.
 - **Tools for an agent.** `cardboard mcp` serves all of this to a program that speaks the Model Context Protocol:

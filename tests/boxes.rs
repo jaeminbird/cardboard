@@ -860,9 +860,9 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     });
     let (told, code) = in_box(&asks(&["example.org:8080", "--wait", "1"]));
     assert!(code == Some(2) && told.starts_with("no answer came, so example.org:8080 stays closed"), "{told}");
-    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "disk", "4096"]);
+    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "network", "all"]);
     assert!(
-        code == Some(4) && told.contains("`disk` can't be asked for; a host, a request, memory, processes and a value can"),
+        code == Some(4) && told.contains("`network` can't be asked for; a host, a request, a higher limit and a value can"),
         "{told}"
     );
     // More memory than the box was given: asked for with what it has beside it, and its limit is raised on a yes.
@@ -1931,6 +1931,13 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     let folder = repo.to_str().unwrap();
     let (_, told, code) = all(&["make", "none", "--frozen"]);
     assert!(code == Some(4) && told.contains("name the folder with --of"), "{told}");
+    // A folder that holds the store itself would be copied into its own copy, and is not copied at all.
+    let (_, told, code) = all(&["make", "none", "--of", dir.to_str().unwrap(), "--frozen"]);
+    assert!(code == Some(4) && told.contains("holds cardboard's own store"), "{told}");
+    assert!(
+        !dir.join("data/cardboard/layers").exists()
+            || fs::read_dir(dir.join("data/cardboard/layers")).unwrap().next().is_none()
+    );
     assert_eq!(all(&["make", "a", "--of", folder, "--frozen"]).0, "made: a\n");
     let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
     assert_eq!((listed["of"].as_str(), listed["frozen"].as_bool()), (Some(folder), Some(true)));
@@ -1965,8 +1972,17 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     assert_eq!(all(&["drop", "a"]).2, Some(0));
     assert_eq!(sees("b", "cat /work/said"), "from the folder");
     assert!(all(&["log", "b"]).0.contains(&format!("a copy of {folder} at /work, as it was then")));
+    // What was left in the store by a clearing that was cut short, and by a copy whose maker is gone, goes at the
+    // next clearing. A copy that is being made by a program that is still there stays: no box knows it yet.
+    let (gone, dead) = (store.join(".gone-0123456789abcdef"), store.join(".frozen-999999999-0123456789abcdef"));
+    let live = store.join(format!(".frozen-{}-0123456789abcdef", std::process::id()));
+    for left in [&gone, &dead, &live] {
+        fs::create_dir_all(left.join("work")).unwrap();
+        fs::write(left.join("work/file"), "left").unwrap();
+    }
     assert_eq!(all(&["drop", "b"]).2, Some(0));
-    assert_eq!(layers(), 0);
+    assert!(!gone.exists() && !dead.exists() && live.join("work/file").exists());
+    assert_eq!(layers(), 1);
 }
 
 #[test]
@@ -2036,9 +2052,15 @@ fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
     assert!(refusal.contains(&format!("`cardboard ask request 'POST {host}/hook' --why WORDS` asks for it")), "{refusal}");
     // It asks for the one request, which is shown out here as it is written.
     std::thread::scope(|both| {
+        // Nothing is asked yet, and a program that waits a second for an asking is told so after that second.
+        let began = std::time::Instant::now();
+        let o = cardboard(&dir, &["asked", "a", "--wait", "1"]);
+        assert_eq!((out(&o).as_str(), err(&o).as_str()), ("", "a asked for nothing in 1 second\n"));
+        assert!(began.elapsed() >= std::time::Duration::from_secs(1));
         let asker = both.spawn(|| in_box(&format!("cardboard ask request 'POST {host}/hook' --why 'to tell it'")));
+        // Waited for, the asking is told as soon as it is there.
         let shown = format!("1  the request POST {host}/hook  (in the box's own words: to tell it)");
-        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        assert_eq!(out(&cardboard(&dir, &["asked", "a", "--wait", "30"])).trim(), shown);
         let given = format!("a has the request POST {host}/hook for as long as its command runs");
         assert_eq!(said(&["answer", "a", "1", "yes"]).0, given);
         let (told, code) = asker.join().unwrap();
@@ -2063,6 +2085,9 @@ fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
+    // A box that runs nothing has nobody in it who could ask, and is not waited on.
+    let o = cardboard(&dir, &["asked", "a", "--wait", "30"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("", "a runs no command that could ask\n"));
 
     // The record: the asking with its answer, the two that nobody was asked about, and each request as it was read.
     let record = out(&cardboard(&dir, &["log", "a", "--json"]));
@@ -2146,5 +2171,48 @@ fn a_box_that_was_given_no_request_asks_for_one_and_its_host_is_reached_for_that
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
+    let dir = base("asked-limits");
+    let repo = dir.join("repo");
+    assert!(cardboard(&dir, &["make", "a", "--of", repo.to_str().unwrap()]).status.success());
+    // 40 MB of disk and one processor's worth of time, in a box that may ask.
+    let mut first = started(&dir, "a", &["--ask", "--disk", "40", "--cpus", "1"], &["sleep", "60"]);
+    let note = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the first command to run", || note.exists());
+    let group = PathBuf::from(fs::read_to_string(&note).unwrap().trim());
+    assert_eq!(fs::read_to_string(group.join("cpu.max")).unwrap().trim(), "100000 100000");
+    let in_box = |line: &str| inside(&dir, "a", &[], &["sh", "-c", line]);
+    let answers = |n: &str, asks: &str, shown: &str| {
+        std::thread::scope(|both| {
+            let asker = both.spawn(|| in_box(asks));
+            until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == format!("{n}  {shown}"));
+            assert!(cardboard(&dir, &["answer", "a", n, "yes"]).status.success());
+            asker.join().unwrap()
+        })
+    };
+    // More of each is asked for beside what the box has, and is the box's from the yes on.
+    let given = answers("1", "cardboard ask cpus 2", "the time of 2 processors, where it has the time of 1 processor");
+    assert_eq!(given, ("given: this box has the time of 2 processors for as long as its command runs".to_string(), Some(0)));
+    assert_eq!(fs::read_to_string(group.join("cpu.max")).unwrap().trim(), "200000 100000");
+    let given = answers("2", "cardboard ask disk 200", "200 MB of disk, where it has 40 MB of disk");
+    assert_eq!(given, ("given: this box has 200 MB of disk for as long as its command runs".to_string(), Some(0)));
+    assert_eq!(in_box("cardboard ask disk 100").0, "this box has 200 MB of disk already");
+    // It writes more than it could have held before, and is still running after what watches it has looked again.
+    assert_eq!(in_box("head -c 80000000 /dev/zero > /work/large && sleep 1.5 && echo still here").0, "still here");
+    assert!(note.exists());
+    // What it holds beyond the new limit ends it, and the limit that is named is the one it was raised to.
+    let _ = in_box("head -c 200000000 /dev/zero > /work/larger; sleep 5");
+    let ended = first.wait().unwrap();
+    assert_eq!(ended.code(), Some(137));
+    until("the box to be idle", || !note.exists());
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        record.contains("asked for the time of 2 processors: given") && record.contains("asked for 200 MB of disk: given"),
+        "{record}"
+    );
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

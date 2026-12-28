@@ -120,7 +120,14 @@ pub enum Bound {
     Memory,
     /// The processes it may have.
     Processes,
+    /// The megabytes it may hold on disk. No file of a cgroup holds that: whoever started the sandbox counts them.
+    Disk,
+    /// How many processors' worth of time it may use.
+    Cpus,
 }
+
+/// What stands for no limit at all, where what a sandbox has of something is asked.
+pub const NO_LIMIT: u64 = u64::MAX;
 
 /// The cgroup of a sandbox that stays, read from the file in which it says where that is while it runs.
 fn noted(note: &Path) -> Result<PathBuf, String> {
@@ -133,8 +140,21 @@ pub fn bound(note: &Path, of: Bound) -> Option<u64> {
     let file = match of {
         Bound::Memory => "memory.max",
         Bound::Processes => "pids.max",
+        Bound::Cpus => "cpu.max",
+        Bound::Disk => return None,
     };
-    let now = fs::read_to_string(noted(note).ok()?.join(file)).ok()?.trim().parse::<u64>().ok()?;
+    let said = fs::read_to_string(noted(note).ok()?.join(file)).ok()?;
+    if of == Bound::Cpus {
+        // So much time in every period, or `max` for as much as there is. Whole processors: the part of one over
+        // that is left out, so that a box with half of one is not said to have one.
+        let (most, period) = said.trim().split_once(' ')?;
+        return if most == "max" {
+            Some(NO_LIMIT)
+        } else {
+            Some(most.parse::<u64>().ok()? / period.parse::<u64>().ok()?.max(1))
+        };
+    }
+    let now = said.trim().parse::<u64>().ok()?;
     Some(if of == Bound::Memory { now >> 20 } else { now })
 }
 
@@ -156,6 +176,11 @@ pub fn raise(note: &Path, of: Bound, to: u64) -> Result<(), String> {
             Ok(())
         }
         Bound::Processes => put("pids.max", to.to_string()),
+        Bound::Cpus => {
+            let most = to.checked_mul(100_000).ok_or(format!("{to} processors are more than can be counted"))?;
+            put("cpu.max", format!("{most} 100000"))
+        }
+        Bound::Disk => Err("what a sandbox holds on disk is counted by the program that started it".to_string()),
     }
 }
 

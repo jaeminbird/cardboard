@@ -12,7 +12,7 @@ pub mod secret;
 pub mod tty;
 
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
-pub use cgroup::{Bound, Cgroups, bound, free_mb, raise, sleep, wake, words};
+pub use cgroup::{Bound, Cgroups, NO_LIMIT, bound, free_mb, raise, sleep, wake, words};
 pub use join::{forward, join};
 pub use proxy::{Allow, Listed};
 
@@ -312,6 +312,9 @@ pub struct Means<'a> {
     pub cpus: Option<f64>,
     /// How many megabytes the copy may hold on disk, when that is limited: its files, its home folder and /tmp.
     pub disk_mb: Option<u64>,
+    /// More megabytes than that, should whoever holds this have raised the limit while the command runs: the higher
+    /// of the two is what the copy may hold.
+    pub more_disk: Option<&'a std::sync::atomic::AtomicU64>,
     /// A way out to the network. Its ports stay its own either way.
     pub network: bool,
     /// A way out to these hosts alone, through a proxy on this side of the sandbox. Not together with `network`.
@@ -723,7 +726,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 while wait.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
                     let began = Instant::now();
                     // A folder that the copy closed to reading can't be counted, and is not a way around the limit.
-                    if held(&folders).is_none_or(|bytes| bytes > mb << 20) {
+                    let most = mb.max(means.more_disk.map_or(0, |more| more.load(Ordering::Relaxed)));
+                    if held(&folders).is_none_or(|bytes| bytes > most << 20) {
                         over.store(true, Ordering::Relaxed);
                         let _ = group.put("cgroup.kill", "1");
                         return;

@@ -258,6 +258,8 @@ pub fn told(kept: &str) -> String {
             let what = match text("for") {
                 Some("memory") => format!("{amount} MB of memory"),
                 Some("processes") => crate::count::of(amount as usize, "process"),
+                Some("disk") => format!("{amount} MB of disk"),
+                Some("cpus") => format!("the time of {}", crate::count::of(amount as usize, "processor")),
                 Some("request") => format!("the request {}", text("request").unwrap_or("?")),
                 Some("value") => {
                     let hosts = listed(&line, "hosts").unwrap_or_default();
