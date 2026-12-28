@@ -2,7 +2,8 @@
 # measure.yml`, or a push to a branch whose name begins with `measure/`. Two rounds, each on a hosted runner of its
 # own. The numbers are read from the log, where every block begins with a line that starts with `==`. It fetches
 # real images from real registries, so it is not run for every change. On a branch whose name begins with
-# `measure/part` only the steps that are quick are run: work on the machine's own programs, and one idle box.
+# `measure/part` only the steps that are quick are run: work on the machine's own programs, and one idle box. With
+# `-arm` in the branch's name the runner is an ARM64 one, where Sandlock has no program to fetch.
 name: measure
 on:
   workflow_dispatch:
@@ -13,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: { round: [1, 2] }
-    runs-on: ubuntu-26.04
+    runs-on: ${{ contains(github.ref_name, '-arm') && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,8 +24,9 @@ jobs:
           sudo apt-get install -y -q bubblewrap passt musl-tools
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo loginctl enable-linger "$(id -un)"
-          rustup target add x86_64-unknown-linux-musl
-      - run: cargo build --locked --release --target x86_64-unknown-linux-musl
+          echo "TARGET=$(uname -m)-unknown-linux-musl" >> "$GITHUB_ENV"
+          rustup target add "$(uname -m)-unknown-linux-musl"
+      - run: cargo build --locked --release --target "$TARGET"
       # Docker's library, from a registry that asks no more of a runner than a name: Amazon's copy, or Google's
       # when Amazon's holds runners back. Every tool in this job takes its images from the same one.
       - name: Which copy of Docker's library answers
@@ -33,10 +35,10 @@ jobs:
           echo "LIBRARY=$library" >> "$GITHUB_ENV"; echo "IMAGE=$library/python:3.13-slim" >> "$GITHUB_ENV"
       - name: What is on this machine
         run: |
-          echo "CARDBOARD=$PWD/target/x86_64-unknown-linux-musl/release/cardboard" >> "$GITHUB_ENV"
-          nproc; free -m | sed -n 2p; uname -r
-          docker --version; podman --version
-          target/x86_64-unknown-linux-musl/release/cardboard machine
+          echo "CARDBOARD=$PWD/target/$TARGET/release/cardboard" >> "$GITHUB_ENV"
+          nproc; free -m | sed -n 2p; uname -r; uname -m
+          docker --version; podman --version || echo "Podman is not on this runner"
+          "target/$TARGET/release/cardboard" machine
       # gVisor as Docker runs it. Where it can't be installed, its rows are left out and the log says so.
       - name: gVisor, as a runtime of Docker
         if: ${{ !startsWith(github.ref_name, 'measure/part') }}
@@ -138,13 +140,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sandlock"
           url=https://github.com/multikernel/sandlock/releases/download/v0.9.3/sandlock-x86_64-unknown-linux-gnu.tar.gz
           sum=0b9027de497586b277f433ab0310f76ea475936474866d5d11e0df6291bac8b6
-          if curl -fsSL -o "$RUNNER_TEMP/sandlock.tar.gz" "$url" &&
+          if test "$(uname -m)" = x86_64 && curl -fsSL -o "$RUNNER_TEMP/sandlock.tar.gz" "$url" &&
              echo "$sum  $RUNNER_TEMP/sandlock.tar.gz" | sha256sum -c - > /dev/null &&
              tar -xzf "$RUNNER_TEMP/sandlock.tar.gz" -C "$RUNNER_TEMP/sandlock" &&
              sandlock=$(find "$RUNNER_TEMP/sandlock" -type f -name sandlock | head -1) && "$sandlock" --version; then
             echo "SANDLOCK=$sandlock" >> "$GITHUB_ENV"
           else
-            echo "== Sandlock 0.9.3 could not be fetched, or was not the file of 2026-12-26: its rows are not taken"
+            echo "== Sandlock 0.9.3 has no program for this processor, could not be fetched, or was not the file of 2026-12-26: its rows are not taken"
           fi
       # Work again, with this machine's own Python and no image: with nothing around it, in a box, under Sandlock and
       # under Firejail. Each has a folder of its own to write in. A box writes to a layer over its folder and has no
@@ -255,12 +257,14 @@ jobs:
           group=$(find /sys/fs/cgroup -type d \( -name "docker-$id.scope" -o -name "$id" \) 2> /dev/null | head -1)
           echo "== one idle container: Docker: $(outside "$shim") in its shim, $(inside "$group") bytes in its cgroup"
           docker rm -f "$id" > /dev/null
-          id=$(podman run -d --rm --network none "$IMAGE" sleep 900)
-          sleep 3
-          conmon=$(pgrep -f "conmon.*$id" | head -1)
-          group=$(find /sys/fs/cgroup -type d -name "libpod-$id.scope" 2> /dev/null | head -1)
-          echo "== one idle container: Podman: $(outside "$conmon") in its conmon, $(inside "$group") bytes in its cgroup"
-          podman rm -f "$id" > /dev/null
+          if command -v podman > /dev/null; then
+            id=$(podman run -d --rm --network none "$IMAGE" sleep 900)
+            sleep 3
+            conmon=$(pgrep -f "conmon.*$id" | head -1)
+            group=$(find /sys/fs/cgroup -type d -name "libpod-$id.scope" 2> /dev/null | head -1)
+            echo "== one idle container: Podman: $(outside "$conmon") in its conmon, $(inside "$group") bytes in its cgroup"
+            podman rm -f "$id" > /dev/null
+          fi
       # Two hundred at once, each running a program that waits: how long until all of them run, what the machine has
       # less of memory while they do, and how long until all are gone. What is free is read from /proc/meminfo after
       # what the kernel only keeps for speed is given back.
