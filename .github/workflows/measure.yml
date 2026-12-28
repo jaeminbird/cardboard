@@ -28,7 +28,7 @@ jobs:
       # when Amazon's holds runners back. Every tool in this job takes its images from the same one.
       - name: Which copy of Docker's library answers
         run: |
-          library=$(sh .github/library.sh)
+          library=$(sh .github/library.sh alpine:3.25 ubuntu:26.04 python:3.13-slim node:24)
           echo "LIBRARY=$library" >> "$GITHUB_ENV"; echo "IMAGE=$library/python:3.13-slim" >> "$GITHUB_ENV"
       - name: What is on this machine
         run: |

@@ -133,7 +133,7 @@ jobs:
           export PATH="$RUNNER_TEMP/bin:$PATH"
           sudo apt-get install -y -q passt
           test ! -e /etc/alpine-release
-          cardboard make a --image "$(sh .github/library.sh)/alpine:3.25" --of "$RUNNER_TEMP/boxed"
+          cardboard make a --image "$(sh .github/library.sh alpine:3.25)/alpine:3.25" --of "$RUNNER_TEMP/boxed"
           cardboard in a -- sh -c '. /etc/os-release; echo "$PRETTY_NAME on $(uname -m)"; id'
           cardboard in a --as-root --network --memory 2048 -- sh -c 'apk add --no-cache git > /dev/null && git --version'
           test "$(cardboard mark a with git)" = "a@1"
