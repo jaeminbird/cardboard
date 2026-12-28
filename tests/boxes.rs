@@ -51,6 +51,9 @@ fn base(test: &str) -> PathBuf {
     }
     fs::write(dir.join("repo/said"), "from the folder\n").unwrap();
     fs::write(dir.join("linux/etc/os"), "the image's own\n").unwrap();
+    // Where a system keeps the authorities it trusts.
+    fs::create_dir_all(dir.join("linux/etc/ssl/certs")).unwrap();
+    fs::write(dir.join("linux/etc/ssl/certs/ca-certificates.crt"), "the image's own list\n").unwrap();
     fs::copy(&built().1, dir.join("linux/bin/probe")).unwrap();
     // As some systems have it: a folder that not even its owner may write to.
     Command::new("chmod").args(["555"]).arg(dir.join("linux/usr/bin")).status().unwrap();
@@ -212,7 +215,8 @@ fn registry(dir: &Path) -> (Served, String) {
     }
     // What the image says of itself: two variables, and the command that is run when none is given.
     let settings = dir.join("settings.json");
-    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image"], "Cmd": ["/bin/probe", "env", "GREETING"]}}"#;
+    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image"], "Cmd": ["/bin/probe", "env", "GREETING"],
+        "WorkingDir": "/srv/app"}}"#;
     fs::write(&settings, said).unwrap();
     let named = sum(&settings);
     fs::rename(&settings, served.join("blobs").join(named.trim_start_matches("sha256:"))).unwrap();
@@ -273,6 +277,17 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("from the image\n", ""));
     assert_eq!(inside(&dir, "a", &[], &["probe", "env", "GREETING"]).0, "from the image");
     assert_eq!(inside(&dir, "a", &["--env", "GREETING=from here"], &["probe", "env", "GREETING"]).0, "from here");
+    // A command starts in the folder the image names for it, which is made where the image does not have it. In a
+    // box that works on a folder of yours, it starts in that.
+    assert_eq!(inside(&dir, "a", &[], &["probe", "where"]).0, "/srv/app");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["probe", "write", "made-here", "x"]).0, "written");
+    assert_eq!(inside(&dir, "a", &[], &["probe", "read", "/srv/app/made-here"]).0, "x");
+    let repo = dir.join("repo");
+    assert!(
+        cardboard(&dir, &["make", "on-a-folder", "--image", "small:1", "--of", repo.to_str().unwrap()]).status.success()
+    );
+    assert_eq!(inside(&dir, "on-a-folder", &[], &["probe", "where"]).0, "/work");
+    assert!(cardboard(&dir, &["drop", "on-a-folder"]).status.success());
     // Where the image says its programs are, a command still finds the one it asks this side with, by its name.
     let (told, code) = inside(&dir, "a", &[], &["cardboard", "ask", "host", "pypi.org"]);
     assert!(code == Some(2) && told.contains("nobody is there to ask"), "{told}");
@@ -376,6 +391,12 @@ fn a_second_command_joins_a_running_box_and_a_value_stays_outside() {
     };
     let (once, again) = (out(&secret("a")), out(&secret("a")));
     assert!(once.starts_with("cardboard-stand-in-") && once == again && !once.contains("real"), "{once}{again}");
+    // For such a command the box's list of authorities was this side's. The next command, which has no value to
+    // use, finds its system's own list again, and not the empty file the other list was laid over.
+    assert_eq!(
+        inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/ssl/certs/ca-certificates.crt"]).0,
+        "the image's own list"
+    );
     // What does not go together is said before anything runs.
     for (options, why) in [
         (vec!["--secret", "TOKEN@api.example.com", "--network"], "with the whole network open nothing stands on that way"),
@@ -781,8 +802,12 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     let in_box = |words: &[&str]| inside(&dir, "a", &[], words);
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
     assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let here = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    // A host that this test is, at an address of this machine that is not its loopback: a box does not ask for
+    // that one. Which address that is, is found without a packet being sent.
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let route = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    route.connect("192.0.2.1:9").expect("the test needs an address of this machine besides its loopback");
+    let here = format!("{}:{}", route.local_addr().unwrap().ip(), listener.local_addr().unwrap().port());
     fn asks<'a>(more: &[&'a str]) -> Vec<&'a str> {
         [&["/run/bin/cardboard", "ask", "host"][..], more].concat()
     }
@@ -855,6 +880,9 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     assert_eq!(in_box(&["/run/bin/cardboard", "ask", "memory", "512"]), has);
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "processes", "512", "--wait", "1"]);
     assert!(code == Some(2) && told.starts_with("no answer came, so this box stays at 256 processes"), "{told}");
+    // This machine itself is not asked for: whoever answered would read a host and open what listens out here.
+    let (told, code) = in_box(&asks(&["127.0.0.1:6379"]));
+    assert!(code == Some(1) && told.contains("a box does not ask for those"), "{told}");
     for (words, why) in [
         (vec!["answer", "a", "9", "yes"], "a is not asking 9, or no longer"),
         (vec!["answer", "a", "1", "yes"], "a is not asking 1, or no longer"),
@@ -891,10 +919,12 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         ("example.org:8080", "none", "nobody"),
         ("memory", "yes", "answer"),
         ("processes", "none", "nobody"),
+        ("127.0.0.1:6379", "no", "rule"),
     ];
     assert_eq!(short, want);
     assert_eq!((asked[3]["amount"].as_u64(), asked[3]["has"].as_u64()), (Some(2048), Some(1024)));
-    assert!(asked.iter().all(|line| line["id"] == command["id"] && line["seconds"].as_f64().is_some()), "{asked:?}");
+    let waited = |line: &&Value| line["by"] == "rule" || line["seconds"].as_f64().is_some();
+    assert!(asked.iter().all(|line| line["id"] == command["id"] && waited(line)), "{asked:?}");
     assert_eq!(asked[0]["why"].as_str(), Some("to reach the test"));
     let told = said(&["log", "a"]).0;
     let given = format!("asked for a way to {here} (in its own words: to reach the test): given");
@@ -1034,13 +1064,36 @@ fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
     stop(&first);
     assert_eq!(first.wait().unwrap().code(), Some(143));
     until("the box to be idle", || !running.exists());
+    // A stop that comes the moment the box is known to run a command is acted on all the same: when cardboard has
+    // ended, nothing is left that says a command runs there.
+    for _ in 0..5 {
+        let mut soon = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+        until("the command to be known of", || running.exists());
+        stop(&soon);
+        let _ = soon.wait();
+        assert!(!running.exists(), "a stop that came early left the box written down as running a command");
+    }
+    // A stop that a terminal sends goes to every program of the group at once, as Ctrl-C does where the command's
+    // output is piped. What makes the sandbox is told nothing by it, and the command is told by cardboard.
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--", "/bin/probe", "until-told", "/work/from-a-terminal"]).process_group(0);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut grouped = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    until("the command to listen", || work.join("from-a-terminal.listens").exists());
+    assert!(Command::new("kill").args(["-INT", "--", &format!("-{}", grouped.id())]).status().unwrap().success());
+    assert_eq!(grouped.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("from-a-terminal")).unwrap(), "told to end");
+    until("the box to be idle", || !running.exists());
     // How each ended is in the record.
     let record = out(&cardboard(&dir, &["log", "a", "--json"]));
     let lines = record.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
     let mut codes: Vec<i64> =
         lines.filter(|line| line["what"] == "ended").map(|line| line["code"].as_i64().unwrap()).collect();
     codes.sort_unstable();
-    assert_eq!(codes, [0, 0, 137, 143], "{record}");
+    // The five that were stopped early ended as they were stopped: with the box, or told like the others.
+    assert_eq!(codes[..4], [0, 0, 0, 137], "{record}");
+    assert!(codes.len() == 10 && codes[4..].iter().all(|code| [137, 143].contains(code)), "{record}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 
@@ -1214,4 +1267,254 @@ fn a_box_with_more_marks_than_one_top_lies_over_stands_on_them_laid_together() {
     assert_eq!(probe("b", &["read", "/work/f89"]), "89");
     assert!(cardboard(&dir, &["drop", "b"]).status.success());
     assert_eq!(layers(), 0);
+}
+
+#[test]
+fn a_boxes_work_is_taken_into_its_folder_or_into_another() {
+    let dir = base("taken");
+    let (linux, repo, other) = (dir.join("linux"), dir.join("repo"), dir.join("other"));
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/a"), "as it was\n").unwrap();
+    assert!(Command::new("cp").arg("-r").arg(&repo).arg(&other).status().unwrap().success());
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    // Work in the box: a file changed, one made in a new folder, one deleted, and something installed.
+    assert_eq!(probe(&["write", "/work/src/a", "by the box\n"]), "written");
+    assert_eq!(probe(&["write", "/work/new", "new\n"]), "written");
+    assert_eq!(probe(&["remove", "/work/said"]), "removed");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    assert_eq!(probe(&["write", "/work/later", "after the mark\n"]), "written");
+
+    // Into another folder, which is then what the box's work is, and the box's own folder is as it was.
+    let holds = |folder: &Path, file: &str| fs::read_to_string(folder.join(file)).ok();
+    let taken = format!("taken out of a into {}: 3 files written, 1 deleted", other.display());
+    assert_eq!(said(&["take", "a", "--to", other.to_str().unwrap()]), (taken, Some(0)));
+    assert_eq!((holds(&other, "src/a").as_deref(), holds(&other, "new").as_deref()), (Some("by the box\n"), Some("new\n")));
+    assert_eq!((holds(&other, "later").as_deref(), holds(&other, "said")), (Some("after the mark\n"), None));
+    assert_eq!(
+        (holds(&repo, "src/a").as_deref(), holds(&repo, "said").as_deref()),
+        (Some("as it was\n"), Some("from the folder\n"))
+    );
+    // What came up to the mark alone, into the box's own folder. Then nothing of that differs any more, the box
+    // still holds what it held, and what came after the mark and what was installed are left.
+    let taken = format!("taken out of a into {}: 2 files written, 1 deleted", repo.display());
+    assert_eq!(said(&["take", "a", "0", "1"]), (taken, Some(0)));
+    assert_eq!(
+        (holds(&repo, "src/a").as_deref(), holds(&repo, "said"), holds(&repo, "later")),
+        (Some("by the box\n"), None, None)
+    );
+    assert_eq!(said(&["changed", "a"]).0, "added    /usr/bin/tool\nadded    /work/later");
+    assert_eq!((probe(&["read", "/work/src/a"]), probe(&["there", "/work/said"])), ("by the box".into(), "false".into()));
+    assert!(!repo.join("usr").exists() && !other.join("usr").exists());
+
+    assert!(cardboard(&dir, &["make", "plain"]).status.success());
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    for (words, why) in [
+        (vec!["take", "a"], "a is running a command; take its work out once it has ended"),
+        (vec!["take", "plain"], "plain works on no folder of yours, so say where its work is to go"),
+        (vec!["take", "plain", "--to", "/no/such/folder"], "/no/such/folder is no folder; make it first"),
+        (vec!["take", "plain", "--into", "x"], "don't know `--into`"),
+        (vec!["take", "nope"], "no box called nope"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a", "plain"]).status.success());
+}
+
+/// A program that speaks the Model Context Protocol to `cardboard mcp`, over its standard input and output.
+struct Speaks {
+    server: std::process::Child,
+    to: Option<std::process::ChildStdin>,
+    from: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl Speaks {
+    fn to_a_server(dir: &Path) -> Speaks {
+        use std::process::Stdio;
+        let mut c = Command::new(&built().0);
+        c.arg("mcp").env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let mut server = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let (to, from) = (server.stdin.take(), std::io::BufReader::new(server.stdout.take().unwrap()));
+        Speaks { server, to, from }
+    }
+
+    /// Sends one message, in one line.
+    fn says(&mut self, message: serde_json::Value) {
+        use std::io::Write;
+        writeln!(self.to.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    /// The next message the server sends.
+    fn hears(&mut self) -> serde_json::Value {
+        use std::io::BufRead;
+        let mut line = String::new();
+        self.from.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("the server said {line:?}: {e}"))
+    }
+
+    fn asks(&mut self, message: serde_json::Value) -> serde_json::Value {
+        self.says(message);
+        self.hears()
+    }
+
+    /// Closes the server's input, and says how the server ended.
+    fn leaves(mut self) -> Option<i32> {
+        drop(self.to.take());
+        self.server.wait().unwrap().code()
+    }
+}
+
+#[test]
+fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
+    use serde_json::{Value, json};
+    let dir = base("mcp");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+
+    // A program of the era with a handshake. Before the handshake a request that names no version is not taken.
+    let mut old = Speaks::to_a_server(&dir);
+    let early = old.asks(json!({"jsonrpc": "2.0", "id": 0, "method": "tools/list"}));
+    assert_eq!((early["id"].as_i64(), early["error"]["code"].as_i64()), (Some(0), Some(-32602)), "{early}");
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params":
+        {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "a test", "version": "0"}}});
+    let shaken = old.asks(hello);
+    let result = &shaken["result"];
+    assert_eq!(
+        (result["protocolVersion"].as_str(), result["serverInfo"]["name"].as_str()),
+        (Some("2025-06-18"), Some("cardboard"))
+    );
+    assert!(result["capabilities"]["tools"].is_object() && result["instructions"].is_string(), "{shaken}");
+    old.says(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    assert_eq!(
+        old.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "ping"})),
+        json!({"jsonrpc": "2.0", "id": 2, "result": {}})
+    );
+    let listed = old.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() == 16 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
+    assert!(
+        listed["result"].get("resultType").is_none() && tools.iter().all(|tool| tool["inputSchema"]["type"] == "object")
+    );
+
+    // The tools, each of which is a command: a box put up, commands run in it, a mark, and what it changed.
+    let mut next = 10;
+    let mut call = |old: &mut Speaks, name: &str, with: Value| {
+        next += 1;
+        let answer = old.asks(
+            json!({"jsonrpc": "2.0", "id": next, "method": "tools/call", "params": {"name": name, "arguments": with}}),
+        );
+        assert_eq!(answer["id"].as_i64(), Some(next), "{answer}");
+        answer
+    };
+    let text = |answer: &Value| answer["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string();
+    let made = call(&mut old, "box_make", json!({"name": "a", "image": "small", "folder": repo}));
+    assert_eq!((text(&made).as_str(), &made["result"]["isError"]), ("made: a", &json!(false)), "{made}");
+    let ran = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "write", "/work/new", "by a tool"]}));
+    assert_eq!(
+        ran["result"]["structuredContent"],
+        json!({"code": 0, "out": "written\n", "err": "", "stopped_for_time": false})
+    );
+    assert_eq!((text(&ran).as_str(), &ran["result"]["isError"]), ("written\nexit code 0", &json!(false)));
+    // How a command ended is what was asked for, whatever its exit code, and what it is given to read it reads.
+    let ended = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "end", "3"]}));
+    assert_eq!(
+        (ended["result"]["structuredContent"]["code"].as_i64(), &ended["result"]["isError"]),
+        (Some(3), &json!(false))
+    );
+    let passed = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "pass"], "input": "through\n"}));
+    assert_eq!(passed["result"]["structuredContent"]["out"], "through\n");
+    assert_eq!(text(&call(&mut old, "box_mark", json!({"name": "a", "label": "by a tool"}))), "a@1");
+    assert_eq!(text(&call(&mut old, "box_changed", json!({"name": "a"}))), r#"{"how":"added","path":"/work/new"}"#);
+    assert!(text(&call(&mut old, "box_diff", json!({"name": "a"}))).starts_with("--- /dev/null\n+++ b/new\n"));
+    let boxes: Value = serde_json::from_str(&text(&call(&mut old, "box_list", json!({})))).unwrap();
+    assert_eq!((boxes["name"].as_str(), boxes["at"].as_u64()), (Some("a"), Some(1)));
+    let last: Value = serde_json::from_str(&text(&call(&mut old, "box_log", json!({"name": "a", "last": 1})))).unwrap();
+    assert_eq!((last["what"].as_str(), last["label"].as_str()), (Some("mark"), Some("by a tool")));
+    // A command that takes longer than it may is stopped, and that is said.
+    let late = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "wait", "30"], "seconds": 1}));
+    assert_eq!(late["result"]["structuredContent"]["stopped_for_time"], true, "{late}");
+    assert!(text(&late).ends_with("stopped after 1 s, with exit code 143"), "{late}");
+
+    // A tool that could not do what it was asked says so as its result. A tool that is not there, a call that is not
+    // one, and a line that is no message are errors of the protocol.
+    let failed = call(&mut old, "box_mark", json!({"name": "nope"}));
+    assert!(failed["result"]["isError"] == true && text(&failed).contains("no box called nope"), "{failed}");
+    let wrong = call(&mut old, "box_make", json!({"image": "small"}));
+    assert!(wrong["result"]["isError"] == true && text(&wrong) == "box_make needs `name`", "{wrong}");
+    let unknown = call(&mut old, "nothing", json!({}));
+    assert_eq!(
+        (unknown["error"]["code"].as_i64(), unknown["error"]["message"].as_str()),
+        (Some(-32602), Some("Unknown tool: nothing"))
+    );
+    let method = old.asks(json!({"jsonrpc": "2.0", "id": 40, "method": "resources/list"}));
+    assert_eq!(method["error"]["code"].as_i64(), Some(-32601), "{method}");
+    use std::io::Write;
+    writeln!(old.to.as_mut().unwrap(), "this is no message").unwrap();
+    let parse = old.hears();
+    assert_eq!((parse["error"]["code"].as_i64(), &parse["id"]), (Some(-32700), &Value::Null));
+
+    // A call that is taken back is stopped, and gets no answer: the next answer is the next call's.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    old.says(json!({"jsonrpc": "2.0", "id": 50, "method": "tools/call", "params":
+        {"name": "box_run", "arguments": {"name": "a", "command": ["/bin/probe", "wait", "30"]}}}));
+    until("the command to run", || running.exists());
+    old.says(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 50, "reason": "no longer wanted"}}));
+    until("the box to be idle", || !running.exists());
+    assert_eq!(old.asks(json!({"jsonrpc": "2.0", "id": 51, "method": "ping"}))["id"].as_i64(), Some(51));
+    assert_eq!(old.leaves(), Some(0));
+
+    // A program of the era without a handshake: it asks what the server is, and names its version with every request.
+    let mut new = Speaks::to_a_server(&dir);
+    let meta =
+        json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}});
+    let found =
+        new.asks(json!({"jsonrpc": "2.0", "id": "discover-1", "method": "server/discover", "params": {"_meta": meta}}));
+    let result = &found["result"];
+    assert_eq!((found["id"].as_str(), result["resultType"].as_str()), (Some("discover-1"), Some("complete")), "{found}");
+    assert_eq!(
+        (result["supportedVersions"][0].as_str(), result["cacheScope"].as_str()),
+        (Some("2026-07-28"), Some("public"))
+    );
+    assert!(result["capabilities"]["tools"].is_object() && result["ttlMs"].is_u64(), "{found}");
+    assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "cardboard");
+    let listed = new.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}));
+    let result = &listed["result"];
+    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(16)));
+    assert!(result["ttlMs"].is_u64() && result["cacheScope"] == "public", "{listed}");
+    let dropped = new.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
+        {"name": "box_drop", "arguments": {"names": ["a"]}, "_meta": meta}}));
+    assert_eq!(
+        (dropped["result"]["resultType"].as_str(), &dropped["result"]["isError"]),
+        (Some("complete"), &json!(false)),
+        "{dropped}"
+    );
+    assert_eq!(out(&cardboard(&dir, &["list"])), "");
+    // A request that names no version, one that names a version this server does not speak, and one that does not
+    // say what its client can do.
+    let bare = new.asks(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}}));
+    assert_eq!(bare["error"]["code"].as_i64(), Some(-32602), "{bare}");
+    let other =
+        json!({"io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {}});
+    let refused = new.asks(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {"_meta": other}}));
+    assert_eq!(
+        (refused["error"]["code"].as_i64(), refused["error"]["data"]["requested"].as_str()),
+        (Some(-32022), Some("1900-01-01"))
+    );
+    assert!(refused["error"]["data"]["supported"].as_array().unwrap().contains(&json!("2025-11-25")), "{refused}");
+    let half = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28"});
+    let refused = new.asks(json!({"jsonrpc": "2.0", "id": 6, "method": "server/discover", "params": {"_meta": half}}));
+    assert_eq!(refused["error"]["code"].as_i64(), Some(-32602), "{refused}");
+    assert_eq!(new.leaves(), Some(0));
 }

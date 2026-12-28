@@ -144,7 +144,7 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | For agents | The box as the place the agent itself runs: the folder at its outside path, nothing of cardboard's own on standard output | Done, see [`agents.md`](agents.md). Planned, next: a real agent run in a box from start to end |
 | For agents | The timeline, as lines of JSON outside the box: commands, file changes, connections, values put in | Done, see [`record.md`](record.md) |
 | For agents | Requests from inside: hosts and requests first, then values, then limits | Hosts, and the limits on memory and processes, are Done, see [`gate.md`](gate.md#asking-from-inside). Planned: requests, values |
-| For agents | The same calls for programs: `--json` everywhere, then an MCP server | `--json` on every command that lists or reads is Done, see [`agents.md`](agents.md#for-a-program-that-starts-boxes). Planned: an MCP server |
+| For agents | The same calls for programs: `--json` everywhere, then an MCP server | Done: `--json` on every command that lists or reads, and `cardboard mcp`, see [`agents.md`](agents.md#for-a-program-that-starts-boxes) |
 | Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
 | Layers | Merging old marks into a new layer, with what they delete carried along | Done |
 | Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Planned |

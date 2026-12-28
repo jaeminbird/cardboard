@@ -185,7 +185,7 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   `cardboard ask processes 512` for that many processes. You are shown it beside what the box has:
   `2  4096 MB of memory, where it has 1024 MB of memory`. On a yes the limit of the running box is raised, and
   what runs in it goes on. A box that has as much already is told so, and nobody is asked. A limit is never
-  lowered this way.
+  lowered this way, and no more than 4,194,304 is asked for of either.
 - **You are shown what cardboard read, and the box's reason as the box's own.** What is asked for is written as
   this side read it, and that is what a yes gives. The reason is whatever the program wrote, cut at 200
   characters. It decides nothing, and nothing in it can move your terminal.
@@ -199,6 +199,11 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   list. Nothing is taken off the box, and no command is run outside it.
 - **What is fixed is not asked about.** A host whose requests are under `--request` is refused at once. So is a
   host that was refused twice while this command ran, a limit that was, and every asking after the fiftieth.
+- **This machine itself is never asked for:** not `localhost`, not `127.0.0.1`, not the address at which a hosted
+  machine is told its secrets. Whoever answered would read a host and open what listens on this machine. You can
+  open it yourself, with `--allow`.
+- **An asking has a number of its own for as long as the box stands,** so an answer that was meant for one is
+  never taken for another's, also not after the next command has begun.
 - **One at a time.** A second asking waits until the first has its answer.
 - **A program answers as a person does.** `cardboard asked NAME --json` prints each asking as one JSON object
   with `n`, `at`, `command`, `for`, `why`, and `host` or `amount` and `has`, and

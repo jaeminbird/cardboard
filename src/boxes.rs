@@ -144,9 +144,19 @@ impl Made {
         chain
     }
 
-    /// Where the box shows what it works on, and where its commands start.
+    /// Where the box shows what it works on, and where its commands start when it works on a folder.
     pub fn work(&self) -> &Path {
         self.shown.as_deref().unwrap_or(Path::new(sandbox::places::WORK))
+    }
+
+    /// Where a command starts when that is not where the work is shown: in a box that works on no folder of the
+    /// user's, the folder its image means a command to start in, where the image names one from the top.
+    fn start(&self) -> Option<PathBuf> {
+        use std::path::Component;
+        let said = self.image.as_deref().filter(|_| self.of.is_none()).and_then(|image| image::settings(image).workdir)?;
+        let folder = PathBuf::from(said);
+        let plain = folder.is_absolute() && folder.components().skip(1).all(|part| matches!(part, Component::Normal(_)));
+        (plain && folder != Path::new("/")).then_some(folder)
     }
 
     /// The marks the tops lie over, the oldest first.
@@ -284,9 +294,9 @@ pub(crate) fn made_anew(folder: &Path) -> bool {
 }
 
 /// Takes out of a system's top what the sandbox put there for itself: the empty files it lays its own over, and the
-/// folders it mounts in, the one the work is shown at among them, where nothing else is in them. What is left is
-/// what the box's commands wrote.
-fn without_the_sandboxes_own(top: &Path, work: &Path) {
+/// folders it mounts in or starts commands in, the one the work is shown at among them, where nothing else is in
+/// them. What is left is what the box's commands wrote.
+fn without_the_sandboxes_own(top: &Path, made: &Made) {
     use crate::sandbox::places;
     let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
     for file in places::FILES.iter().copied().chain(lists) {
@@ -297,8 +307,11 @@ fn without_the_sandboxes_own(top: &Path, work: &Path) {
     }
     // Deepest first. A folder that still holds something is not removed, and neither is one that was made anew
     // over the layers below: taking that away would bring back what it hid.
-    let work = work.strip_prefix("/").unwrap_or(work);
-    let mounted = places::FOLDERS.iter().map(Path::new).chain([work]);
+    let (work, start) = (made.work(), made.start());
+    let own = [Some(work), start.as_deref()].into_iter().flatten().map(|folder| folder.strip_prefix("/").unwrap_or(folder));
+    // And the folders that were made for the lists of authorities, where a system keeps one.
+    let of_lists = sandbox::secret::LISTS.iter().filter_map(|list| Path::new(list.trim_start_matches('/')).parent());
+    let mounted = places::FOLDERS.iter().map(Path::new).chain(own).chain(of_lists);
     let mut folders: Vec<PathBuf> = mounted.flat_map(|f| f.ancestors().map(PathBuf::from)).collect();
     folders.retain(|f| !f.as_os_str().is_empty());
     folders.sort_by_key(|f| std::cmp::Reverse(f.components().count()));
@@ -316,7 +329,7 @@ fn without_the_sandboxes_own(top: &Path, work: &Path) {
 fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let dir = &found.dir.clone();
     let (system, work) = (dir.join("system/top"), dir.join("files"));
-    without_the_sandboxes_own(&system, found.made.work());
+    without_the_sandboxes_own(&system, &found.made);
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
     let (has_system, has_work) = (holds(&system), holds(&work));
     if !has_system && !has_work {
@@ -616,6 +629,8 @@ fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
 
 /// What a box changed between two moments, in its system and in its work.
 pub struct Changes {
+    /// The folder the box works on, where it has one.
+    pub of: Option<PathBuf>,
     /// Where the box shows its work, which the paths of the work's changes are below.
     pub work_at: PathBuf,
     pub system: Vec<crate::changed::Change>,
@@ -624,17 +639,18 @@ pub struct Changes {
 
 /// What a box changed from mark `from`, or from what it stood on at first for 0, to mark `to`, or to what it holds
 /// now when none is named: what it wrote since its last mark is part of that. With `still`, the box is held idle
-/// while `then` reads the files the changes name, so that none of them is written to meanwhile.
+/// while `then` reads the files the changes name, so that none of them is written to meanwhile, and a box that is
+/// running a command is told to do this, in these words, once the command has ended.
 pub fn changes<T>(
     name: &str,
     from: u32,
     to: Option<u32>,
-    still: bool,
+    still: Option<&str>,
     then: impl FnOnce(&Changes) -> Result<T, String>,
 ) -> Result<T, String> {
     let (found, _held) = match still {
-        true => idle(name, "ask for its patch").map(|(found, held)| (found, Some(held)))?,
-        false => (self::found(name)?, None),
+        Some(to) => idle(name, to).map(|(found, held)| (found, Some(held)))?,
+        None => (self::found(name)?, None),
     };
     let made = &found.made;
     let how = format!("`cardboard history {name}` lists its marks");
@@ -684,7 +700,7 @@ pub fn changes<T>(
         !(own.iter().any(|file| Path::new(file) == change.path) && change.after.as_ref().is_some_and(empty_in_top))
     });
     let work = crate::changed::between(&work_upper, &work_lower);
-    then(&Changes { work_at: made.work().to_path_buf(), system, work })
+    then(&Changes { of: made.of.clone(), work_at: made.work().to_path_buf(), system, work })
 }
 
 /// What the command in a box asks for now and waits to be answered, the oldest first.
@@ -737,7 +753,9 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
                 ));
             }
             let begun = begins(&dir, name, room, None, command, true)?;
-            let joined = sandbox::join(&cgroup, work, &room.env, command).map_err(|e| format!("joining {name}: {e}"));
+            let start = made.start();
+            let joined = sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command)
+                .map_err(|e| format!("joining {name}: {e}"));
             let line = match &joined {
                 Ok(joined) => json!({"code": joined.code, "over": joined.over_memory.map(|_| ["memory"])}),
                 Err(e) => json!({"problem": e}),
@@ -782,7 +800,9 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         (true, false) => &settings.command[..],
         (true, true) => &shell[..],
     };
-    let place = Place { layers: &layers, tools: &room.tools, env: &env, root: None, system: system.as_ref(), work };
+    let start = made.start();
+    let (tools, start) = (&room.tools[..], start.as_deref());
+    let place = Place { layers: &layers, tools, env: &env, root: None, system: system.as_ref(), work, start };
     // Each value's stand-in is the box's own and the same for every command in it.
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;

@@ -279,7 +279,11 @@ pub fn told(kept: &str) -> String {
 
 /// A text with nothing in it that a terminal acts on.
 pub fn safe(text: &str) -> String {
-    text.chars().flat_map(|c| if c.is_control() { c.escape_default().collect::<Vec<char>>() } else { vec![c] }).collect()
+    // The characters that say which way text runs can make a line read as another line than it is.
+    let turns =
+        |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}');
+    let shown = |c: char| if c.is_control() || turns(c) { c.escape_default().collect::<Vec<char>>() } else { vec![c] };
+    text.chars().flat_map(shown).collect()
 }
 
 #[cfg(test)]
@@ -394,6 +398,7 @@ mod tests {
         // A line of a kind this program does not know, and one that is no JSON, are shown as they are kept.
         assert_eq!(told(r#"{"at":"x","what":"slept","for":"a"}"#), r#"{"at":"x","what":"slept","for":"a"}"#);
         assert_eq!(told("cut off\u{1b}"), "cut off\\u{1b}");
+        assert_eq!(safe("read\u{202e}siht"), "read\\u{202e}siht");
     }
 
     #[test]

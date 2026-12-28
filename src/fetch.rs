@@ -21,7 +21,8 @@ pub struct Settings {
     /// The command that is run when none is given: the image's entry point and its arguments.
     #[serde(default)]
     pub command: Vec<String>,
-    /// The folder the image means its command to start in. A box starts in `/work`, and this is kept to be known.
+    /// The folder the image means its command to start in. A box that works on no folder of the user's starts
+    /// its commands there.
     #[serde(default)]
     pub workdir: Option<String>,
     /// The user the image means its command to be. A box's command is you, or root when asked: this is kept to be

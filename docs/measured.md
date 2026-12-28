@@ -1,9 +1,67 @@
 # What was measured
 
 Every number here is one round unless it says otherwise, with the machine it was taken on. Most were taken on
-GitHub's hosted runners (4 processors, 16 GB, Ubuntu 26.04), so that anyone can take them again.
+GitHub's hosted runners, so that anyone can take them again. shaketable's were taken on runners with 4 processors
+and 16 GB. The runners this repository gets said of themselves on 2026-12-28 that they have 2 processors and
+7.9 GB; for the rounds taken here before that day's last, it was not written down.
 
-## Boxes, measured as cardboard
+## Boxes beside Docker, Podman and gVisor
+
+Taken on 2026-12-28 with `.github/workflows/measure.yml`, which anyone with the repository can start again. Two
+rounds, each on a hosted runner of its own, and both figures are given, the first round's first. The runners said
+of themselves: 2 processors, 7,931 MB, Ubuntu 26.04, Docker 29.4.2, Podman 5.7.0, gVisor's `runsc`
+release-20261228.0 as a runtime of Docker. The second runner was the slower of the two in everything.
+
+**From an image's name to a command in it,** with the image not yet fetched, from Amazon's copy of Docker's
+library, and then a second box or container on the image that is there:
+
+| Image | cardboard | `docker run` | `podman run` |
+|---|--:|--:|--:|
+| Alpine 3.25 | 0.74 s, 0.88 s | 1.07 s, 1.16 s | 1.07 s, 3.23 s |
+| Ubuntu 26.04 | 1.41 s, 1.78 s | 2.16 s, 1.49 s | 1.86 s, 2.97 s |
+| Python 3.13, slim | 1.32 s, 1.69 s | 5.24 s, 3.36 s | 1.76 s, 2.79 s |
+| Node 24 | 6.52 s, 29.0 s | 28.1 s, 45.4 s | 14.7 s, 18.4 s |
+| A second one, on any of the four | 0.018 to 0.043 s | 0.18 to 0.29 s | 0.087 to 0.62 s |
+
+- In the second round Node 24 took cardboard 29.0 s, where it took 6.5 s in the first, and Podman was the sooner
+  there. Why was not looked into. A registry that says to slow down is asked again after a wait, and that
+  registry said so to these runners several times that day.
+- In the second round Ubuntu took Docker 1.49 s and cardboard 1.78 s.
+
+**Work inside,** three pieces of it in the Python image, each timed by the program that does it, so that putting
+the sandbox up is not in the figure. 4 GB of memory were asked for with each:
+
+| | cardboard | Docker | Podman | gVisor |
+|---|--:|--:|--:|--:|
+| Python's library compiled again: many small files read and written | 1.42 s, 2.29 s | 1.55 s, 2.53 s | 1.55 s, 2.58 s | 1.86 s, 2.92 s |
+| `/usr` put into an archive in `/tmp` | 0.20 s, 0.27 s | 0.74 s, 1.17 s | 0.82 s, 1.18 s | 0.66 s, 0.86 s |
+| Thirty million squares added up | 1.62 s, 3.25 s | 1.51 s, 3.27 s | 1.58 s, 4.37 s | 1.52 s, 4.18 s |
+
+- A box's `/tmp` is a folder of the machine's, and a container's lies on its overlay. That is probably the
+  archive's difference, and it was not looked into.
+- No sandbox at all was not timed beside them: the same files are not on the runner.
+
+**Limits,** with 512 MB and 256 processes asked for. A program that takes memory a megabyte at a time was stopped
+when it held 502 MB in a box, 503 MB in a Docker and in a Podman container, and 484 and 492 MB under gVisor. A
+program that starts threads was refused one after 253 in a box and after 255 in a Docker and in a Podman
+container, in both rounds. Under gVisor that program gave no number, and why was not looked into.
+
+**Two hundred at once,** each on the Python image and running a program that waits:
+
+| | cardboard | Docker | Podman |
+|---|--:|--:|--:|
+| Until all 200 ran | 6.4 s, 12.6 s | 22.0 s, 34.8 s | 196 of 200 after 6 minutes, in both rounds |
+| What the machine had less of memory while they ran | 197 MB, 134 MB | 1,080 MB, 876 MB | 2,952 MB, 3,411 MB |
+| Until all were ended | 0.33 s, 0.34 s | 14.2 s, 21.0 s with removing them | 4 min 43 s, 4 min 44 s with removing them |
+
+- The 200 boxes were put up in 0.56 s and 0.75 s before that, and taken apart in 0.011 s and 0.023 s after.
+- Memory is what `/proc/meminfo` calls available, before and after, with the kernel's own caches given back
+  first. It is everything the 200 cost the machine: the programs that wait, what holds them, and what the tool
+  keeps running for each.
+- With Podman, no longer than five minutes was waited for the last of the 200, and four never ran.
+- gVisor was not taken 200 at once.
+
+## Boxes, measured as cardboard: earlier rounds
 
 From an image's name to a command in it, with the image not yet fetched, beside `docker run` of the same image
 from the same registry. Two rounds on 2026-12-28, each on a hosted runner of its own, in the `box` job of `ci.yml`,
@@ -126,7 +184,9 @@ when it would be too long.
 
 ## What has not been measured
 
-- The twelve tasks, the limits and 200 at once in a box on an image.
-- Memory held by an idle box.
-- Fetching beside Podman, and beside Docker with its other image store.
+- The twelve tasks in a box on an image, and anything beside no sandbox at all for a box on an image.
+- Sandlock and Firejail beside a box on an image. gVisor two hundred at once.
+- What one idle box holds, apart from the 200 together.
+- Fetching beside Docker with its other image store.
+- What a command costs with the record kept against without it, on one machine.
 - Anything on ARM64 but the test suite.

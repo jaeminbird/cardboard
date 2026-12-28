@@ -126,13 +126,14 @@ jobs:
           test "$(cardboard in first -- cat /work/said)" = here
           cardboard drop first
       # Another Linux than the runner's Ubuntu: Alpine, whose libc is musl and not glibc, by its name from a
-      # registry. Root installs in it, a mark seals that, and a fork stands on the mark.
+      # registry: Amazon's copy of Docker's library, or Google's when Amazon's holds runners back. Root installs
+      # in it, a mark seals that, and a fork stands on the mark.
       - name: The installed program fetches Alpine by its name, installs in it as root, and forks what it sealed
         run: |
           export PATH="$RUNNER_TEMP/bin:$PATH"
           sudo apt-get install -y -q passt
           test ! -e /etc/alpine-release
-          cardboard make a --image public.ecr.aws/docker/library/alpine:3.25 --of "$RUNNER_TEMP/boxed"
+          cardboard make a --image "$(sh .github/library.sh alpine:3.25)/alpine:3.25" --of "$RUNNER_TEMP/boxed"
           cardboard in a -- sh -c '. /etc/os-release; echo "$PRETTY_NAME on $(uname -m)"; id'
           cardboard in a --as-root --network --memory 2048 -- sh -c 'apk add --no-cache git > /dev/null && git --version'
           test "$(cardboard mark a with git)" = "a@1"

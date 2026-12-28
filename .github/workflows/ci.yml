@@ -49,11 +49,15 @@ jobs:
       - run: cargo build --locked --release --target x86_64-unknown-linux-musl
       - name: What this machine has for boxes
         run: target/x86_64-unknown-linux-musl/release/cardboard machine
-      # From registries that ask no more of a runner than a name: Amazon's copy of Docker's library, and Quay.
+      # Docker's library, from a registry that asks no more of a runner than a name: Amazon's copy, or Google's
+      # when Amazon's holds runners back. Every tool in this job takes its images from the same one.
+      - name: Which copy of Docker's library answers
+        run: echo "LIBRARY=$(sh .github/library.sh alpine:3.25 ubuntu:26.04 python:3.13-slim python:3.12-slim node:24)" >> "$GITHUB_ENV"
+      # Fedora is Quay's.
       - name: git is installed as root in a box, from three images fetched by name, and is there for the next command
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
-          for image in public.ecr.aws/docker/library/ubuntu:26.04 public.ecr.aws/docker/library/alpine:3.25 quay.io/fedora/fedora:43; do
+          for image in "$LIBRARY"/ubuntu:26.04 "$LIBRARY"/alpine:3.25 quay.io/fedora/fedora:43; do
             name=${image##*/}; name=${name%%:*}
             time "$cardboard" make "$name" --image "$image"
             case $name in
@@ -73,7 +77,7 @@ jobs:
       - name: From an image's name to a command in it, beside Docker, with the image not yet fetched
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
-          for image in public.ecr.aws/docker/library/alpine:3.25 public.ecr.aws/docker/library/ubuntu:26.04 public.ecr.aws/docker/library/python:3.13-slim public.ecr.aws/docker/library/node:24; do
+          for image in "$LIBRARY"/alpine:3.25 "$LIBRARY"/ubuntu:26.04 "$LIBRARY"/python:3.13-slim "$LIBRARY"/node:24; do
             short=${image##*/}
             "$cardboard" image drop "$short" 2> /dev/null || true; docker rmi -f "$image" > /dev/null 2>&1 || true
             echo "== $short: cardboard, the image not here; then a second box on it; then Docker the same way"
@@ -89,7 +93,7 @@ jobs:
       - name: A program over standard input and output at the folder's own path, beside Docker and Podman
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
-          image=public.ecr.aws/docker/library/python:3.13-slim
+          image=$LIBRARY/python:3.13-slim
           boxes=${XDG_DATA_HOME:-$HOME/.local/share}/cardboard/boxes
           "$cardboard" make agent --image python:3.13-slim --of "$PWD" --same-path
           test "$("$cardboard" in agent -- python3 -c 'import os; print(os.getcwd())')" = "$PWD"
@@ -162,7 +166,7 @@ jobs:
           # What a later part deleted of an earlier one is gone, and root installs over all of them.
           "$cardboard" in py --as-root --network --memory 4096 -- sh -c 'apt-get update -q > /dev/null && apt-get install -y -q git > /dev/null && git --version'
           before=$(ls "$parts" | wc -l)
-          ( time "$cardboard" image pull public.ecr.aws/docker/library/python:3.12-slim ) 2>&1 | grep real
+          ( time "$cardboard" image pull "$LIBRARY"/python:3.12-slim ) 2>&1 | grep real
           after=$(ls "$parts" | wc -l)
           echo "parts in the store: $before, and $after with a second Python on the same Debian"
           "$cardboard" make older --image python:3.12-slim

@@ -69,6 +69,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
       the same for the box's work, as a patch: in your folder, `cardboard diff NAME | git apply` or
       `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
       error: links, files that are not text, and that a new file is a program. Needs diff
+  cardboard take NAME [FROM [TO]] [--to DIR]
+      write the box's work into your folder: what `changed` lists of the work is written or deleted
+      there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
+      Nothing is written through a link, and what the box's system gained is not taken
   cardboard asked NAME [--json]
       what the command in the box asks for now and waits to be answered, each with its number
   cardboard answer NAME N yes|no
@@ -83,6 +87,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
       take boxes apart: what they wrote is deleted, and what they stood on is not touched
   cardboard machine [--json]
       what this machine has for boxes, and what to do about what is missing
+  cardboard mcp
+      serve these commands as tools to a program that speaks the Model Context Protocol, over standard
+      input and output, until its input ends: an editor or a harness starts it as it starts any such server
 
 With --json, what a command lists is written for a program to read: one JSON object in a line, with what has
 nothing in it left out. `log` and `asked` take it too.
@@ -384,7 +391,7 @@ fn run(words: &[String]) -> Result<i32, String> {
                 |word: &String| word.parse::<u32>().map_err(|_| format!("`{word}` is not the number of a mark: {how}"));
             let (from, to) = (rest.get(1).map(mark).transpose()?, rest.get(2).map(mark).transpose()?);
             if verb == "changed" {
-                return boxes::changes(&rest[0], from.unwrap_or(0), to, false, |changes| {
+                return boxes::changes(&rest[0], from.unwrap_or(0), to, None, |changes| {
                     let line = |under: &Path, change: &cardboard::changed::Change| {
                         let how = match change.how {
                             cardboard::changed::How::Added => "added",
@@ -402,7 +409,7 @@ fn run(words: &[String]) -> Result<i32, String> {
                     Ok(0)
                 });
             }
-            boxes::changes(&rest[0], from.unwrap_or(0), to, true, |changes| {
+            boxes::changes(&rest[0], from.unwrap_or(0), to, Some("ask for its patch"), |changes| {
                 let mut out = std::io::stdout().lock();
                 for change in &changes.work {
                     cardboard::changed::patch(change, &mut out, &mut |aside| {
@@ -416,6 +423,37 @@ fn run(words: &[String]) -> Result<i32, String> {
                         rest[0]
                     );
                 }
+                Ok(0)
+            })
+        }
+        "take" if !rest.is_empty() => {
+            let how = "cardboard take NAME [FROM [TO]] [--to DIR]";
+            let (mut plain, mut to) = (vec![], None);
+            let mut words = rest.iter();
+            while let Some(w) = words.next() {
+                match w.as_str() {
+                    "--to" => to = Some(std::path::PathBuf::from(value(&mut words, w)?)),
+                    _ if !w.starts_with('-') && plain.len() < 3 => plain.push(w),
+                    _ => return Err(format!("don't know `{w}`: {how}")),
+                }
+            }
+            let name = plain.first().ok_or(format!("name the box: {how}"))?;
+            let mark =
+                |word: &&String| word.parse::<u32>().map_err(|_| format!("`{word}` is not the number of a mark: {how}"));
+            let (from, till) = (plain.get(1).map(mark).transpose()?, plain.get(2).map(mark).transpose()?);
+            boxes::changes(name, from.unwrap_or(0), till, Some("take its work out"), |changes| {
+                let into = to.clone().or(changes.of.clone());
+                let into =
+                    into.ok_or(format!("{name} works on no folder of yours, so say where its work is to go: {how}"))?;
+                if !into.is_dir() {
+                    return Err(format!(
+                        "{} is no folder; make it first, and the box's work is written into it",
+                        into.display()
+                    ));
+                }
+                let (written, deleted) = cardboard::changed::take(&changes.work, &into)?;
+                let files = cardboard::count::of(written, "file");
+                say(&format!("taken out of {name} into {}: {files} written, {deleted} deleted", into.display()));
                 Ok(0)
             })
         }
@@ -477,6 +515,7 @@ fn run(words: &[String]) -> Result<i32, String> {
         }
         "drop" if !rest.is_empty() => boxes::drop(rest).map(|()| 0),
         "machine" if rest.is_empty() || rest == ["--json"] => Ok(machine(!rest.is_empty())),
+        "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
         "help" | "--help" | "-h" => {
             say(USAGE.trim_end());
             Ok(0)

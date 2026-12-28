@@ -15,7 +15,10 @@ fn main() {
         // Says in a file that it listens, waits until it is told to end, and says in a second file that it was.
         ["until-told", path] => {
             // SAFETY: the handler sets a flag and nothing else.
-            unsafe { signal(15, told as extern "C" fn(i32) as usize) };
+            unsafe {
+                signal(15, told as extern "C" fn(i32) as usize);
+                signal(2, told as extern "C" fn(i32) as usize);
+            }
             std::fs::write(format!("{path}.listens"), "").unwrap();
             while !TOLD.load(std::sync::atomic::Ordering::Relaxed) {
                 std::thread::sleep(std::time::Duration::from_millis(5));

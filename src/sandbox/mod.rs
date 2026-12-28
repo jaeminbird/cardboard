@@ -88,6 +88,9 @@ pub struct Place<'a> {
     /// Where the layers and what is written over them are shown, and where a command starts: `/work`, or the path
     /// the folder has on this machine, so that a path which is kept out here means the same file in the sandbox.
     pub work: &'a Path,
+    /// Where a command starts, when that is not where the work is shown: the folder an image means its command to
+    /// start in. It is made in the sandbox's system where the image does not have it.
+    pub start: Option<&'a Path>,
 }
 
 /// A system that is a sandbox's own: layers that are only read, with a folder on top that takes what is written to
@@ -222,7 +225,7 @@ pub fn run(
 /// one, and a deleted one, which an overlay has to note in the folder.
 pub fn probe(keep: Option<&Path>) -> Result<(), String> {
     let work = Path::new(places::WORK);
-    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None, system: None, work }, false);
+    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None, system: None, work, start: None }, false);
     let mut script = "true";
     if let Some(keep) = keep {
         for d in ["base", "files", "work"] {
@@ -419,6 +422,16 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     if let Some(n) = cpus {
         group.put("cpu.max", &format!("{} 100000", (n * 100_000.0) as u64))?;
     }
+    // From here on a stop is this program's to act on. It is written down next that a command runs here, and a stop
+    // that ended this program where it stood would leave that standing. Until the sandbox is there a stop is only
+    // kept, and the sandbox is ended once it is.
+    let handler = end as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    // SAFETY: the handler only writes one byte to each file.
+    unsafe {
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::signal(signal, handler);
+        }
+    }
     let note = keep.join("cgroup");
     fs::write(&note, group.0.as_os_str().as_bytes()).map_err(during(note.display()))?;
     // /tmp on disk: kept in memory it would count against the limit. It starts empty every time.
@@ -493,6 +506,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     // out here, so that they are in no layer: the one that names this host, and the one that says where names are
     // asked, which the sandbox's first program writes.
     if let Some(system) = place.system {
+        // What an earlier command with values or rules left where a system keeps its list of authorities: an empty
+        // file, which this side laid its own list over. Left there, a command with neither would find its system's
+        // list empty.
+        for list in secret::LISTS {
+            let left = system.top.join(list.trim_start_matches('/'));
+            if left.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
+                let _ = fs::remove_file(&left);
+            }
+        }
         // Every place where something is mounted is made real in the box's own top, which lies over every layer:
         // an image, or what the box's root wrote, may hold a link there, and a mount would follow it.
         for folder in places::FOLDERS {
@@ -522,12 +544,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     // Where the work is shown is a place something is mounted at, and is made real as the others are: in the home
     // folder or in /tmp when it lies in one of them, which are folders of this machine's that are mounted there, and
     // else in the top of the box's system.
-    let below = |own: &str| place.work.strip_prefix(own).ok();
-    match (below("/home/user"), below("/tmp"), place.system) {
-        (Some(rest), _, _) => places::real(&home, rest, true)?,
-        (_, Some(rest), _) => places::real(&tmp, rest, true)?,
-        (_, _, Some(system)) => places::real(&system.top, place.work, true)?,
-        _ => {}
+    // The folder a command starts in is made the same way, so that it is there and no link leads out of it.
+    for folder in [Some(place.work), place.start].into_iter().flatten() {
+        let below = |own: &str| folder.strip_prefix(own).ok();
+        match (below("/home/user"), below("/tmp"), place.system) {
+            (Some(rest), _, _) => places::real(&home, rest, true)?,
+            (_, Some(rest), _) => places::real(&tmp, rest, true)?,
+            (_, _, Some(system)) => places::real(&system.top, folder, true)?,
+            _ => {}
+        }
     }
     // After the home folder and /tmp, for the same reason: mounted before them, it would lie under them.
     for l in place.layers {
@@ -538,7 +563,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         true => c.arg("--bind").arg(keep.join("files")).arg(place.work),
         false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg(place.work),
     };
-    c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.work);
+    c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.start.unwrap_or(place.work));
     // The same program under the names a command in the sandbox knows it by, and the folder its questions go
     // through.
     c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--ro-bind").arg(&exe).arg("/run/bin/cardboard");
@@ -599,6 +624,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     c.arg("--").args(command);
     let mut c = if means.network { pasta(&c)? } else { c };
     within(&mut c, &group)?;
+    // A stop that a terminal sends goes to every program of this one's group, and what makes the sandbox would end
+    // of it, and the sandbox with it, before the command was told anything. In a group of its own it is told
+    // nothing by the terminal, and the command is told by this program.
+    if means.gently {
+        c.process_group(0);
+    }
     // Ctrl-C and `kill` end the sandbox, not this program, which then tidies up as it would anyway.
     if let Some(log) = means.log {
         let open = || fs::OpenOptions::new().create(true).append(true).open(log).map_err(during(log.display()));
@@ -620,13 +651,6 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             Some(place.ok_or("more sandboxes at once than this program keeps count of")?)
         }
     };
-    let handler = end as extern "C" fn(libc::c_int) as libc::sighandler_t;
-    // SAFETY: the handler only writes one byte to each file.
-    unsafe {
-        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::signal(signal, handler);
-        }
-    }
     // A stop may have come while this sandbox was still being made ready. The handler found nothing in it to end then,
     // so it is ended here, once its first process is in the cgroup.
     let (proxy, theirs) = proxied.unzip();
@@ -643,11 +667,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             });
         }
         if let Some((hears, _)) = &told {
-            let (group, mut hears) = (&group, hears);
+            let (group, mut hears, ended) = (&group, hears, &ended);
             scope.spawn(move || {
                 let mut word = [0u8; 1];
-                // One byte for a stop, and another one when the command has ended.
-                if hears.read(&mut word).unwrap_or(0) != 1 || word[0] != b's' {
+                // One byte for a stop, and another one when the command has ended. A stop that comes as the command
+                // ends finds nothing to pass on to, and nothing is looked for.
+                if hears.read(&mut word).unwrap_or(0) != 1 || word[0] != b's' || ended.load(Ordering::Relaxed) {
                     return;
                 }
                 // The command is told what this program was told. Its process is found by its number out here.

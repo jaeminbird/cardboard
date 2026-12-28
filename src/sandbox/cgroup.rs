@@ -97,7 +97,8 @@ impl Cgroups {
         let dir = self.root.join(format!("run{}", NEXT.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir(&dir).map_err(during(dir.display()))?;
         let c = Cgroup(dir);
-        let most = l.memory_mb << 20;
+        let most =
+            l.memory_mb.checked_mul(1 << 20).ok_or(format!("{} MB is more than can be counted in bytes", l.memory_mb))?;
         c.put("memory.max", &most.to_string())?;
         // A little below the limit the kernel starts to take memory back and to slow the programs down. Without it, a
         // program that writes a large file can be stopped for memory: what it wrote is held in memory until the disk
@@ -140,23 +141,22 @@ pub fn bound(note: &Path, of: Bound) -> Option<u64> {
 /// Raises what a running sandbox may have of something, to so much. A limit is never lowered this way: programs
 /// that hold more than a new limit would be stopped for it.
 pub fn raise(note: &Path, of: Bound, to: u64) -> Result<(), String> {
-    let group = Cgroup(noted(note)?);
+    // Written to by its path. A `Cgroup` is not made of it: that ends what runs in it when it goes.
+    let group = noted(note)?;
     if bound(note, of).is_some_and(|has| has >= to) {
         return Ok(());
     }
-    let done = match of {
+    let put = |file: &str, value: String| fs::write(group.join(file), value).map_err(|e| format!("{file}: {e}"));
+    match of {
         Bound::Memory => {
-            let most = to << 20;
+            let most = to.checked_mul(1 << 20).ok_or(format!("{to} MB is more than can be counted in bytes"))?;
             // The limit first, and then the mark below it at which the kernel starts to take memory back.
-            group.put("memory.max", &most.to_string()).map(|()| {
-                let _ = group.put("memory.high", &(most - (most / 50).min(32 << 20)).to_string());
-            })
+            put("memory.max", most.to_string())?;
+            let _ = put("memory.high", (most - (most / 50).min(32 << 20)).to_string());
+            Ok(())
         }
-        Bound::Processes => group.put("pids.max", &to.to_string()),
-    };
-    // The cgroup is the running sandbox's, and stays when this handle on it goes.
-    std::mem::forget(group);
-    done
+        Bound::Processes => put("pids.max", to.to_string()),
+    }
 }
 
 pub(super) struct Cgroup(pub(super) PathBuf);

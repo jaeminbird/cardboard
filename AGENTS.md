@@ -10,7 +10,9 @@ src/main.rs        the `cardboard` command: its usage text, its arguments, the e
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
 src/boxes.rs       boxes: make, in (and joining), mark, fork, back, history, list, drop
 src/together.rs    several layers written out as the one layer that reads the same, for a box with many marks
-src/changed.rs     what a box changed: layers read as an overlay reads them, the files that differ, a patch
+src/changed.rs     what a box changed: layers read as an overlay reads them, the files that differ, a patch,
+                   and the same written into a folder
+src/mcp.rs         `cardboard mcp`: the commands as tools, in both eras of the Model Context Protocol
 src/asking.rs      asking from inside: what a box asks for, the desk it waits on, the answer and what it changes
 src/image.rs       images: taken in from a folder or an archive, or fetched; the parts kept by checksum, what a
                    part deletes turned into what an overlay reads, clearing parts no image is made of
@@ -34,7 +36,7 @@ src/sandbox/join.rs    a second command in a running sandbox
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes.rs     real boxes: twelve tests, with a registry of their own (tests/boxes/registry.py), a small
+tests/boxes.rs     real boxes: fourteen tests, with a registry of their own (tests/boxes/registry.py), a small
                    static program that is run inside (tests/boxes/probe.rs), and a TLS host of their own
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an
                    agent in a box), record.md (what a box did), measured.md
