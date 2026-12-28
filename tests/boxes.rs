@@ -1406,7 +1406,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     );
     let listed = old.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() == 16 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
+    assert!(tools.len() == 19 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
     assert!(
         listed["result"].get("resultType").is_none() && tools.iter().all(|tool| tool["inputSchema"]["type"] == "object")
     );
@@ -1494,7 +1494,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "cardboard");
     let listed = new.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}));
     let result = &listed["result"];
-    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(16)));
+    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(19)));
     assert!(result["ttlMs"].is_u64() && result["cacheScope"] == "public", "{listed}");
     let dropped = new.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
         {"name": "box_drop", "arguments": {"names": ["a"]}, "_meta": meta}}));
@@ -1775,5 +1775,53 @@ fn an_image_that_wants_a_password_is_fetched_with_the_one_that_is_kept_for_its_r
         .output()
         .unwrap();
     assert_eq!(out(&kept), "");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_stopped() {
+    let dir = base("started");
+    let repo = dir.join("repo");
+    assert!(cardboard(&dir, &["make", "a", "--of", repo.to_str().unwrap()]).status.success());
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    // Before anything was started there is nothing to read, and nothing to stop, which is no failure.
+    let (_, told, code) = all(&["said", "a"]);
+    assert!(code == Some(4) && told.contains("nothing was started in a"), "{told}");
+    assert_eq!(all(&["stop", "a"]), (String::new(), "a was running no command\n".to_string(), Some(0)));
+    // Words that `in` does not take are said at once, with its exit code, and not left in a file.
+    let (_, told, code) = all(&["start", "a", "--memory", "much", "--", "true"]);
+    assert!(code == Some(4) && told.contains("--memory much: give a whole number above 0"), "{told}");
+
+    // A command that says a line each way, then goes on until it is told to end, and says that too.
+    let line = "echo up; echo beside >&2; trap 'echo told to end; exit 0' TERM; while :; do sleep 0.1; done";
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", line]), ("started: a\n".to_string(), String::new(), Some(0)));
+    until("what it said to be kept", || all(&["said", "a"]).0 == "up\nbeside\n");
+    // The box is running it: it is listed so, a command joins it, and a second one is not started over it.
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!((listed["name"].as_str(), listed["running"].as_bool()), (Some("a"), Some(true)));
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo joined > /work/joined; cat /work/said"]).0, "from the folder");
+    let (_, told, code) = all(&["start", "a", "--", "true"]);
+    assert!(code == Some(4) && told.contains("a is running a command already"), "{told}");
+    // Stopped: it was told to end, said so, and the box is idle when `stop` is over.
+    assert_eq!(all(&["stop", "a"]), ("stopped: a\n".to_string(), String::new(), Some(0)));
+    assert_eq!(all(&["said", "a"]).0, "up\nbeside\ntold to end\n");
+    assert_eq!(all(&["said", "a", "--last", "1"]).0, "told to end\n");
+    assert_eq!(all(&["said", "a", "--last", "2"]).0, "beside\ntold to end\n");
+    assert_eq!(all(&["said", "a", "--last", "9"]).0, "up\nbeside\ntold to end\n");
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!(listed.get("running"), None);
+    // What the box wrote while it ran is its own, and the record has the command with how it ended.
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    let record = all(&["log", "a", "--json"]).0;
+    let lines: Vec<serde_json::Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let ended: Vec<_> = lines.iter().filter(|line| line["what"] == "ended").collect();
+    assert_eq!((ended.len(), ended.iter().filter(|line| line["code"] == 0).count()), (2, 2), "{record}");
+    // A command that is started next has a file of its own to say things in.
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", "echo again; sleep 60"]).0, "started: a\n");
+    until("the second command to speak", || all(&["said", "a"]).0 == "again\n");
+    assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

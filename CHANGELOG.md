@@ -41,6 +41,11 @@ has been a repository of its own since 2026-12-28.
   `git apply` and `patch -p1` take in your folder.
 - Every request to a host whose requests are read has a line in the record: its method, its host and its path
   up to a `?`, which values were put in, and the status it was refused with when it was not sent on.
+- `cardboard start NAME [OPTIONS] [-- COMMAND]` runs a command in a box and does not wait for it, with the
+  options of `in`: a server, a long build, or a box kept standing for the commands that join it. What it says is
+  kept, and `cardboard said NAME [--last N]` prints it. `cardboard stop NAME` ends the command a box is running,
+  however it was started: it is told to end and has ten seconds. As tools of `cardboard mcp`: `box_start`,
+  `box_said` and `box_stop`.
 - `cardboard in NAME --ask --offer NAME@HOST` offers a value: the box holds a stand-in, and the value is put in
   and its host reached only once a command has asked with `cardboard ask value NAME` and was told yes. The box
   names no host, and a variable that was not offered is asked of nobody.

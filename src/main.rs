@@ -55,6 +55,15 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env. It ends when the first command does
+  cardboard start NAME [OPTIONS] [-- COMMAND [ARG]...]
+      run a command in the box and do not wait for it: a server, a long build, or `sleep infinity` to keep
+      a box standing for the commands that join it. The options are those of `in`. It reads nothing, what
+      it says is kept, and it goes on when this terminal is closed. What could not be started, or was
+      over at once, is said here with its exit code
+  cardboard said NAME [--last N]
+      what the command that was started has said so far, or the last N lines of it
+  cardboard stop NAME
+      end the command the box is running, however it was started: it is told to end and has ten seconds
   cardboard mark NAME [WORDS]...
       seal what the box wrote since its last mark, as a layer that is never written to again. A rename:
       nothing is copied. Prints NAME@N
@@ -482,6 +491,56 @@ fn run(words: &[String]) -> Result<i32, String> {
             boxes::port(name, inside, outside, |at| {
                 say(&format!("{name}: port {inside} of the box is at 127.0.0.1:{at} until its command ends"))
             })?;
+            Ok(0)
+        }
+        "start" if rest.first().is_some_and(|name| !name.starts_with('-')) => {
+            let name = &rest[0];
+            // The words are held against what `in` takes before anything is started, so that what is wrong with
+            // them is said here and not in a file.
+            match boxes::start(name, &rest[1..])? {
+                None => {
+                    say(&format!("started: {name}"));
+                    Ok(0)
+                }
+                Some(code) => {
+                    let said = boxes::said(name).and_then(|said| std::fs::read(&said).map_err(|e| e.to_string()))?;
+                    let _ = std::io::stderr().write_all(&said);
+                    if code == 0 {
+                        eprintln!("the command in {name} is over already");
+                    }
+                    Ok(code)
+                }
+            }
+        }
+        "said" if !rest.is_empty() => {
+            let how = "cardboard said NAME [--last N]";
+            let (name, last) = match rest {
+                [name] => (name, None),
+                [name, option, n] if option == "--last" => {
+                    (name, Some(n.parse::<usize>().map_err(|_| format!("--last {n}: give a number of lines: {how}"))?))
+                }
+                _ => return Err(format!("name the box: {how}")),
+            };
+            let file = boxes::said(name)?;
+            let said = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            // The last lines: what follows the line break that has so many of them after it.
+            let from = match last {
+                Some(last) => {
+                    let body = said.strip_suffix(b"\n").unwrap_or(&said);
+                    let breaks = body.iter().enumerate().rev().filter(|(_, byte)| **byte == b'\n').map(|(at, _)| at + 1);
+                    last.checked_sub(1).map_or(said.len(), |before| breaks.clone().nth(before).unwrap_or(0))
+                }
+                None => 0,
+            };
+            let _ = std::io::stdout().write_all(&said[from..]);
+            Ok(0)
+        }
+        "stop" if rest.len() == 1 => {
+            let name = &rest[0];
+            match boxes::stop(name)? {
+                true => say(&format!("stopped: {name}")),
+                false => eprintln!("{name} was running no command"),
+            }
             Ok(0)
         }
         // In a box: what a command there asks of whoever started the box.

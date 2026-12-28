@@ -281,7 +281,7 @@ static STOPPED_BY: AtomicI32 = AtomicI32::new(0);
 
 /// How long a command has to end by itself once a stop was passed on to it, in thousandths of a second. It is what
 /// `docker stop` gives.
-const TO_END: libc::c_int = 10_000;
+pub const TO_END: libc::c_int = 10_000;
 
 extern "C" fn end(signal: libc::c_int) {
     STOPPED.store(true, Ordering::Relaxed);

@@ -732,6 +732,121 @@ pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> R
     })
 }
 
+/// Where a box's sandbox is, while a command runs in it.
+fn runs(dir: &Path) -> Option<PathBuf> {
+    fs::read_to_string(dir.join("cgroup")).ok().map(|cgroup| PathBuf::from(cgroup.trim())).filter(|cgroup| cgroup.exists())
+}
+
+/// `cardboard start NAME ...`: a command in the box that goes on when this program has ended. It is `cardboard in`
+/// with the same words, in a session of its own, with nothing to read, and with what it says kept in a file of the
+/// box. Comes back once the box runs the command, with nothing, or with the command's exit code when it has ended
+/// before that.
+pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let found = found(name)?;
+    if runs(&found.dir).is_some() {
+        return Err(format!(
+            "{name} is running a command already: `cardboard in {name} -- COMMAND` runs one beside it, and `cardboard \
+             stop {name}` ends it"
+        ));
+    }
+    let said = found.dir.join("said");
+    let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
+    let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
+    let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
+    let mut c = Command::new(me);
+    c.arg("in").arg(name).args(words).stdin(Stdio::null()).stdout(out).stderr(err);
+    // A session of its own: a terminal that closes, or a stop that is meant for whoever started it, is not its.
+    // SAFETY: one call that is allowed between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = c.spawn().map_err(|e| format!("starting the command: {e}"))?;
+    let its = child.id().to_string();
+    let held_by_it = || fs::read_to_string(found.dir.join("pid")).is_ok_and(|pid| pid.trim() == its);
+    loop {
+        if runs(&found.dir).is_some() && held_by_it() {
+            return Ok(None);
+        }
+        if let Some(ended) = child.try_wait().map_err(|e| format!("the command that was started: {e}"))? {
+            return Ok(Some(ended.code().unwrap_or(1)));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The file that keeps what a command that was started with `cardboard start` has said.
+pub fn said(name: &str) -> Result<PathBuf, String> {
+    let said = found(name)?.dir.join("said");
+    match said.exists() {
+        true => Ok(said),
+        false => Err(format!(
+            "nothing was started in {name}: `cardboard start {name} -- COMMAND` starts a command and keeps what it says"
+        )),
+    }
+}
+
+/// `cardboard stop NAME`: ends the command a box is running, however it was started. The program that holds the box
+/// is told to end, and passes that on: the command is told first and has ten seconds, as with a stop from a
+/// terminal. Says whether a command was running.
+pub fn stop(name: &str) -> Result<bool, String> {
+    let found = found(name)?;
+    let lock = fs::File::open(found.dir.join("lock")).ok();
+    // Whoever runs a command in the box holds its lock for as long as that takes. It is tried here and let go.
+    let idle = || match &lock {
+        // SAFETY: an open file of this function's own.
+        Some(lock) => unsafe {
+            let free = libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0;
+            libc::flock(lock.as_raw_fd(), libc::LOCK_UN);
+            free
+        },
+        None => true,
+    };
+    if idle() {
+        return Ok(false);
+    }
+    // The program that holds it wrote down who it is. A number is believed only of a program that has this box's
+    // lock open: a number that was left behind may be anyone's by now. (What it was started with says nothing: a
+    // command with limits is started again by systemd, with its words in variables.)
+    let holder = || -> Option<i32> {
+        let pid: i32 = fs::read_to_string(found.dir.join("pid")).ok()?.trim().parse().ok()?;
+        let lock = fs::canonicalize(found.dir.join("lock")).ok()?;
+        let open = fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
+        open.flatten().any(|file| fs::read_link(file.path()).is_ok_and(|at| at == lock)).then_some(pid)
+    };
+    let waited = |seconds: u64| {
+        let began = std::time::Instant::now();
+        while began.elapsed() < std::time::Duration::from_secs(seconds) {
+            if idle() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    };
+    // Told once, it tells its command and waits ten seconds. Told again, it ends the sandbox.
+    for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
+        let Some(pid) = holder() else {
+            return match waited(3) {
+                true => Ok(true),
+                false => Err(format!(
+                    "{name} is in use, and by nothing that `cardboard in {name}` started; try again in a moment"
+                )),
+            };
+        };
+        // SAFETY: a signal to a process that was just read to be this program, holding this box.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        if waited(seconds) {
+            return Ok(true);
+        }
+    }
+    Err(format!("{name} was told to end twice and has not ended"))
+}
+
 /// What the command in a box asks for now and waits to be answered, the oldest first.
 pub fn asked(name: &str) -> Result<Vec<serde_json::Value>, String> {
     Ok(asking::waiting(&found(name)?.dir))
@@ -802,6 +917,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // Who holds the box is written down, for `cardboard stop`, which tells this program to end its command.
+    let _ = fs::write(dir.join("pid"), std::process::id().to_string());
     // The box is this command's from here on, and is read again: a mark or a going back may have come in between.
     // Gone back to a mark from long ago, it may stand on more layers than one top lies over, and room is made.
     let mut held = found(name)?;

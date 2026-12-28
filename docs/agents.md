@@ -95,6 +95,39 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   on the way lies on another branch, and `changed` says so.
 - Folders are not named for themselves: an empty folder that was made or removed is in neither.
 
+## A command that goes on
+
+A server, a build that takes an hour, or nothing but a box that stands for the commands that join it:
+`cardboard start` runs a command in a box and does not wait for it.
+
+```console
+$ cardboard start fix --allow registry.npmjs.org -- npm run dev
+started: fix
+$ cardboard said fix --last 2
+> dev
+ready on http://localhost:3000
+$ cardboard in fix -- npm test
+$ cardboard stop fix
+stopped: fix
+```
+
+- **It is `cardboard in`, not waited for.** The options are the same, and so is everything else: who the command
+  is, its limits, what it may reach, its line in the record. It reads nothing, and it goes on when the terminal it
+  was started from is closed.
+- **`start` comes back when the box runs the command.** What could not be started, or was over at once, is said
+  right there, with its exit code.
+- **What it says is kept** in a file of the box, standard output and standard error as they came, and
+  `cardboard said NAME` prints it, or with `--last N` its last lines. It is kept until the next `start` in that
+  box, or until the box is dropped. Nothing bounds it but the disk.
+- **Commands join it** as they join any running box, and a box that runs something already is not started in.
+  `cardboard start NAME -- sleep infinity` keeps a box standing, and every `cardboard in` after it joins, with no
+  sandbox to put up: [`measured.md`](measured.md) has what twenty commands in a box that stands took.
+- **`cardboard stop NAME` ends it,** and any command of a box, however it was started: the command is told to
+  end and has ten seconds, as with a stop from a terminal. The box, and what it wrote, stay. A box that runs
+  nothing is not an error.
+- **No program of cardboard's is left behind to watch.** What goes on is the one `cardboard in` of that box, and
+  it ends with its command.
+
 ## A port of the box, from this machine
 
 A box's network is its own, with nothing in it. A server that an agent starts in the box listens there and
@@ -157,6 +190,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | Tool | What it is |
 |---|---|
 | `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path` |
+| `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
 | `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json` |
@@ -169,6 +203,9 @@ of it as of any such server, and its agent then works in boxes of its own making
   `stopped_for_time`. A command that ends with another code than 0 is no error of the tool. No more than the last
   100 kB of each output is handed back. After `seconds`, 600 unless given, the command is stopped as a stop
   stops it.
+- **A command that is to go on is started with `box_start`,** which comes back at once: a server, or what takes
+  longer than a call should. `box_said` reads what it has said so far, `box_run` runs commands beside it, and
+  `box_stop` ends it.
 - **A tool that could not do what it was asked says so as its result,** in the words the command says it in. Only
   a tool that is not there is an error of the protocol.
 - **Calls run beside each other,** so a command in a box that asks for a host waits while another call,
