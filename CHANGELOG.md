@@ -41,6 +41,8 @@ has been a repository of its own since 2026-12-28.
   `git apply` and `patch -p1` take in your folder.
 - Every request to a host whose requests are read has a line in the record: its method, its host and its path
   up to a `?`, which values were put in, and the status it was refused with when it was not sent on.
+- `cardboard port NAME PORT --stay` says where it listens and is over, and the port stays until the box's command
+  ends. As a tool of `cardboard mcp` it is `box_port`.
 - `cardboard changed` names a folder of the work for itself where no file names it: an empty folder that the box
   made, and a folder that it removed, each with a `/` at its end. `cardboard take` makes the one and removes the
   other, unless it holds a file by then that the box did not have. `cardboard diff` says that a patch carries

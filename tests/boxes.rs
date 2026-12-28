@@ -1416,7 +1416,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     );
     let listed = old.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() == 19 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
+    assert!(tools.len() == 20 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
     assert!(
         listed["result"].get("resultType").is_none() && tools.iter().all(|tool| tool["inputSchema"]["type"] == "object")
     );
@@ -1504,7 +1504,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "cardboard");
     let listed = new.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}));
     let result = &listed["result"];
-    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(19)));
+    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(20)));
     assert!(result["ttlMs"].is_u64() && result["cacheScope"] == "public", "{listed}");
     let dropped = new.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
         {"name": "box_drop", "arguments": {"names": ["a"]}, "_meta": meta}}));
@@ -1564,10 +1564,27 @@ fn a_port_of_a_box_is_reached_from_this_machine_while_its_command_runs() {
     };
     until("the program in the box to answer", || answer().is_ok_and(|heard| heard == "from the box\n"));
     assert_eq!(answer().unwrap(), "from the box\n");
+    // With --stay the command says where it listens and is over, and the port is passed on all the same.
+    let o = cardboard(&dir, &["port", "a", "8080", "--stay"]);
+    let stays = out(&o);
+    let stays = stays
+        .trim()
+        .strip_prefix("a: port 8080 of the box is at ")
+        .and_then(|rest| rest.strip_suffix(" until its command ends"));
+    let stays = stays.unwrap_or_else(|| panic!("it said {:?} and {:?}", out(&o), err(&o))).to_string();
+    assert!(o.status.code() == Some(0) && stays.starts_with("127.0.0.1:") && stays != at, "{stays}");
+    let mut heard = String::new();
+    std::net::TcpStream::connect(&stays).and_then(|mut there| there.read_to_string(&mut heard)).unwrap();
+    assert_eq!(heard, "from the box\n");
+    // A port of this machine that is taken is said at once, by the command that was asked.
+    let taken = &stays["127.0.0.1:".len()..];
+    let o = cardboard(&dir, &["port", "a", "8080", "--at", taken, "--stay"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains(taken), "{:?} {:?}", out(&o), err(&o));
     // It is passed on for as long as the box's command runs, and ends by itself when that has ended.
     assert!(Command::new("kill").arg(server.id().to_string()).status().unwrap().success());
     let _ = server.wait();
     assert_eq!(passing.wait().unwrap().code(), Some(0));
+    until("the port that stayed to be gone", || std::net::TcpStream::connect(&stays).is_err());
     let record = out(&cardboard(&dir, &["log", "a"]));
     assert!(
         record.contains(&format!("port 8080 of the box passed on from port {} of this machine", &at["127.0.0.1:".len()..])),

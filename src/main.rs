@@ -91,9 +91,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
       write the box's work into your folder: what `changed` lists of the work is written or deleted
       there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
       Nothing is written through a link, and what the box's system gained is not taken
-  cardboard port NAME PORT [--at PORT]
+  cardboard port NAME PORT [--at PORT] [--stay]
       reach a port of the box from this machine: listens at 127.0.0.1, on a free port or the one named with
-      --at, and passes every connection on to that port in the box, for as long as the box's command runs
+      --at, and passes every connection on to that port in the box, for as long as the box's command runs.
+      With --stay it says where it listens and is over, and the port stays until the box's command ends
   cardboard asked NAME [--json]
       what the command in the box asks for now and waits to be answered, each with its number
   cardboard answer NAME N yes|no
@@ -118,6 +119,40 @@ nothing in it left out. `log` and `asked` take it too.
 exit codes: the command's own from `in`; 0 done; 3 this machine lacks something a box needs;
             4 the words were not understood or the thing is not there
 ";
+
+/// `cardboard port NAME PORT --stay`: the same command without `--stay`, in a session of its own. Its first line,
+/// which says where it listens, is said here. Should it end without one, what it said instead is, with its exit code.
+fn staying(name: &str, inside: u16, outside: u16) -> Result<i32, String> {
+    use std::io::{BufRead, Read};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
+    let mut c = Command::new(me);
+    c.args(["port", name, &inside.to_string()]);
+    if outside != 0 {
+        c.args(["--at", &outside.to_string()]);
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // SAFETY: one call that is allowed between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut passing = c.spawn().map_err(|e| format!("starting it: {e}"))?;
+    let (out, mut err) = (passing.stdout.take().ok_or("no output")?, passing.stderr.take().ok_or("no output")?);
+    let mut line = String::new();
+    let _ = std::io::BufReader::new(out).read_line(&mut line);
+    if line.trim().is_empty() {
+        let mut why = String::new();
+        let _ = err.read_to_string(&mut why);
+        eprint!("{why}");
+        return Ok(passing.wait().ok().and_then(|ended| ended.code()).unwrap_or(4));
+    }
+    say(line.trim_end());
+    Ok(0)
+}
 
 /// A line to standard output, for a caller that may have closed it.
 fn say(line: &str) {
@@ -491,13 +526,24 @@ fn run(words: &[String]) -> Result<i32, String> {
                 Ok(0)
             })
         }
-        "port" if rest.len() == 2 || (rest.len() == 4 && rest[2] == "--at") => {
-            let how = "cardboard port NAME PORT [--at PORT]";
+        "port" if rest.len() >= 2 && !rest[0].starts_with('-') => {
+            let how = "cardboard port NAME PORT [--at PORT] [--stay]";
             let port = |word: &String| {
                 word.parse::<u16>().ok().filter(|port| *port > 0).ok_or(format!("`{word}` is not a port: {how}"))
             };
             let (name, inside) = (&rest[0], port(&rest[1])?);
-            let outside = rest.get(3).map(port).transpose()?.unwrap_or(0);
+            let (mut outside, mut stay) = (0, false);
+            let mut more = rest[2..].iter();
+            while let Some(w) = more.next() {
+                match w.as_str() {
+                    "--at" => outside = port(value(&mut more, w)?)?,
+                    "--stay" => stay = true,
+                    _ => return Err(format!("don't know `{w}`: {how}")),
+                }
+            }
+            if stay {
+                return staying(name, inside, outside);
+            }
             boxes::port(name, inside, outside, |at| {
                 say(&format!("{name}: port {inside} of the box is at 127.0.0.1:{at} until its command ends"))
             })?;
