@@ -1719,3 +1719,61 @@ fn a_command_asks_for_the_use_of_a_value_that_was_offered_and_never_holds_it() {
     );
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn an_image_that_wants_a_password_is_fetched_with_the_one_that_is_kept_for_its_registry() {
+    let dir = base("password");
+    let (_served, host) = registry(&dir);
+    let settings = dir.join("docker");
+    fs::create_dir_all(&settings).unwrap();
+    // What `docker login` keeps is in a folder of this test's own, and a variable can hold the same. What a command
+    // said is what it printed and then what it said beside that.
+    let with = |variable: Option<&str>, words: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.env("DOCKER_CONFIG", &settings).env_remove("DOCKER_AUTH_CONFIG");
+        if let Some(said) = variable {
+            c.env("DOCKER_AUTH_CONFIG", said);
+        }
+        let o = c.output().unwrap();
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    let keeps = |both: &str| format!(r#"{{"auths": {{"{host}": {{"auth": "{both}"}}}}}}"#);
+    // The name `user` with the password `the password`, and with another.
+    let (right, wrong) = ("dXNlcjp0aGUgcGFzc3dvcmQ=", "dXNlcjphbm90aGVy");
+    let (private, each_time) = (format!("{host}/test/private:1"), format!("{host}/test/each-time:1"));
+
+    // With no password kept, the registry hands the image out to nobody, and what is said names the way to keep one.
+    for image in [&private, &each_time] {
+        let (told, code) = with(None, &["image", "pull", image]);
+        let how = format!("it wants a password; `docker login {host}` keeps one where cardboard finds it");
+        assert!(code == Some(4) && told.contains(&how), "{told}");
+    }
+    // A password the registry does not take: said as that, and nothing is taken in.
+    fs::write(settings.join("config.json"), keeps(wrong)).unwrap();
+    let (told, code) = with(None, &["image", "pull", &private]);
+    assert!(code == Some(4) && told.contains("does not take the name and password that are kept for it"), "{told}");
+    let (told, code) = with(None, &["image", "pull", &each_time]);
+    assert!(code == Some(4) && told.contains("to the name that is logged in there"), "{told}");
+    assert_eq!(with(None, &["image", "list"]).0, "");
+    // The one it takes: shown where the registry hands out passes, and the image is fetched with the pass for it.
+    fs::write(settings.join("config.json"), keeps(right)).unwrap();
+    assert_eq!(with(None, &["make", "a", "--image", &private]), (format!("made: a\nfetching {private}"), Some(0)));
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/new"]).0, "the second part's");
+    // A registry that wants the name and password with every request is shown them with every request, and a
+    // variable holds them as well as the file does.
+    fs::remove_file(settings.join("config.json")).unwrap();
+    let (told, code) = with(Some(&keeps(right)), &["image", "pull", &each_time, "--as", "each"]);
+    assert_eq!((told.as_str(), code), ("image: each", Some(0)));
+    // An image that anyone is handed is fetched as before, whatever is kept, and the password is in no file of the
+    // store: not with the image, and not in the box's record.
+    let (told, code) = with(Some(&keeps(wrong)), &["image", "pull", &format!("{host}/test/small:1")]);
+    assert_eq!((told.as_str(), code), ("image: small:1", Some(0)));
+    let kept = Command::new("grep")
+        .args(["-rl", "-e", right, "-e", "the password", "-e", "pass-of-user"])
+        .arg(dir.join("data"))
+        .output()
+        .unwrap();
+    assert_eq!(out(&kept), "");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}

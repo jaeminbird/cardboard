@@ -2,6 +2,8 @@
 before it has been shown the pass that it hands out at /token.
 
 The same image is there as `test/busy` too, where the first time anything is asked for the answer is to slow down.
+And as `test/private`, which is handed out only with the pass that /token hands to the name `user` with the
+password `the password`, and as `test/each-time`, which wants that name and password with every request.
 
 Argument: the folder, with `index.json`, `manifest.json` and `blobs/HEX`. Prints `ready PORT`.
 """
@@ -12,6 +14,8 @@ import sys
 
 folder = pathlib.Path(sys.argv[1])
 asked = set()
+# The name `user` and the password `the password`, as a program shows them.
+USER = "Basic dXNlcjp0aGUgcGFzc3dvcmQ="
 
 
 def named(file):
@@ -30,9 +34,20 @@ class Registry(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        shown = self.headers.get("Authorization")
         if self.path.startswith("/token"):
-            return self.send(200, b'{"token": "pass-1"}')
-        if self.headers.get("Authorization") != "Bearer pass-1":
+            if shown == USER:
+                return self.send(200, b'{"token": "pass-of-user"}')
+            return self.send(401 if shown else 200, b'{"token": "pass-1"}' if not shown else b"{}")
+        if "/test/each-time/" in self.path:
+            if shown != USER:
+                return self.send(401, b"{}", [("WWW-Authenticate", 'Basic realm="test"')])
+            self.path = self.path.replace("/test/each-time/", "/test/small/")
+        elif "/test/private/" in self.path and shown in ("Bearer pass-1", "Bearer pass-of-user"):
+            if shown != "Bearer pass-of-user":
+                return self.send(401, b"{}")
+            self.path = self.path.replace("/test/private/", "/test/small/")
+        elif shown != "Bearer pass-1":
             at = f'Bearer realm="http://{self.headers["Host"]}/token",service="test",scope="repository:test/small:pull"'
             return self.send(401, b"{}", [("WWW-Authenticate", at)])
         if "/test/busy/" in self.path:

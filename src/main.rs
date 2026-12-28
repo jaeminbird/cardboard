@@ -12,7 +12,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
 
   cardboard image pull IMAGE [--as NAME]
       fetch an image by its name from its registry: ubuntu:26.04, quay.io/fedora/fedora:43. It is kept under
-      that name, or under its last part where the name has a host or a path in it. Needs curl and tar
+      that name, or under its last part where the name has a host or a path in it. Needs curl and tar.
+      An image that its registry hands out to you alone is fetched with what `docker login` or `podman
+      login` kept for that registry, or what the variable DOCKER_AUTH_CONFIG holds
   cardboard image add NAME --from DIR|ARCHIVE|-
       take an image in: the files of a Linux, from a folder or from an archive of one, as
       `docker export` writes, or from such an archive on standard input

@@ -31,8 +31,8 @@ it.
 
 ## What a box is
 
-- **An image by its name.** `ubuntu:26.04`, `quay.io/fedora/fedora:43`, anything a registry hands out without a
-  password. Its parts are fetched and unpacked at the same time, each streamed into a sandbox that can write to that
+- **An image by its name.** `ubuntu:26.04`, `quay.io/fedora/fedora:43`, anything a registry hands out: to anyone,
+  or to the name you are logged in with there, by `docker login` or `podman login`. Its parts are fetched and unpacked at the same time, each streamed into a sandbox that can write to that
   part's folder and nothing else, and held against its checksum as it goes by. A part is kept once, under its
   checksum: two images that share a part share it on disk. A box stands on the parts as they are, so nothing is
   merged or copied. An image also comes from a folder or from an archive such as `docker export` writes.
@@ -122,7 +122,7 @@ released program carries a bubblewrap of its own for the systems whose own is to
 
 ## Not there yet
 
-Images that want a password, asking from inside for a request, a boundary for machines that forbid
+Asking from inside for a request, a boundary for machines that forbid
 namespaces, and a machine of its own for code you do not trust at all.
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 

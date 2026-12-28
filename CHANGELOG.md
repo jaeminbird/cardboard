@@ -9,6 +9,11 @@ has been a repository of its own since 2026-12-28.
   fetched by its name from its registry. Its parts are fetched and unpacked at the same time, each in a sandbox
   that can write to that part's folder alone, held against its checksum as it goes by, and kept once under that
   checksum. A registry that is busy is asked again, for about two minutes.
+- An image that its registry hands out to one name alone is fetched with the name and password that are kept
+  for that registry: in Docker's settings (`docker login`), in Podman's (`podman login`), with the keeper of
+  passwords that Docker's settings name, or in the variable `DOCKER_AUTH_CONFIG`. They are shown only once the
+  registry has refused what it hands out to anyone, never in the clear to another host, and never on a command
+  line. Nothing of them is kept in the store.
 - `cardboard make NAME [--image IMAGE] [--of DIR]`: a box, with the image's system at `/` and the folder at
   `/work`, each under a layer of the box's own. An image that is not here is fetched.
 - `cardboard in NAME [OPTIONS] [-- COMMAND]`: a command in the box, as you or with `--as-root` as root over the
