@@ -41,8 +41,8 @@ A layer is a folder of files and a few lines about it. There are three kinds:
 | Folder | A folder of yours, used where it lies: your built repository | Never by a box |
 | Step | The top of a box, sealed | Never again |
 
-A box is a short list of mounts. Each mount is a place in the box (`/`, `/work`), a stack of layers, and a top that
-takes the writes and belongs to the box alone.
+A box is a short list of mounts. Each mount is a place in the box (`/`, `/work`, the home folder), a stack of
+layers, and a top that takes the writes and belongs to the box alone.
 
 - **Putting a box up** is writing down its stacks. Nothing is copied.
 - **Forking** is a new box over the same stacks.
@@ -120,7 +120,7 @@ Each one ships by itself and leaves shaketable working.
 | 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard machine`. A repository of its own since 2026-12-28 |
 | 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Old marks are laid together when a box stands on more layers than one mount takes. Planned: shaketable's copies as boxes |
 | 3. The Landlock boundary | Planned |
-| 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did, and asking from inside for a host, for memory and for processes. Planned: asking for a request and a value |
+| 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did, and asking from inside for a host, for memory, for processes and for the use of a value that was offered. Planned: asking for a request |
 | 5. A machine of its own | Planned |
 
 Measured against the table above, one round each on a hosted runner: from an image's name to a command in it with
@@ -143,11 +143,11 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | For agents | What an image says of itself is honoured: its variables and its command | Done |
 | For agents | The box as the place the agent itself runs: the folder at its outside path, nothing of cardboard's own on standard output | Done, see [`agents.md`](agents.md). Planned, next: a real agent run in a box from start to end |
 | For agents | The timeline, as lines of JSON outside the box: commands, file changes, connections, values put in | Done, see [`record.md`](record.md) |
-| For agents | Requests from inside: hosts and requests first, then values, then limits | Hosts, and the limits on memory and processes, are Done, see [`gate.md`](gate.md#asking-from-inside). Planned: requests, values |
+| For agents | Requests from inside: hosts and requests first, then values, then limits | Hosts, the limits on memory and processes, and values that were offered are Done, see [`gate.md`](gate.md#asking-from-inside). Planned: requests |
 | For agents | The same calls for programs: `--json` everywhere, then an MCP server | Done: `--json` on every command that lists or reads, and `cardboard mcp`, see [`agents.md`](agents.md#for-a-program-that-starts-boxes) |
 | Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
 | Layers | Merging old marks into a new layer, with what they delete carried along | Done |
-| Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Planned |
+| Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Done: `make --of DIR --frozen`, see [`agents.md`](agents.md#the-folder-as-it-was) |
 | Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Planned, stage 3 |
 | Boundaries | libkrun as the first machine to try, with the box's top inside the guest | Planned, stage 5 |
 

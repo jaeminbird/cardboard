@@ -858,7 +858,10 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     let (told, code) = in_box(&asks(&["example.org:8080", "--wait", "1"]));
     assert!(code == Some(2) && told.starts_with("no answer came, so example.org:8080 stays closed"), "{told}");
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "disk", "4096"]);
-    assert!(code == Some(4) && told.contains("`disk` can't be asked for; a host, memory and processes can"), "{told}");
+    assert!(
+        code == Some(4) && told.contains("`disk` can't be asked for; a host, memory, processes and a value can"),
+        "{told}"
+    );
     // More memory than the box was given: asked for with what it has beside it, and its limit is raised on a yes.
     let limit = || {
         let cgroup = PathBuf::from(fs::read_to_string(&running).unwrap().trim());
@@ -1127,14 +1130,24 @@ fn a_host_that_is_read(dir: &Path) -> (PathBuf, u16, std::sync::Arc<std::sync::M
             std::thread::spawn(move || {
                 let Ok(mut session) = rustls::ServerConnection::new(settings) else { return };
                 let mut stream = rustls::Stream::new(&mut session, &mut client);
-                let (mut head, mut some) = (vec![], [0u8; 4096]);
-                while !head.windows(4).any(|end| end == b"\r\n\r\n") {
-                    match stream.read(&mut some) {
-                        Ok(n) if n > 0 => head.extend_from_slice(&some[..n]),
-                        _ => return,
+                // A request for /again is answered on a connection that stays, for a program that makes several
+                // requests on one. Any other is answered and the connection closed.
+                let mut head = loop {
+                    let (mut head, mut some) = (vec![], [0u8; 4096]);
+                    while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                        match stream.read(&mut some) {
+                            Ok(n) if n > 0 => head.extend_from_slice(&some[..n]),
+                            _ => return,
+                        }
                     }
-                }
-                heard.lock().unwrap().push(String::from_utf8_lossy(&head).into_owned());
+                    if !head.starts_with(b"GET /again") {
+                        break head;
+                    }
+                    heard.lock().unwrap().push(String::from_utf8_lossy(&head).into_owned());
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\nfrom a host\n");
+                    let _ = stream.flush();
+                };
+                heard.lock().unwrap().push(String::from_utf8_lossy(&std::mem::take(&mut head)).into_owned());
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nfrom a host\n");
                 stream.conn.send_close_notify();
                 let _ = stream.conn.write_tls(stream.sock);
@@ -1403,7 +1416,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     );
     let listed = old.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() == 16 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
+    assert!(tools.len() == 19 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
     assert!(
         listed["result"].get("resultType").is_none() && tools.iter().all(|tool| tool["inputSchema"]["type"] == "object")
     );
@@ -1491,7 +1504,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "cardboard");
     let listed = new.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}));
     let result = &listed["result"];
-    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(16)));
+    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(19)));
     assert!(result["ttlMs"].is_u64() && result["cacheScope"] == "public", "{listed}");
     let dropped = new.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
         {"name": "box_drop", "arguments": {"names": ["a"]}, "_meta": meta}}));
@@ -1517,4 +1530,440 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     let refused = new.asks(json!({"jsonrpc": "2.0", "id": 6, "method": "server/discover", "params": {"_meta": half}}));
     assert_eq!(refused["error"]["code"].as_i64(), Some(-32602), "{refused}");
     assert_eq!(new.leaves(), Some(0));
+}
+
+#[test]
+fn a_port_of_a_box_is_reached_from_this_machine_while_its_command_runs() {
+    use std::io::{BufRead, Read};
+    let dir = base("port");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    // A box that runs nothing has no port to reach.
+    let o = cardboard(&dir, &["port", "a", "8080"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("a is not running a command"), "{}", err(&o));
+    // A program in the box listens on a port of the box, which has no network but its own.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut server = started(&dir, "a", &[], &["/bin/probe", "serve", "8080"]);
+    until("the command to run", || running.exists());
+    let mut c = Command::new(&built().0);
+    c.args(["port", "a", "8080"]).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut passing = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    std::io::BufReader::new(passing.stdout.take().unwrap()).read_line(&mut said).unwrap();
+    let at = said
+        .trim()
+        .strip_prefix("a: port 8080 of the box is at ")
+        .and_then(|rest| rest.strip_suffix(" until its command ends"));
+    let at = at.unwrap_or_else(|| panic!("it said {said:?}")).to_string();
+    assert!(at.starts_with("127.0.0.1:"), "{at}");
+    // From out here the program is reached at that port, more than once. It may take a moment to listen.
+    let answer = || {
+        let mut heard = String::new();
+        std::net::TcpStream::connect(&at).and_then(|mut there| there.read_to_string(&mut heard)).map(|_| heard)
+    };
+    until("the program in the box to answer", || answer().is_ok_and(|heard| heard == "from the box\n"));
+    assert_eq!(answer().unwrap(), "from the box\n");
+    // It is passed on for as long as the box's command runs, and ends by itself when that has ended.
+    assert!(Command::new("kill").arg(server.id().to_string()).status().unwrap().success());
+    let _ = server.wait();
+    assert_eq!(passing.wait().unwrap().code(), Some(0));
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        record.contains(&format!("port 8080 of the box passed on from port {} of this machine", &at["127.0.0.1:".len()..])),
+        "{record}"
+    );
+    for (words, why) in [
+        (vec!["port", "a", "http"], "`http` is not a port"),
+        (vec!["port", "a", "0"], "`0` is not a port"),
+        (vec!["port", "nope", "80"], "no box called nope"),
+    ] {
+        let o = cardboard(&dir, &words);
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{words:?}: {}", err(&o));
+    }
+    until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_boxes_home_folder_is_sealed_forked_and_gone_back_to_with_the_rest() {
+    let dir = base("home");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat()).0;
+    // What a program keeps in its home folder, as an agent keeps what it knows of its own work. A mark seals it,
+    // also where nothing else was written.
+    assert_eq!(probe("a", &["write", "/home/user/state", "one"]), "written");
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    assert_eq!(said(&["mark", "a"]).0, "a@1: nothing has changed since");
+    let layers = dir.join("data/cardboard/layers");
+    let sealed: Vec<PathBuf> = fs::read_dir(&layers).unwrap().map(|layer| layer.unwrap().path()).collect();
+    assert!(sealed.len() == 1 && sealed[0].join("home/state").exists() && !sealed[0].join("work").exists(), "{sealed:?}");
+    assert_eq!(probe("a", &["read", "/home/user/state"]), "one");
+    // Written again, with a file beside it and one deleted, and sealed again.
+    assert_eq!(probe("a", &["write", "/home/user/state", "two"]), "written");
+    assert_eq!(probe("a", &["write", "/home/user/more", "more"]), "written");
+    assert_eq!(said(&["mark", "a"]).0, "a@2");
+    assert_eq!(probe("a", &["remove", "/home/user/more"]), "removed");
+    assert_eq!(probe("a", &["write", "/home/user/unsealed", "by the first"]), "written");
+    // A fork has the home folder as the first box has it, and each writes its own from then on.
+    assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
+    assert_eq!(
+        (probe("b", &["read", "/home/user/state"]), probe("b", &["read", "/home/user/unsealed"])),
+        ("two".into(), "by the first".into())
+    );
+    assert_eq!(probe("b", &["there", "/home/user/more"]), "false");
+    assert_eq!(probe("b", &["write", "/home/user/state", "the fork's"]), "written");
+    assert_eq!(probe("a", &["read", "/home/user/state"]), "two");
+    // Gone back to a mark, the box has the home folder it had then, and at the start an empty one.
+    assert!(cardboard(&dir, &["back", "a", "1"]).status.success());
+    assert_eq!(
+        (probe("a", &["read", "/home/user/state"]), probe("a", &["there", "/home/user/unsealed"])),
+        ("one".into(), "false".into())
+    );
+    assert!(cardboard(&dir, &["back", "a", "2"]).status.success());
+    assert_eq!(
+        (probe("a", &["read", "/home/user/state"]), probe("a", &["read", "/home/user/more"])),
+        ("two".into(), "more".into())
+    );
+    assert!(cardboard(&dir, &["back", "a", "0"]).status.success());
+    assert_eq!(probe("a", &["there", "/home/user/state"]), "false");
+    // The home folder is the box's and not your folder's: it is in no list of what changed.
+    assert!(cardboard(&dir, &["back", "a", "3"]).status.success());
+    assert_eq!(said(&["changed", "a"]), (String::new(), Some(0)));
+    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
+    assert_eq!(fs::read_dir(&layers).unwrap().count(), 0);
+}
+
+#[test]
+fn a_command_asks_for_the_use_of_a_value_that_was_offered_and_never_holds_it() {
+    use serde_json::{Value, json};
+    let dir = base("offered");
+    let (trusted, port, got) = a_host_that_is_read(&dir);
+    let host = format!("127.0.0.1:{port}");
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    // A value is offered for one host and not given. The box's command waits, and commands that join it do the work.
+    let offer = format!("TOKEN@{host}");
+    let entered = |options: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args([&["in", "a"][..], options, &["--", "sleep", "60"]].concat());
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.env("TOKEN", "the real value").env("SSL_CERT_FILE", &trusted);
+        c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    };
+    let without_asking = entered(&["--offer", &offer]).wait_with_output().unwrap();
+    assert!(without_asking.status.code() == Some(4) && err(&without_asking).contains("enter the box with --ask as well"));
+    let mut first = entered(&["--ask", "--offer", &offer]);
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the first command to run", || running.exists());
+    let in_box = |line: &str| inside(&dir, "a", &[], &["sh", "-c", line]);
+    // Before it is given, the box holds a stand-in, and the host the value is for is not reached at all.
+    assert!(in_box("echo $TOKEN").0.starts_with("cardboard-stand-in-"));
+    let (unreached, _) = in_box(&format!("curl -sS -m 5 -o /dev/null https://{host}/early; echo \"curl ended with $?\""));
+    assert!(!unreached.ends_with("curl ended with 0") && got.lock().unwrap().is_empty(), "{unreached}");
+    // It asks for the use of it, by the name alone. Out here that is shown with the host it was offered for.
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box("cardboard ask value TOKEN --why 'to call the host'"));
+        let shown = format!("1  the use of TOKEN on the way to {host}  (in the box's own words: to call the host)");
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        let given = format!("a has the use of TOKEN on the way to {host} for as long as its command runs");
+        assert_eq!(said(&["answer", "a", "1", "yes"]).0, given);
+        let (told, code) = asker.join().unwrap();
+        assert!(
+            code == Some(0) && told.starts_with(&format!("given: TOKEN is put into this box's requests to {host}")),
+            "{told}"
+        );
+    });
+    // From then on a request to that host goes, with the value put in on the way. The box still holds the stand-in.
+    let call = format!(
+        r#"until curl -sS -m 5 -H "Authorization: Bearer $TOKEN" https://{host}/ok 2> /dev/null; do sleep 0.1; done"#
+    );
+    assert_eq!(in_box(&call).0, "from a host");
+    let reached = got.lock().unwrap().clone();
+    assert!(reached.len() == 1 && reached[0].contains("Bearer the real value\r\n"), "{reached:?}");
+    assert!(in_box("echo $TOKEN").0.starts_with("cardboard-stand-in-"));
+    assert_eq!(in_box("cardboard ask value TOKEN"), ("TOKEN is put into this box's requests already".to_string(), Some(0)));
+    // A variable of whoever started the box that was not offered is asked of nobody.
+    let (told, code) = in_box("cardboard ask value HOME");
+    assert!(code == Some(1) && told.contains("HOME is no value this box may ask for the use of"), "{told}");
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+
+    // The record: what was offered, the asking and its answer, the request, and how often the value was put in. The
+    // value is nowhere in it.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines: Vec<Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let of = |what: &str| -> Vec<&Value> { lines.iter().filter(|line| line["what"] == what).collect() };
+    let command = of("command").into_iter().find(|line| line.get("joined").is_none()).unwrap();
+    assert_eq!((&command["offers"], command.get("values")), (&json!([offer]), None), "{command}");
+    let asked = of("asked");
+    assert_eq!(
+        (asked[0]["for"].as_str(), asked[0]["value"].as_str(), asked[0]["answer"].as_str()),
+        (Some("value"), Some("TOKEN"), Some("yes"))
+    );
+    assert_eq!(
+        (&asked[0]["hosts"], asked[1]["value"].as_str(), asked[1]["by"].as_str()),
+        (&json!([host]), Some("HOME"), Some("rule"))
+    );
+    let requests = of("request");
+    assert_eq!((requests.len(), requests[0]["path"].as_str(), &requests[0]["values"]), (1, Some("/ok"), &json!(["TOKEN"])));
+    let ended = of("ended").into_iter().find(|line| line["id"] == command["id"]).unwrap();
+    assert_eq!(ended["values"], json!([{"name": "TOKEN", "host": "127.0.0.1", "requests": 1}]));
+    assert!(!record.contains("the real value"), "{record}");
+    let told = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        told.contains(&format!(
+            "asked for the use of TOKEN on the way to {host} (in its own words: to call the host): given"
+        )),
+        "{told}"
+    );
+
+    // A connection that stood before the yes. Here the host is read from the start, because a rule names it, so a
+    // program reaches it and is sent on with the stand-in. One that makes several requests on one connection, as
+    // most do, has the value put in from the request after the yes on, and not only on a connection it opens later.
+    let rule = format!("GET {host}/*");
+    let mut second = entered(&["--ask", "--request", &rule, "--offer", &offer]);
+    until("the second command to run", || running.exists());
+    let script = format!(
+        r#"
+import http.client, os, subprocess
+one = http.client.HTTPSConnection("127.0.0.1", {port})
+def get(path):
+    one.request("GET", path, headers={{"Authorization": "Bearer " + os.environ["TOKEN"]}})
+    return one.getresponse().read()
+get("/again/before")
+subprocess.run(["cardboard", "ask", "value", "TOKEN"], check=True, stdout=subprocess.DEVNULL)
+get("/again/after")
+print("both on one connection")
+"#
+    );
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| inside(&dir, "a", &[], &["python3", "-c", &script]));
+        let listed = || out(&cardboard(&dir, &["asked", "a"]));
+        until("the second asking to be listed", || listed().contains("the use of TOKEN"));
+        let n = listed().split_whitespace().next().unwrap().to_string();
+        assert_eq!(said(&["answer", "a", &n, "yes"]).1, Some(0));
+        assert_eq!(asker.join().unwrap(), ("both on one connection".to_string(), Some(0)));
+    });
+    let heard = got.lock().unwrap().clone();
+    let again: Vec<&String> = heard.iter().filter(|request| request.starts_with("GET /again")).collect();
+    assert_eq!(again.len(), 2, "{heard:?}");
+    assert!(again[0].contains("Bearer cardboard-stand-in-") && again[1].contains("Bearer the real value\r\n"), "{again:?}");
+    assert!(Command::new("kill").arg(second.id().to_string()).status().unwrap().success());
+    let _ = second.wait();
+    until("the box to be idle again", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn an_image_that_wants_a_password_is_fetched_with_the_one_that_is_kept_for_its_registry() {
+    let dir = base("password");
+    let (_served, host) = registry(&dir);
+    let settings = dir.join("docker");
+    fs::create_dir_all(&settings).unwrap();
+    // What `docker login` keeps is in a folder of this test's own, and a variable can hold the same. What a command
+    // said is what it printed and then what it said beside that.
+    let with = |variable: Option<&str>, words: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.env("DOCKER_CONFIG", &settings).env_remove("DOCKER_AUTH_CONFIG");
+        if let Some(said) = variable {
+            c.env("DOCKER_AUTH_CONFIG", said);
+        }
+        let o = c.output().unwrap();
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    let keeps = |both: &str| format!(r#"{{"auths": {{"{host}": {{"auth": "{both}"}}}}}}"#);
+    // The name `user` with the password `the password`, and with another.
+    let (right, wrong) = ("dXNlcjp0aGUgcGFzc3dvcmQ=", "dXNlcjphbm90aGVy");
+    let (private, each_time) = (format!("{host}/test/private:1"), format!("{host}/test/each-time:1"));
+
+    // With no password kept, the registry hands the image out to nobody, and what is said names the way to keep one.
+    for image in [&private, &each_time] {
+        let (told, code) = with(None, &["image", "pull", image]);
+        let how = format!("it wants a password; `docker login {host}` keeps one where cardboard finds it");
+        assert!(code == Some(4) && told.contains(&how), "{told}");
+    }
+    // A password the registry does not take: said as that, and nothing is taken in.
+    fs::write(settings.join("config.json"), keeps(wrong)).unwrap();
+    let (told, code) = with(None, &["image", "pull", &private]);
+    assert!(code == Some(4) && told.contains("does not take the name and password that are kept for it"), "{told}");
+    let (told, code) = with(None, &["image", "pull", &each_time]);
+    assert!(code == Some(4) && told.contains("to the name that is logged in there"), "{told}");
+    assert_eq!(with(None, &["image", "list"]).0, "");
+    // The one it takes: shown where the registry hands out passes, and the image is fetched with the pass for it.
+    fs::write(settings.join("config.json"), keeps(right)).unwrap();
+    assert_eq!(with(None, &["make", "a", "--image", &private]), (format!("made: a\nfetching {private}"), Some(0)));
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/new"]).0, "the second part's");
+    // A registry that wants the name and password with every request is shown them with every request, and a
+    // variable holds them as well as the file does.
+    fs::remove_file(settings.join("config.json")).unwrap();
+    let (told, code) = with(Some(&keeps(right)), &["image", "pull", &each_time, "--as", "each"]);
+    assert_eq!((told.as_str(), code), ("image: each", Some(0)));
+    // What a registry says of where its passes are handed out is asked only when it is an address that is reached
+    // over TLS, or the registry itself on this machine: not a file of this machine, and not an option of curl's.
+    for (image, place) in [("elsewhere", "file:///etc/hostname"), ("option", "-K/etc/hostname")] {
+        let (told, code) = with(Some(&keeps(right)), &["image", "pull", &format!("{host}/test/{image}:1")]);
+        let named = told.contains(&format!("says its passes are handed out at `{place}"));
+        assert!(code == Some(4) && named && told.contains("which is not reached over TLS, so it was not asked"), "{told}");
+    }
+    // An image that anyone is handed is fetched as before, whatever is kept, and the password is in no file of the
+    // store: not with the image, and not in the box's record.
+    let (told, code) = with(Some(&keeps(wrong)), &["image", "pull", &format!("{host}/test/small:1")]);
+    assert_eq!((told.as_str(), code), ("image: small:1", Some(0)));
+    let kept = Command::new("grep")
+        .args(["-rl", "-e", right, "-e", "the password", "-e", "pass-of-user"])
+        .arg(dir.join("data"))
+        .output()
+        .unwrap();
+    assert_eq!(out(&kept), "");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_stopped() {
+    let dir = base("started");
+    let repo = dir.join("repo");
+    assert!(cardboard(&dir, &["make", "a", "--of", repo.to_str().unwrap()]).status.success());
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    // Before anything was started there is nothing to read, and nothing to stop, which is no failure.
+    let (_, told, code) = all(&["said", "a"]);
+    assert!(code == Some(4) && told.contains("nothing was started in a"), "{told}");
+    assert_eq!(all(&["stop", "a"]), (String::new(), "a was running no command\n".to_string(), Some(0)));
+    // Words that `in` does not take are said at once, with its exit code, and not left in a file.
+    let (_, told, code) = all(&["start", "a", "--memory", "much", "--", "true"]);
+    assert!(code == Some(4) && told.contains("--memory much: give a whole number above 0"), "{told}");
+
+    // A command that says a line each way, then goes on until it is told to end, and says that too.
+    let line = "echo up; echo beside >&2; trap 'echo told to end; exit 0' TERM; while :; do sleep 0.1; done";
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", line]), ("started: a\n".to_string(), String::new(), Some(0)));
+    until("what it said to be kept", || all(&["said", "a"]).0 == "up\nbeside\n");
+    // The box is running it: it is listed so, a command joins it, and a second one is not started over it.
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!((listed["name"].as_str(), listed["running"].as_bool()), (Some("a"), Some(true)));
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo joined > /work/joined; cat /work/said"]).0, "from the folder");
+    let (_, told, code) = all(&["start", "a", "--", "true"]);
+    assert!(code == Some(4) && told.contains("a is running a command already"), "{told}");
+    // Stopped: it was told to end, said so, and the box is idle when `stop` is over.
+    assert_eq!(all(&["stop", "a"]), ("stopped: a\n".to_string(), String::new(), Some(0)));
+    assert_eq!(all(&["said", "a"]).0, "up\nbeside\ntold to end\n");
+    assert_eq!(all(&["said", "a", "--last", "1"]).0, "told to end\n");
+    assert_eq!(all(&["said", "a", "--last", "2"]).0, "beside\ntold to end\n");
+    assert_eq!(all(&["said", "a", "--last", "9"]).0, "up\nbeside\ntold to end\n");
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!(listed.get("running"), None);
+    // What the box wrote while it ran is its own, and the record has the command with how it ended.
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    let record = all(&["log", "a", "--json"]).0;
+    let lines: Vec<serde_json::Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let ended: Vec<_> = lines.iter().filter(|line| line["what"] == "ended").collect();
+    assert_eq!((ended.len(), ended.iter().filter(|line| line["code"] == 0).count()), (2, 2), "{record}");
+    // A command that is started next has a file of its own to say things in.
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", "echo again; sleep 60"]).0, "started: a\n");
+    until("the second command to speak", || all(&["said", "a"]).0 == "again\n");
+    assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
+    let dir = base("frozen");
+    let repo = dir.join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/lib"), "as it was\n").unwrap();
+    fs::write(repo.join(".hidden"), "hidden\n").unwrap();
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    let sees = |name: &str, line: &str| inside(&dir, name, &[], &["sh", "-c", line]).0;
+    let folder = repo.to_str().unwrap();
+    let (_, told, code) = all(&["make", "none", "--frozen"]);
+    assert!(code == Some(4) && told.contains("name the folder with --of"), "{told}");
+    assert_eq!(all(&["make", "a", "--of", folder, "--frozen"]).0, "made: a\n");
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!((listed["of"].as_str(), listed["frozen"].as_bool()), (Some(folder), Some(true)));
+
+    // The folder goes on changing out here: a file is written again, one is made and one is deleted.
+    fs::write(repo.join("src/lib"), "changed out here\n").unwrap();
+    fs::write(repo.join("new"), "made out here\n").unwrap();
+    fs::remove_file(repo.join("said")).unwrap();
+    // The box holds it as it was when the box was put up, hidden files too.
+    let as_it_was = "as it was\nfrom the folder\nhidden\nnothing new";
+    let reads = "cat /work/src/lib /work/said /work/.hidden; test -e /work/new || echo nothing new";
+    assert_eq!(sees("a", reads), as_it_was);
+    // What the box writes is its own and is listed against the copy, and a fork stands on the same copy.
+    assert_eq!(sees("a", "echo from the box > /work/src/lib && echo made > /work/made && echo done"), "done");
+    assert_eq!(all(&["changed", "a"]).0, "added    /work/made\nchanged  /work/src/lib\n");
+    assert_eq!(all(&["fork", "a", "b"]).2, Some(0));
+    assert_eq!(
+        sees("b", "cat /work/src/lib /work/said; test -e /work/new || echo nothing new"),
+        "from the box\nfrom the folder\nnothing new"
+    );
+    let store = dir.join("data/cardboard/layers");
+    let layers = || fs::read_dir(&store).unwrap().count();
+    // The copy and the mark the fork was made at.
+    assert_eq!(layers(), 2);
+    // Taken out, the box's work is written into the folder as it is now: what the box did not touch stays as it is.
+    assert_eq!(all(&["take", "a"]).2, Some(0));
+    let holds = |file: &str| fs::read_to_string(repo.join(file)).ok();
+    assert_eq!((holds("src/lib").as_deref(), holds("made").as_deref()), (Some("from the box\n"), Some("made\n")));
+    assert_eq!((holds("new").as_deref(), holds("said")), (Some("made out here\n"), None));
+    // The copy stays for as long as a box stands on it, and goes with the last one that does.
+    assert_eq!(all(&["drop", "a"]).2, Some(0));
+    assert_eq!(sees("b", "cat /work/said"), "from the folder");
+    assert!(all(&["log", "b"]).0.contains(&format!("a copy of {folder} at /work, as it was then")));
+    assert_eq!(all(&["drop", "b"]).2, Some(0));
+    assert_eq!(layers(), 0);
+}
+
+#[test]
+fn a_folder_that_a_box_made_or_removed_is_listed_and_taken_out_with_its_work() {
+    let dir = base("folders");
+    let repo = dir.join("repo");
+    fs::create_dir_all(repo.join("old/deep")).unwrap();
+    fs::write(repo.join("old/deep/file"), "x\n").unwrap();
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    assert_eq!(all(&["make", "a", "--of", repo.to_str().unwrap()]).0, "made: a\n");
+    // A folder with nothing in it is made, one with a file in it, and a folder is removed with all it held.
+    let does = "mkdir -p /work/build/out /work/src && echo x > /work/src/new && rm -r /work/old && echo done";
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", does]).0, "done");
+    // The empty folder is named for itself, the removed one too, and the one with a file by its file.
+    let listed = "added    /work/build/out/\ndeleted  /work/old/\ndeleted  /work/old/deep/file\nadded    /work/src/new\n";
+    assert_eq!(all(&["changed", "a"]).0, listed);
+    let for_a_program = all(&["changed", "a", "--json"]).0;
+    assert!(
+        for_a_program.starts_with("{\"how\":\"added\",\"path\":\"/work/build/out/\",\"folder\":true}\n"),
+        "{for_a_program}"
+    );
+    // A patch carries the files, and says which folders it does not carry.
+    let (patch, beside, _) = all(&["diff", "a"]);
+    assert!(patch.contains("+++ b/src/new") && patch.contains("--- a/old/deep/file"), "{patch}");
+    assert!(
+        beside.contains("build/out/ is a folder that was made and holds nothing, which a patch does not carry"),
+        "{beside}"
+    );
+    assert!(beside.contains("old/ is a folder that was removed, which a patch does not carry"), "{beside}");
+    // Sealed by a mark it is the same list, and taken out the folder is what the box holds.
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    assert_eq!(all(&["changed", "a", "0", "1"]).0, listed);
+    assert_eq!(all(&["take", "a"]).2, Some(0));
+    assert!(repo.join("build/out").is_dir() && !repo.join("old").exists() && repo.join("src/new").is_file());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

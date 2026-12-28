@@ -169,6 +169,8 @@ pub fn told(kept: &str) -> String {
                 (Some(of), None) => format!("{of} at /work"),
                 (Some(of), Some(_)) => format!("{of} at its own path"),
             };
+            let frozen = line.get("frozen").and_then(Value::as_bool).unwrap_or(false);
+            let work = if frozen { format!("a copy of {work}, as it was then") } else { work };
             let from = line.get("from").map_or(String::new(), |from| {
                 let at = mark(from.get("mark").and_then(Value::as_u64));
                 format!(", as a fork of {} at {at}", from.get("box").and_then(Value::as_str).unwrap_or("a box"))
@@ -256,6 +258,10 @@ pub fn told(kept: &str) -> String {
             let what = match text("for") {
                 Some("memory") => format!("{amount} MB of memory"),
                 Some("processes") => crate::count::of(amount as usize, "process"),
+                Some("value") => {
+                    let hosts = listed(&line, "hosts").unwrap_or_default();
+                    format!("the use of {} on the way to {hosts}", text("value").unwrap_or("?"))
+                }
                 _ => format!("a way to {}", text("host").unwrap_or("?")),
             };
             format!("{} asked for {what}{why}: {how}", text("id").unwrap_or("?"))
@@ -269,6 +275,13 @@ pub fn told(kept: &str) -> String {
         Some("laid_together") => {
             let layers = crate::count::of(number("layers").unwrap_or(0) as usize, "layer");
             format!("{layers} up to {} laid together as one to stand on", mark(number("up_to")))
+        }
+        Some("port") => {
+            format!(
+                "port {} of the box passed on from port {} of this machine",
+                number("inside").unwrap_or(0),
+                number("outside").unwrap_or(0)
+            )
         }
         Some("back") => format!("back to {}", mark(number("to"))),
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),

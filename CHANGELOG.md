@@ -9,6 +9,11 @@ has been a repository of its own since 2026-12-28.
   fetched by its name from its registry. Its parts are fetched and unpacked at the same time, each in a sandbox
   that can write to that part's folder alone, held against its checksum as it goes by, and kept once under that
   checksum. A registry that is busy is asked again, for about two minutes.
+- An image that its registry hands out to one name alone is fetched with the name and password that are kept
+  for that registry: in Docker's settings (`docker login`), in Podman's (`podman login`), with the keeper of
+  passwords that Docker's settings name, or in the variable `DOCKER_AUTH_CONFIG`. They are shown only once the
+  registry has refused what it hands out to anyone, never in the clear to another host, and never on a command
+  line. Nothing of them is kept in the store.
 - `cardboard make NAME [--image IMAGE] [--of DIR]`: a box, with the image's system at `/` and the folder at
   `/work`, each under a layer of the box's own. An image that is not here is fetched.
 - `cardboard in NAME [OPTIONS] [-- COMMAND]`: a command in the box, as you or with `--as-root` as root over the
@@ -36,6 +41,21 @@ has been a repository of its own since 2026-12-28.
   `git apply` and `patch -p1` take in your folder.
 - Every request to a host whose requests are read has a line in the record: its method, its host and its path
   up to a `?`, which values were put in, and the status it was refused with when it was not sent on.
+- `cardboard changed` names a folder of the work for itself where no file names it: an empty folder that the box
+  made, and a folder that it removed, each with a `/` at its end. `cardboard take` makes the one and removes the
+  other, unless it holds a file by then that the box did not have. `cardboard diff` says that a patch carries
+  neither.
+- `cardboard make NAME --of DIR --frozen`: the box stands on a copy of the folder as it is now, and what is
+  changed in the folder afterwards is not seen in it. The copy is a layer that a fork shares. It shares what the
+  files hold with the folder where the file system can do that, and is a whole copy where it can't.
+- `cardboard start NAME [OPTIONS] [-- COMMAND]` runs a command in a box and does not wait for it, with the
+  options of `in`: a server, a long build, or a box kept standing for the commands that join it. What it says is
+  kept, and `cardboard said NAME [--last N]` prints it. `cardboard stop NAME` ends the command a box is running,
+  however it was started: it is told to end and has ten seconds. As tools of `cardboard mcp`: `box_start`,
+  `box_said` and `box_stop`.
+- `cardboard in NAME --ask --offer NAME@HOST` offers a value: the box holds a stand-in, and the value is put in
+  and its host reached only once a command has asked with `cardboard ask value NAME` and was told yes. The box
+  names no host, and a variable that was not offered is asked of nobody.
 - In a box that was entered with `--ask`, `cardboard ask memory MB` and `cardboard ask processes N` ask for a
   higher limit. On a yes the limit of the running box is raised.
 - A stop that is sent to `cardboard in` is passed on to the command, which has ten seconds to end by itself
@@ -60,6 +80,10 @@ has been a repository of its own since 2026-12-28.
   socket in a mark brought back the file it hid when marks were laid together, and a file its owner had closed
   to reading stopped them from being laid together; a command without values found its system's list of
   authorities empty after a command with one.
+- `cardboard port NAME PORT [--at PORT]` passes connections from a port of this machine, at 127.0.0.1, on to a
+  port in the box, for as long as the box's command runs.
+- A box's home folder is sealed by a mark, stood on by a fork and brought back by going back, as its work and
+  its system are. It was one folder for the life of the box, and a fork began with an empty one.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

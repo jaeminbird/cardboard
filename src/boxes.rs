@@ -26,6 +26,10 @@ pub struct Made {
     /// Where that folder is shown in the box, when it is not `/work`: the path it has on this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<PathBuf>,
+    /// The layer that holds that folder as it was when the box was put up, for a box that stands on such a copy
+    /// and not on the folder itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<String>,
     pub made: String,
     /// Every mark this box has made or was forked with, in the order they were made.
     #[serde(default)]
@@ -71,30 +75,48 @@ fn written(path: &Path) -> usize {
     "/oldroot".len() + text.len() + text.iter().filter(|byte| b"\\:,".contains(byte)).count()
 }
 
-/// What a box's tops lie over, the lowest first: for its system the parts of its image and what its marks sealed of
-/// the system, and for its work the folder and what its marks sealed of the work.
-fn stood_on(made: &Made) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
-    let mut system = match &made.image {
+/// What a box's tops lie over, the lowest first.
+struct Stands {
+    /// The parts of its image, and what its marks sealed of the system.
+    system: Vec<PathBuf>,
+    /// The folder, and what its marks sealed of the work.
+    work: Vec<PathBuf>,
+    /// What its marks sealed of the home folder.
+    home: Vec<PathBuf>,
+}
+
+/// What a box's work lies over: its folder, or the copy of it that was taken when the box was put up.
+fn folder(made: &Made) -> Result<Option<PathBuf>, String> {
+    match &made.frozen {
+        Some(id) => Ok(Some(layer(id)?.join("work"))),
+        None => Ok(made.of.clone()),
+    }
+}
+
+fn stood_on(made: &Made) -> Result<Stands, String> {
+    let system = match &made.image {
         Some(image) => image::layers(image)?,
         None => vec![],
     };
-    let mut work: Vec<PathBuf> = made.of.iter().cloned().collect();
+    let mut stands = Stands { system, work: folder(made)?.into_iter().collect(), home: vec![] };
     for id in made.stands_on() {
         let kept = layer(id)?;
         if made.image.is_some() && kept.join("system").is_dir() {
-            system.push(kept.join("system"));
+            stands.system.push(kept.join("system"));
         }
-        if kept.join("work").is_dir() {
-            work.push(kept.join("work"));
+        for (part, layers) in [("work", &mut stands.work), ("home", &mut stands.home)] {
+            if kept.join(part).is_dir() {
+                layers.push(kept.join(part));
+            }
         }
     }
-    Ok((system, work))
+    Ok(stands)
 }
 
 /// Whether one top lies over what a box stands on, with so many more layers of marks: whether the line an overlay
 /// is handed for its system, and the one for its work, each fit.
 fn fits(found: &Found, more: usize) -> Result<bool, String> {
-    let (system, work) = stood_on(&found.made)?;
+    let Stands { system, work, home } = stood_on(&found.made)?;
     let another = written(&layer("0123456789abcdef")?.join("system")) + 1;
     let line = |layers: &[PathBuf], top: &str, beside: &str| {
         let around = "upperdir=,workdir=,lowerdir=,userxattr".len()
@@ -102,7 +124,8 @@ fn fits(found: &Found, more: usize) -> Result<bool, String> {
             + written(&found.dir.join(beside));
         around + layers.iter().map(|layer| written(layer) + 1).sum::<usize>() + more * another
     };
-    Ok(line(&system, "system/top", "system/work") <= LINE && line(&work, "files", "work") <= LINE)
+    let fit = |layers: &[PathBuf], top: &str, beside: &str| line(layers, top, beside) <= LINE;
+    Ok(fit(&system, "system/top", "system/work") && fit(&work, "files", "work") && fit(&home, "home", "home-work"))
 }
 
 /// Makes a box stand on few enough layers for one top to lie over them and so many more: its older marks are laid
@@ -207,7 +230,8 @@ fn found(name: &str) -> Result<Found, String> {
 }
 
 /// Puts a box up. With `same_path` the folder is shown at the path it has on this machine, in place of `/work`.
-pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool) -> Result<(), String> {
+/// With `frozen` the box stands on a copy of the folder as it is now, and not on the folder.
+pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool, frozen: bool) -> Result<(), String> {
     let dir = at(name)?;
     if dir.join("box.json").exists() {
         return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
@@ -248,12 +272,37 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool)
             return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
         }
     };
+    // An overlay does not say what is seen of a folder that changes under it. A box that is to see the folder as it
+    // is now stands on a copy, which is a layer as a mark's is: a fork stands on the same one, and it goes when the
+    // last box that knows it does. Where the file system can share what two files hold, nothing is copied but names.
+    let frozen = match (frozen, &of) {
+        (false, _) => None,
+        (true, None) => return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into()),
+        (true, Some(folder)) => {
+            let id = crate::kept::hash((name, "frozen", store::now(), std::process::id()));
+            let kept = layer(&id)?;
+            let into = kept.join("work");
+            fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+            // `/.` so that the folder's entries land in the copy, hidden ones too.
+            let mut c = std::process::Command::new("cp");
+            c.args(["-a", "--reflink=auto", "--"]).arg(folder.join(".")).arg(&into);
+            let copied = c.output().map_err(|e| format!("cp: {e}")).and_then(|o| match o.status.success() {
+                true => Ok(()),
+                false => Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("cp failed").to_string()),
+            });
+            if let Err(why) = copied {
+                store::remove(&kept);
+                return Err(format!("--frozen: {} could not be copied: {why}", folder.display()));
+            }
+            Some(id)
+        }
+    };
     store::remove(&dir);
     for part in ["files", "work", "home", "system/top", "system/work"] {
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     // Written last: a box without it was never put up.
-    let made = Made { image, of, shown, made: store::now(), marks: vec![], at: None };
+    let made = Made { image, of, shown, frozen, made: store::now(), marks: vec![], at: None };
     save(&dir, &made)?;
     keep(&dir, name, "made", put_up(&made));
     Ok(())
@@ -262,7 +311,7 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool)
 /// What a record says of a box that was put up: what it stands on.
 fn put_up(made: &Made) -> serde_json::Value {
     let path = |path: &Option<PathBuf>| path.as_ref().map(|path| path.display().to_string());
-    json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown)})
+    json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown), "frozen": made.frozen.is_some().then_some(true)})
 }
 
 /// Adds a line to a box's record. A line that can't be written is said, and what was done stays done.
@@ -324,15 +373,34 @@ fn without_the_sandboxes_own(top: &Path, made: &Made) {
     }
 }
 
+/// Takes out of a home folder's top the folders the sandbox made there to show the work at, or to start commands
+/// in, where the box put nothing in them. They are made before every command, and a mark is of what the box wrote:
+/// with them left in, a box whose work is shown in its home folder would seal a mark of one empty folder each time.
+fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 2]) {
+    let own = shown.into_iter().flatten().filter_map(|folder| folder.strip_prefix("/home/user").ok());
+    let mut folders: Vec<PathBuf> = own.flat_map(|folder| folder.ancestors().map(PathBuf::from)).collect();
+    folders.retain(|folder| !folder.as_os_str().is_empty());
+    // Deepest first. A folder that holds something is not removed, and neither is one that was made anew.
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
+    folders.dedup();
+    for folder in folders {
+        let at = home.join(&folder);
+        if at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !made_anew(&at) {
+            let _ = fs::remove_dir(&at);
+        }
+    }
+}
+
 /// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it. None when it has
 /// written nothing.
 fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let dir = &found.dir.clone();
-    let (system, work) = (dir.join("system/top"), dir.join("files"));
+    let (system, work, home) = (dir.join("system/top"), dir.join("files"), dir.join("home"));
     without_the_sandboxes_own(&system, &found.made);
+    without_the_place_of_the_work(&home, [Some(found.made.work()), found.made.start().as_deref()]);
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
-    let (has_system, has_work) = (holds(&system), holds(&work));
-    if !has_system && !has_work {
+    let (has_system, has_work, has_home) = (holds(&system), holds(&work), holds(&home));
+    if !has_system && !has_work && !has_home {
         return Ok(None);
     }
     // Room for the layer this mark adds, before anything is moved.
@@ -342,14 +410,14 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let kept = layer(&id)?;
     let during = |e: std::io::Error| format!("{}: {e}", kept.display());
     fs::create_dir_all(&kept).map_err(during)?;
-    for (top, part, has) in [(&system, "system", has_system), (&work, "work", has_work)] {
+    for (top, part, has) in [(&system, "system", has_system), (&work, "work", has_work), (&home, "home", has_home)] {
         if has {
             fs::rename(top, kept.join(part)).map_err(during)?;
             fs::create_dir(top).map_err(during)?;
         }
     }
     // What an overlay kept beside each top is of the mount that is over, and the next one starts clean.
-    for beside in [dir.join("system/work"), dir.join("work")] {
+    for beside in [dir.join("system/work"), dir.join("work"), dir.join("home-work")] {
         store::remove(&beside);
         fs::create_dir_all(&beside).map_err(during)?;
     }
@@ -383,7 +451,7 @@ fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
     // Under a name no box knows until all of it is there.
     let (new, kept) = (store::home()?.join("layers").join(format!(".new-{id}")), layer(&id)?);
     let laid = (|| {
-        for part in ["system", "work"] {
+        for part in ["system", "work", "home"] {
             let mut parts = vec![];
             for id in &ids {
                 parts.push(layer(id)?.join(part));
@@ -439,8 +507,9 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     }
     // The fork knows the marks it stands on, and none of the first box's other ones.
     let marks = found.made.under().into_iter().cloned().collect();
-    let Made { image, of, shown, at, .. } = &found.made;
-    let made = Made { image: image.clone(), of: of.clone(), shown: shown.clone(), made: store::now(), marks, at: *at };
+    let Made { image, of, shown, frozen, at, .. } = &found.made;
+    let (image, of, shown, frozen) = (image.clone(), of.clone(), shown.clone(), frozen.clone());
+    let made = Made { image, of, shown, frozen, made: store::now(), marks, at: *at };
     save(&dir, &made)?;
     let mut line = put_up(&made);
     line["from"] = json!({"box": name, "mark": at});
@@ -602,6 +671,7 @@ fn begins(
         });
         line["allow"] = json!(allow.map(Allow::written));
         line["values"] = json!(room.secrets.written());
+        line["offers"] = json!(room.secrets.offers());
         line["requests"] = json!(room.requests.written());
         line["tools"] = json!(tools);
         line["limits"] = json!({
@@ -687,7 +757,7 @@ pub fn changes<T>(
     if let Some(image) = &made.image {
         system_lower.extend(image::layers(image)?.into_iter().rev());
     }
-    work_lower.extend(made.of.iter().cloned());
+    work_lower.extend(folder(made)?);
     // A box on this machine's programs has no system of its own to change.
     let mut system = if made.image.is_some() { crate::changed::between(&system_upper, &system_lower) } else { vec![] };
     // In a top that is not sealed yet lie the empty files the sandbox lays its own over. They are not the box's.
@@ -699,8 +769,157 @@ pub fn changes<T>(
             |at: &PathBuf| at.starts_with(&top) && at.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0);
         !(own.iter().any(|file| Path::new(file) == change.path) && change.after.as_ref().is_some_and(empty_in_top))
     });
-    let work = crate::changed::between(&work_upper, &work_lower);
+    // The work's folders are named for themselves too: an empty one that was made, and one that is gone. The
+    // system's are not: the sandbox makes folders of its own there, for what it mounts.
+    let mut work = crate::changed::between(&work_upper, &work_lower);
+    work.extend(crate::changed::folders(&work_upper, &work_lower));
+    let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
+    work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
     then(&Changes { of: made.of.clone(), work_at: made.work().to_path_buf(), system, work })
+}
+
+/// Listens on a port of this machine, at its own address alone, and passes every connection on to a port in the
+/// box, for as long as the box's command runs. `ready` is told the port once it listens: any free one for 0.
+pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> Result<(), String> {
+    let found = found(name)?;
+    let noted = fs::read_to_string(found.dir.join("cgroup")).map(|cgroup| PathBuf::from(cgroup.trim()));
+    let Some(cgroup) = noted.ok().filter(|cgroup| cgroup.exists()) else {
+        return Err(format!(
+            "{name} is not running a command, and a port of a box is there while one runs; start one with `cardboard in \
+             {name}` first"
+        ));
+    };
+    sandbox::forward(&cgroup, inside, outside, |port| {
+        keep(&found.dir, name, "port", json!({"inside": inside, "outside": port}));
+        ready(port);
+    })
+}
+
+/// Where a box's sandbox is, while a command runs in it.
+fn runs(dir: &Path) -> Option<PathBuf> {
+    fs::read_to_string(dir.join("cgroup")).ok().map(|cgroup| PathBuf::from(cgroup.trim())).filter(|cgroup| cgroup.exists())
+}
+
+/// Set for the `cardboard in` that `cardboard start` starts: should a command have got into the box first, this one
+/// is not to join it and be waited for.
+const STARTED: &str = "CARDBOARD_STARTED";
+
+fn running_already(name: &str) -> String {
+    format!(
+        "{name} is running a command already: `cardboard in {name} -- COMMAND` runs one beside it, and `cardboard stop \
+         {name}` ends it"
+    )
+}
+
+/// `cardboard start NAME ...`: a command in the box that goes on when this program has ended. It is `cardboard in`
+/// with the same words, in a session of its own, with nothing to read, and with what it says kept in a file of the
+/// box. Comes back once the box runs the command, with nothing, or with the command's exit code when it has ended
+/// before that.
+pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let found = found(name)?;
+    if runs(&found.dir).is_some() {
+        return Err(running_already(name));
+    }
+    let said = found.dir.join("said");
+    let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
+    let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
+    let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
+    let mut c = Command::new(me);
+    c.arg("in").arg(name).args(words).env(STARTED, "1").stdin(Stdio::null()).stdout(out).stderr(err);
+    // A session of its own: a terminal that closes, or a stop that is meant for whoever started it, is not its.
+    // SAFETY: one call that is allowed between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = c.spawn().map_err(|e| format!("starting the command: {e}"))?;
+    let its = child.id().to_string();
+    let held_by_it = || fs::read_to_string(found.dir.join("pid")).is_ok_and(|pid| pid.trim() == its);
+    loop {
+        if runs(&found.dir).is_some() && held_by_it() {
+            return Ok(None);
+        }
+        if let Some(ended) = child.try_wait().map_err(|e| format!("the command that was started: {e}"))? {
+            return Ok(Some(ended.code().unwrap_or(1)));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The file that keeps what a command that was started with `cardboard start` has said.
+pub fn said(name: &str) -> Result<PathBuf, String> {
+    let said = found(name)?.dir.join("said");
+    match said.exists() {
+        true => Ok(said),
+        false => Err(format!(
+            "nothing was started in {name}: `cardboard start {name} -- COMMAND` starts a command and keeps what it says"
+        )),
+    }
+}
+
+/// `cardboard stop NAME`: ends the command a box is running, however it was started. The program that holds the box
+/// is told to end, and passes that on: the command is told first and has ten seconds, as with a stop from a
+/// terminal. Says whether a command was running.
+pub fn stop(name: &str) -> Result<bool, String> {
+    let found = found(name)?;
+    let lock = fs::File::open(found.dir.join("lock")).ok();
+    // Whoever runs a command in the box holds its lock for as long as that takes. It is tried here and let go.
+    let idle = || match &lock {
+        // SAFETY: an open file of this function's own.
+        Some(lock) => unsafe {
+            let free = libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0;
+            libc::flock(lock.as_raw_fd(), libc::LOCK_UN);
+            free
+        },
+        None => true,
+    };
+    if idle() {
+        return Ok(false);
+    }
+    // The program that holds it wrote down who it is. A number is believed only of a program that has this box's
+    // lock open: a number that was left behind may be anyone's by now. (What it was started with says nothing: a
+    // command with limits is started again by systemd, with its words in variables.)
+    let holder = || -> Option<i32> {
+        let pid: i32 = fs::read_to_string(found.dir.join("pid")).ok()?.trim().parse().ok()?;
+        let lock = fs::canonicalize(found.dir.join("lock")).ok()?;
+        let open = fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
+        open.flatten().any(|file| fs::read_link(file.path()).is_ok_and(|at| at == lock)).then_some(pid)
+    };
+    let waited = |seconds: u64| {
+        let began = std::time::Instant::now();
+        while began.elapsed() < std::time::Duration::from_secs(seconds) {
+            if idle() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    };
+    // Told once, it tells its command and waits ten seconds. Told again, it ends the sandbox.
+    let mut told = false;
+    for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
+        let Some(pid) = holder() else {
+            // Held by no command: by a mark, a fork or a taking out, which is over in a moment, or by a command
+            // that was told to end and is ending.
+            return match waited(3) {
+                true => Ok(told),
+                false => Err(format!(
+                    "{name} is in use, and by nothing that `cardboard in {name}` started; try again in a moment"
+                )),
+            };
+        };
+        told = true;
+        // SAFETY: a signal to a process that was just read to be this program, holding this box.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        if waited(seconds) {
+            return Ok(true);
+        }
+    }
+    Err(format!("{name} was told to end twice and has not ended"))
 }
 
 /// What the command in a box asks for now and waits to be answered, the oldest first.
@@ -752,6 +971,11 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
                      network are the first one's, so leave out {option}"
                 ));
             }
+            // A command that was started and is not waited for is the box's own, and joins nothing: whoever started
+            // it was told that the box runs it.
+            if std::env::var_os(STARTED).is_some() {
+                return Err(running_already(name));
+            }
             let begun = begins(&dir, name, room, None, command, true)?;
             let start = made.start();
             let joined = sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command)
@@ -773,13 +997,15 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // Who holds the box is written down, for `cardboard stop`, which tells this program to end its command.
+    let _ = fs::write(dir.join("pid"), std::process::id().to_string());
     // The box is this command's from here on, and is read again: a mark or a going back may have come in between.
     // Gone back to a mark from long ago, it may stand on more layers than one top lies over, and room is made.
     let mut held = found(name)?;
     make_room(&mut held, 0)?;
     let made = held.made;
     // What the tops lie over: the image and the folder, and above them the layers of the marks, the oldest lowest.
-    let (of_system, of_work) = stood_on(&made)?;
+    let Stands { system: of_system, work: of_work, home: of_home } = stood_on(&made)?;
     let system = match &made.image {
         Some(_) => {
             sandbox::starts_anywhere()?;
@@ -802,7 +1028,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     };
     let start = made.start();
     let (tools, start) = (&room.tools[..], start.as_deref());
-    let place = Place { layers: &layers, tools, env: &env, root: None, system: system.as_ref(), work, start };
+    let place =
+        Place { layers: &layers, tools, env: &env, root: None, system: system.as_ref(), work, start, home: &of_home };
     // Each value's stand-in is the box's own and the same for every command in it.
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;
@@ -822,6 +1049,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         }
     });
     let ruled = |host: &str| room.requests.names().any(|under| under == host);
+    // The values of this command, of which the ones that were only offered are given when they are asked for.
+    let (offer, give) = (|name: &str| secrets.offer(name), |name: &str| secrets.give(name));
     // The box's limits are its cgroup's, which is found through the file that says where it is while it runs. What
     // a limit was raised to is kept, to be said should the box go over it.
     let note = dir.join("cgroup");
@@ -849,6 +1078,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         ruled: &ruled,
         has: &has,
         raise: &raise,
+        offer: &offer,
+        give: &give,
         notice: &notice,
     });
     let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
@@ -936,8 +1167,8 @@ pub fn drop(names: &[String]) -> Result<(), String> {
     // The layers that no box knows any more go with them. A layer is taken out of the store by a rename first, so
     // that a box that is put up meanwhile finds it whole or not at all.
     let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
-    let known: Vec<String> =
-        all()?.iter().flat_map(|b| b.made.marks.iter().flat_map(of_a_mark).collect::<Vec<_>>()).collect();
+    let of_a_box = |b: &Found| b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).collect::<Vec<_>>();
+    let known: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
     let layers = store::home()?.join("layers");
     for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
         let gone = layers.join(format!(".gone-{id}"));
@@ -946,4 +1177,28 @@ pub fn drop(names: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_the_work_is_shown_at_is_no_writing_of_the_box() {
+        let home = std::env::temp_dir().join(format!("cardboard-home-top-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("code/app")).unwrap();
+        fs::create_dir_all(home.join("srv/start")).unwrap();
+        fs::write(home.join("srv/kept"), "the box's").unwrap();
+        let shown = [Some(Path::new("/home/user/code/app")), Some(Path::new("/home/user/srv/start"))];
+        without_the_place_of_the_work(&home, shown);
+        // What the sandbox made is gone, with the way to it. A folder on the way that the box wrote in stays.
+        assert!(!home.join("code").exists() && !home.join("srv/start").exists());
+        assert_eq!(fs::read_to_string(home.join("srv/kept")).unwrap(), "the box's");
+        // Work that is shown elsewhere has nothing in a home folder's top, whatever lies there by that name.
+        fs::create_dir_all(home.join("work")).unwrap();
+        without_the_place_of_the_work(&home, [Some(Path::new("/work")), None]);
+        assert!(home.join("work").is_dir());
+        fs::remove_dir_all(home).unwrap();
+    }
 }

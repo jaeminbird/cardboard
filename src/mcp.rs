@@ -49,33 +49,12 @@ const NAME: Takes = Takes("name", "string", "The box's name.");
 const FROM: Takes = Takes("from", "integer", "The mark to start from. Without it, from when the box was put up.");
 const TO: Takes = Takes("to", "integer", "The mark to end at. Without it, what the box holds now.");
 
-static TOOLS: [Tool; 16] = [
-    Tool {
-        name: "box_make",
-        title: "Put a box up",
-        says: "Puts a box up: a system of its own from an image, and a folder shown under what the box writes. \
-               Nothing is copied. An image that is not here yet is fetched by its name.",
-        takes: &[
-            NAME,
-            Takes(
-                "image",
-                "string",
-                "An image by its name, such as ubuntu:26.04. Without one the box sees this machine's programs, read-only.",
-            ),
-            Takes("folder", "string", "A folder of this machine to work on. What the box writes never reaches it."),
-            Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
-        ],
-        needs: &["name"],
-    },
-    Tool {
-        name: "box_run",
-        title: "Run a command in a box",
-        says: "Runs a command in a box and waits for it. Gives what it wrote and its exit code. The box has no \
-               network unless `network` or `allow` gives it one.",
-        takes: &[
+/// What a command in a box is given, for the tool that waits for it and for the one that does not.
+macro_rules! runs {
+    ($($more:expr,)*) => {
+        &[
             NAME,
             Takes("command", "strings", "The command and its arguments, one word each."),
-            Takes("input", "string", "What the command reads on its standard input."),
             Takes("as_root", "boolean", "Run as root in the box, to install packages. Needs a box with an image."),
             Takes("network", "boolean", "A way out to the whole network."),
             Takes("allow", "strings", "Hosts the command may reach, and no others: HOST, HOST:PORT or *.HOST."),
@@ -90,6 +69,11 @@ static TOOLS: [Tool; 16] = [
                 "Values it may use and never hold: NAME@HOST, where NAME is a variable of this server's own.",
             ),
             Takes(
+                "offers",
+                "strings",
+                "Values as with `secrets`, put in only once a command in the box has asked for their use. Needs `ask`.",
+            ),
+            Takes(
                 "ask",
                 "boolean",
                 "Let a command in the box ask for a host or a higher limit, to be answered with box_answer.",
@@ -97,9 +81,67 @@ static TOOLS: [Tool; 16] = [
             Takes("env", "map", "Variables for the command."),
             Takes("memory_mb", "integer", "The memory it may hold. 1024 unless given."),
             Takes("processes", "integer", "The processes it may have. 256 unless given."),
+            $($more,)*
+        ]
+    };
+}
+
+static TOOLS: [Tool; 19] = [
+    Tool {
+        name: "box_make",
+        title: "Put a box up",
+        says: "Puts a box up: a system of its own from an image, and a folder shown under what the box writes. \
+               Nothing is copied. An image that is not here yet is fetched by its name.",
+        takes: &[
+            NAME,
+            Takes(
+                "image",
+                "string",
+                "An image by its name, such as ubuntu:26.04. Without one the box sees this machine's programs, read-only.",
+            ),
+            Takes("folder", "string", "A folder of this machine to work on. What the box writes never reaches it."),
+            Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
+            Takes(
+                "frozen",
+                "boolean",
+                "Stand on a copy of the folder as it is now: what changes in the folder later is not seen.",
+            ),
+        ],
+        needs: &["name"],
+    },
+    Tool {
+        name: "box_run",
+        title: "Run a command in a box",
+        says: "Runs a command in a box and waits for it. Gives what it wrote and its exit code. The box has no \
+               network unless `network` or `allow` gives it one.",
+        takes: runs![
+            Takes("input", "string", "What the command reads on its standard input."),
             Takes("seconds", "integer", "How long it may run before it is stopped. 600 unless given."),
         ],
         needs: &["name", "command"],
+    },
+    Tool {
+        name: "box_start",
+        title: "Start a command in a box",
+        says: "Starts a command in a box and does not wait for it: a server, a long build, or `sleep infinity` to keep \
+               a box standing. What it says is read with box_said, box_run runs commands beside it, and box_stop ends \
+               it. The options are those of box_run.",
+        takes: runs![],
+        needs: &["name", "command"],
+    },
+    Tool {
+        name: "box_said",
+        title: "What a started command has said",
+        says: "What the command that box_start started has written so far, to standard output and standard error.",
+        takes: &[NAME, Takes("last", "integer", "Only so many of its last lines. 200 unless given.")],
+        needs: &["name"],
+    },
+    Tool {
+        name: "box_stop",
+        title: "Stop a box's command",
+        says: "Ends the command a box is running: it is told to end and has ten seconds. The box and what it wrote stay.",
+        takes: &[NAME],
+        needs: &["name"],
     },
     Tool {
         name: "box_mark",
@@ -283,18 +325,22 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                     words.extend([option.to_string(), value]);
                 }
             }
-            if flag("same_path")? {
-                words.push("--same-path".into());
+            for (name, option) in [("same_path", "--same-path"), ("frozen", "--frozen")] {
+                if flag(name)? {
+                    words.push(option.into());
+                }
             }
         }
-        "box_run" => {
-            words.extend(["in".to_string(), named("name")?]);
+        "box_run" | "box_start" => {
+            let verb = if tool.name == "box_run" { "in" } else { "start" };
+            words.extend([verb.to_string(), named("name")?]);
             for (name, option) in [("as_root", "--as-root"), ("network", "--network"), ("ask", "--ask")] {
                 if flag(name)? {
                     words.push(option.into());
                 }
             }
-            for (name, option) in [("allow", "--allow"), ("requests", "--request"), ("secrets", "--secret")] {
+            let lists = [("allow", "--allow"), ("requests", "--request"), ("secrets", "--secret"), ("offers", "--offer")];
+            for (name, option) in lists {
                 for value in list(name)? {
                     words.extend([option.to_string(), value]);
                 }
@@ -321,9 +367,16 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             words.push("--".into());
             words.extend(command);
-            call.input = text("input")?;
-            call.seconds = Some(number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600));
+            if tool.name == "box_run" {
+                call.input = text("input")?;
+                call.seconds = Some(number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600));
+            }
         }
+        "box_said" => {
+            let last = number("last")?.filter(|last| *last > 0).unwrap_or(200);
+            words.extend(["said".to_string(), named("name")?, "--last".to_string(), last.to_string()]);
+        }
+        "box_stop" => words.extend(["stop".to_string(), named("name")?]),
         "box_mark" => {
             words.extend(["mark".to_string(), named("name")?]);
             words.extend(text("label")?);
@@ -690,6 +743,10 @@ mod tests {
             said("box_make", json!({"name": "a", "image": "ubuntu:26.04", "folder": "/home/me/app", "same_path": true})),
             Ok("make a --image ubuntu:26.04 --of /home/me/app --same-path".to_string())
         );
+        assert_eq!(
+            said("box_make", json!({"name": "a", "folder": "/home/me/app", "frozen": true})),
+            Ok("make a --of /home/me/app --frozen".to_string())
+        );
         let run = json!({"name": "a", "command": ["sh", "-c", "echo a b"], "as_root": true, "allow": ["pypi.org", "example.org:8080"],
             "env": {"CI": "1"}, "memory_mb": 2048, "ask": true, "secrets": ["KEY@api.example.com"]});
         assert_eq!(
@@ -702,6 +759,17 @@ mod tests {
             words(tool("box_run"), &given(json!({"name": "a", "command": ["cat"], "input": "x", "seconds": 5}))).unwrap();
         assert_eq!((call.input.as_deref(), call.seconds), (Some("x"), Some(5)));
         assert_eq!(words(tool("box_run"), &given(json!({"name": "a", "command": ["true"]}))).unwrap().seconds, Some(600));
+        // The one that does not wait takes what the one that waits takes, but nothing to read and no time to end by.
+        let start =
+            json!({"name": "a", "command": ["npm", "run", "dev"], "allow": ["registry.npmjs.org"], "memory_mb": 2048});
+        let call = words(tool("box_start"), &given(start)).unwrap();
+        assert_eq!(call.words.join(" "), "start a --allow registry.npmjs.org --memory 2048 -- npm run dev");
+        assert_eq!((call.input, call.seconds), (None, None));
+        let refused = words(tool("box_start"), &given(json!({"name": "a", "command": ["cat"], "input": "x"})));
+        assert!(refused.is_err_and(|why| why.contains("input")));
+        assert_eq!(said("box_said", json!({"name": "a"})), Ok("said a --last 200".to_string()));
+        assert_eq!(said("box_said", json!({"name": "a", "last": 5})), Ok("said a --last 5".to_string()));
+        assert_eq!(said("box_stop", json!({"name": "a"})), Ok("stop a".to_string()));
         assert_eq!(said("box_mark", json!({"name": "a", "label": "set up"})), Ok("mark a set up".to_string()));
         assert_eq!(said("box_fork", json!({"name": "a", "new": "b"})), Ok("fork a b".to_string()));
         assert_eq!(said("box_back", json!({"name": "a", "mark": 2})), Ok("back a 2".to_string()));

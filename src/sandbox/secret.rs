@@ -28,6 +28,9 @@ pub struct Secret {
     pub stand_in: String,
     value: String,
     hosts: Allow,
+    /// Whether it is put in: from the start, or not until a command in the sandbox has asked for its use and was
+    /// given it. Every copy of these values tells the same.
+    given: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The values of one command.
@@ -38,37 +41,92 @@ impl Secrets {
     /// Each word is `NAME@HOST[,HOST]...`: the variable NAME, whose value `value` gives, for these hosts, which are
     /// written as on a list of hosts. The stand-ins are given later, by `stand`.
     pub fn read(words: &[String], value: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
+        Secrets::named("--secret", true, words, value)
+    }
+
+    /// The same for values that are offered and not given yet: a command in the sandbox holds a stand-in for each
+    /// from the start, and the value is put in for its hosts only once the command has asked for that and was
+    /// given it. Which hosts those are is said out here, and nothing in the sandbox has a say in it.
+    pub fn offered(words: &[String], value: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
+        Secrets::named("--offer", false, words, value)
+    }
+
+    /// These values and others as one. A name is one value.
+    pub fn and(mut self, others: Secrets) -> Result<Secrets, String> {
+        if let Some(twice) = others.0.iter().find(|other| self.0.iter().any(|own| own.name == other.name)) {
+            return Err(format!(
+                "{} is named with --secret and with --offer: it is put in from the start, or once it is asked for; give \
+                 one of the two",
+                twice.name
+            ));
+        }
+        self.0.extend(others.0);
+        Ok(self)
+    }
+
+    fn named(
+        option: &str,
+        given: bool,
+        words: &[String],
+        value: impl Fn(&str) -> Option<String>,
+    ) -> Result<Secrets, String> {
         let mut all: Vec<Secret> = vec![];
         for word in words {
-            let how = "name a variable and the hosts its value is for: --secret API_TOKEN@api.example.com";
+            let how = &format!("name a variable and the hosts its value is for: {option} API_TOKEN@api.example.com");
             let Some((name, hosts)) = word.split_once('@') else {
-                return Err(format!("--secret {word}: {how}"));
+                return Err(format!("{option} {word}: {how}"));
             };
             let named = !name.is_empty()
                 && !name.starts_with(|c: char| c.is_ascii_digit())
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
             if !named || hosts.is_empty() {
-                return Err(format!("--secret {word}: {how}"));
+                return Err(format!("{option} {word}: {how}"));
             }
             if all.iter().any(|s| s.name == name) {
-                return Err(format!("--secret {word}: {name} is named twice; give its hosts with commas between them"));
+                return Err(format!("{option} {word}: {name} is named twice; give its hosts with commas between them"));
             }
             let hosts: Vec<String> = hosts.split(',').map(String::from).collect();
-            let hosts = Allow::read(&hosts).map_err(|e| format!("--secret {word}: {e}"))?;
+            let hosts = Allow::read(&hosts).map_err(|e| format!("{option} {word}: {e}"))?;
             let Some(value) = value(name).filter(|v| !v.is_empty()) else {
                 return Err(format!(
-                    "--secret {word}: this shell has no variable {name}. The value is taken from the variable, so that \
+                    "{option} {word}: this shell has no variable {name}. The value is taken from the variable, so that \
                      it is never written on a command line"
                 ));
             };
             if value.chars().any(|c| c.is_control()) {
                 return Err(format!(
-                    "--secret {word}: the value of {name} has a line break or another character no request can carry"
+                    "{option} {word}: the value of {name} has a line break or another character no request can carry"
                 ));
             }
-            all.push(Secret { name: name.to_string(), stand_in: String::new(), value, hosts });
+            let given = Arc::new(std::sync::atomic::AtomicBool::new(given));
+            all.push(Secret { name: name.to_string(), stand_in: String::new(), value, hosts, given });
         }
         Ok(Secrets(all))
+    }
+
+    /// Whether a value is put in by now.
+    fn is_given(secret: &Secret) -> bool {
+        secret.given.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// A value that is offered, by its name: the hosts it is for as they were written, and whether it was given
+    /// already. None for a name that is no value of these.
+    pub fn offer(&self, name: &str) -> Option<(Vec<String>, bool)> {
+        self.0.iter().find(|s| s.name == name).map(|s| (s.hosts.written(), Secrets::is_given(s)))
+    }
+
+    /// Gives a value that was offered: from now on it is put in on the way to its hosts, which are handed back for
+    /// the list of hosts the sandbox may reach.
+    pub fn give(&self, name: &str) -> Option<Allow> {
+        let secret = self.0.iter().find(|s| s.name == name)?;
+        secret.given.store(true, std::sync::atomic::Ordering::Relaxed);
+        Some(secret.hosts.clone())
+    }
+
+    /// Each value that is offered and not given, as it was named, for a record.
+    pub fn offers(&self) -> Vec<String> {
+        let waiting = self.0.iter().filter(|s| !Secrets::is_given(s));
+        waiting.map(|s| format!("{}@{}", s.name, s.hosts.written().join(","))).collect()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -87,14 +145,16 @@ impl Secrets {
         Ok(())
     }
 
-    /// The hosts of all the values: the copy has to be able to reach them.
+    /// The hosts of the values that are put in: the copy has to be able to reach them. The hosts of a value that
+    /// is only offered are reached once it is given.
     pub fn hosts(&self) -> Allow {
-        self.0.iter().fold(Allow::default(), |all, s| all.and(&s.hosts))
+        self.0.iter().filter(|s| Secrets::is_given(s)).fold(Allow::default(), |all, s| all.and(&s.hosts))
     }
 
-    /// Each value as it was named, for a record: `NAME@HOST,HOST`. Never the value.
+    /// Each value that is put in, as it was named, for a record: `NAME@HOST,HOST`. Never the value.
     pub fn written(&self) -> Vec<String> {
-        self.0.iter().map(|s| format!("{}@{}", s.name, s.hosts.written().join(","))).collect()
+        let given = self.0.iter().filter(|s| Secrets::is_given(s));
+        given.map(|s| format!("{}@{}", s.name, s.hosts.written().join(","))).collect()
     }
 
     /// What the copy finds in its variables: each name with its stand-in.
@@ -104,7 +164,7 @@ impl Secrets {
 
     /// The values that are for a host and port.
     fn of(&self, host: &str, port: u16) -> Vec<&Secret> {
-        self.0.iter().filter(|s| !s.stand_in.is_empty() && s.hosts.allows(host, port)).collect()
+        self.0.iter().filter(|s| Secrets::is_given(s) && !s.stand_in.is_empty() && s.hosts.allows(host, port)).collect()
     }
 }
 
@@ -287,7 +347,7 @@ enum Next {
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     let mut text = String::new();
     for three in bytes.chunks(3) {
         let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
@@ -1012,7 +1072,6 @@ fn refuse(copy: &mut Side, refused: &Refused) {
 /// connection of this side's own. What the host answers goes back as it comes. `early` is what the program had sent
 /// before this was called.
 pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &str, port: u16, secure: &Secure) {
-    let keys = secure.secrets.of(host, port);
     let begin = || -> Result<(Side, Side), String> {
         let shown = secure.authority.shows(host)?;
         let name = ServerName::try_from(host.to_string()).map_err(during(host))?;
@@ -1098,6 +1157,9 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             let mut out = vec![];
             let mut first = |raw: &[u8]| {
                 let mut names = std::collections::BTreeSet::new();
+                // The values for this host as they are now: one that was offered may have been given since the
+                // connection began, and is put in from the next request on.
+                let keys = secure.secrets.of(host, port);
                 let read =
                     first_lines(raw, host, port, &keys, &secure.rules, &mut |name| _ = names.insert(name.to_string()));
                 if let Some(each) = &secure.each {

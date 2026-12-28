@@ -12,19 +12,25 @@ cardboard: boxes for coding agents, quick to put up and take apart
 
   cardboard image pull IMAGE [--as NAME]
       fetch an image by its name from its registry: ubuntu:26.04, quay.io/fedora/fedora:43. It is kept under
-      that name, or under its last part where the name has a host or a path in it. Needs curl and tar
+      that name, or under its last part where the name has a host or a path in it. Needs curl and tar.
+      An image that its registry hands out to you alone is fetched with what `docker login` or `podman
+      login` kept for that registry, or what the variable DOCKER_AUTH_CONFIG holds
   cardboard image add NAME --from DIR|ARCHIVE|-
       take an image in: the files of a Linux, from a folder or from an archive of one, as
       `docker export` writes, or from such an archive on standard input
   cardboard image list [--json]
   cardboard image drop NAME
 
-  cardboard make NAME [--image IMAGE] [--of DIR [--same-path]]
+  cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
     --same-path       DIR is shown at the path it has on this machine, in place of /work, and commands start
                       there: a path that an agent or an editor holds means the same file in the box
+    --frozen          the box stands on a copy of DIR as it is now, and nothing you change in DIR afterwards
+                      is seen in it. Without it, change nothing in DIR that the box has read while a command
+                      runs. The copy shares what the files hold with DIR where the file system can do that,
+                      and is a whole copy where it can't
   cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and wait for it. It ends with the command's exit code. Without a command,
       the one the box's image names is run, or a shell. The image's variables are the command's, under
@@ -49,8 +55,19 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       in the box, `cardboard ask host HOST[:PORT] --why WORDS`, and `cardboard ask memory
                       MB` or `processes N` for a higher limit. A yes holds for as long as the command
                       runs. No answer is a no. Not together with --network
+    --offer NAME@HOST   a value as with --secret, which is put in only once a command in the box has asked
+                      for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env. It ends when the first command does
+  cardboard start NAME [OPTIONS] [-- COMMAND [ARG]...]
+      run a command in the box and do not wait for it: a server, a long build, or `sleep infinity` to keep
+      a box standing for the commands that join it. The options are those of `in`. It reads nothing, what
+      it says is kept, and it goes on when this terminal is closed. What could not be started, or was
+      over at once, is said here with its exit code
+  cardboard said NAME [--last N]
+      what the command that was started has said so far, or the last N lines of it
+  cardboard stop NAME
+      end the command the box is running, however it was started: it is told to end and has ten seconds
   cardboard mark NAME [WORDS]...
       seal what the box wrote since its last mark, as a layer that is never written to again. A rename:
       nothing is copied. Prints NAME@N
@@ -64,7 +81,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
       the marks of a box. * is the one its top lies over, | those under that one
   cardboard changed NAME [FROM [TO]] [--json]
       the files the box added, changed and deleted, by the paths the box knows: from mark FROM to mark TO,
-      without TO to what the box holds now, and without both since it was put up
+      without TO to what the box holds now, and without both since it was put up. An empty folder that
+      it made in its work, and a folder that it removed there, is named with a / at its end
   cardboard diff NAME [FROM [TO]]
       the same for the box's work, as a patch: in your folder, `cardboard diff NAME | git apply` or
       `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
@@ -73,6 +91,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
       write the box's work into your folder: what `changed` lists of the work is written or deleted
       there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
       Nothing is written through a link, and what the box's system gained is not taken
+  cardboard port NAME PORT [--at PORT]
+      reach a port of the box from this machine: listens at 127.0.0.1, on a free port or the one named with
+      --at, and passes every connection on to that port in the box, for as long as the box's command runs
   cardboard asked NAME [--json]
       what the command in the box asks for now and waits to be answered, each with its number
   cardboard answer NAME N yes|no
@@ -154,20 +175,21 @@ fn images(words: &[String]) -> Result<i32, String> {
 }
 
 fn make(words: &[String]) -> Result<i32, String> {
-    let how = "cardboard make NAME [--image IMAGE] [--of DIR [--same-path]]";
-    let (mut name, mut image, mut of, mut same_path) = (None, None, None, false);
+    let how = "cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]]";
+    let (mut name, mut image, mut of, mut same_path, mut frozen) = (None, None, None, false, false);
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
             "--image" => image = Some(value(&mut words, w)?),
             "--of" => of = Some(value(&mut words, w)?),
             "--same-path" => same_path = true,
+            "--frozen" => frozen = true,
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }
     let name = name.ok_or(format!("name the box: {how}"))?;
-    boxes::make(name, image.map(String::as_str), of.map(|dir| Path::new(dir.as_str())), same_path)?;
+    boxes::make(name, image.map(String::as_str), of.map(|dir| Path::new(dir.as_str())), same_path, frozen)?;
     say(&format!("made: {name}"));
     Ok(0)
 }
@@ -181,7 +203,7 @@ fn enter(words: &[String]) -> Result<i32, String> {
         return Err(format!("no command after `--`: {how}"));
     }
     let (mut name, mut room, mut allow) = (None, boxes::Room::default(), vec![]);
-    let (mut secrets, mut requests) = (vec![], vec![]);
+    let (mut secrets, mut requests, mut offers) = (vec![], vec![], vec![]);
     let mut before = before.iter();
     while let Some(w) = before.next() {
         let whole =
@@ -191,6 +213,7 @@ fn enter(words: &[String]) -> Result<i32, String> {
         }
         match w.as_str() {
             "--secret" => secrets.push(value(&mut before, w)?.clone()),
+            "--offer" => offers.push(value(&mut before, w)?.clone()),
             "--request" => requests.push(value(&mut before, w)?.clone()),
             "--disk" => room.disk_mb = Some(whole(value(&mut before, w)?)?),
             "--cpus" => {
@@ -225,7 +248,14 @@ fn enter(words: &[String]) -> Result<i32, String> {
     if !allow.is_empty() {
         room.allow = Some(Allow::read(&allow)?);
     }
-    room.secrets = Secrets::read(&secrets, |variable| std::env::var(variable).ok())?;
+    if !offers.is_empty() && !room.ask {
+        return Err(
+            "a value that is offered is given when a command in the box asks for it: enter the box with --ask as well"
+                .into(),
+        );
+    }
+    let here = |variable: &str| std::env::var(variable).ok();
+    room.secrets = Secrets::read(&secrets, here)?.and(Secrets::offered(&offers, here)?)?;
     room.requests = Rules::read(&requests)?;
     boxes::run(name.ok_or(format!("name the box: {how}"))?, &room, command)
 }
@@ -398,9 +428,13 @@ fn run(words: &[String]) -> Result<i32, String> {
                             cardboard::changed::How::Changed => "changed",
                             cardboard::changed::How::Deleted => "deleted",
                         };
-                        let path = under.join(&change.path).display().to_string();
+                        // A folder for itself is known by the stroke at its end.
+                        let stroke = if change.folder { "/" } else { "" };
+                        let path = format!("{}{stroke}", under.join(&change.path).display());
                         say(&match json {
-                            true => told(serde_json::json!({"how": how, "path": path})),
+                            true => {
+                                told(serde_json::json!({"how": how, "path": path, "folder": change.folder.then_some(true)}))
+                            }
                             false => cardboard::record::safe(&format!("{how:<7}  {path}")),
                         });
                     };
@@ -456,6 +490,68 @@ fn run(words: &[String]) -> Result<i32, String> {
                 say(&format!("taken out of {name} into {}: {files} written, {deleted} deleted", into.display()));
                 Ok(0)
             })
+        }
+        "port" if rest.len() == 2 || (rest.len() == 4 && rest[2] == "--at") => {
+            let how = "cardboard port NAME PORT [--at PORT]";
+            let port = |word: &String| {
+                word.parse::<u16>().ok().filter(|port| *port > 0).ok_or(format!("`{word}` is not a port: {how}"))
+            };
+            let (name, inside) = (&rest[0], port(&rest[1])?);
+            let outside = rest.get(3).map(port).transpose()?.unwrap_or(0);
+            boxes::port(name, inside, outside, |at| {
+                say(&format!("{name}: port {inside} of the box is at 127.0.0.1:{at} until its command ends"))
+            })?;
+            Ok(0)
+        }
+        "start" if rest.first().is_some_and(|name| !name.starts_with('-')) => {
+            let name = &rest[0];
+            // The words are held against what `in` takes before anything is started, so that what is wrong with
+            // them is said here and not in a file.
+            match boxes::start(name, &rest[1..])? {
+                None => {
+                    say(&format!("started: {name}"));
+                    Ok(0)
+                }
+                Some(code) => {
+                    let said = boxes::said(name).and_then(|said| std::fs::read(&said).map_err(|e| e.to_string()))?;
+                    let _ = std::io::stderr().write_all(&said);
+                    if code == 0 {
+                        eprintln!("the command in {name} is over already");
+                    }
+                    Ok(code)
+                }
+            }
+        }
+        "said" if !rest.is_empty() => {
+            let how = "cardboard said NAME [--last N]";
+            let (name, last) = match rest {
+                [name] => (name, None),
+                [name, option, n] if option == "--last" => {
+                    (name, Some(n.parse::<usize>().map_err(|_| format!("--last {n}: give a number of lines: {how}"))?))
+                }
+                _ => return Err(format!("name the box: {how}")),
+            };
+            let file = boxes::said(name)?;
+            let said = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            // The last lines: what follows the line break that has so many of them after it.
+            let from = match last {
+                Some(last) => {
+                    let body = said.strip_suffix(b"\n").unwrap_or(&said);
+                    let breaks = body.iter().enumerate().rev().filter(|(_, byte)| **byte == b'\n').map(|(at, _)| at + 1);
+                    last.checked_sub(1).map_or(said.len(), |before| breaks.clone().nth(before).unwrap_or(0))
+                }
+                None => 0,
+            };
+            let _ = std::io::stdout().write_all(&said[from..]);
+            Ok(0)
+        }
+        "stop" if rest.len() == 1 => {
+            let name = &rest[0];
+            match boxes::stop(name)? {
+                true => say(&format!("stopped: {name}")),
+                false => eprintln!("{name} was running no command"),
+            }
+            Ok(0)
         }
         // In a box: what a command there asks of whoever started the box.
         "ask" => Ok(sandbox::inside::asks(rest)),

@@ -16,8 +16,8 @@ src/mcp.rs         `cardboard mcp`: the commands as tools, in both eras of the M
 src/asking.rs      asking from inside: what a box asks for, the desk it waits on, the answer and what it changes
 src/image.rs       images: taken in from a folder or an archive, or fetched; the parts kept by checksum, what a
                    part deletes turned into what an overlay reads, clearing parts no image is made of
-src/fetch.rs       a registry: an image's name, the pass, the list for this machine, a part streamed and held
-                   against its checksum, what an image says of itself
+src/fetch.rs       a registry: an image's name, the pass, a password that is kept for it, the list for this
+                   machine, a part streamed and held against its checksum, what an image says of itself
 src/record.rs      one record of what a box did: the lines, what a sealed layer holds, a line as a sentence
 src/store.rs       where images, parts, layers and boxes are kept, names that are safe as folder names, the time
 src/kept.rs        the cache folder, for what can be made again
@@ -36,7 +36,7 @@ src/sandbox/join.rs    a second command in a running sandbox
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes.rs     real boxes: fourteen tests, with a registry of their own (tests/boxes/registry.py), a small
+tests/boxes.rs     real boxes: twenty-one tests, with a registry of their own (tests/boxes/registry.py), a small
                    static program that is run inside (tests/boxes/probe.rs), and a TLS host of their own
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an
                    agent in a box), record.md (what a box did), measured.md

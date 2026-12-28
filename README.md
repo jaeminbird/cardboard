@@ -31,12 +31,13 @@ it.
 
 ## What a box is
 
-- **An image by its name.** `ubuntu:26.04`, `quay.io/fedora/fedora:43`, anything a registry hands out without a
-  password. Its parts are fetched and unpacked at the same time, each streamed into a sandbox that can write to that
+- **An image by its name.** `ubuntu:26.04`, `quay.io/fedora/fedora:43`, anything a registry hands out: to anyone,
+  or to the name you are logged in with there, by `docker login` or `podman login`. Its parts are fetched and unpacked at the same time, each streamed into a sandbox that can write to that
   part's folder and nothing else, and held against its checksum as it goes by. A part is kept once, under its
   checksum: two images that share a part share it on disk. A box stands on the parts as they are, so nothing is
   merged or copied. An image also comes from a folder or from an archive such as `docker export` writes.
-- **Your folder at `/work`,** under a layer of the box's own. What the box writes never reaches the folder.
+- **Your folder at `/work`,** under a layer of the box's own. What the box writes never reaches the folder. With
+  `--frozen` the box stands on a copy of the folder as it is now, so that you can go on working in it.
 - **Root inside, without root outside.** `--as-root` installs with apt, apk or dnf, and what it installs is in the
   box's layer. To a command that is not root the system is closed.
 - **Marks, forks and going back,** none of which copies a file. A mark seals what the box wrote as a layer that is
@@ -48,7 +49,9 @@ it.
 - **Limits:** memory, processes, processor time and disk.
 - **What an image says of itself is honoured:** its variables, the command that `cardboard in NAME` runs when
   you give none, and the folder its commands start in, for a box that works on no folder of yours.
-- **A second command joins a running box:** the same files, network and limits.
+- **A second command joins a running box:** the same files, network and limits. `cardboard start` runs a command
+  and does not wait for it, `cardboard said` reads what it has said, and `cardboard stop` ends it.
+  `cardboard port NAME PORT` lets you reach a port of the box from this machine, for a server that runs in it.
 - **One record of what it did,** kept outside the box: each command with how it ended and what it used, the
   hosts it asked for, each request to a host that is read, the values that were put in, each asking and who
   answered it, each mark with the files it sealed. `cardboard log NAME` reads
@@ -57,8 +60,9 @@ it.
   and deleted, since it was put up or between any two marks. `cardboard diff NAME | git apply`, in your folder,
   brings the box's work out as a patch, and `cardboard take NAME` writes all of it there.
 - **Asking from inside.** A command in a box that was entered with `--ask` asks for a host it was not given,
-  with `cardboard ask host HOST --why WORDS`, or for more memory or processes, and waits. You answer with
-  `cardboard answer`, and a program answers the same way. No answer is a no, and every asking is in the record.
+  with `cardboard ask host HOST --why WORDS`, for more memory or processes, or for the use of a value you
+  offered it, and waits. You answer with `cardboard answer`, and a program answers the same way. No answer is a
+  no, and every asking is in the record.
 - **Tools for an agent.** `cardboard mcp` serves all of this to a program that speaks the Model Context Protocol:
   an agent puts boxes up, runs commands in them, marks, forks, goes back and reads what changed, as tools.
 - **A place for the agent itself to run.** With `--same-path` your folder is at the path it has on your machine,
@@ -120,7 +124,7 @@ released program carries a bubblewrap of its own for the systems whose own is to
 
 ## Not there yet
 
-Images that want a password, asking from inside for a value or a request, a boundary for machines that forbid
+Asking from inside for a request, a boundary for machines that forbid
 namespaces, and a machine of its own for code you do not trust at all.
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 

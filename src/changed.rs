@@ -116,10 +116,13 @@ pub enum How {
     Deleted,
 }
 
-/// One file or link that is not what it was.
+/// One file or link that is not what it was, or a folder for itself: one that was made and holds nothing, which no
+/// file would name, or one that is gone.
 #[derive(Debug)]
 pub struct Change {
     pub how: How,
+    /// That it is a folder.
+    pub folder: bool,
     /// Its path from the top of the tree it is in, without a `/` in front.
     pub path: PathBuf,
     /// Where it lies out here as it was, and as it is now.
@@ -193,7 +196,52 @@ pub fn between(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
             (Some(before), Some(after)) if same(before, after) => continue,
             (Some(_), Some(_)) => How::Changed,
         };
-        changes.push(Change { how, path, before: before.map(|(at, _)| at), after: after.map(|(at, _)| at) });
+        changes.push(Change { how, folder: false, path, before: before.map(|(at, _)| at), after: after.map(|(at, _)| at) });
+    }
+    changes
+}
+
+/// The folders that differ between two moments of one tree, for themselves: a folder that was made and holds
+/// nothing, which no file names, and a folder that is gone. Of folders that are gone one inside the other, the
+/// highest stands for all it held. `upper` and `lower` as for [`between`].
+pub fn folders(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
+    // Every path at which a layer that was written has something: a folder, or what hides one.
+    fn walk(layer: &Path, at: &Path, was: &Stack, all: &mut BTreeSet<PathBuf>) {
+        for entry in fs::read_dir(layer.join(at)).into_iter().flatten().flatten() {
+            let path = at.join(entry.file_name());
+            let Ok(is) = entry.path().symlink_metadata() else { continue };
+            if is.is_dir() {
+                // One that starts anew hides the folders it held below.
+                if crate::boxes::made_anew(&entry.path()) {
+                    all.extend(was.names(&path).into_iter().map(|name| path.join(name)));
+                }
+                walk(layer, &path, was, all);
+            }
+            all.insert(path);
+        }
+    }
+    let both: Vec<PathBuf> = upper.iter().chain(lower).cloned().collect();
+    let (was, now) = (Stack(lower), Stack(&both));
+    let mut paths = BTreeSet::new();
+    for layer in upper {
+        walk(layer, Path::new(""), &was, &mut paths);
+    }
+    let folder = |found: Option<(PathBuf, fs::Metadata)>| found.filter(|(_, is)| is.is_dir());
+    let mut changes: Vec<Change> = vec![];
+    // A folder comes before what lies in it.
+    for path in paths {
+        match (folder(was.find(&path)), folder(now.find(&path))) {
+            (None, Some((at, _))) if now.names(&path).is_empty() => {
+                changes.push(Change { how: How::Added, folder: true, path, before: None, after: Some(at) });
+            }
+            (Some((at, _)), None) => {
+                let within = changes.iter().any(|gone| gone.how == How::Deleted && path.starts_with(&gone.path));
+                if !within {
+                    changes.push(Change { how: How::Deleted, folder: true, path, before: Some(at), after: None });
+                }
+            }
+            _ => {}
+        }
     }
     changes
 }
@@ -206,6 +254,11 @@ pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMu
     let label = |side: &str| {
         if shown.contains(char::is_whitespace) { format!("{side}/{shown}\t") } else { format!("{side}/{shown}") }
     };
+    if change.folder {
+        let what = if change.how == How::Deleted { "was removed" } else { "was made and holds nothing" };
+        aside(format!("{}/ is a folder that {what}, which a patch does not carry", crate::record::safe(&shown)));
+        return Ok(());
+    }
     let is = |at: &Option<PathBuf>| at.as_ref().and_then(|at| at.symlink_metadata().ok());
     let (was, now) = (is(&change.before), is(&change.after));
     let link = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| is.file_type().is_symlink());
@@ -292,7 +345,8 @@ fn holds_files(folder: &Path) -> bool {
 
 /// Writes changes into a folder: what was deleted is deleted there, and what was added or changed is written there
 /// as it is now, a file with its mode and a link as the link it is. The deletions come first, so that a file can
-/// lie where a folder was. A folder that is left empty stays. Gives how many were written and how many deleted.
+/// lie where a folder was. A folder that was removed is removed there when it holds no file by then, and one that
+/// was made and holds nothing is made there. Gives how many files were written and how many deleted.
 pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
     let (mut written, mut deleted) = (0, 0);
     let gone = |at: &Path| match at.symlink_metadata() {
@@ -305,23 +359,39 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
         Ok(_) => fs::remove_file(at).map_err(|e| format!("{}: {e}", at.display())),
         Err(_) => Ok(()),
     };
-    for change in changes.iter().filter(|change| change.how == How::Deleted) {
-        // What is deleted lies behind real folders too, or it is not the file that was meant.
+    // What is deleted lies behind real folders too, or it is not the file that was meant.
+    let behind_a_link = |path: &Path| {
+        path.ancestors().skip(1).any(|above| into.join(above).symlink_metadata().is_ok_and(|is| is.file_type().is_symlink()))
+    };
+    for change in changes.iter().filter(|change| change.how == How::Deleted && !change.folder) {
         let at = into.join(&change.path);
-        let behind_a_link = change
-            .path
-            .ancestors()
-            .skip(1)
-            .any(|above| into.join(above).symlink_metadata().is_ok_and(|is| is.file_type().is_symlink()));
-        if !behind_a_link && at.symlink_metadata().is_ok_and(|is| !is.is_dir()) {
+        if !behind_a_link(&change.path) && at.symlink_metadata().is_ok_and(|is| !is.is_dir()) {
             gone(&at)?;
             deleted += 1;
+        }
+    }
+    // A folder that was removed goes once its files are gone. One that holds a file the box did not have stays, with
+    // all it holds: nothing of the folder is thrown away.
+    for change in changes.iter().filter(|change| change.how == How::Deleted && change.folder) {
+        let at = into.join(&change.path);
+        if !behind_a_link(&change.path) && at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !holds_files(&at) {
+            fs::remove_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
         }
     }
     for change in changes.iter().filter(|change| change.how != How::Deleted) {
         let Some(after) = &change.after else { continue };
         let is = after.symlink_metadata().map_err(|e| format!("{}: {e}", after.display()))?;
         let at = place_in(into, &change.path)?;
+        if change.folder {
+            match at.symlink_metadata() {
+                Ok(there) if there.is_dir() => {}
+                Ok(_) => {
+                    return Err(format!("{}: something lies there that is no folder, where the box has one", at.display()));
+                }
+                Err(_) => fs::create_dir(&at).map_err(|e| format!("{}: {e}", at.display()))?,
+            }
+            continue;
+        }
         gone(&at)?;
         if is.file_type().is_symlink() {
             let leads = fs::read_link(after).map_err(|e| format!("{}: {e}", after.display()))?;
@@ -368,6 +438,65 @@ mod tests {
         // SAFETY: two strings that end in a zero and one byte.
         let noted = unsafe { libc::lsetxattr(path.as_ptr(), c"user.overlay.opaque".as_ptr(), c"y".as_ptr().cast(), 1, 0) };
         assert_eq!(noted, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    #[test]
+    fn a_folder_that_was_made_empty_or_removed_is_named_for_itself() {
+        let dir = scratch("folders");
+        let (folder, one, two) = (dir.join("folder"), dir.join("one"), dir.join("two"));
+        for (file, text) in [("kept/in/file", "a"), ("gone/deep/file", "b"), ("gone/empty/.", ""), ("anew/old/file", "c")] {
+            match file.strip_suffix("/.") {
+                Some(empty) => fs::create_dir_all(folder.join(empty)).unwrap(),
+                None => write(folder.join(file), text),
+            }
+        }
+        fs::create_dir_all(folder.join("emptied")).unwrap();
+        write(folder.join("emptied/file"), "d");
+        write(folder.join("was-a-file"), "e");
+        // The first layer makes folders, one of them with a file, deletes a folder inside one that goes later, and
+        // empties a folder without removing it.
+        fs::create_dir_all(one.join("made/empty")).unwrap();
+        write(one.join("with/file"), "f");
+        delete(one.join("gone/deep"));
+        delete(one.join("emptied/file"));
+        // The second removes the folder around that, starts one anew, and lays an empty folder where a file was.
+        delete(two.join("gone"));
+        anew(two.join("anew"));
+        anew(two.join("was-a-file"));
+        let layers = [two.clone(), one.clone(), folder.clone()];
+        let short = |upper: &[PathBuf], lower: &[PathBuf]| -> Vec<String> {
+            folders(upper, lower).iter().map(|change| format!("{:?} {}/", change.how, change.path.display())).collect()
+        };
+        // From the folder to now: the deepest folder that was made stands for the way to it, the highest that is
+        // gone for all it held, a folder that only lost its files is still there, and one with a file is named by it.
+        assert_eq!(
+            short(&layers[..2], &layers[2..]),
+            ["Deleted anew/old/", "Deleted gone/", "Added made/empty/", "Added was-a-file/"]
+        );
+        assert_eq!(short(&layers[1..2], &layers[2..]), ["Deleted gone/deep/", "Added made/empty/"]);
+        assert_eq!(short(&layers[..1], &layers[1..]), ["Deleted anew/old/", "Deleted gone/", "Added was-a-file/"]);
+        assert!(folders(&layers[..2], &layers[2..]).iter().all(|change| change.folder));
+
+        // Taken into a copy of the folder: it is made what the box holds. A folder that got a file out here since is
+        // not removed, and nothing in it is.
+        let into = dir.join("into");
+        assert!(std::process::Command::new("cp").arg("-r").arg(&folder).arg(&into).status().unwrap().success());
+        write(into.join("anew/old/mine"), "written out here since");
+        let mut all = between(&layers[..2], &layers[2..]);
+        all.extend(folders(&layers[..2], &layers[2..]));
+        assert_eq!(take(&all, &into).unwrap(), (1, 4));
+        assert!(into.join("made/empty").is_dir() && into.join("was-a-file").is_dir() && into.join("emptied").is_dir());
+        assert!(!into.join("gone").exists() && into.join("kept/in/file").exists() && into.join("with/file").exists());
+        assert!(into.join("anew/old/mine").exists() && !into.join("anew/old/file").exists());
+        // A patch carries no folder, and says so.
+        let mut beside = vec![];
+        for change in folders(&layers[..2], &layers[2..]) {
+            patch(&change, &mut std::io::sink(), &mut |aside| beside.push(aside)).unwrap();
+        }
+        assert_eq!(beside.len(), 4);
+        assert_eq!(beside[1], "gone/ is a folder that was removed, which a patch does not carry");
+        assert_eq!(beside[2], "made/empty/ is a folder that was made and holds nothing, which a patch does not carry");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -510,8 +639,20 @@ mod tests {
         std::os::unix::fs::symlink(&outside, linked.join("sub")).unwrap();
         write(top.join("sub/new"), "x");
         let through = [
-            Change { how: How::Added, path: "sub/new".into(), before: None, after: Some(top.join("sub/new")) },
-            Change { how: How::Deleted, path: "sub/old".into(), before: Some(outside.join("old")), after: None },
+            Change {
+                how: How::Added,
+                folder: false,
+                path: "sub/new".into(),
+                before: None,
+                after: Some(top.join("sub/new")),
+            },
+            Change {
+                how: How::Deleted,
+                folder: false,
+                path: "sub/old".into(),
+                before: Some(outside.join("old")),
+                after: None,
+            },
         ];
         let said = take(&through, &linked).unwrap_err();
         assert!(said.contains("nothing is written through a link"), "{said}");
