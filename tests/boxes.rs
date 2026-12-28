@@ -860,9 +860,9 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     });
     let (told, code) = in_box(&asks(&["example.org:8080", "--wait", "1"]));
     assert!(code == Some(2) && told.starts_with("no answer came, so example.org:8080 stays closed"), "{told}");
-    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "disk", "4096"]);
+    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "network", "all"]);
     assert!(
-        code == Some(4) && told.contains("`disk` can't be asked for; a host, a request, memory, processes and a value can"),
+        code == Some(4) && told.contains("`network` can't be asked for; a host, a request, a higher limit and a value can"),
         "{told}"
     );
     // More memory than the box was given: asked for with what it has beside it, and its limit is raised on a yes.
@@ -2162,5 +2162,48 @@ fn a_box_that_was_given_no_request_asks_for_one_and_its_host_is_reached_for_that
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
+    let dir = base("asked-limits");
+    let repo = dir.join("repo");
+    assert!(cardboard(&dir, &["make", "a", "--of", repo.to_str().unwrap()]).status.success());
+    // 40 MB of disk and one processor's worth of time, in a box that may ask.
+    let mut first = started(&dir, "a", &["--ask", "--disk", "40", "--cpus", "1"], &["sleep", "60"]);
+    let note = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the first command to run", || note.exists());
+    let group = PathBuf::from(fs::read_to_string(&note).unwrap().trim());
+    assert_eq!(fs::read_to_string(group.join("cpu.max")).unwrap().trim(), "100000 100000");
+    let in_box = |line: &str| inside(&dir, "a", &[], &["sh", "-c", line]);
+    let answers = |n: &str, asks: &str, shown: &str| {
+        std::thread::scope(|both| {
+            let asker = both.spawn(|| in_box(asks));
+            until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == format!("{n}  {shown}"));
+            assert!(cardboard(&dir, &["answer", "a", n, "yes"]).status.success());
+            asker.join().unwrap()
+        })
+    };
+    // More of each is asked for beside what the box has, and is the box's from the yes on.
+    let given = answers("1", "cardboard ask cpus 2", "the time of 2 processors, where it has the time of 1 processor");
+    assert_eq!(given, ("given: this box has the time of 2 processors for as long as its command runs".to_string(), Some(0)));
+    assert_eq!(fs::read_to_string(group.join("cpu.max")).unwrap().trim(), "200000 100000");
+    let given = answers("2", "cardboard ask disk 200", "200 MB of disk, where it has 40 MB of disk");
+    assert_eq!(given, ("given: this box has 200 MB of disk for as long as its command runs".to_string(), Some(0)));
+    assert_eq!(in_box("cardboard ask disk 100").0, "this box has 200 MB of disk already");
+    // It writes more than it could have held before, and is still running after what watches it has looked again.
+    assert_eq!(in_box("head -c 80000000 /dev/zero > /work/large && sleep 1.5 && echo still here").0, "still here");
+    assert!(note.exists());
+    // What it holds beyond the new limit ends it, and the limit that is named is the one it was raised to.
+    let _ = in_box("head -c 200000000 /dev/zero > /work/larger; sleep 5");
+    let ended = first.wait().unwrap();
+    assert_eq!(ended.code(), Some(137));
+    until("the box to be idle", || !note.exists());
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        record.contains("asked for the time of 2 processors: given") && record.contains("asked for 200 MB of disk: given"),
+        "{record}"
+    );
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

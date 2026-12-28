@@ -54,6 +54,8 @@ has been a repository of its own since 2026-12-28.
 - `cardboard make --of DIR --frozen` refuses a folder that holds cardboard's own store.
 - `cardboard take` removes a folder that the box removed from the deepest folder up and only while each is empty,
   so a file that is written into it at that moment stays.
+- `cardboard ask disk MB` and `cardboard ask cpus N` ask for more disk and for more processor time, as memory and
+  processes are asked for. A box that was given no limit on either is told so.
 - A request with an `Upgrade` line to a host whose requests are under rules is answered with 403 and not passed
   on: after it, what followed on the connection was read by nobody and held against no rule. A rule is written
   back with an IPv6 address in brackets, and holds nothing that moves a terminal.

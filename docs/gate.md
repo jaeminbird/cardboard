@@ -154,8 +154,8 @@ the memory of anything that runs there.
 ## Asking from inside
 
 An agent finds out what it needs while it works. A box that was entered with `--ask` lets a command ask for a
-host it was not given, for one kind of request to a host, for more memory or more processes than it was given,
-or for the use of a value that you offered it. The command waits, you answer out here, and on a yes it goes on.
+host it was not given, for one kind of request to a host, for a higher limit than it was given, or for the use
+of a value that you offered it. The command waits, you answer out here, and on a yes it goes on.
 
 ```console
 $ cardboard in a1 --ask --allow api.example.com -- agent "Fix the build"
@@ -200,10 +200,12 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   told to trust one later. Nothing is read until a rule names a host. On a machine with no list of the
   authorities it trusts, a request that is asked for is refused, and everything else is asked as before.
 - **A higher limit is asked for by what the box is to have:** `cardboard ask memory 4096` for that many megabytes,
-  `cardboard ask processes 512` for that many processes. You are shown it beside what the box has:
+  `cardboard ask processes 512` for that many processes, `cardboard ask disk 8192` for that many megabytes on
+  disk, and `cardboard ask cpus 4` for the time of that many processors. Where the box was given no limit on its
+  disk or its processor time, it is told so and nobody is asked. You are shown it beside what the box has:
   `2  4096 MB of memory, where it has 1024 MB of memory`. On a yes the limit of the running box is raised, and
   what runs in it goes on. A box that has as much already is told so, and nobody is asked. A limit is never
-  lowered this way, and no more than 4,194,304 is asked for of either.
+  lowered this way, and no more than 4,194,304 is asked for of any of them.
 - **You are shown what cardboard read, and the box's reason as the box's own.** What is asked for is written as
   this side read it, and that is what a yes gives. The reason is whatever the program wrote, cut at 200
   characters. It decides nothing, and nothing in it can move your terminal.
@@ -243,7 +245,7 @@ WSL 2, with a build that is not optimised). It has not been held against the ask
 
 ## What is not there yet
 
-Asking for more disk or processor time. Asking for a value that was not offered beforehand. A yes that holds for
+Asking for a value that was not offered beforehand. A yes that holds for
 the box and not for one command, an answer given by a rule, and a refused connection that becomes an asking by
 itself. All of it is stage 4 of [the design](design.md). Every request to a host that is read has a line in
 [the record of what a box did](record.md).

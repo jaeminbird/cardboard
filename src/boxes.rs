@@ -1112,13 +1112,26 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     // a limit was raised to is kept, to be said should the box go over it.
     let note = dir.join("cgroup");
     let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
-    let has = |of: sandbox::Bound| sandbox::bound(&note, of);
+    // What the box may hold on disk is counted out here, by what watches it, which reads this as it goes.
+    let more_disk = std::sync::atomic::AtomicU64::new(0);
+    let disk_now = || room.disk_mb.map(|mb| mb.max(more_disk.load(std::sync::atomic::Ordering::Relaxed)));
+    let has = |of: sandbox::Bound| match of {
+        // No limit on it was asked for when the command was started, so there is none to raise.
+        sandbox::Bound::Disk => Some(disk_now().unwrap_or(sandbox::NO_LIMIT)),
+        sandbox::Bound::Cpus if room.cpus.is_none() => Some(sandbox::NO_LIMIT),
+        _ => sandbox::bound(&note, of),
+    };
     let raise = |of: sandbox::Bound, to: u64| {
+        if of == sandbox::Bound::Disk {
+            more_disk.fetch_max(to, std::sync::atomic::Ordering::Relaxed);
+            return Ok(());
+        }
         sandbox::raise(&note, of, to)?;
         let mut raised = raised.lock().unwrap_or_else(|e| e.into_inner());
         match of {
             sandbox::Bound::Memory => raised.0 = to,
             sandbox::Bound::Processes => raised.1 = to,
+            sandbox::Bound::Disk | sandbox::Bound::Cpus => {}
         }
         Ok(())
     };
@@ -1149,6 +1162,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         limits: &room.limits,
         cpus: room.cpus,
         disk_mb: room.disk_mb,
+        more_disk: Some(&more_disk),
         network: room.network,
         allow: listed.as_ref(),
         log: None,
@@ -1188,7 +1202,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     if done.over_processes {
         eprintln!("{name} went over its {}", crate::count::of(processes as usize, "process"));
     }
-    if let Some(mb) = room.disk_mb.filter(|_| done.over_disk) {
+    if let Some(mb) = disk_now().filter(|_| done.over_disk) {
         eprintln!("{name} went over its {mb} MB of disk");
     }
     if !done.refused.is_empty() {
