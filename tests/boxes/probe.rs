@@ -47,12 +47,21 @@ fn main() {
 }
 
 fn connect(place: &str) -> std::io::Result<String> {
-    use std::io::{BufRead, Write};
+    use std::io::{BufRead, Read, Write};
     let mut proxy = std::net::TcpStream::connect(("127.0.0.1", 3128))?;
     proxy.write_all(format!("CONNECT {place} HTTP/1.1\r\nHost: {place}\r\n\r\n").as_bytes())?;
-    let mut line = String::new();
-    std::io::BufReader::new(proxy).read_line(&mut line)?;
-    Ok(line.trim().to_string())
+    let mut answer = std::io::BufReader::new(proxy);
+    let mut first = String::new();
+    answer.read_line(&mut first)?;
+    // A way that was opened stays open. A refusal is closed once it has said why, which is what a program in a box
+    // is told.
+    if first.contains(" 200 ") {
+        return Ok(first.trim().to_string());
+    }
+    let mut rest = String::new();
+    answer.take(4096).read_to_string(&mut rest)?;
+    let told = rest.split_once("\r\n\r\n").map_or("", |(_, body)| body.trim());
+    Ok(format!("{}: {told}", first.trim()))
 }
 
 unsafe extern "C" {

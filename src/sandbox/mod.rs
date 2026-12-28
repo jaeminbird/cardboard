@@ -354,7 +354,7 @@ const RESOLVER: &str = "169.254.1.1";
 fn pasta(inner: &Command) -> Result<Command, String> {
     let found = Command::new("pasta").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status();
     if !found.is_ok_and(|s| s.success()) {
-        return Err("--network needs pasta, which gives a copy a way out and leaves its ports its own: install passt".into());
+        return Err("--network needs pasta, which gives a box a way out and leaves its ports its own: install passt".into());
     }
     let mut c = Command::new("pasta");
     c.env_clear().envs(inner.get_envs().filter_map(|(k, v)| Some((k, v?))));
@@ -403,7 +403,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let secure = match (secrets.is_empty() && rules.is_empty(), means.allow) {
         (true, _) => None,
         (false, None) => {
-            return Err("requests are read on the way to their host, which needs the list of hosts a copy may reach".into());
+            return Err("requests are read on the way to their host, which needs the list of hosts a box may reach".into());
         }
         (false, Some(_)) => Some(std::sync::Arc::new(secret::Secure::new(secrets, rules)?)),
     };

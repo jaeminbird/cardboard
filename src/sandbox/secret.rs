@@ -226,7 +226,7 @@ impl Rules {
         }
         let asked = format!("{method} {}{path}", place(host, port));
         let why =
-            format!("{asked} is not among the requests this copy may make. Whoever started it can add --request '{asked}'");
+            format!("{asked} is not among the requests this box may make. Whoever started it can add --request '{asked}'");
         Err(Refused { status: "403 Forbidden", why, on_no_rule: Some(asked) })
     }
 }
@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(held("files.example.com", 443, "PUT", "/any/thing"), Ok(()));
         assert_eq!(held("elsewhere.example.com", 443, "DELETE", "/"), Ok(()));
         let why = all.hold("api.example.com", 443, "DELETE", "/repos/me/app?x=1").unwrap_err().why;
-        assert!(why.contains("DELETE api.example.com/repos/me/app is not among the requests this copy may make"), "{why}");
+        assert!(why.contains("DELETE api.example.com/repos/me/app is not among the requests this box may make"), "{why}");
         assert!(fits(b"/a/*/c", b"/a/b/c") && fits(b"*", b"") && fits(b"/a*", b"/a") && !fits(b"/a/*/c", b"/a/b/d"));
 
         for (word, why) in [

@@ -220,7 +220,7 @@ pub fn ask(words: &[String]) -> i32 {
         .and_then(|()| there.shutdown(std::net::Shutdown::Write))
         .and_then(|()| there.read_to_string(&mut said));
     let Some((code, text)) = said.split_once('\n').filter(|_| asked.is_ok()) else {
-        eprintln!("verdict: no answer came. The copy's command may be ending");
+        eprintln!("verdict: no answer came. The box's command may be ending");
         return 2;
     };
     // A verdict is the answer that was asked for. Why there is none is said where problems are said.
