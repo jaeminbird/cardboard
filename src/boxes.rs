@@ -16,6 +16,55 @@ use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
+/// Copies what a folder holds into another that is there: files with their modes and the times they were written,
+/// links as the links they are, folders, and pipes. What it makes is the maker's own, whoever the folder's files
+/// belong to: root in a container gives up the right to write to another's files before its command starts. Where
+/// the file system can share what two files hold, the kernel does. Done here and not by `cp`, whose options for
+/// this are not the same everywhere.
+///
+/// Not carried: that two names were one file, extended attributes, and sockets and devices.
+fn copied(from: &Path, to: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    let entries = fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
+        let (was, at) = (entry.path(), to.join(entry.file_name()));
+        let said = |e: std::io::Error| format!("{}: {e}", was.display());
+        let is = was.symlink_metadata().map_err(said)?;
+        let written = fs::FileTimes::new().set_modified(is.modified().map_err(said)?);
+        match is.file_type() {
+            kind if kind.is_dir() => {
+                // Its own mode comes last: a folder that may not be written to still has to be filled.
+                fs::create_dir(&at).map_err(said)?;
+                copied(&was, &at)?;
+                fs::set_permissions(&at, fs::Permissions::from_mode(is.permissions().mode() & 0o7777)).map_err(said)?;
+                fs::File::open(&at).and_then(|folder| folder.set_times(written)).map_err(said)?;
+            }
+            kind if kind.is_symlink() => {
+                std::os::unix::fs::symlink(fs::read_link(&was).map_err(said)?, &at).map_err(said)?
+            }
+            kind if kind.is_file() => {
+                fs::copy(&was, &at).map_err(said)?;
+                // The time is set through the file as it was opened to be written, which one that may only be
+                // read is not: so the mode is put on after.
+                fs::set_permissions(&at, fs::Permissions::from_mode(0o600)).map_err(said)?;
+                fs::File::options().write(true).open(&at).and_then(|file| file.set_times(written)).map_err(said)?;
+                fs::set_permissions(&at, fs::Permissions::from_mode(is.permissions().mode() & 0o7777)).map_err(said)?;
+            }
+            kind if kind.is_fifo() => {
+                let name = std::ffi::CString::new(at.as_os_str().as_encoded_bytes())
+                    .map_err(|e| format!("{}: {e}", at.display()))?;
+                // SAFETY: a string that ends in a zero.
+                if unsafe { libc::mkfifo(name.as_ptr(), is.permissions().mode() & 0o7777) } != 0 {
+                    return Err(said(std::io::Error::last_os_error()));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The boundary for a machine that forbids namespaces, as it is named.
 pub const LANDLOCK: &str = "landlock";
 /// In the folder of a box that is held by it: what its copy of the folder held when it was made.
@@ -510,13 +559,7 @@ pub fn make(
                         folder.display()
                     ));
                 }
-                let mut c = std::process::Command::new("cp");
-                c.args(["-a", "--reflink=auto", "--"]).arg(folder.join(".")).arg(&work);
-                let copied = c.output().map_err(|e| format!("cp: {e}")).and_then(|o| match o.status.success() {
-                    true => Ok(()),
-                    false => Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("cp failed").to_string()),
-                });
-                if let Err(why) = copied {
+                if let Err(why) = copied(folder, &work) {
                     store::remove(&dir);
                     return Err(format!("--boundary landlock: {} could not be copied: {why}", folder.display()));
                 }
@@ -1166,6 +1209,12 @@ fn ends_what_was_left(dir: &Path) {
     if !the_same {
         return;
     }
+    // A folder that stands in for a cgroup has nobody to read its word to end everything, now that nobody
+    // holds the box.
+    if !cgroup.starts_with("/sys/fs/cgroup") {
+        sandbox::Stand::end_what_is_left(&cgroup, &dir.join("home"));
+        return;
+    }
     let _ = fs::write(cgroup.join("cgroup.kill"), "1");
     let began = std::time::Instant::now();
     let holds = || fs::read_to_string(cgroup.join("cgroup.procs")).is_ok_and(|processes| !processes.trim().is_empty());
@@ -1363,10 +1412,27 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             work.display()
         ));
     }
-    let cg = Cgroups::claim()?;
-    match alone {
-        true => _ = sandbox::landlock::there()?,
-        false => sandbox::check()?,
+    // A box that is held by Landlock runs where no cgroup can be had, which is the inside of most containers: a
+    // folder then stands in for one, and nothing limits the box's memory, its processes or its processor time.
+    let cg = match alone {
+        true => {
+            sandbox::landlock::there()?;
+            Cgroups::or_none(&dir)?
+        }
+        false => {
+            let cg = Cgroups::claim()?;
+            sandbox::check()?;
+            cg
+        }
+    };
+    let limits = sandbox::Limits::default();
+    let limited = room.limits.memory_mb != limits.memory_mb || room.limits.processes != limits.processes;
+    if !cg.real() && (limited || room.cpus.is_some()) {
+        return Err(format!(
+            "this machine gives {name} no cgroup, so nothing can hold it to an amount of memory, a number of processes \
+             or a share of the processors: leave out --memory, --processes and --cpus. `cardboard with {name}` says \
+             what the box is entered with by itself"
+        ));
     }
     // One sandbox for a box: two would both mount its tops. While a command runs in it, another one joins that
     // command's sandbox, with its files, its network and its limits.

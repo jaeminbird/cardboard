@@ -90,7 +90,7 @@ with `cardboard make NAME --of DIR --boundary landlock`. It stands in no namespa
 - **A command starts in a session of its own,** so the terminal of whoever started it is not its to open.
 
 Four things hold it, each put on before the command starts and each covering everything the command starts and a
-command that joins. Before any of them, the command gives up every right in the kernel that it was started with,
+command that joins, and a fifth [ends it](#how-everything-of-a-commands-is-ended). Before any of them, the command gives up every right in the kernel that it was started with,
 for good: in most containers everything is started by root.
 
 1. **Landlock,** the kernel's own lock for a program without rights. Nothing of this machine's files is opened
@@ -101,7 +101,8 @@ for good: in most containers everything is started by root.
 2. **The filter on calls,** with the list above and more, since nothing else stands in for the namespaces: see the
    table below.
 3. **This program, outside,** which answers the calls about a file that Landlock does not hold.
-4. **A cgroup,** for memory, processes and processor time, as for any box.
+4. **A cgroup,** for memory, processes and processor time, as for any box, where one can be had. Where none
+   can, which is the inside of most containers, see below.
 
 ### What Landlock does not hold, and who does
 
@@ -156,16 +157,65 @@ and `tar` say that they could not keep a time, and what a linker writes is not m
 - **Signals, at a Landlock older than its sixth version** (a kernel before 6.12): a box can send one to any
   process of your user. `cardboard machine` says so on such a machine.
 
-### Three things that are not as in namespaces
+### How everything of a command's is ended
+
+A box in namespaces ends with the first process of its own namespace, and a cgroup can end everything in it at
+once. A box held by Landlock has no namespace for processes, and inside most containers no cgroup either. What it
+has from Landlock's sixth version on (a kernel from 6.12) is a warden.
+
+- **The warden is the command's parent,** under a lock of its own that is about nothing but reach. The command
+  locks itself in further, inside that lock. The kernel lets a process signal those under its own lock and under
+  the locks inside it, and no other. So the warden can end everything of the command's, and nothing of the
+  command's can signal the warden, look into it, or leave its lock.
+- **It ends them with one call,** which the kernel answers for every process at once, so that none is started
+  meanwhile and missed. A process that starts others as fast as it can, one that starts a session of its own and
+  loses its parents on the way, and one whose first thread has ended are all ended with the rest.
+- **When:** when the command is over; when cardboard tells it to, at `cardboard stop` or when the disk is full;
+  and when cardboard itself is gone, however it went. A command that joined has a warden of its own, which does
+  the same for what that command started, also when the program that started it is killed.
+- **A command's own processes are those below its warden,** and that is what the calls about another process
+  are held against: a command may change the limits and the priority of what it started, and not of its warden,
+  of what another command of the box started, or of anything else.
+- **A warden that is itself ended by a signal** has not done its work. cardboard sees that it ended so, and then
+  ends what is left the older way, below.
+
+At an older Landlock there is no warden. The box's processes are then told by who started whom: cardboard takes
+in every process that loses its parent, and goes through the whole family again and again until none is left.
+That is weaker in three ways, and `CARDBOARD_WARDEN=none` asks for it anywhere:
+
+- A process that starts others faster than they are found outruns it, until cardboard gives up after a minute.
+- A command that joined and is killed from outside leaves what it started running.
+- When cardboard itself is killed, only the command's first process ends with it. What is left is ended by
+  whoever next asks after the box, with a cgroup. Without one it is found by the session the command began and
+  the home folder it was started with, and a process that left that session is not found.
+
+### Where no cgroup is to be had
+
+Inside most containers a program can divide no cgroup and ask nobody for one. A box held by Landlock runs there
+all the same, and `cardboard machine` says so.
+
+- **Nothing limits it:** `--memory`, `--processes` and `--cpus` are refused with a sentence, and the 1,024 MB and
+  256 processes that a box is held to unless told otherwise are not kept either. What the container itself may
+  use is all that holds the box. `--disk` holds as ever: cardboard counts that itself.
+- **Nothing counts it:** the record has no memory and no processor time for its commands.
+
+`CARDBOARD_CGROUP=none` asks for a box without a cgroup on any machine.
+
+Taken on 2026-12-28 on the development machine, as root in a Docker container of `ubuntu:26.04` with no network,
+three rounds, all three given, with the calls that Landlock does not hold refused: twenty commands one after the
+other took 0.05, 0.05 and 0.05 s in a box and 0.01, 0.01 and 0.01 s with no sandbox. Making, reading and removing
+5,000 small files took 0.11 s in every round in a box, and 0.10, 0.11 and 0.11 s with none. Reading a tree of
+3,513 files took 0.04, 0.05 and 0.04 s in a box and 0.04 s in every round with none. Putting a box up on that
+tree of 15 MB took 0.17 s in every round, which is the copy and its checksums.
+
+### Two things that are not as in namespaces
 
 - **A folder of its copy that a box made unreadable stops `changed`, `diff` and `take`,** which say so and how to
   put it right. What lies under it is not taken for deleted.
-
 - **A command that joins is held apart from the first.** Each is under a lock of its own, so from Landlock's sixth
-  version on neither can signal the other's processes or look into them. They share the files and the cgroup.
-- **When cardboard itself is killed,** only the first process of the command ends with it. What that process
-  started goes on, held as before and with nobody answering its calls, until the box is next asked after: a new
-  command in it, `cardboard stop` or `drop` ends what was left.
+  version on neither can signal the other's processes or look into them. They share the files and, where there is
+  one, the cgroup. What a command that joined started ends with it, where in namespaces it would stay until the
+  box's own command ends.
 
 ### What such a box does not have
 
@@ -175,11 +225,10 @@ and `tar` say that they could not keep a time, and what a linker writes is not m
 - No marks, forks or going back: it has no layers. And no `cardboard port`.
 - No memory shared by a name (`/dev/shm`), so Python's `multiprocessing` has no locks, and no terminals of its
   own to hand out.
-- It needs a cgroup, as every box does: a systemd user session, or a cgroup of this program's own to divide. The
-  inside of most containers has neither, so it does not start there yet.
 
 What was run of this: the tests put up such a box and try the lines of the table from inside, against a file, a
-folder and a process outside. The decisions of the answering are tested against calls of the test's own. The
+folder and a process outside, and put one up with no cgroup, with a warden and without. A step of the checks
+that every change goes through puts one up as root inside a Docker container. The decisions of the answering are tested against calls of the test's own. The
 handing over of a call by the kernel was not run: the development machine is WSL 2. Nothing was run on a kernel
 whose Landlock is older than its seventh version, so what the filter does there in Landlock's place is tested as
 a filter and not as a box.

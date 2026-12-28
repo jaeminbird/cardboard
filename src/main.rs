@@ -504,7 +504,8 @@ fn machine(json: bool) -> i32 {
         Err(e) => line(
             "missing",
             &format!("limits: {e}"),
-            "a systemd user session gives one: `systemctl --user status` should answer",
+            "a systemd user session gives one: `systemctl --user status` should answer.\n\
+             A box that is held by Landlock runs without one: nothing then limits its memory or its processes",
         ),
     }
     match sandbox::starts_anywhere() {
@@ -551,12 +552,15 @@ fn machine(json: bool) -> i32 {
         (Err(_), true) => line("note", "/dev/kvm is here and not for this user: the group `kvm` may open it", ""),
         (Err(_), false) => line("note", "/dev/kvm is not here", ""),
     }
-    match (json, missing) {
-        (true, _) => say(&told(serde_json::json!({"boxes": missing == 0}))),
-        (false, 0) => say("boxes can be put up on this machine"),
-        (false, _) => say("boxes can't be put up on this machine yet"),
+    // Where a box in namespaces can't be put up, one that is held by Landlock still may.
+    let alone = sandbox::landlock::there().is_ok();
+    match (json, missing, alone) {
+        (true, ..) => say(&told(serde_json::json!({"boxes": missing == 0, "by_landlock": alone}))),
+        (false, 0, _) => say("boxes can be put up on this machine"),
+        (false, _, true) => say("a box can be put up on this machine with --boundary landlock, and no other kind yet"),
+        (false, _, false) => say("boxes can't be put up on this machine yet"),
     }
-    if missing == 0 { 0 } else { 3 }
+    if missing == 0 || alone { 0 } else { 3 }
 }
 
 fn run(words: &[String]) -> Result<i32, String> {

@@ -31,6 +31,8 @@ pub struct Held {
     pub write: Vec<PathBuf>,
     /// The cgroup its processes are in.
     pub cgroup: PathBuf,
+    /// The warden over its command, or 0 where there is none.
+    pub warden: u32,
 }
 
 /// A call as the kernel hands it over: which one, who made it, and what it was given.
@@ -96,28 +98,50 @@ pub fn releases() {
     }
 }
 
-/// Answers the calls of one sandbox until `over` is set or nothing with its filter is left. `first` is the command
+/// Whoever waits here for a sandbox's calls or for its end is woken when the sandbox is over: by `over` being set,
+/// which is looked at now and then, and at once by the other end of `woken` being closed, where there is one. A
+/// command's end waits for whoever waits here, so it must not be a wait for the clock.
+pub struct Over<'a> {
+    pub set: &'a AtomicBool,
+    pub woken: Option<RawFd>,
+}
+
+impl Over<'_> {
+    /// Waits for something to read on `listener`, where there is one, for the end, or for a while. Says whether
+    /// there is something to read, and whether it is over.
+    fn waits(&self, listener: Option<RawFd>) -> (bool, bool) {
+        let nothing = libc::pollfd { fd: -1, events: libc::POLLIN, revents: 0 };
+        let mut waiting = [
+            libc::pollfd { fd: listener.unwrap_or(-1), ..nothing },
+            libc::pollfd { fd: self.woken.unwrap_or(-1), ..nothing },
+        ];
+        // Without a way to be woken, the flag is looked at often.
+        let most = if self.woken.is_some() { 250 } else { 10 };
+        // SAFETY: two entries, which live for the call. An entry with no file is passed over by the kernel.
+        let ready = unsafe { libc::poll(waiting.as_mut_ptr(), 2, most) };
+        let over = self.set.load(Ordering::Relaxed) || (ready > 0 && waiting[1].revents != 0);
+        // Nothing left that could call is the end too.
+        let gone = ready > 0 && waiting[0].revents != 0 && waiting[0].revents & libc::POLLIN == 0;
+        (ready > 0 && waiting[0].revents & libc::POLLIN != 0, over || gone)
+    }
+}
+
+/// Answers the calls of one sandbox until it is over or nothing with its filter is left. `first` is the command
 /// itself: what else of the sandbox's ended and is this process's to wait for is let go of here, between calls,
 /// and the command is left for whoever waits for it.
-pub fn answer(listener: &OwnedFd, held: &Held, over: &AtomicBool, first: u32) {
+pub fn answer(listener: &OwnedFd, held: &Held, over: &Over, first: u32) {
     let fd = listener.as_raw_fd();
     let mut looked = Instant::now();
     loop {
-        let mut waiting = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        // SAFETY: one entry, which lives for the call.
-        let ready = unsafe { libc::poll(&raw mut waiting, 1, 50) };
-        if over.load(Ordering::Relaxed) {
+        let (called, ended) = over.waits(Some(fd));
+        if ended {
             return;
         }
         if looked.elapsed() > Duration::from_secs(1) {
             let_go(first, held);
             looked = Instant::now();
         }
-        if ready <= 0 || waiting.revents & libc::POLLIN == 0 {
-            // Nothing is left that could call.
-            if ready > 0 {
-                return;
-            }
+        if !called {
             continue;
         }
         // SAFETY: the kernel wants it empty, and fills it.
@@ -138,6 +162,18 @@ pub fn answer(listener: &OwnedFd, held: &Held, over: &AtomicBool, first: u32) {
         };
         // SAFETY: as above. An answer to a caller that is gone is nobody's loss.
         unsafe { libc::ioctl(fd, SEND as _, &raw const answer) };
+    }
+}
+
+/// For a sandbox whose calls nobody answers and whose processes are still this process's to take in: lets go of
+/// those that ended, until `over` is set.
+pub fn minds(held: &Held, over: &Over, first: u32) {
+    let mut looked = Instant::now();
+    while !over.waits(None).1 {
+        if looked.elapsed() > Duration::from_millis(250) {
+            let_go(first, held);
+            looked = Instant::now();
+        }
     }
 }
 
@@ -189,6 +225,22 @@ fn answered(waits: Waits, pid: u32, number: i32, args: &[u64; 6], held: &Held) -
 /// as a process that is not there, which is what a sandbox with a namespace for processes would be told.
 fn ours(pid: u64, held: &Held) -> Result<Outcome, i32> {
     let pid = pid as u32 as i32;
+    // With a warden over the command, the command's processes are those below the warden, and nothing else is:
+    // not the warden, whose limits would otherwise be the command's to lower until the kernel ends it, and not
+    // what another command of the box started, which this one can't signal either.
+    if held.warden > 0 {
+        return match pid > 0 && super::Stand::below(&[held.warden], pid as u32) {
+            true => Ok(Outcome::GoesOn),
+            false => Err(libc::ESRCH),
+        };
+    }
+    // Where a folder stands in for the cgroup, the sandbox's processes are told by who started whom.
+    if !super::cgroup::real(&held.cgroup) {
+        return match pid > 0 && super::Stand::has(&held.cgroup, pid as u32) {
+            true => Ok(Outcome::GoesOn),
+            false => Err(libc::ESRCH),
+        };
+    }
     let cgroup = fs::read_to_string(format!("/proc/{pid}/cgroup")).map_err(|_| libc::ESRCH)?;
     let within = cgroup.lines().find_map(|line| line.strip_prefix("0::")).ok_or(libc::ESRCH)?;
     let within = Path::new("/sys/fs/cgroup").join(within.trim_start_matches('/'));
@@ -385,7 +437,7 @@ mod tests {
         symlink("mine", dir.join("in/to-mine")).unwrap();
         let own = fs::read_to_string("/proc/self/cgroup").unwrap();
         let own = own.lines().find_map(|line| line.strip_prefix("0::")).unwrap().trim_start_matches('/').to_string();
-        let held = Held { write: named([dir.join("in")]), cgroup: Path::new("/sys/fs/cgroup").join(own) };
+        let held = Held { write: named([dir.join("in")]), cgroup: Path::new("/sys/fs/cgroup").join(own), warden: 0 };
         (fs::canonicalize(&dir).unwrap(), held)
     }
 
@@ -566,7 +618,15 @@ mod tests {
         assert_eq!(limit(u64::from(u32::MAX), &held), Err(libc::ESRCH));
         assert_eq!(limit(0x7fff_fff0, &held), Err(libc::ESRCH));
         // The same process, seen from a sandbox whose cgroup is another.
-        let other = Held { write: vec![], cgroup: held.cgroup.join("not-this-one") };
+        let other = Held { write: vec![], cgroup: held.cgroup.join("not-this-one"), warden: 0 };
+        // With a warden, the sandbox's processes are those below it: here this process stands for the warden. It
+        // is not one of them itself, and neither is anything that is not below it.
+        let warded = Held { write: vec![], cgroup: other.cgroup.clone(), warden: std::process::id() };
+        assert_eq!(limit(child.id().into(), &warded), Ok(-1));
+        assert_eq!(limit(std::process::id().into(), &warded), Err(libc::ESRCH));
+        assert_eq!(limit(1, &warded), Err(libc::ESRCH));
+        let elsewhere = Held { write: vec![], cgroup: held.cgroup.clone(), warden: child.id() };
+        assert_eq!(limit(child.id().into(), &elsewhere), Err(libc::ESRCH));
         assert_eq!(limit(child.id().into(), &other), Err(libc::ESRCH));
         assert_eq!(limit(1, &other), Err(libc::ESRCH));
         // How a process is scheduled: of one process that is the sandbox's, and of no group and no user.

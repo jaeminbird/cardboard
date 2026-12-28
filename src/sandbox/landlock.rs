@@ -79,6 +79,10 @@ pub fn there() -> Result<u32, String> {
     }
 }
 
+/// The variable by which a command is started with no warden over it where it could have one: `none`. That is how
+/// it is on a kernel whose Landlock is older than its sixth version.
+pub const WARDEN: &str = "CARDBOARD_WARDEN";
+
 /// The variable by which the calls that Landlock does not hold are refused where they could be answered: `refused`.
 pub const CALLS: &str = "CARDBOARD_CALLS";
 
@@ -238,8 +242,139 @@ fn failed() -> i32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
 }
 
-/// In the process that is about to become the command: its rights given up, the boundary, then the filter, then
-/// the command in this process's place. The words are the folders it may write in (`w:PATH`) and run from (`x:PATH`), the socket by
+/// Who this process is after `warded`.
+enum Warded {
+    /// The warden, with the number of the command it wards.
+    Warden(libc::pid_t),
+    /// The command, with the pipe it reads before it goes on.
+    Command(RawFd),
+    /// The command, with no warden: this kernel's Landlock is older than its sixth version.
+    Alone,
+}
+
+/// Puts this process under a lock that is about nothing but reach, and makes two of it: a warden that stays as it
+/// is, and the command, which goes on to lock itself in further. That second lock lies inside the first, and the
+/// kernel lets a process signal those under its own lock and under the locks inside it, and no other. So the
+/// warden can end everything of the command's with one call, `kill(-1)`, which the kernel answers for all
+/// processes at once, so that none is started meanwhile and missed; it reaches nothing outside; and nothing of
+/// the command's can signal the warden or look into it.
+///
+/// Scoped signals came with Landlock's sixth version. Before it there is no warden.
+fn warded() -> Warded {
+    if version().is_none_or(|version| version < 6) {
+        return Warded::Alone;
+    }
+    let about = About { files: 0, network: 0, reach: 3 };
+    // SAFETY: calls that change this process alone, with what they read living for the call; then one process
+    // becomes two, each with a thread of its own and no other.
+    unsafe {
+        let ruleset = libc::syscall(libc::SYS_landlock_create_ruleset, &raw const about, 24usize, 0u32) as i32;
+        if ruleset < 0 {
+            return Warded::Alone;
+        }
+        // What this lock refuses the warden is not written down: its one call to end everything is refused once
+        // for every other process of the machine, which is how it is meant. The seventh version has a word for it.
+        let quietly = if version().is_some_and(|version| version >= 7) { 1u32 } else { 0 };
+        let fenced = libc::syscall(libc::SYS_landlock_restrict_self, ruleset, quietly) == 0;
+        let starter = libc::getppid();
+        libc::close(ruleset);
+        let mut pipe = [0 as RawFd; 2];
+        if !fenced || libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+            return Warded::Alone;
+        }
+        // What loses its parent under this lock is the warden's to wait for, and stays a descendant of whoever
+        // started the warden.
+        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
+        match libc::fork() {
+            0 => {
+                libc::close(pipe[1]);
+                // The command ends with its warden, as it ended with whoever started it before.
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Warded::Command(pipe[0])
+            }
+            command if command > 0 => {
+                libc::close(pipe[0]);
+                // Kept open until this process says who is who: see `tell`.
+                WAITED.store(pipe[1], std::sync::atomic::Ordering::Relaxed);
+                // Ready for a word to end everything before anybody knows whom to say it to. And told to end
+                // when whoever started it is gone, and not ended with it: it has something left to do then.
+                let handler = ends_all as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+                    libc::signal(signal, handler);
+                }
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                if libc::getppid() != starter {
+                    ends_all(0);
+                }
+                Warded::Warden(command)
+            }
+            _ => {
+                libc::close(pipe[0]);
+                libc::close(pipe[1]);
+                Warded::Alone
+            }
+        }
+    }
+}
+
+/// The pipe the command waits on until the warden has said who is who.
+static WAITED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// Tells whoever started this which process is the command and which its warden, 0 for none, and lets the command
+/// go on.
+fn tell(outside: Option<RawFd>, command: u32, warden: u32) {
+    let said = [command.to_ne_bytes(), warden.to_ne_bytes()].concat();
+    // SAFETY: writes eight bytes that live for the call to a socket this process was started with, and closes a
+    // pipe of its own.
+    unsafe {
+        if let Some(outside) = outside {
+            libc::write(outside, said.as_ptr().cast(), said.len());
+        }
+        // A word, and not the pipe's end alone: the end also comes when the warden is gone.
+        let waited = WAITED.swap(-1, std::sync::atomic::Ordering::Relaxed);
+        if waited >= 0 {
+            libc::write(waited, c"g".as_ptr().cast(), 1);
+            libc::close(waited);
+        }
+    }
+}
+
+/// Ends everything under this process's lock but this process. For a signal's handler too.
+extern "C" fn ends_all(_signal: libc::c_int) {
+    // SAFETY: one call, which is allowed in a signal's handler.
+    unsafe { libc::kill(-1, libc::SIGKILL) };
+}
+
+/// The warden's whole life: it waits for the command and for whatever else of the command's ends. When the command
+/// is over, or when the warden is told to end, or when whoever started it is gone, it ends everything of the
+/// command's at once. Then it ends itself as the command ended.
+fn wardens(command: libc::pid_t) -> i32 {
+    let mut code = 1;
+    // SAFETY: calls on this process alone, and room for what `waitpid` says.
+    unsafe {
+        // Nothing of its starter's is the warden's to keep open but where it may have to say something.
+        libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
+        loop {
+            let mut how = 0;
+            let ended = libc::waitpid(-1, &raw mut how, 0);
+            if ended < 0 && failed() == libc::EINTR {
+                continue;
+            }
+            if ended < 0 {
+                break;
+            }
+            // Over is ended, and not held still by whoever looks into it.
+            if ended == command && (libc::WIFEXITED(how) || libc::WIFSIGNALED(how)) {
+                code = if libc::WIFEXITED(how) { libc::WEXITSTATUS(how) } else { 128 + libc::WTERMSIG(how) };
+                ends_all(0);
+            }
+        }
+    }
+    code
+}
+
+/// In the process that is about to become the command: its rights given up, a warden set over it, the boundary,
+/// then the filter, then the command in this process's place. The words are the folders it may write in (`w:PATH`) and run from (`x:PATH`), the socket by
 /// which the filter's listener is handed to the program outside (`l:NUMBER`), `--`, and the command. A command
 /// that could not be bound, or whose calls nobody would answer, is not run.
 pub fn enter(words: &[String]) -> i32 {
@@ -264,7 +399,33 @@ pub fn enter(words: &[String]) -> i32 {
             }
         }
     }
-    let bound = without_rights().and_then(|()| put_on(&folders("w:"), &folders("x:"))).and_then(|()| {
+    if let Err(e) = without_rights() {
+        eprintln!("getting the sandbox ready: {e}");
+        return 125;
+    }
+    // From here on there are two of this process where the kernel allows it: the command, and a warden over it.
+    match if words[..dashes].iter().any(|word| word == "l:unwarded") { Warded::Alone } else { warded() } {
+        Warded::Warden(command) => {
+            tell(outside, command as u32, std::process::id());
+            return wardens(command);
+        }
+        Warded::Command(waits) => {
+            // Not before whoever started this knows who is who.
+            let mut word = [0u8; 1];
+            // SAFETY: reads one byte from a pipe this process was left, into room of its own, and closes it.
+            unsafe {
+                // No word means no warden any more, and with none over it this is no command.
+                if libc::read(waits, word.as_mut_ptr().cast(), 1) != 1 {
+                    return 125;
+                }
+                libc::close(waits);
+                // A session of its own again, apart from its warden's.
+                libc::setsid();
+            }
+        }
+        Warded::Alone => tell(outside, std::process::id(), 0),
+    }
+    let bound = put_on(&folders("w:"), &folders("x:")).and_then(|()| {
         let version = version().unwrap_or(0);
         let refusing = || filter::put_on(&filter::alone(version, false)).map_err(|e| format!("the filter: {e}"));
         let Some(outside) = outside else { return refusing() };
@@ -315,6 +476,9 @@ pub(super) fn command(
     if refused_by_word() {
         c.arg("l:refused");
     }
+    if std::env::var_os(WARDEN).is_some_and(|word| word == "none") {
+        c.arg("l:unwarded");
+    }
     // SAFETY: one call that may be made between starting a process and its becoming a program: the socket stays
     // open in the program that is started.
     unsafe {
@@ -347,10 +511,33 @@ pub(super) fn command(
     c
 }
 
+/// Reads what a command that was started says of who is who: the command and its warden, 0 for none. Nothing when
+/// it ended before it said so.
+pub(super) fn told(from: &UnixStream) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut said = [0u8; 8];
+    let mut from = from;
+    from.read_exact(&mut said).ok()?;
+    let number = |at: usize| u32::from_ne_bytes([said[at], said[at + 1], said[at + 2], said[at + 3]]);
+    Some((number(0), number(4)))
+}
+
 /// What the program outside holds such a sandbox's calls against: the folders it may write in, and its cgroup.
 pub(super) fn held(place: &Place, home: &Path, tmp: &Path, cgroup: &Path) -> calls::Held {
     let write = calls::named([place.work.to_path_buf(), home.to_path_buf(), tmp.to_path_buf()]);
-    calls::Held { write, cgroup: cgroup.to_path_buf() }
+    calls::Held { write, cgroup: cgroup.to_path_buf(), warden: 0 }
+}
+
+/// What a stop to a program that joined is passed on to: the process it started. 0 when there is none.
+static PASSED_ON: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn passes_on(_signal: libc::c_int) {
+    let to = PASSED_ON.load(std::sync::atomic::Ordering::Relaxed);
+    if to > 0 {
+        // SAFETY: one call, which is allowed in a signal's handler, to a process this one started and has not
+        // waited for yet.
+        unsafe { libc::kill(to, libc::SIGTERM) };
+    }
 }
 
 /// Runs a second command beside the one a box is running: under the same boundary, in the same cgroup, so that
@@ -362,6 +549,10 @@ pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[St
     let exe = std::env::current_exe().map_err(during("finding this program"))?;
     let (ours, theirs) = UnixStream::pair().map_err(during("a socket for the command"))?;
     let mut c = self::command(&exe, place, home, tmp, &theirs, command);
+    // Where a folder stands in for the box's cgroup, this command is written down in it, for whoever holds the
+    // box to find and to end what it started.
+    let stands = !super::cgroup::real(cgroup);
+    let _written = if stands { Some(super::Stand::joined(cgroup)?) } else { None };
     let procs = CString::new(cgroup.join("cgroup.procs").as_os_str().as_bytes()).map_err(during(cgroup.display()))?;
     // SAFETY: only async-signal-safe calls between fork and exec. "0" means the calling process.
     unsafe {
@@ -383,19 +574,45 @@ pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[St
     calls::adopts();
     let mut child = c.spawn().inspect_err(|_| calls::releases()).map_err(during("starting the command"))?;
     drop(theirs);
+    // What was started says who is who. With a warden over the command, what the command leaves behind is the
+    // warden's to end, and this program has nothing of it to take in.
+    let (_, warden) = told(&ours).unwrap_or((child.id(), 0));
+    let takes_in = stands;
+    // A stop is passed on to what this program started, which is the warden where there is one, and this program
+    // goes on to say how its command ended. Told by whoever holds the box when the box's own command is over.
+    PASSED_ON.store(child.id() as i32, std::sync::atomic::Ordering::Relaxed);
+    let handler = passes_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    // SAFETY: a handler that makes one call, which is allowed in one.
+    unsafe {
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::signal(signal, handler);
+        }
+    }
     // Its calls are answered for as long as this program is there, which is for as long as the command runs.
     match proxy::take(&ours) {
         Ok(listener) => {
-            let (held, first) = (held(place, home, tmp, cgroup), child.id());
-            let never = std::sync::atomic::AtomicBool::new(false);
-            std::thread::spawn(move || calls::answer(&listener, &held, &never, first));
+            let mut held = held(place, home, tmp, cgroup);
+            held.warden = warden;
+            let first = child.id();
+            // It is over when this program is, which waits for nothing but the command.
+            static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            std::thread::spawn(move || calls::answer(&listener, &held, &calls::Over { set: &NEVER, woken: None }, first));
         }
+        // With no cgroup, what loses its parent stays this program's, so that it is still found.
+        Err(_) if takes_in => {}
         Err(_) => calls::releases(),
     }
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
     }
     let ended = child.wait().map_err(during("waiting for the command"))?;
+    PASSED_ON.store(0, std::sync::atomic::Ordering::Relaxed);
+    // Nothing that it started outlives it where no cgroup holds it until the box's own command ends. Its warden
+    // has seen to that, unless there was none or it was ended itself, which is when it ends by a signal: then
+    // this does, by who started whom.
+    if takes_in && (warden == 0 || ended.code().is_none()) {
+        super::Stand::end_all(&[std::process::id()]);
+    }
     calls::releases();
     drop(terminal);
     Ok(ended.code().unwrap_or_else(|| 128 + ended.signal().unwrap_or(0)))

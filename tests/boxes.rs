@@ -139,7 +139,7 @@ fn a_box_has_a_system_of_its_own_and_root_in_it() {
     assert!(boxes[1].get("of").is_none() && boxes[1].get("running").is_none() && boxes[1]["marks"] == 0, "{boxes:?}");
     let has = lines(&["machine", "--json"]);
     assert!(has.len() > 4 && has[..has.len() - 1].iter().all(|line| line["state"].is_string() && line["what"].is_string()));
-    assert_eq!(has[has.len() - 1], serde_json::json!({"boxes": true}));
+    assert!(has[has.len() - 1]["boxes"] == true && has[has.len() - 1]["by_landlock"].is_boolean(), "{has:?}");
     for (words, why) in [
         (vec!["image", "drop", "small"], "2 boxes stand on the image small: a, b; drop them first"),
         (vec!["image", "add", "small", "--from", linux.to_str().unwrap()], "there is an image called small already"),
@@ -2554,17 +2554,18 @@ fn a_box_is_held_by_landlock_where_no_namespace_is_to_be_had() {
     let (record, _) = said(&["log", "a"]);
     assert!(record.lines().next().unwrap().contains("put up to be held by Landlock"), "{record}");
 
-    // When the program that holds the box is ended before its command, nothing tells what the command started to
-    // end. It is ended by whoever next asks after the box, and the box is taken apart.
+    // When the program that holds the box is ended before its command, the warden over the command is told, and
+    // ends everything the command started. The box is idle, and is taken apart.
     let mut first = started(&dir, "a", &[], &["sh", "-c", "sleep 300 & sleep 300"]);
     let left = || fs::read_to_string(fs::read_to_string(&running).unwrap_or_default().trim().to_string() + "/cgroup.procs");
     until("both of its processes to run", || left().is_ok_and(|processes| processes.lines().count() >= 3));
     let processes: Vec<String> = left().unwrap().lines().map(String::from).collect();
     first.kill().unwrap();
     first.wait().unwrap();
-    until("the command to end with its program", || left().is_ok_and(|processes| processes.lines().count() <= 2));
     let alive = |pid: &String| fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z"));
-    assert!(processes.iter().any(alive), "nothing was left running, so nothing is shown here");
+    if version >= 6 {
+        until("the warden to end what was left", || !processes.iter().any(alive));
+    }
     assert_eq!(said(&["drop", "a"]).1, Some(0));
     until("what was left to end", || !processes.iter().any(alive));
     assert!(!dir.join("data/cardboard/boxes/a").exists());
@@ -2706,4 +2707,113 @@ fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
     assert!(code == Some(4) && text.contains("--memory lots: give a whole number above 0"), "{text}");
     assert!(!dir.join("data/cardboard/boxes/c").exists());
     assert_eq!(said(&["drop", "a"]).1, Some(0));
+}
+
+/// How many processes of this machine are `sleep` for this many seconds, which is how a test finds its own.
+fn asleep(seconds: &str) -> usize {
+    let wanted = format!("sleep\0{seconds}\0");
+    let processes = fs::read_dir("/proc").unwrap().flatten();
+    processes
+        .filter(|process| fs::read(process.path().join("cmdline")).is_ok_and(|words| words == wanted.as_bytes()))
+        .count()
+}
+
+#[test]
+fn a_box_held_by_landlock_stands_where_no_cgroup_is_to_be_had() {
+    with_no_cgroup("no-cgroup", true);
+}
+
+/// As on a kernel whose Landlock is older than its sixth version, which has no warden to set over a command.
+#[test]
+fn a_box_with_no_cgroup_and_no_warden_is_ended_by_who_started_whom() {
+    with_no_cgroup("no-warden", false);
+}
+
+fn with_no_cgroup(test: &str, warden: bool) {
+    let dir = base(test);
+    let Some((version, _)) = landlock(&dir) else {
+        eprintln!("this machine can hold no box by Landlock, so none was held by it here");
+        return;
+    };
+    let warden = warden && version >= 6;
+    // As the inside of most containers is: nothing to ask a cgroup of. Here it is asked for by a word.
+    let with = |words: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.env("CARDBOARD_CGROUP", "none").env("CARDBOARD_WARDEN", if warden { "" } else { "none" });
+        c
+    };
+    let said = |words: &[&str]| {
+        let o = with(words).output().unwrap();
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let sh = |script: &str| said(&["in", "a", "--", "sh", "-c", script]);
+    let quiet = |c: &mut Command| c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let folder = fs::canonicalize(dir.join("repo")).unwrap();
+    assert_eq!(said(&["make", "a", "--of", folder.to_str().unwrap(), "--boundary", "landlock"]).1, Some(0));
+    assert_eq!(sh("cat said && echo by the box > made && cat made"), ("from the folder\nby the box".to_string(), Some(0)));
+    assert_eq!(sh("exit 7").1, Some(7));
+    // Nothing holds it to an amount of anything, and that is said and not passed over.
+    for option in ["--memory", "--processes", "--cpus"] {
+        let (text, code) = said(&["in", "a", option, "2", "--", "true"]);
+        assert!(code == Some(4) && text.contains("this machine gives a no cgroup") && text.contains(option), "{text}");
+    }
+    // What a command started ends with it, also what left its session and lost its parents on the way. It is
+    // seen to run first, or its being gone afterwards would say nothing.
+    let seconds = if warden { "411" } else { "421" };
+    let script = format!("(setsid sh -c 'sleep {seconds} & sleep {seconds}' > /dev/null 2>&1 &); sleep 1.5");
+    let mut leaves = quiet(&mut with(&["in", "a", "--", "sh", "-c", &script]));
+    until("what the command starts to run", || asleep(seconds) == 2);
+    leaves.wait().unwrap();
+    until("what the command left behind to end", || asleep(seconds) == 0);
+    // With a warden, also what starts others faster than anybody could find them one by one.
+    if warden {
+        let storm = "(while :; do sleep 0.0416 & done) > /dev/null 2>&1 & sleep 0.6";
+        let mut storms = quiet(&mut with(&["in", "a", "--", "sh", "-c", storm]));
+        until("the storm to begin", || asleep("0.0416") > 0);
+        storms.wait().unwrap();
+        until("the storm to be over", || asleep("0.0416") == 0);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(asleep("0.0416"), 0, "something went on starting processes after its command had ended");
+    }
+
+    // A command that is started is joined, and what the second started ends with the second. A stop ends the rest.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let (first, second, third) = if warden { ("412", "413", "415") } else { ("422", "423", "425") };
+    let both = format!("sleep {first} & sleep {first}");
+    let mut holds = quiet(&mut with(&["in", "a", "--", "sh", "-c", &both]));
+    until("the first command to run", || running.exists() && asleep(first) == 2);
+    assert!(!fs::read_to_string(&running).unwrap().starts_with("/sys/fs/cgroup"), "a cgroup was had after all");
+    assert_eq!(sh(&format!("(sleep {second} > /dev/null 2>&1 &); cat made")).0, "by the box");
+    until("what the second command left behind to end", || asleep(second) == 0);
+    assert_eq!(asleep(first), 2);
+    // With a warden, a command that joined and is ended from outside takes what it started with it as well.
+    if warden {
+        let mut joined = quiet(&mut with(&["in", "a", "--", "sh", "-c", &format!("sleep {third} & sleep {third}")]));
+        until("the command that joined to run", || asleep(third) == 2);
+        joined.kill().unwrap();
+        joined.wait().unwrap();
+        until("what the ended command had started to end", || asleep(third) == 0);
+        assert_eq!(asleep(first), 2);
+    }
+    assert!(said(&["list", "--json"]).0.contains("\"running\":true"));
+    assert_eq!(said(&["stop", "a"]), ("stopped: a".to_string(), Some(0)));
+    holds.wait().unwrap();
+    until("the first command's processes to end", || asleep(first) == 0);
+    assert!(!running.exists());
+
+    // When the program that holds the box is ended before its command: with a warden, the warden ends everything.
+    // Without one, what the command started is still found, by the session it began and the home folder it was
+    // given, and is ended by whoever next asks after the box.
+    let fourth = if warden { "414" } else { "424" };
+    let mut holds = quiet(&mut with(&["in", "a", "--", "sh", "-c", &format!("sleep {fourth} & sleep {fourth}")]));
+    until("the first command to run", || running.exists() && asleep(fourth) == 2);
+    holds.kill().unwrap();
+    holds.wait().unwrap();
+    match warden {
+        true => until("the warden to end what was left", || asleep(fourth) == 0),
+        false => assert!(asleep(fourth) > 0, "nothing was left running, so nothing is shown here"),
+    }
+    assert_eq!(said(&["drop", "a"]).1, Some(0));
+    until("what was left to end", || asleep(fourth) == 0);
 }
