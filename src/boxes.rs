@@ -9,8 +9,9 @@
 
 use crate::sandbox::secret::{Rules, Secrets};
 use crate::sandbox::{self, Allow, Cgroups, Limits, Means, Place, System};
-use crate::{image, store};
+use crate::{image, record, store};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -150,7 +151,23 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool)
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     // Written last: a box without it was never put up.
-    save(&dir, &Made { image, of, shown, made: store::now(), marks: vec![], at: None })
+    let made = Made { image, of, shown, made: store::now(), marks: vec![], at: None };
+    save(&dir, &made)?;
+    keep(&dir, name, "made", put_up(&made));
+    Ok(())
+}
+
+/// What a record says of a box that was put up: what it stands on.
+fn put_up(made: &Made) -> serde_json::Value {
+    let path = |path: &Option<PathBuf>| path.as_ref().map(|path| path.display().to_string());
+    json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown)})
+}
+
+/// Adds a line to a box's record. A line that can't be written is said, and what was done stays done.
+fn keep(dir: &Path, name: &str, what: &str, line: serde_json::Value) {
+    if let Err(e) = record::note(dir, what, line) {
+        eprintln!("{name}: this could not be written into its record: {e}");
+    }
 }
 
 /// A box that nothing runs in, held for as long as the lock lives.
@@ -165,7 +182,7 @@ fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
 }
 
 /// Whether a folder has been made anew over what lay under it, which an overlay notes on the folder.
-fn made_anew(folder: &Path) -> bool {
+pub(crate) fn made_anew(folder: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else { return false };
     let mut value = [0u8; 1];
@@ -239,10 +256,16 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     }
     // A file that runs as its owner would run as this user out here. In a layer nobody is to find one.
     let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&kept).output();
-    let mark = Mark { n, parent: found.made.at, layer: id, when: store::now(), label: label.map(String::from) };
+    let mark = Mark { n, parent: found.made.at, layer: id.clone(), when: store::now(), label: label.map(String::from) };
+    let over = mark.parent;
     found.made.marks.push(mark);
     found.made.at = Some(n);
     save(dir, &found.made)?;
+    // What the layer holds is what the box wrote and deleted since the mark before.
+    let record::Changed { written, deleted, paths } = record::changed(&kept, found.made.work());
+    let line =
+        json!({"n": n, "over": over, "label": label, "layer": id, "written": written, "deleted": deleted, "paths": paths});
+    keep(dir, &found.name, "mark", line);
     Ok(Some(n))
 }
 
@@ -273,7 +296,12 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     let marks = found.made.under().into_iter().cloned().collect();
     let Made { image, of, shown, at, .. } = &found.made;
     let made = Made { image: image.clone(), of: of.clone(), shown: shown.clone(), made: store::now(), marks, at: *at };
-    save(&dir, &made)
+    save(&dir, &made)?;
+    let mut line = put_up(&made);
+    line["from"] = json!({"box": name, "mark": at});
+    keep(&dir, new, "made", line);
+    keep(&found.dir, name, "forked", json!({"to": new, "mark": at}));
+    Ok(())
 }
 
 /// `cardboard back NAME N`: the box's tops lie over mark N again, or over nothing but the image and the folder for
@@ -286,6 +314,7 @@ pub fn back(name: &str, n: u32) -> Result<String, String> {
     let kept = seal(&mut found, Some(&format!("before going back to {n}")))?;
     found.made.at = (n != 0).then_some(n);
     save(&found.dir, &found.made)?;
+    keep(&found.dir, name, "back", json!({"to": found.made.at}));
     let before = kept.map_or(String::new(), |k| format!(". What it held before is mark {k}"));
     Ok(match n {
         0 => format!("{name} holds what it stood on at first{before}"),
@@ -361,6 +390,70 @@ pub fn way_out(room: &Room) -> Result<Option<Allow>, String> {
     Ok(Some(room.allow.clone().unwrap_or_default().and(&room.secrets.hosts()).and(&room.requests.hosts())))
 }
 
+/// A command that is on record as begun: the record, held open for how it ends, the name the command is kept under
+/// there, and when it began.
+struct Begun {
+    record: record::Record,
+    id: String,
+    since: std::time::Instant,
+}
+
+/// Writes into a box's record that a command is about to run. A command that can't be written down is not run. One
+/// that joins a running command is that command's in who it is, what it may reach and what it may use, so none of
+/// that is said of it.
+fn begins(
+    dir: &Path,
+    name: &str,
+    room: &Room,
+    allow: Option<&Allow>,
+    command: &[String],
+    joined: bool,
+) -> Result<Begun, String> {
+    let id = crate::kept::hash((name, std::process::id(), store::moment()))[..8].to_string();
+    let names: Vec<&str> = room.env.iter().map(|(name, _)| name.as_str()).collect();
+    let mut line = json!({"id": id, "words": command, "env": names});
+    if joined {
+        line["joined"] = json!(true);
+    } else {
+        let tools: Vec<String> = room.tools.iter().map(|tool| tool.display().to_string()).collect();
+        line["as"] = json!(if room.as_root { "root" } else { "user" });
+        line["network"] = json!(match (room.network, allow) {
+            (true, _) => "all",
+            (false, Some(_)) => "hosts",
+            (false, None) => "none",
+        });
+        line["allow"] = json!(allow.map(Allow::written));
+        line["values"] = json!(room.secrets.written());
+        line["requests"] = json!(room.requests.written());
+        line["tools"] = json!(tools);
+        line["limits"] = json!({
+            "memory_mb": room.limits.memory_mb, "processes": room.limits.processes, "cpus": room.cpus, "disk_mb": room.disk_mb
+        });
+    }
+    let kept = record::Record::open(dir).and_then(|mut record| record.note("command", line).map(|()| record));
+    let record =
+        kept.map_err(|e| format!("{name} keeps a record of its commands, and this one could not be written into it: {e}"))?;
+    Ok(Begun { record, id, since: std::time::Instant::now() })
+}
+
+/// Writes into a box's record how a command ended.
+fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
+    let seconds = (begun.since.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+    // Which command and how long first, as a reader looks for them.
+    let mut line = json!({"id": begun.id, "seconds": seconds});
+    if let (Some(line), serde_json::Value::Object(how)) = (line.as_object_mut(), how) {
+        line.extend(how);
+    }
+    if let Err(e) = begun.record.note("ended", line) {
+        eprintln!("{name}: how this command ended could not be written into its record: {e}");
+    }
+}
+
+/// The lines of a box's record as they are kept, the oldest first.
+pub fn record(name: &str) -> Result<Vec<String>, String> {
+    Ok(record::kept(&found(name)?.dir))
+}
+
 /// Runs a command in a box and waits for it. Gives its exit code.
 pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     let Found { dir, made, .. } = found(name)?;
@@ -395,7 +488,14 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
                      network are the first one's, so leave out {option}"
                 ));
             }
-            let joined = sandbox::join(&cgroup, work, &room.env, command).map_err(|e| format!("joining {name}: {e}"))?;
+            let begun = begins(&dir, name, room, None, command, true)?;
+            let joined = sandbox::join(&cgroup, work, &room.env, command).map_err(|e| format!("joining {name}: {e}"));
+            let line = match &joined {
+                Ok(joined) => json!({"code": joined.code, "over": joined.over_memory.map(|_| ["memory"])}),
+                Err(e) => json!({"problem": e}),
+            };
+            ends(name, begun, line);
+            let joined = joined?;
             if let Some(mb) = joined.over_memory {
                 eprintln!("{name} went over its {mb} MB of memory");
             }
@@ -460,7 +560,30 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         rules: Some(&room.requests),
         asked: None,
     };
-    let done = sandbox::stay(&cg, &place, &dir, &means, command)?;
+    let begun = begins(&dir, name, room, allow.as_ref(), command, false)?;
+    let done = sandbox::stay(&cg, &place, &dir, &means, command);
+    let line = match &done {
+        Ok(done) => {
+            let over = [("memory", done.over_memory), ("processes", done.over_processes), ("disk", done.over_disk)];
+            let over: Vec<&str> = over.into_iter().filter(|(_, went)| *went).map(|(what, _)| what).collect();
+            let counted = &done.counted;
+            json!({
+                "code": done.code,
+                "cpu_seconds": done.cpu_ms as f64 / 1000.0,
+                "memory_mb": done.memory_mb,
+                "over": over,
+                "hosts": {"allowed": done.allowed, "refused": done.refused},
+                "values": counted.values,
+                "kept_back": (counted.kept_back > 0).then_some(counted.kept_back),
+                "kept_back_named": counted.kept_back_named,
+                "closed": counted.closed,
+                "not_taken": counted.not_taken,
+            })
+        }
+        Err(e) => json!({"problem": e}),
+    };
+    ends(name, begun, line);
+    let done = done?;
     if done.over_memory {
         eprintln!("{name} went over its {} MB of memory", room.limits.memory_mb);
     }

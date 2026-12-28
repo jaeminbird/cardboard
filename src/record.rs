@@ -1,0 +1,368 @@
+//! One record of what a box did: a file of lines in the box's folder out here, where nothing that runs in the box
+//! can reach it. Each line is one thing that happened, as JSON: the box was put up, a command began or ended, a
+//! mark was made, the box went back or was forked. A line is added whole and is never changed afterwards.
+//!
+//! What is kept of a command: its words, who it was, what it could reach, how it ended and what it used, the hosts
+//! it asked for and whether each was on its list, and which value was put into how many requests. Never a value,
+//! and of the variables it was handed the names alone.
+
+use crate::store;
+use serde::Serialize;
+use serde_json::{Map, Value};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::path::{Path, PathBuf};
+
+/// The file in a box's folder.
+const FILE: &str = "record.jsonl";
+
+/// No more paths than this are named in one line. How many there were is said beside them.
+const NAMED: usize = 200;
+
+/// A box's record, open for more lines. A command that joins a running one holds it open from before it joins:
+/// afterwards it is in the box, where no path leads to the record.
+pub struct Record {
+    kept: fs::File,
+    file: PathBuf,
+}
+
+impl Record {
+    /// The record of the box whose folder this is.
+    pub fn open(dir: &Path) -> Result<Record, String> {
+        let file = dir.join(FILE);
+        let kept = fs::OpenOptions::new().create(true).append(true).open(&file);
+        Ok(Record { kept: kept.map_err(|e| format!("{}: {e}", file.display()))?, file })
+    }
+
+    /// Adds one line: when it happened, what it was, and what there is to say of it. What has nothing in it, an
+    /// empty list or a missing value, is left out of the line.
+    pub fn note(&mut self, what: &str, more: Value) -> Result<(), String> {
+        let mut line = Map::new();
+        line.insert("at".into(), store::moment().into());
+        line.insert("what".into(), what.into());
+        if let Some(Value::Object(more)) = lean(more) {
+            line.extend(more);
+        }
+        let mut text = serde_json::to_vec(&line).map_err(|e| e.to_string())?;
+        text.push(b'\n');
+        // The whole line in one go, at the end of the file: commands of one box run beside each other, and no line
+        // of one may lie in the middle of a line of another.
+        self.kept.write_all(&text).map_err(|e| format!("{}: {e}", self.file.display()))
+    }
+}
+
+/// Adds one line to the record of the box whose folder this is.
+pub fn note(dir: &Path, what: &str, more: Value) -> Result<(), String> {
+    Record::open(dir)?.note(what, more)
+}
+
+/// A value without what has nothing in it, at any depth: no missing value, no empty list, no empty set of names.
+fn lean(value: Value) -> Option<Value> {
+    match value {
+        Value::Null => None,
+        Value::Array(all) => {
+            let all: Vec<Value> = all.into_iter().filter_map(lean).collect();
+            (!all.is_empty()).then_some(Value::Array(all))
+        }
+        Value::Object(all) => {
+            let all: Map<String, Value> = all.into_iter().filter_map(|(name, value)| Some((name, lean(value)?))).collect();
+            (!all.is_empty()).then_some(Value::Object(all))
+        }
+        other => Some(other),
+    }
+}
+
+/// The lines of a record as they are kept, the oldest first. A box that was put up before boxes kept one has none.
+pub fn kept(dir: &Path) -> Vec<String> {
+    let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
+    text.lines().filter(|line| !line.trim().is_empty()).map(String::from).collect()
+}
+
+/// What a sealed layer holds: what a box wrote and what it deleted between two marks.
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub struct Changed {
+    /// How many files and links were written, new ones and changed ones alike.
+    pub written: u64,
+    /// How many files and folders were deleted that the layers below hold.
+    pub deleted: u64,
+    /// The first of each by their paths in the box. A folder that was deleted and made again is among the deleted,
+    /// with a `/` at its end, and what it holds now is among the written.
+    pub paths: Paths,
+}
+
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub struct Paths {
+    pub written: Vec<String>,
+    pub deleted: Vec<String>,
+}
+
+/// Reads a sealed layer: its `system` part is shown at `/` in the box, and its `work` part at `work`.
+pub fn changed(layer: &Path, work: &Path) -> Changed {
+    let mut all = Changed::default();
+    for (part, shown) in [("system", Path::new("/")), ("work", work)] {
+        walk(&layer.join(part), shown, &mut all);
+    }
+    all
+}
+
+fn walk(folder: &Path, shown: &Path, all: &mut Changed) {
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(folder).into_iter().flatten().flatten().collect();
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let (at, shown) = (entry.path(), shown.join(entry.file_name()));
+        let Ok(is) = at.symlink_metadata() else { continue };
+        let name = |list: &mut Vec<String>, path: String| {
+            if list.len() < NAMED {
+                list.push(path);
+            }
+        };
+        if is.is_dir() {
+            // An overlay notes on a folder that it was made anew over what lay under it.
+            if crate::boxes::made_anew(&at) {
+                all.deleted += 1;
+                name(&mut all.paths.deleted, format!("{}/", shown.display()));
+            }
+            walk(&at, &shown, all);
+        } else if is.file_type().is_char_device() && is.rdev() == 0 {
+            // And a deleted file or folder as a device that is numbered 0, 0.
+            all.deleted += 1;
+            name(&mut all.paths.deleted, shown.display().to_string());
+        } else {
+            all.written += 1;
+            name(&mut all.paths.written, shown.display().to_string());
+        }
+    }
+}
+
+/// A word as a shell would take it, for a reader: in quotes when it has a space in it or is empty.
+fn word(text: &str) -> String {
+    let bare = !text.is_empty() && !text.contains(|c: char| c.is_whitespace() || "'\"\\$`".contains(c));
+    if bare { text.to_string() } else { format!("'{}'", text.replace('\'', "'\\''")) }
+}
+
+/// The texts of a list in a line, with commas between them.
+fn listed(line: &Value, key: &str) -> Option<String> {
+    let all: Vec<&str> = line.get(key)?.as_array()?.iter().filter_map(Value::as_str).collect();
+    (!all.is_empty()).then(|| all.join(", "))
+}
+
+/// One line of a record as a person reads it: the time, to the second, and a sentence. A line that is not known,
+/// from a newer cardboard say, is shown as it is kept. Nothing in it can move a terminal's cursor or colour it:
+/// some of what a record holds was written by a program in the box.
+pub fn told(kept: &str) -> String {
+    let Ok(line) = serde_json::from_str::<Value>(kept) else { return safe(kept) };
+    let text = |key: &str| line.get(key).and_then(Value::as_str);
+    let number = |key: &str| line.get(key).and_then(Value::as_u64);
+    let at = text("at").map_or(String::new(), |at| at.replace('T', " ").chars().take(19).collect());
+    let mark = |n: Option<u64>| n.map_or("the start".to_string(), |n| format!("mark {n}"));
+    let said = match text("what") {
+        Some("made") => {
+            let system = text("image").map_or("this machine's programs".to_string(), |image| format!("the image {image}"));
+            let work = match (text("of"), text("shown")) {
+                (None, _) => "an empty folder at /work".to_string(),
+                (Some(of), None) => format!("{of} at /work"),
+                (Some(of), Some(_)) => format!("{of} at its own path"),
+            };
+            let from = line.get("from").map_or(String::new(), |from| {
+                let at = mark(from.get("mark").and_then(Value::as_u64));
+                format!(", as a fork of {} at {at}", from.get("box").and_then(Value::as_str).unwrap_or("a box"))
+            });
+            format!("put up on {system}, with {work}{from}")
+        }
+        Some("command") => {
+            let words: Vec<String> = line
+                .get("words")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(word)
+                .collect();
+            let mut how = vec![];
+            if text("as") == Some("root") {
+                how.push("as root".to_string());
+            }
+            if line.get("joined").and_then(Value::as_bool) == Some(true) {
+                how.push("beside the command that was running".to_string());
+            }
+            match text("network") {
+                Some("all") => how.push("with the whole network".to_string()),
+                Some("hosts") => how.push(format!("with a way to {}", listed(&line, "allow").unwrap_or_default())),
+                _ => {}
+            }
+            if let Some(values) = listed(&line, "values") {
+                how.push(format!("with the use of {values}"));
+            }
+            let how = if how.is_empty() { String::new() } else { format!("  ({})", how.join(", ")) };
+            format!("{} began: {}{how}", text("id").unwrap_or("?"), words.join(" "))
+        }
+        Some("ended") => {
+            let mut said = match (line.get("code").and_then(Value::as_i64), text("problem")) {
+                (Some(code), _) => format!("{} ended with {code}", text("id").unwrap_or("?")),
+                (None, why) => {
+                    format!("{} did not start: {}", text("id").unwrap_or("?"), why.unwrap_or("it is not said why"))
+                }
+            };
+            if let Some(seconds) = line.get("seconds").and_then(Value::as_f64) {
+                said.push_str(&format!(" after {seconds} s"));
+            }
+            if let Some(over) = listed(&line, "over") {
+                said.push_str(&format!(", stopped for going over its {over}"));
+            }
+            let hosts = |key: &str| line.get("hosts").and_then(|hosts| listed(hosts, key));
+            if let Some(allowed) = hosts("allowed") {
+                said.push_str(&format!("; asked for and on its list: {allowed}"));
+            }
+            if let Some(refused) = hosts("refused") {
+                said.push_str(&format!("; asked for and refused: {refused}"));
+            }
+            for put in line.get("values").and_then(Value::as_array).into_iter().flatten() {
+                let (name, host) = (put.get("name").and_then(Value::as_str), put.get("host").and_then(Value::as_str));
+                let requests = put.get("requests").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let requests = crate::count::of(requests, "request");
+                said.push_str(&format!("; {} was put into {requests} to {}", name.unwrap_or("?"), host.unwrap_or("?")));
+            }
+            if let Some(kept_back) = number("kept_back") {
+                let named = listed(&line, "kept_back_named").unwrap_or_default();
+                said.push_str(&format!("; {} not passed on: {named}", crate::count::of(kept_back as usize, "request")));
+            }
+            said
+        }
+        Some("mark") => {
+            let label = text("label").map_or(String::new(), |label| format!(" \"{label}\""));
+            let (written, deleted) = (number("written").unwrap_or(0) as usize, number("deleted").unwrap_or(0) as usize);
+            let files = crate::count::of(written, "file");
+            format!(
+                "mark {}{label}, over {}: {files} written, {deleted} deleted",
+                number("n").unwrap_or(0),
+                mark(number("over"))
+            )
+        }
+        Some("back") => format!("back to {}", mark(number("to"))),
+        Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
+        _ => return safe(kept),
+    };
+    safe(&format!("{at}  {said}"))
+}
+
+/// A text with nothing in it that a terminal acts on.
+fn safe(text: &str) -> String {
+    text.chars().flat_map(|c| if c.is_control() { c.escape_default().collect::<Vec<char>>() } else { vec![c] }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("cardboard-record-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_line_is_added_whole_with_its_time_and_without_what_is_empty() {
+        let dir = scratch("lines");
+        note(&dir, "made", json!({"image": "small", "of": null, "marks": [], "hosts": {"allowed": [], "refused": [null]}}))
+            .unwrap();
+        note(&dir, "command", json!({"id": "a1", "words": ["sh", "-c", "echo a b"], "as": "root", "network": "none"}))
+            .unwrap();
+        let lines = kept(&dir);
+        assert_eq!(lines.len(), 2);
+        let first: Value = serde_json::from_str(&lines[0]).unwrap();
+        // The time is the same wherever it is read: 2026-12-28T13:03:22.123Z.
+        let at = first["at"].as_str().unwrap();
+        assert!(at.len() == 24 && at.ends_with('Z') && at.as_bytes()[10] == b'T', "{at}");
+        assert_eq!(first.as_object().unwrap().keys().collect::<Vec<_>>(), ["at", "what", "image"]);
+        assert!(
+            told(&lines[0]).ends_with("  put up on the image small, with an empty folder at /work"),
+            "{}",
+            told(&lines[0])
+        );
+        assert!(told(&lines[1]).ends_with("  a1 began: sh -c 'echo a b'  (as root)"), "{}", told(&lines[1]));
+        // A box without a record has no lines, and a folder that is gone takes none.
+        assert!(kept(&dir.join("none")).is_empty());
+        assert!(note(&dir.join("none"), "made", json!({})).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_is_told_as_a_sentence_and_moves_no_terminal() {
+        let line = |more: Value| {
+            let mut line = json!({"at": "2026-12-28T13:03:22.123Z"});
+            line.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            told(&line.to_string())
+        };
+        let made = json!({"what": "made", "of": "/home/me/app", "shown": "/home/me/app", "from": {"box": "a", "mark": 2}});
+        assert_eq!(
+            line(made),
+            "2026-12-28 13:03:22  put up on this machine's programs, with /home/me/app at its own path, as a fork of a at mark 2"
+        );
+        let began = json!({"what": "command", "id": "c2", "words": ["agent", ""], "joined": true, "network": "hosts",
+            "allow": ["api.example.com", "example.org:8080"], "values": ["GH_TOKEN"]});
+        assert_eq!(
+            line(began),
+            "2026-12-28 13:03:22  c2 began: agent ''  (beside the command that was running, with a way to \
+             api.example.com, example.org:8080, with the use of GH_TOKEN)"
+        );
+        let ended = json!({"what": "ended", "id": "c2", "code": 137, "seconds": 2.5, "over": ["memory"],
+            "hosts": {"allowed": ["api.example.com:443"], "refused": ["pypi.org:443"]},
+            "values": [{"name": "GH_TOKEN", "host": "api.example.com", "requests": 3}],
+            "kept_back": 1, "kept_back_named": ["POST api.example.com/gists"]});
+        assert_eq!(
+            line(ended),
+            "2026-12-28 13:03:22  c2 ended with 137 after 2.5 s, stopped for going over its memory; asked for and on its \
+             list: api.example.com:443; asked for and refused: pypi.org:443; GH_TOKEN was put into 3 requests to \
+             api.example.com; 1 request not passed on: POST api.example.com/gists"
+        );
+        assert_eq!(
+            line(json!({"what": "ended", "id": "c3", "problem": "bwrap: no such file"})),
+            "2026-12-28 13:03:22  c3 did not start: bwrap: no such file"
+        );
+        assert_eq!(
+            line(json!({"what": "mark", "n": 3, "over": 2, "label": "set up", "written": 1, "deleted": 2})),
+            "2026-12-28 13:03:22  mark 3 \"set up\", over mark 2: 1 file written, 2 deleted"
+        );
+        assert_eq!(
+            line(json!({"what": "mark", "n": 1})),
+            "2026-12-28 13:03:22  mark 1, over the start: 0 files written, 0 deleted"
+        );
+        assert_eq!(line(json!({"what": "back", "to": 1})), "2026-12-28 13:03:22  back to mark 1");
+        assert_eq!(line(json!({"what": "back"})), "2026-12-28 13:03:22  back to the start");
+        assert_eq!(line(json!({"what": "forked", "to": "b", "mark": 4})), "2026-12-28 13:03:22  forked to b at mark 4");
+        // What a program in the box wrote into a word is shown and not obeyed.
+        let sly = line(json!({"what": "command", "id": "c4", "words": ["printf", "\u{1b}[2J\u{7}"]}));
+        assert!(!sly.contains('\u{1b}') && !sly.contains('\u{7}') && sly.contains("\\u{1b}[2J"), "{sly}");
+        // A line of a kind this program does not know, and one that is no JSON, are shown as they are kept.
+        assert_eq!(told(r#"{"at":"x","what":"asked","host":"a"}"#), r#"{"at":"x","what":"asked","host":"a"}"#);
+        assert_eq!(told("cut off\u{1b}"), "cut off\\u{1b}");
+    }
+
+    #[test]
+    fn a_layer_is_read_for_what_was_written_in_it() {
+        let dir = scratch("layer");
+        for folder in ["work/src", "system/usr/bin", "system/etc"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        for file in ["work/src/main.rs", "work/notes", "system/usr/bin/tool"] {
+            fs::write(dir.join(file), "x").unwrap();
+        }
+        std::os::unix::fs::symlink("tool", dir.join("system/usr/bin/link")).unwrap();
+        let all = changed(&dir, Path::new("/home/me/app"));
+        assert_eq!((all.written, all.deleted), (4, 0));
+        // By their paths in the box, the system's first, and a folder is not counted for itself.
+        assert_eq!(all.paths.written, ["/usr/bin/link", "/usr/bin/tool", "/home/me/app/notes", "/home/me/app/src/main.rs"]);
+        // More than are named are still counted.
+        for n in 0..NAMED + 5 {
+            fs::write(dir.join(format!("work/src/{n}")), "").unwrap();
+        }
+        let all = changed(&dir, Path::new("/work"));
+        assert_eq!((all.written, all.paths.written.len()), (NAMED as u64 + 9, NAMED));
+        // A layer with one part, and a folder that is no layer.
+        assert_eq!(changed(&dir.join("work"), Path::new("/work")), Changed::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

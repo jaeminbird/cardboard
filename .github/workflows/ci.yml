@@ -120,6 +120,9 @@ jobs:
             podman rm -f beside > /dev/null
           fi
           kill "$running"; wait "$running" || true
+          # Every one of those commands is in the box's record, with how it ended.
+          "$cardboard" log agent | tail -3
+          test "$("$cardboard" log agent --json | grep -c '"what":"command"')" = "$("$cardboard" log agent --json | grep -c '"what":"ended"')"
           "$cardboard" drop agent
       # An image of several parts is a stack of them: each kept once under its checksum, the later over the earlier.
       - name: An image of several parts runs what its last part brought, and two images share the parts they share

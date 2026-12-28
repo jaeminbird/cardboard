@@ -104,6 +104,16 @@ impl Allow {
         Allow(both)
     }
 
+    /// The list as it is written, for a record: each host with its port where it has one of its own.
+    pub fn written(&self) -> Vec<String> {
+        let one = |(host, ports): &(String, Ports)| match ports {
+            Ports::Web => host.clone(),
+            Ports::Any => format!("{}:*", address_of(host)),
+            Ports::One(port) => format!("{}:{port}", address_of(host)),
+        };
+        self.0.iter().map(one).collect()
+    }
+
     pub(super) fn allows(&self, host: &str, port: u16) -> bool {
         self.0.iter().any(|(rule, ports)| {
             named(rule, host)
@@ -203,12 +213,15 @@ pub struct Proxy {
 }
 
 impl Proxy {
-    /// Ends the proxy, once the sandbox is gone, and says which hosts and ports it refused, each once.
-    pub fn end(self) -> Vec<String> {
+    /// Ends the proxy, once the sandbox is gone, and says which hosts and ports were asked for, each once: first
+    /// those that were on the list, then those that were refused.
+    pub fn end(self) -> (Vec<String>, Vec<String>) {
         drop(self.stop);
         let _ = self.thread.join();
         let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-        asked.iter().filter(|(_, allowed)| !**allowed).map(|(what, _)| what.clone()).collect()
+        let those =
+            |were: bool| asked.iter().filter(|(_, allowed)| **allowed == were).map(|(what, _)| what.clone()).collect();
+        (those(true), those(false))
     }
 }
 
@@ -319,9 +332,14 @@ pub fn serve(
     Ok(Proxy { thread, asked, stop })
 }
 
+/// A host as it is written before a port: an address with colons of its own in brackets.
+fn address_of(host: &str) -> String {
+    if host.contains(':') { format!("[{host}]") } else { host.to_string() }
+}
+
 /// A host and a port as they are written.
 fn address(host: &str, port: u16) -> String {
-    if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
+    format!("{}:{port}", address_of(host))
 }
 
 /// Connects to a host by its name or address. A name on the list that leads back to this machine itself, or to its
@@ -576,6 +594,11 @@ mod tests {
         assert_eq!(allow.ports("any.test"), Some(vec![80, 443]));
         assert_eq!((allow.ports("npmjs.org"), allow.ports("other.example.com")), (None, None));
         assert_eq!(allow.addresses(), [(Ipv4Addr::new(10, 0, 0, 7), vec![22])]);
+        // Written again as it was given, for a record.
+        let again =
+            ["api.example.com", "*.npmjs.org:8080", "db.example.net:5432", "db.example.net", "any.test:*", "10.0.0.7:22"];
+        assert_eq!(allow.written(), again);
+        assert_eq!(list(&["[::1]:9000"]).unwrap().written(), ["[::1]:9000"]);
     }
 
     #[test]

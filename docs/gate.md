@@ -148,6 +148,6 @@ the memory of anything that runs there.
 
 ## What is not there yet
 
-Asking from inside for a host, a value or a higher limit, with the answer given outside; and one record of what a
-box did, as lines of JSON: its commands, the files it changed, where it connected and which values were put in.
-Both are stage 4 of [the design](design.md).
+Asking from inside for a host, a value or a higher limit, with the answer given outside. And in
+[the record of what a box did](record.md), which has what a command asked for and which values were put in, a
+line for each request to a host that is read. Both are stage 4 of [the design](design.md).

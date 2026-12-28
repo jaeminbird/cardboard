@@ -26,12 +26,15 @@ fn main() {
         ["remove", path] => std::fs::remove_file(path).map(|()| "removed".to_string()),
         ["env", name] => Ok(std::env::var(name).unwrap_or_else(|_| "not set".into())),
         ["where"] => std::env::current_dir().map(|folder| folder.display().to_string()),
+        // Asks the proxy a box is told of for a way to a host and port, and says the first line of its answer.
+        ["connect", place] => connect(place),
         ["wait", seconds] => {
             std::thread::sleep(std::time::Duration::from_secs(seconds.parse().unwrap_or(0)));
             Ok("waited".to_string())
         }
         _ => Err(std::io::Error::other(
-            "id, write PATH TEXT, read PATH, give PATH USER, there PATH, env NAME, where, wait SECONDS, pass or end CODE",
+            "id, write PATH TEXT, read PATH, give PATH USER, there PATH, remove PATH, env NAME, where, connect HOST:PORT, \
+             wait SECONDS, pass or end CODE",
         )),
     };
     match said {
@@ -41,6 +44,15 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+fn connect(place: &str) -> std::io::Result<String> {
+    use std::io::{BufRead, Write};
+    let mut proxy = std::net::TcpStream::connect(("127.0.0.1", 3128))?;
+    proxy.write_all(format!("CONNECT {place} HTTP/1.1\r\nHost: {place}\r\n\r\n").as_bytes())?;
+    let mut line = String::new();
+    std::io::BufReader::new(proxy).read_line(&mut line)?;
+    Ok(line.trim().to_string())
 }
 
 unsafe extern "C" {
