@@ -1,0 +1,156 @@
+name: release
+on:
+  push: { tags: ["v*"] }
+  workflow_dispatch: # builds, tests, packs and installs the program; publishes nothing
+permissions: { contents: read }
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-26.04, target: x86_64-unknown-linux-musl }
+          - { on: ubuntu-26.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The tag is the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap musl-tools
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo loginctl enable-linger "$(id -un)"
+          rustup target add "$TARGET"
+      # The program carries this bubblewrap, for the systems whose own is too old for it or is not there.
+      - name: A bubblewrap for the program to carry
+        run: |
+          sh packaging/bwrap.sh "$RUNNER_TEMP/carried"
+          file "$RUNNER_TEMP/carried/bwrap"
+          echo "CARDBOARD_BWRAP=$RUNNER_TEMP/carried/bwrap" >> "$GITHUB_ENV"
+      # The whole test suite on this architecture: pull requests run it on x86-64 only.
+      - run: rustup target add "$TARGET" && cargo test --locked
+      # Static, so that it starts in a box on any image, whatever libc the image has.
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: The built program puts a box up with the bubblewrap it carries, as on a system that has none
+        run: |
+          export CARDBOARD_BWRAP_USE=carried
+          "target/$TARGET/release/cardboard" machine | tee /dev/stderr | grep -q "the one cardboard carries"
+          mkdir -p "$RUNNER_TEMP/boxed" && echo here > "$RUNNER_TEMP/boxed/said"
+          "target/$TARGET/release/cardboard" make first --of "$RUNNER_TEMP/boxed"
+          test "$("target/$TARGET/release/cardboard" in first -- cat /work/said)" = here
+          "target/$TARGET/release/cardboard" drop first
+      - name: Pack
+        run: |
+          version=v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          name="cardboard-$version-$TARGET"
+          mkdir -p dist "$name"
+          cp "target/$TARGET/release/cardboard" README.md LICENSE CHANGELOG.md "$name/"
+          cp "$RUNNER_TEMP/carried/COPYING" "$name/LICENSE.bubblewrap"
+          tar -czf "dist/$name.tar.gz" "$name"
+          cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # A draft first: nobody is served a file that the next job has not installed and run.
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, merge-multiple: true }
+      - run: |
+          # This version's section of the changelog, without its heading.
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = index($0, "## " v ",") == 1; next} on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section '## ${GITHUB_REF_NAME#v}, DATE'"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+
+  # What a user does: the install script, then a box on an image fetched by its name. From the draft for a tag,
+  # from the build's own files otherwise.
+  verify:
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
+    needs: [build, draft]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-26.04, target: x86_64-unknown-linux-musl }
+          - { on: ubuntu-26.04-arm, target: aarch64-unknown-linux-musl }
+          # The Ubuntu before, whose bubblewrap is too old: the program has to get by with the one it carries.
+          - { on: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    permissions: { contents: write } # a draft is shown only to those who may write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - if: github.ref_type == 'tag'
+        run: gh release download "$GITHUB_REF_NAME" --dir dist --pattern "*${{ matrix.target }}*"
+      - if: github.ref_type != 'tag'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, name: "${{ matrix.target }}" }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo loginctl enable-linger "$(id -un)"
+      - name: The install script installs it
+        run: |
+          version=v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          CARDBOARD_FROM="file://$PWD/dist" CARDBOARD_VERSION="$version" CARDBOARD_BIN="$RUNNER_TEMP/bin" sh install.sh
+          test "$("$RUNNER_TEMP/bin/cardboard" --version)" = "cardboard ${version#v}"
+      - name: The installed program puts a box up on this machine's own system and takes it apart
+        run: |
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          cardboard machine
+          mkdir -p "$RUNNER_TEMP/boxed" && echo here > "$RUNNER_TEMP/boxed/said"
+          cardboard make first --of "$RUNNER_TEMP/boxed"
+          test "$(cardboard in first -- cat /work/said)" = here
+          cardboard drop first
+      # Another Linux than the runner's Ubuntu: Alpine, whose libc is musl and not glibc, by its name from a
+      # registry. Root installs in it, a mark seals that, and a fork stands on the mark.
+      - name: The installed program fetches Alpine by its name, installs in it as root, and forks what it sealed
+        run: |
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          sudo apt-get install -y -q passt
+          test ! -e /etc/alpine-release
+          cardboard make a --image public.ecr.aws/docker/library/alpine:3.25 --of "$RUNNER_TEMP/boxed"
+          cardboard in a -- sh -c '. /etc/os-release; echo "$PRETTY_NAME on $(uname -m)"; id'
+          cardboard in a --as-root --network --memory 2048 -- sh -c 'apk add --no-cache git > /dev/null && git --version'
+          test "$(cardboard mark a with git)" = "a@1"
+          cardboard fork a b
+          cardboard in b -- git --version
+          # What the box wrote is the box's own: the folder outside is as it was.
+          cardboard in b -- sh -c 'echo written in a box > /work/made'
+          test ! -e "$RUNNER_TEMP/boxed/made"
+          cardboard history a
+          cardboard drop a b
+          cardboard image drop alpine:3.25
+          test -z "$(cardboard list)"
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: verify
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: { contents: write }
+    steps:
+      - run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

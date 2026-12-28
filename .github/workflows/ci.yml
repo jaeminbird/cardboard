@@ -1,0 +1,115 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap musl-tools
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo loginctl enable-linger "$(id -un)"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # The released program is built for musl, whose libc lacks some of what glibc's has. The tests need the target
+      # too: they build the static program, which is the one that starts in a box on an image.
+      - run: rustup target add x86_64-unknown-linux-musl && cargo check --locked --target x86_64-unknown-linux-musl
+      - run: cargo test --locked
+      # A release carries a bubblewrap that was built for it. Here the runner's own stands in for that one, which is
+      # enough to see that a program that carries one writes it out and makes its boxes with it.
+      - name: A program that carries a bubblewrap makes its boxes with it when asked to
+        run: |
+          CARDBOARD_BWRAP=$(command -v bwrap) cargo build --locked --release
+          export CARDBOARD_BWRAP_USE=carried
+          target/release/cardboard machine | tee /dev/stderr | grep -q "the one cardboard carries"
+          mkdir -p "$RUNNER_TEMP/boxed" && echo here > "$RUNNER_TEMP/boxed/said"
+          target/release/cardboard make first --of "$RUNNER_TEMP/boxed"
+          test "$(target/release/cardboard in first -- cat /work/said)" = here
+          target/release/cardboard drop first
+  # What cardboard is for, on real images from real registries: a package manager as root in a box an ordinary user
+  # put up, and from a name to a command beside Docker. No test does this: the tests reach no network.
+  box:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap passt musl-tools
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo loginctl enable-linger "$(id -un)"
+          rustup target add x86_64-unknown-linux-musl
+      - run: cargo build --locked --release --target x86_64-unknown-linux-musl
+      - name: What this machine has for boxes
+        run: target/x86_64-unknown-linux-musl/release/cardboard machine
+      # From registries that ask no more of a runner than a name: Amazon's copy of Docker's library, and Quay.
+      - name: git is installed as root in a box, from three images fetched by name, and is there for the next command
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          for image in public.ecr.aws/docker/library/ubuntu:26.04 public.ecr.aws/docker/library/alpine:3.25 quay.io/fedora/fedora:43; do
+            name=${image##*/}; name=${name%%:*}
+            time "$cardboard" make "$name" --image "$image"
+            case $name in
+              ubuntu) line='apt-get update -q && apt-get install -y -q git' ;;
+              alpine) line='apk add --no-cache git' ;;
+              fedora) line='dnf install -y -q git' ;;
+            esac
+            time "$cardboard" in "$name" --as-root --network --memory 4096 -- sh -c "$line > /dev/null && git --version"
+            "$cardboard" in "$name" -- git --version
+            # With no command, the one the image names is run: a shell, which reads what it is to do.
+            test "$(echo 'echo the image named a shell' | "$cardboard" in "$name")" = "the image named a shell"
+            # And the system is closed to a command that is not root.
+            if "$cardboard" in "$name" -- sh -c 'echo x > /usr/bin/not-root' 2> /dev/null; then echo "a command that is not root wrote to the system"; exit 1; fi
+          done
+          time "$cardboard" drop ubuntu alpine fedora
+          test -z "$("$cardboard" list)"
+      - name: From an image's name to a command in it, beside Docker, with the image not yet fetched
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          for image in public.ecr.aws/docker/library/alpine:3.25 public.ecr.aws/docker/library/ubuntu:26.04 public.ecr.aws/docker/library/python:3.13-slim public.ecr.aws/docker/library/node:24; do
+            short=${image##*/}
+            "$cardboard" image drop "$short" 2> /dev/null || true; docker rmi -f "$image" > /dev/null 2>&1 || true
+            echo "== $short: cardboard, the image not here; then a second box on it; then Docker the same way"
+            ( time ( "$cardboard" make first --image "$image" && "$cardboard" in first -- true ) ) 2>&1 | grep -E "real|fetching"
+            ( time ( "$cardboard" make second --image "$short" && "$cardboard" in second -- true ) ) 2>&1 | grep real
+            ( time docker run --rm "$image" true ) 2>&1 | grep real
+            ( time docker run --rm "$image" true ) 2>&1 | grep real
+            "$cardboard" drop first second
+          done
+      # An image of several parts is a stack of them: each kept once under its checksum, the later over the earlier.
+      - name: An image of several parts runs what its last part brought, and two images share the parts they share
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          parts=${XDG_DATA_HOME:-$HOME/.local/share}/cardboard/parts
+          "$cardboard" make py --image python:3.13-slim
+          test "$("$cardboard" in py -- python3 -c 'print(6 * 7)')" = 42
+          # What a later part deleted of an earlier one is gone, and root installs over all of them.
+          "$cardboard" in py --as-root --network --memory 4096 -- sh -c 'apt-get update -q > /dev/null && apt-get install -y -q git > /dev/null && git --version'
+          before=$(ls "$parts" | wc -l)
+          ( time "$cardboard" image pull public.ecr.aws/docker/library/python:3.12-slim ) 2>&1 | grep real
+          after=$(ls "$parts" | wc -l)
+          echo "parts in the store: $before, and $after with a second Python on the same Debian"
+          "$cardboard" make older --image python:3.12-slim
+          "$cardboard" in older -- python3 --version
+          du -sh "$parts" | cut -f1
+          "$cardboard" drop py older
+          for image in $("$cardboard" image list | cut -d' ' -f1); do "$cardboard" image drop "$image"; done
+          test -z "$(ls "$parts")"
+  # The oldest Rust that Cargo.toml promises to build with.
+  oldest-rust:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal
+          cargo "+$version" check --locked
