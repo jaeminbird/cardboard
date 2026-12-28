@@ -290,7 +290,16 @@ fn put_back(dir: &Path, made: &Made) -> Result<(), String> {
             if moved.is_dir() {
                 // The top that was made in its place holds nothing: no command has run in the box since.
                 let _ = fs::remove_dir(&top);
-                fs::rename(&moved, &top).map_err(|e| format!("{}: {e}", top.display()))?;
+                fs::rename(&moved, &top).map_err(|e| {
+                    format!(
+                        "a mark of this box was stopped midway, and what it had moved could not be put back: {}: {e}. \
+                         It is kept in {}, and nothing is done to the box until it lies in {} again: move it there, or \
+                         take the box apart with `cardboard drop`, which gives it up",
+                        top.display(),
+                        moved.display(),
+                        top.display()
+                    )
+                })?;
             } else if !top.is_dir() {
                 fs::create_dir_all(&top).map_err(|e| format!("{}: {e}", top.display()))?;
             }
@@ -857,7 +866,17 @@ pub fn changes<T>(
 ) -> Result<T, String> {
     let (found, _held) = match still {
         Some(to) => idle(name, to).map(|(found, held)| (found, Some(held)))?,
-        None => (self::found(name)?, None),
+        None => {
+            // Read without holding the box, so that it can be asked while a command runs. But a mark that was
+            // stopped midway has left the box's work in a layer that no mark names, and the list would say that
+            // nothing was written: the box is held for a moment to have that put back. A box that is running a
+            // command can't be held, and has had it put back by that command.
+            let found = self::found(name)?;
+            match found.dir.join(SEALING).exists() {
+                true => idle(name, "ask again").map_or((found, None), |(found, _held)| (found, None)),
+                false => (found, None),
+            }
+        }
     };
     let made = &found.made;
     let how = format!("`cardboard history {name}` lists its marks");
@@ -1372,13 +1391,17 @@ pub fn drop(names: &[String]) -> Result<(), String> {
     // was being made by a program that is gone: one that nobody holds.
     for left in fs::read_dir(&layers).into_iter().flatten().flatten() {
         let name = left.file_name().to_string_lossy().into_owned();
-        let held_by_nobody = || {
-            // SAFETY: an open folder, let go when this ends.
-            fs::File::open(left.path())
-                .is_ok_and(|folder| unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0)
-        };
-        if name.starts_with(".gone-") || (name.starts_with(BEING_MADE) && held_by_nobody()) {
+        if name.starts_with(".gone-") {
             store::remove(&left.path());
+        } else if name.starts_with(BEING_MADE)
+            && let Ok(folder) = fs::File::open(left.path())
+            // SAFETY: an open folder, which is held until it is removed.
+            && unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0
+        {
+            // Held while it is removed: a maker that opened it a moment ago and has not held it yet finds it held, or
+            // finds, once it holds it, that it is no longer the folder that lies there, and makes it again.
+            store::remove(&left.path());
+            std::mem::drop(folder);
         }
     }
     Ok(())

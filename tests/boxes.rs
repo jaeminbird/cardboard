@@ -2308,6 +2308,23 @@ fn a_mark_that_was_stopped_midway_has_what_it_moved_put_back_and_kept_until_then
     // Another box is taken apart, which clears the layers that no box names. This one is named by the note.
     assert_eq!(all(&["drop", "other"]).2, Some(0));
     assert_eq!(fs::read_to_string(layer.join("work/kept")).unwrap(), "written\n");
+    // Asked what the box changed, it is put back first, or the list would say that the box wrote nothing.
+    assert_eq!(all(&["changed", "a"]).0, "added    /work/kept\n");
+    assert!(!layer.exists() && !of_box.join("sealing").exists());
+    // Left so once more, with something written into the top meanwhile, which only a hand from out here could do:
+    // nothing is laid over it, and what is said names where the work is and what to do.
+    fs::create_dir_all(&layer).unwrap();
+    fs::rename(of_box.join("files"), layer.join("work")).unwrap();
+    fs::create_dir(of_box.join("files")).unwrap();
+    fs::write(of_box.join("files/stray"), "not the box's").unwrap();
+    fs::write(of_box.join("sealing"), "0123456789abcdef").unwrap();
+    let (_, told, code) = all(&["mark", "a"]);
+    assert!(
+        code == Some(4) && told.contains("was stopped midway") && told.contains("move it there, or take the box apart"),
+        "{told}"
+    );
+    assert_eq!(fs::read_to_string(layer.join("work/kept")).unwrap(), "written\n");
+    fs::remove_file(of_box.join("files/stray")).unwrap();
     // The next command in the box finds its work where it lay, and nothing is left of the mark that was not made.
     assert_eq!(inside(&dir, "a", &[], &["cat", "/work/kept"]).0, "written");
     assert!(!layer.exists() && !of_box.join("sealing").exists());
