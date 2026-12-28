@@ -236,7 +236,9 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
 - **One at a time.** A second asking waits until the first has its answer.
 - **A program answers as a person does.** `cardboard asked NAME --json` prints each asking as one JSON object
   with `n`, `at`, `command`, `for`, `why`, and `host`, or `request`, or `amount` and `has`, or `value` and
-  `hosts`, and `cardboard answer NAME N yes|no` answers it.
+  `hosts`, and `cardboard answer NAME N yes|no` answers it. With `--wait SECONDS` the same command comes back
+  as soon as something is asked, or after that long, or when the box's command is over, so a program that
+  started a box is told of an asking without looking again and again.
 - **Every asking that was understood is in [the record](record.md),** with how it ended and who decided.
 
 An asking that was answered as soon as it was listed took 59 to 102 ms from the program asking to its being told,

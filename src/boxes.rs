@@ -978,6 +978,20 @@ pub fn asked(name: &str) -> Result<Vec<serde_json::Value>, String> {
     Ok(asking::waiting(&found(name)?.dir))
 }
 
+/// The same, waited for: comes back as soon as something is asked, and with nothing when so many seconds have gone
+/// by or the box runs no command that could ask. The second part says whether a command was running at the end.
+pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>, bool), String> {
+    let found = found(name)?;
+    let began = std::time::Instant::now();
+    loop {
+        let (waiting, running) = (asking::waiting(&found.dir), runs(&found.dir).is_some());
+        if !waiting.is_empty() || !running || began.elapsed() >= std::time::Duration::from_secs(seconds) {
+            return Ok((waiting, running));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
 /// Answers the asking of a box that has this number. Gives the host it was for.
 pub fn answer(name: &str, n: u32, yes: bool) -> Result<String, String> {
     asking::answer(&found(name)?.dir, name, n, yes)

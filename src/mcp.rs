@@ -231,8 +231,12 @@ static TOOLS: [Tool; 20] = [
     Tool {
         name: "box_asked",
         title: "What a box asks for",
-        says: "What a command in the box asks for now and waits to be answered, one JSON object in a line.",
-        takes: &[NAME],
+        says: "What a command in the box asks for now and waits to be answered, one JSON object in a line. With \
+               `wait` the tool comes back as soon as something is asked, so that nothing has to look again and again.",
+        takes: &[
+            NAME,
+            Takes("wait", "integer", "The seconds to wait for an asking, 3600 at most. Without it, what is asked now."),
+        ],
         needs: &["name"],
     },
     Tool {
@@ -431,7 +435,14 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             words.extend(["log".to_string(), named("name")?, "--json".to_string()]);
             call.last = number("last")?.map(|last| last as usize);
         }
-        "box_asked" => words.extend(["asked".to_string(), named("name")?, "--json".to_string()]),
+        "box_asked" => {
+            words.extend(["asked".to_string(), named("name")?, "--json".to_string()]);
+            if let Some(seconds) = number("wait")? {
+                words.extend(["--wait".to_string(), seconds.to_string()]);
+                // The tool itself is given a little longer than the command it waits with.
+                call.seconds = Some(seconds + 30);
+            }
+        }
         "box_answer" => {
             let answer = if flag("yes")? { "yes" } else { "no" };
             words.extend([
@@ -790,6 +801,8 @@ mod tests {
         assert_eq!(said("box_said", json!({"name": "a"})), Ok("said a --last 200".to_string()));
         assert_eq!(said("box_said", json!({"name": "a", "last": 5})), Ok("said a --last 5".to_string()));
         assert_eq!(said("box_stop", json!({"name": "a"})), Ok("stop a".to_string()));
+        assert_eq!(said("box_asked", json!({"name": "a"})), Ok("asked a --json".to_string()));
+        assert_eq!(said("box_asked", json!({"name": "a", "wait": 60})), Ok("asked a --json --wait 60".to_string()));
         assert_eq!(said("box_port", json!({"name": "a", "port": 3000})), Ok("port a 3000 --stay".to_string()));
         assert_eq!(
             said("box_port", json!({"name": "a", "port": 3000, "at": 8080})),

@@ -2052,9 +2052,15 @@ fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
     assert!(refusal.contains(&format!("`cardboard ask request 'POST {host}/hook' --why WORDS` asks for it")), "{refusal}");
     // It asks for the one request, which is shown out here as it is written.
     std::thread::scope(|both| {
+        // Nothing is asked yet, and a program that waits a second for an asking is told so after that second.
+        let began = std::time::Instant::now();
+        let o = cardboard(&dir, &["asked", "a", "--wait", "1"]);
+        assert_eq!((out(&o).as_str(), err(&o).as_str()), ("", "a asked for nothing in 1 second\n"));
+        assert!(began.elapsed() >= std::time::Duration::from_secs(1));
         let asker = both.spawn(|| in_box(&format!("cardboard ask request 'POST {host}/hook' --why 'to tell it'")));
+        // Waited for, the asking is told as soon as it is there.
         let shown = format!("1  the request POST {host}/hook  (in the box's own words: to tell it)");
-        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        assert_eq!(out(&cardboard(&dir, &["asked", "a", "--wait", "30"])).trim(), shown);
         let given = format!("a has the request POST {host}/hook for as long as its command runs");
         assert_eq!(said(&["answer", "a", "1", "yes"]).0, given);
         let (told, code) = asker.join().unwrap();
@@ -2079,6 +2085,9 @@ fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
+    // A box that runs nothing has nobody in it who could ask, and is not waited on.
+    let o = cardboard(&dir, &["asked", "a", "--wait", "30"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("", "a runs no command that could ask\n"));
 
     // The record: the asking with its answer, the two that nobody was asked about, and each request as it was read.
     let record = out(&cardboard(&dir, &["log", "a", "--json"]));
