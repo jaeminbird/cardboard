@@ -46,8 +46,8 @@ it.
 - **No network unless you say so,** and then as narrow as you say: all of it, the hosts you name, or the requests
   you name. A value such as a token can be used by the box and never held by it. See [`docs/gate.md`](docs/gate.md).
 - **Limits:** memory, processes, processor time and disk.
-- **What an image says of itself is honoured:** its variables, and the command that `cardboard in NAME` runs when
-  you give none.
+- **What an image says of itself is honoured:** its variables, the command that `cardboard in NAME` runs when
+  you give none, and the folder its commands start in, for a box that works on no folder of yours.
 - **A second command joins a running box:** the same files, network and limits.
 - **One record of what it did,** kept outside the box: each command with how it ended and what it used, the
   hosts it asked for, each request to a host that is read, the values that were put in, each asking and who

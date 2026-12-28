@@ -51,6 +51,8 @@ has been a repository of its own since 2026-12-28.
 - `cardboard mcp`: the commands as tools for a program that speaks the Model Context Protocol, over standard
   input and output. It speaks the revision of 2026-07-28, which has no handshake, and the ones before it, which
   begin with one.
+- A command in a box that works on no folder of yours starts in the folder its image names, as it does in a
+  container. It is made where the image does not have it.
 - `cardboard list`, `drop`, `machine`.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so
   that a link in an image decides nothing.

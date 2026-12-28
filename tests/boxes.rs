@@ -212,7 +212,8 @@ fn registry(dir: &Path) -> (Served, String) {
     }
     // What the image says of itself: two variables, and the command that is run when none is given.
     let settings = dir.join("settings.json");
-    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image"], "Cmd": ["/bin/probe", "env", "GREETING"]}}"#;
+    let said = r#"{"config": {"Env": ["PATH=/bin", "GREETING=from the image"], "Cmd": ["/bin/probe", "env", "GREETING"],
+        "WorkingDir": "/srv/app"}}"#;
     fs::write(&settings, said).unwrap();
     let named = sum(&settings);
     fs::rename(&settings, served.join("blobs").join(named.trim_start_matches("sha256:"))).unwrap();
@@ -273,6 +274,17 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("from the image\n", ""));
     assert_eq!(inside(&dir, "a", &[], &["probe", "env", "GREETING"]).0, "from the image");
     assert_eq!(inside(&dir, "a", &["--env", "GREETING=from here"], &["probe", "env", "GREETING"]).0, "from here");
+    // A command starts in the folder the image names for it, which is made where the image does not have it. In a
+    // box that works on a folder of yours, it starts in that.
+    assert_eq!(inside(&dir, "a", &[], &["probe", "where"]).0, "/srv/app");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["probe", "write", "made-here", "x"]).0, "written");
+    assert_eq!(inside(&dir, "a", &[], &["probe", "read", "/srv/app/made-here"]).0, "x");
+    let repo = dir.join("repo");
+    assert!(
+        cardboard(&dir, &["make", "on-a-folder", "--image", "small:1", "--of", repo.to_str().unwrap()]).status.success()
+    );
+    assert_eq!(inside(&dir, "on-a-folder", &[], &["probe", "where"]).0, "/work");
+    assert!(cardboard(&dir, &["drop", "on-a-folder"]).status.success());
     // Where the image says its programs are, a command still finds the one it asks this side with, by its name.
     let (told, code) = inside(&dir, "a", &[], &["cardboard", "ask", "host", "pypi.org"]);
     assert!(code == Some(2) && told.contains("nobody is there to ask"), "{told}");

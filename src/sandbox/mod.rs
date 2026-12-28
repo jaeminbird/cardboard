@@ -88,6 +88,9 @@ pub struct Place<'a> {
     /// Where the layers and what is written over them are shown, and where a command starts: `/work`, or the path
     /// the folder has on this machine, so that a path which is kept out here means the same file in the sandbox.
     pub work: &'a Path,
+    /// Where a command starts, when that is not where the work is shown: the folder an image means its command to
+    /// start in. It is made in the sandbox's system where the image does not have it.
+    pub start: Option<&'a Path>,
 }
 
 /// A system that is a sandbox's own: layers that are only read, with a folder on top that takes what is written to
@@ -222,7 +225,7 @@ pub fn run(
 /// one, and a deleted one, which an overlay has to note in the folder.
 pub fn probe(keep: Option<&Path>) -> Result<(), String> {
     let work = Path::new(places::WORK);
-    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None, system: None, work }, false);
+    let mut c = bwrap(&Place { layers: &[], tools: &[], env: &[], root: None, system: None, work, start: None }, false);
     let mut script = "true";
     if let Some(keep) = keep {
         for d in ["base", "files", "work"] {
@@ -522,12 +525,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     // Where the work is shown is a place something is mounted at, and is made real as the others are: in the home
     // folder or in /tmp when it lies in one of them, which are folders of this machine's that are mounted there, and
     // else in the top of the box's system.
-    let below = |own: &str| place.work.strip_prefix(own).ok();
-    match (below("/home/user"), below("/tmp"), place.system) {
-        (Some(rest), _, _) => places::real(&home, rest, true)?,
-        (_, Some(rest), _) => places::real(&tmp, rest, true)?,
-        (_, _, Some(system)) => places::real(&system.top, place.work, true)?,
-        _ => {}
+    // The folder a command starts in is made the same way, so that it is there and no link leads out of it.
+    for folder in [Some(place.work), place.start].into_iter().flatten() {
+        let below = |own: &str| folder.strip_prefix(own).ok();
+        match (below("/home/user"), below("/tmp"), place.system) {
+            (Some(rest), _, _) => places::real(&home, rest, true)?,
+            (_, Some(rest), _) => places::real(&tmp, rest, true)?,
+            (_, _, Some(system)) => places::real(&system.top, folder, true)?,
+            _ => {}
+        }
     }
     // After the home folder and /tmp, for the same reason: mounted before them, it would lie under them.
     for l in place.layers {
@@ -538,7 +544,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         true => c.arg("--bind").arg(keep.join("files")).arg(place.work),
         false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg(place.work),
     };
-    c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.work);
+    c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.start.unwrap_or(place.work));
     // The same program under the names a command in the sandbox knows it by, and the folder its questions go
     // through.
     c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--ro-bind").arg(&exe).arg("/run/bin/cardboard");
