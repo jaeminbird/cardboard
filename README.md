@@ -14,7 +14,12 @@ $ cardboard mark fix set up                                 # sealed by a rename
 fix@1
 $ cardboard fork fix try-2                                  # a second box on the same layers
 $ cardboard back fix 1                                      # what it held at the mark, and nothing is lost
-$ cardboard drop fix try-2                                  # gone; the image and your folder were not touched
+$ cardboard in fix --ask --allow api.example.com -- agent "Fix the failing test"
+$ cardboard changed fix                                     # what the agent did to your files, which it never touched
+changed  /work/src/parse.py
+$ cardboard log fix                                         # and everything else it did, in the order it did it
+$ cardboard take fix                                        # its work, written into your folder when you say so
+$ cardboard drop fix try-2                                  # gone; the image was not touched
 ```
 
 One static program. No daemon, no root on your machine, no image to build. Linux only.
