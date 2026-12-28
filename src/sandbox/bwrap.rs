@@ -406,7 +406,17 @@ mod tests {
     fn without_a_root_the_sandbox_is_made_as_it_was() {
         let tools = [PathBuf::from("/opt/tool")];
         let work = Path::new(super::super::places::WORK);
-        let place = Place { layers: &[], tools: &tools, env: &[], root: None, system: None, work, start: None, home: &[] };
+        let place = Place {
+            layers: &[],
+            tools: &tools,
+            env: &[],
+            root: None,
+            system: None,
+            work,
+            start: None,
+            home: &[],
+            alone: false,
+        };
         let want = "--ro-bind /usr /usr\n--symlink usr/bin /bin\n--symlink usr/sbin /sbin\n--symlink usr/lib /lib\n\
                     --symlink usr/lib64 /lib64\n--proc /proc\n--dev /dev\n--ro-bind-try /etc/ld.so.cache /etc/ld.so.cache\n\
                     --ro-bind-try /etc/alternatives /etc/alternatives\n--ro-bind-try /etc/ssl /etc/ssl\n\
@@ -450,8 +460,17 @@ mod tests {
         let root = Root(dir.clone());
         let tools = [PathBuf::from("/opt/tool")];
         let work = Path::new(super::super::places::WORK);
-        let place =
-            Place { layers: &[], tools: &tools, env: &[], root: Some(&root), system: None, work, start: None, home: &[] };
+        let place = Place {
+            layers: &[],
+            tools: &tools,
+            env: &[],
+            root: Some(&root),
+            system: None,
+            work,
+            start: None,
+            home: &[],
+            alone: false,
+        };
         let d = dir.display();
         let want = format!(
             "--ro-bind {d}/.dockerenv /.dockerenv\n--symlink usr/bin /bin\n--dir /etc\n--symlink /proc/mounts /etc/mtab\n\
@@ -476,8 +495,17 @@ mod tests {
         // A link of the root that lies in the way of a tool gives way to it.
         symlink("var", dir.join("srv")).unwrap();
         let tools = [PathBuf::from("/srv/tool")];
-        let place =
-            Place { layers: &[], tools: &tools, env: &[], root: Some(&root), system: None, work, start: None, home: &[] };
+        let place = Place {
+            layers: &[],
+            tools: &tools,
+            env: &[],
+            root: Some(&root),
+            system: None,
+            work,
+            start: None,
+            home: &[],
+            alone: false,
+        };
         let shown = mounts(&bwrap(&place, false));
         assert!(shown.contains("\n--dir /srv\n--ro-bind") && !shown.contains("--symlink var"), "{shown}");
         fs::remove_dir_all(dir).unwrap();

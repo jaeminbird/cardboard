@@ -21,7 +21,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image list [--json]
   cardboard image drop NAME
 
-  cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]]
+  cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
@@ -31,6 +31,11 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       is seen in it. Without it, change nothing in DIR that the box has read while a command
                       runs. The copy shares what the files hold with DIR where the file system can do that,
                       and is a whole copy where it can't
+    --boundary landlock  for a machine that forbids namespaces, such as the inside of most containers: the
+                      box is held by Landlock and a filter on calls, and nothing is mounted. It runs this
+                      machine's programs, works on a whole copy of DIR at the path where the box is kept,
+                      and has no network, no marks and no asking yet. `cardboard machine` says whether
+                      this machine can hold such a box
   cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and wait for it. It ends with the command's exit code. Without a command,
       the one the box's image names is run, or a shell. The image's variables are the command's, but for
@@ -214,8 +219,8 @@ fn images(words: &[String]) -> Result<i32, String> {
 }
 
 fn make(words: &[String]) -> Result<i32, String> {
-    let how = "cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]]";
-    let (mut name, mut image, mut of, mut same_path, mut frozen) = (None, None, None, false, false);
+    let how = "cardboard make NAME [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock]";
+    let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
@@ -223,12 +228,14 @@ fn make(words: &[String]) -> Result<i32, String> {
             "--of" => of = Some(value(&mut words, w)?),
             "--same-path" => same_path = true,
             "--frozen" => frozen = true,
+            "--boundary" => boundary = Some(value(&mut words, w)?),
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }
     let name = name.ok_or(format!("name the box: {how}"))?;
-    boxes::make(name, image.map(String::as_str), of.map(|dir| Path::new(dir.as_str())), same_path, frozen)?;
+    let folder = of.map(|dir| Path::new(dir.as_str()));
+    boxes::make(name, image.map(String::as_str), folder, (same_path, frozen), boundary.map(String::as_str))?;
     say(&format!("made: {name}"));
     Ok(0)
 }
@@ -372,13 +379,29 @@ fn machine(json: bool) -> i32 {
         None => line("note", "a box's work as a patch: diff is not installed", ""),
     }
     // The two ways of holding a box that are still to come, so that it is known which this machine could have.
-    // SAFETY: asks the kernel for a number and hands it nothing to write to.
-    let landlock = unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, std::ptr::null::<u8>(), 0usize, 1u32) };
-    match landlock {
-        version if version > 0 => {
-            line("note", &format!("Landlock is here, in its version {version}: a box without namespaces could be held"), "")
+    // The boundary for where namespaces are forbidden, and whether this machine could hold a box by it.
+    match sandbox::landlock::there() {
+        Ok(version) => {
+            let lacks = sandbox::landlock::lacks(version).map_or(String::new(), |lacks| format!("; {lacks}"));
+            let how = "a box is held by it where namespaces are forbidden, when it is put up with --boundary landlock";
+            line("ok", &format!("Landlock is here, in its version {version}: {how}{lacks}"), "");
+            // What Landlock does not hold of a file, and what names another process, is answered by this program
+            // where it can listen for a box's calls, and refused where it can't.
+            match sandbox::landlock::answers() {
+                true => {
+                    line("ok", "in such a box, a file's mode, owner and times and a watch on it are answered outside", "")
+                }
+                false => line(
+                    "note",
+                    "in such a box, a file's mode, owner and times are not changed and nothing is watched: those calls are \
+                     refused here and not answered. Either something listens for every program's calls on this machine \
+                     already, as WSL 2 does, and the kernel takes one listener; or this machine lets no program read \
+                     another's memory; or CARDBOARD_CALLS says so",
+                    "",
+                ),
+            }
         }
-        _ => line("note", "Landlock is not here", ""),
+        Err(why) => line("note", &format!("no box can be held by Landlock: {why}"), ""),
     }
     let kvm = std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm");
     match (kvm, std::path::Path::new("/dev/kvm").exists()) {
@@ -411,6 +434,16 @@ fn run(words: &[String]) -> Result<i32, String> {
                 }
                 let system =
                     b.made.image.as_deref().map_or("this machine's programs".to_string(), |i| format!("the image {i}"));
+                if b.made.alone() {
+                    let of =
+                        b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("a copy of {}", of.display()));
+                    let at = b.made.work().display();
+                    say(&format!(
+                        "{}  {}  held by Landlock, on this machine's programs, with {of} at {at}",
+                        b.name, b.made.made
+                    ));
+                    continue;
+                }
                 let copied = if b.made.frozen.is_some() { "a copy of " } else { "" };
                 let work =
                     b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));
@@ -447,7 +480,10 @@ fn run(words: &[String]) -> Result<i32, String> {
         "history" if rest.len() == 1 => {
             let lines = boxes::history(&rest[0])?;
             if lines.is_empty() {
-                eprintln!("{} has no marks yet: `cardboard mark {}` makes one", rest[0], rest[0]);
+                match boxes::all()?.iter().any(|b| b.name == rest[0] && b.made.alone()) {
+                    true => eprintln!("{} is held by Landlock, and such a box has no marks yet", rest[0]),
+                    false => eprintln!("{} has no marks yet: `cardboard mark {}` makes one", rest[0], rest[0]),
+                }
             }
             for line in lines {
                 say(&line);
@@ -526,7 +562,12 @@ fn run(words: &[String]) -> Result<i32, String> {
                         into.display()
                     ));
                 }
-                let (written, deleted) = cardboard::changed::take(&changes.work, &into)?;
+                // A box that works on a copy holds its work against the folder it goes into.
+                let elsewhere = changes.into_another(&into)?;
+                let (written, deleted) = cardboard::changed::take(elsewhere.as_ref().unwrap_or(&changes.work), &into)?;
+                if elsewhere.is_none() {
+                    changes.taken()?;
+                }
                 let files = cardboard::count::of(written, "file");
                 say(&format!("taken out of {name} into {}: {files} written, {deleted} deleted", into.display()));
                 Ok(0)

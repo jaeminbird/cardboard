@@ -106,6 +106,11 @@ static TOOLS: [Tool; 20] = [
                 "boolean",
                 "Stand on a copy of the folder as it is now: what changes in the folder later is not seen.",
             ),
+            Takes(
+                "boundary",
+                "string",
+                "`landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image, network or marks.",
+            ),
         ],
         needs: &["name"],
     },
@@ -345,6 +350,9 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                 if flag(name)? {
                     words.push(option.into());
                 }
+            }
+            if let Some(boundary) = text("boundary")? {
+                words.extend(["--boundary".to_string(), boundary]);
             }
         }
         "box_run" | "box_start" => {

@@ -147,11 +147,15 @@ pub fn dispatch(words: &[String]) -> i32 {
         _ => (Who::User, words),
     };
     match words {
+        // Whether a process on this machine may have a listener for its calls.
+        [flag] if flag == "--listens" => super::landlock::listens(),
         [plan] => main(plan),
         [dashes, command @ ..] if dashes == "--" => enter(command, &Way::None, who),
         [flag, resolver, dashes, command @ ..] if flag == "--resolver" && dashes == "--" => {
             enter(command, &Way::Resolver(resolver), who)
         }
+        // A command that is held by Landlock and the filter alone, with no sandbox around it to be the first program of.
+        [flag, held @ ..] if flag == "--held" => super::landlock::enter(held),
         // The process that makes sockets in a sandbox's network, for its list of hosts.
         [flag, file] if flag == "--agent" => file.parse().map_or(4, super::direct::agent),
         [flag, file, dashes, command @ ..] if flag == "--proxy" && dashes == "--" => match file.parse() {

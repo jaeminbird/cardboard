@@ -135,7 +135,10 @@ own is too old or missing.
 
 ## Not there yet
 
-A boundary for machines that forbid namespaces, and a machine of its own for code you do not trust at all.
+A machine of its own for code you do not trust at all. And the boundary for machines that forbid namespaces is
+begun and not whole: `cardboard make NAME --of DIR --boundary landlock` puts up a box that is held by Landlock,
+with no network and no marks yet, and not yet where there is no cgroup to be had, see
+[`docs/boundary.md`](docs/boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock).
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 
 ## Licence
