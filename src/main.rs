@@ -19,14 +19,17 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image list
   cardboard image drop NAME
 
-  cardboard make NAME [--image IMAGE] [--of DIR]
+  cardboard make NAME [--image IMAGE] [--of DIR [--same-path]]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
+    --same-path       DIR is shown at the path it has on this machine, in place of /work, and commands start
+                      there: a path that an agent or an editor holds means the same file in the box
   cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and wait for it. It ends with the command's exit code. Without a command,
       the one the box's image names is run, or a shell. The image's variables are the command's, under
-      the ones given here
+      the ones given here. Standard input and output are the command's alone: cardboard reads nothing
+      and writes nothing there, and says what it has to say on standard error
     --as-root         the command is root in the box: it may install packages and change the box's system,
                       and what it changes is the box's own. Needs a box with an image
     --network         a way out to the network. Without it there is none
@@ -103,18 +106,20 @@ fn images(words: &[String]) -> Result<i32, String> {
 }
 
 fn make(words: &[String]) -> Result<i32, String> {
-    let (mut name, mut image, mut of) = (None, None, None);
+    let how = "cardboard make NAME [--image IMAGE] [--of DIR [--same-path]]";
+    let (mut name, mut image, mut of, mut same_path) = (None, None, None, false);
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
             "--image" => image = Some(value(&mut words, w)?),
             "--of" => of = Some(value(&mut words, w)?),
+            "--same-path" => same_path = true,
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
-            _ => return Err(format!("don't know `{w}`: cardboard make NAME [--image IMAGE] [--of DIR]")),
+            _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }
-    let name = name.ok_or("name the box: cardboard make NAME [--image IMAGE] [--of DIR]")?;
-    boxes::make(name, image.map(String::as_str), of.map(|dir| Path::new(dir.as_str())))?;
+    let name = name.ok_or(format!("name the box: {how}"))?;
+    boxes::make(name, image.map(String::as_str), of.map(|dir| Path::new(dir.as_str())), same_path)?;
     say(&format!("made: {name}"));
     Ok(0)
 }
@@ -276,7 +281,9 @@ fn run(words: &[String]) -> Result<i32, String> {
                 let system =
                     b.made.image.as_deref().map_or("this machine's programs".to_string(), |i| format!("the image {i}"));
                 let work = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| of.display().to_string());
-                say(&format!("{}  {}  on {system}, with {work} at /work", b.name, b.made.made));
+                let at =
+                    if b.made.shown.is_some() { "its own path".to_string() } else { b.made.work().display().to_string() };
+                say(&format!("{}  {}  on {system}, with {work} at {at}", b.name, b.made.made));
             }
             Ok(0)
         }

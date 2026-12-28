@@ -1,0 +1,65 @@
+# An agent in a box
+
+A box is made to be the place an agent itself runs. The agent, the tools it starts and the servers it talks to
+are then all in the box and behind [the gate](gate.md), and none of them runs on your machine outside it.
+
+```console
+$ cardboard make fix --image node:24 --of ~/code/app --same-path
+$ cardboard in fix --allow api.example.com -- agent "Fix the failing test"
+```
+
+## The folder at its own path
+
+`cardboard make NAME --of DIR --same-path` shows the folder at the path it has on your machine, in place of
+`/work`, and commands start there.
+
+- **Why.** An editor that starts an agent sends it paths as the editor knows them. An agent writes paths into its
+  own records, and a compiler into its messages. With the folder at the same path in the box, each of those means
+  the same file on both sides.
+- **What the box writes still never reaches the folder.** It is the same layer of the box's own, shown at another
+  place. Marks, forks and going back work as they do at `/work`, and a fork shows the folder at the same path.
+- **The rest of your machine is not there.** The home folder in a box is `/home/user`, whatever yours is, and it
+  is the box's own.
+- **Where it can't be.** A box has a system of its own, so a folder is not shown at `/`, `/home`, `/home/user`
+  or `/tmp`, nor at or in `/usr`, `/etc`, `/run`, `/proc`, `/dev`, `/sys`, `/bin`, `/sbin`, `/lib` or `/lib64`.
+  A folder that lies in `/tmp` or in `/home/user` is shown, with the box's own `/tmp` or home folder around it.
+  `--tool DIR` can't name a folder that holds the work or lies in it.
+
+## A program that speaks over standard input and output
+
+An editor starts an agent, and an agent starts an MCP server, as a program whose standard input and output carry
+a protocol. In a box that is the same command line with a few words in front:
+
+```json
+{ "command": "cardboard", "args": ["in", "fix", "--", "the-server", "--stdio"] }
+```
+
+- **Standard input and output are the command's alone.** cardboard reads nothing from the one and writes nothing
+  to the other. Bytes go through as they are.
+- **What cardboard has to say goes to standard error,** when the command has ended: a limit that was gone over,
+  hosts that were asked for and refused, which values were put into how many requests.
+- **It ends as the command ends:** with its exit code, or with 128 and the number of the signal that ended it.
+- **When its input is closed, the command sees the end of it** and can finish as it would anywhere.
+- **A stop sent to cardboard ends everything in the box at once.** Ctrl-C, `kill` and a terminal that goes away
+  are not passed on for the command to answer. Close its input to let it finish by itself.
+- **A terminal of its own, when there is one.** If cardboard's input and output are both a terminal, the command
+  gets a terminal of the box's own. If either is a pipe or a file, it gets them as they are.
+- **A second command joins.** While the agent runs, `cardboard in fix -- COMMAND` runs beside it: the same files,
+  the same network, the same limits.
+
+## What an agent keeps
+
+- **Its home folder,** `/home/user`, is kept between the commands of a box and goes with the box. A mark does not
+  seal it and going back does not change it. A fork starts with an empty one.
+- **A key for its model** is best named with `--secret NAME@HOST`: the agent then holds a stand-in, and the value
+  is put in on the way to that host. That works for a key that is sent in a header or in the address. A sign-in
+  that lives in a file in your own home folder is not in the box.
+
+## What has been run
+
+The tests run a program in a box that hands on what it reads, with every value a byte can have and more bytes than
+a pipe holds, as the first command of a box and as one that joins. The `box` job of CI runs Python in a real image
+at the folder's own path, beside Docker and Podman; [`measured.md`](measured.md) has its timings.
+
+No agent has been run in a box from start to end yet. What one needs that is missing is not known until that is
+done, and it is the next thing to do.

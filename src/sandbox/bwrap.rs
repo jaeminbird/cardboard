@@ -150,8 +150,9 @@ impl Root {
     }
 
     /// The root at `/`, read-only, around the places that are the sandbox's own and around the tools.
-    fn show(&self, c: &mut Command, tools: &[PathBuf]) {
-        let own: Vec<PathBuf> = OWN.iter().map(PathBuf::from).chain(tools.iter().cloned()).collect();
+    fn show(&self, c: &mut Command, tools: &[PathBuf], work: &Path) {
+        let own: Vec<PathBuf> =
+            OWN.iter().map(PathBuf::from).chain(tools.iter().cloned()).chain([work.to_path_buf()]).collect();
         under(c, &self.0, Path::new("/"), &own);
         // The sandbox's first program writes there, also under a root that has no such folder.
         c.args(["--dir", "/etc"]);
@@ -316,7 +317,7 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
                 c.args(["--uid", "0", "--gid", "0"]);
             }
         }
-        (None, Some(root)) => root.show(&mut c, place.tools),
+        (None, Some(root)) => root.show(&mut c, place.tools, place.work),
         (None, None) => {
             c.args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin"]);
             c.args(["--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64"]);
@@ -337,23 +338,30 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
         }
     }
     c.args(["--tmpfs", "/tmp", "--dir", "/home/user"]);
-    let mut path = String::from("/work/bin:/work/.venv/bin:/work/node_modules/.bin");
+    // The programs a project keeps for itself come first. A folder with a colon in its path can't be named in a list
+    // that colons divide, and is left out.
+    let work = place.work.to_string_lossy();
+    let mut path: Vec<String> = match work.contains(':') {
+        true => vec![],
+        false => vec![format!("{work}/bin"), format!("{work}/.venv/bin"), format!("{work}/node_modules/.bin")],
+    };
     for t in place.tools {
         c.arg("--ro-bind").arg(t).arg(t);
         let bin = if t.ends_with("bin") { t.clone() } else { t.join("bin") };
-        path.push_str(&format!(":{}", bin.display()));
+        path.push(bin.display().to_string());
         if t.ends_with(".rustup") {
             c.arg("--setenv").arg("RUSTUP_HOME").arg(t);
         }
     }
     // A root keeps programs in more folders than a host whose /bin and /sbin are its /usr/bin: Alpine's `apk` is in
     // /sbin. These six are what a container is given when its image names none.
-    path.push_str(match place.root.is_some() || place.system.is_some() {
-        true => ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        false => ":/usr/local/bin:/usr/bin:/bin",
+    path.push(match place.root.is_some() || place.system.is_some() {
+        true => "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
+        false => "/usr/local/bin:/usr/bin:/bin".into(),
     });
     // Last, so that nothing of the copy's or the system's is hidden by it: where a copy finds `verdict`.
-    path.push_str(":/run/bin");
+    path.push("/run/bin".into());
+    let path = path.join(":");
     for (k, v) in [("PATH", path.as_str()), ("HOME", "/home/user"), ("LANG", "C.UTF-8"), ("TMPDIR", "/tmp")] {
         c.args(["--setenv", k, v]);
     }
@@ -392,7 +400,8 @@ mod tests {
     #[test]
     fn without_a_root_the_sandbox_is_made_as_it_was() {
         let tools = [PathBuf::from("/opt/tool")];
-        let place = Place { layers: &[], tools: &tools, env: &[], root: None, system: None };
+        let work = Path::new(super::super::places::WORK);
+        let place = Place { layers: &[], tools: &tools, env: &[], root: None, system: None, work };
         let want = "--ro-bind /usr /usr\n--symlink usr/bin /bin\n--symlink usr/sbin /sbin\n--symlink usr/lib /lib\n\
                     --symlink usr/lib64 /lib64\n--proc /proc\n--dev /dev\n--ro-bind-try /etc/ld.so.cache /etc/ld.so.cache\n\
                     --ro-bind-try /etc/alternatives /etc/alternatives\n--ro-bind-try /etc/ssl /etc/ssl\n\
@@ -402,6 +411,14 @@ mod tests {
                     --tmpfs /tmp\n--dir /home/user\n--ro-bind /opt/tool /opt/tool";
         assert_eq!(mounts(&bwrap(&place, true)), want);
         let path = "/work/bin:/work/.venv/bin:/work/node_modules/.bin:/opt/tool/bin:/usr/local/bin:/usr/bin:/bin:/run/bin";
+        assert!(words(&bwrap(&place, false)).windows(2).any(|w| w[0] == "PATH" && w[1] == path));
+        // With the folder at a path of its own, the programs a project keeps for itself are looked for there.
+        let place = Place { work: Path::new("/home/me/app"), ..place };
+        let path = "/home/me/app/bin:/home/me/app/.venv/bin:/home/me/app/node_modules/.bin:/opt/tool/bin:\
+                    /usr/local/bin:/usr/bin:/bin:/run/bin";
+        assert!(words(&bwrap(&place, false)).windows(2).any(|w| w[0] == "PATH" && w[1] == path));
+        let place = Place { work: Path::new("/home/me/a:b"), ..place };
+        let path = "/opt/tool/bin:/usr/local/bin:/usr/bin:/bin:/run/bin";
         assert!(words(&bwrap(&place, false)).windows(2).any(|w| w[0] == "PATH" && w[1] == path));
     }
 
@@ -420,7 +437,8 @@ mod tests {
         symlink("/proc/mounts", dir.join("etc/mtab")).unwrap();
         let root = Root(dir.clone());
         let tools = [PathBuf::from("/opt/tool")];
-        let place = Place { layers: &[], tools: &tools, env: &[], root: Some(&root), system: None };
+        let work = Path::new(super::super::places::WORK);
+        let place = Place { layers: &[], tools: &tools, env: &[], root: Some(&root), system: None, work };
         let d = dir.display();
         let want = format!(
             "--ro-bind {d}/.dockerenv /.dockerenv\n--symlink usr/bin /bin\n--dir /etc\n--symlink /proc/mounts /etc/mtab\n\
@@ -445,7 +463,7 @@ mod tests {
         // A link of the root that lies in the way of a tool gives way to it.
         symlink("var", dir.join("srv")).unwrap();
         let tools = [PathBuf::from("/srv/tool")];
-        let place = Place { layers: &[], tools: &tools, env: &[], root: Some(&root), system: None };
+        let place = Place { layers: &[], tools: &tools, env: &[], root: Some(&root), system: None, work };
         let shown = mounts(&bwrap(&place, false));
         assert!(shown.contains("\n--dir /srv\n--ro-bind") && !shown.contains("--symlink var"), "{shown}");
         fs::remove_dir_all(dir).unwrap();

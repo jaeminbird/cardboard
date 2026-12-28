@@ -20,8 +20,11 @@ use std::path::{Path, PathBuf};
 pub struct Made {
     /// The image its system is from. Without one it sees this machine's programs, read-only.
     pub image: Option<String>,
-    /// The folder shown at `/work`, under the box's own writes. Without one `/work` starts empty.
+    /// The folder the box works on, shown under the box's own writes. Without one the box starts with an empty one.
     pub of: Option<PathBuf>,
+    /// Where that folder is shown in the box, when it is not `/work`: the path it has on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<PathBuf>,
     pub made: String,
     /// Every mark this box has made or was forked with, in the order they were made.
     #[serde(default)]
@@ -48,6 +51,11 @@ pub struct Mark {
 const DEEPEST: usize = 100;
 
 impl Made {
+    /// Where the box shows what it works on, and where its commands start.
+    pub fn work(&self) -> &Path {
+        self.shown.as_deref().unwrap_or(Path::new(sandbox::places::WORK))
+    }
+
     /// The marks the tops lie over, the oldest first.
     fn under(&self) -> Vec<&Mark> {
         let (mut chain, mut next) = (vec![], self.at);
@@ -95,8 +103,8 @@ fn found(name: &str) -> Result<Found, String> {
     Ok(Found { name: name.to_string(), dir, made })
 }
 
-/// Puts a box up.
-pub fn make(name: &str, image: Option<&str>, of: Option<&Path>) -> Result<(), String> {
+/// Puts a box up. With `same_path` the folder is shown at the path it has on this machine, in place of `/work`.
+pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool) -> Result<(), String> {
     let dir = at(name)?;
     if dir.join("box.json").exists() {
         return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
@@ -127,12 +135,22 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>) -> Result<(), St
         }
         None => None,
     };
+    let shown = match (same_path, &of) {
+        (false, _) => None,
+        (true, Some(folder)) => {
+            sandbox::places::shown(folder).map_err(|why| format!("--same-path: {why}"))?;
+            Some(folder.clone())
+        }
+        (true, None) => {
+            return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
+        }
+    };
     store::remove(&dir);
     for part in ["files", "work", "home", "system/top", "system/work"] {
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     // Written last: a box without it was never put up.
-    save(&dir, &Made { image, of, made: store::now(), marks: vec![], at: None })
+    save(&dir, &Made { image, of, shown, made: store::now(), marks: vec![], at: None })
 }
 
 /// A box that nothing runs in, held for as long as the lock lives.
@@ -157,8 +175,9 @@ fn made_anew(folder: &Path) -> bool {
 }
 
 /// Takes out of a system's top what the sandbox put there for itself: the empty files it lays its own over, and the
-/// folders it mounts in, where nothing else is in them. What is left is what the box's commands wrote.
-fn without_the_sandboxes_own(top: &Path) {
+/// folders it mounts in, the one the work is shown at among them, where nothing else is in them. What is left is
+/// what the box's commands wrote.
+fn without_the_sandboxes_own(top: &Path, work: &Path) {
     use crate::sandbox::places;
     let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
     for file in places::FILES.iter().copied().chain(lists) {
@@ -169,8 +188,9 @@ fn without_the_sandboxes_own(top: &Path) {
     }
     // Deepest first. A folder that still holds something is not removed, and neither is one that was made anew
     // over the layers below: taking that away would bring back what it hid.
-    let mut folders: Vec<PathBuf> =
-        places::FOLDERS.iter().flat_map(|f| Path::new(f).ancestors().map(PathBuf::from)).collect();
+    let work = work.strip_prefix("/").unwrap_or(work);
+    let mounted = places::FOLDERS.iter().map(Path::new).chain([work]);
+    let mut folders: Vec<PathBuf> = mounted.flat_map(|f| f.ancestors().map(PathBuf::from)).collect();
     folders.retain(|f| !f.as_os_str().is_empty());
     folders.sort_by_key(|f| std::cmp::Reverse(f.components().count()));
     folders.dedup();
@@ -187,7 +207,7 @@ fn without_the_sandboxes_own(top: &Path) {
 fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let dir = &found.dir;
     let (system, work) = (dir.join("system/top"), dir.join("files"));
-    without_the_sandboxes_own(&system);
+    without_the_sandboxes_own(&system, found.made.work());
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
     let (has_system, has_work) = (holds(&system), holds(&work));
     if !has_system && !has_work {
@@ -251,8 +271,8 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     }
     // The fork knows the marks it stands on, and none of the first box's other ones.
     let marks = found.made.under().into_iter().cloned().collect();
-    let made =
-        Made { image: found.made.image.clone(), of: found.made.of.clone(), made: store::now(), marks, at: found.made.at };
+    let Made { image, of, shown, at, .. } = &found.made;
+    let made = Made { image: image.clone(), of: of.clone(), shown: shown.clone(), made: store::now(), marks, at: *at };
     save(&dir, &made)
 }
 
@@ -350,6 +370,15 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         ));
     }
     let allow = way_out(room)?;
+    let work = made.work();
+    if let Some(tool) = room.tools.iter().find(|tool| tool.starts_with(work) || work.starts_with(tool)) {
+        return Err(format!(
+            "--tool {}: {name} shows what it works on at {}, and the two would lie over each other; give a folder \
+             that is apart from it",
+            tool.display(),
+            work.display()
+        ));
+    }
     let cg = Cgroups::claim()?;
     sandbox::check()?;
     // One sandbox for a box: two would both mount its tops. While a command runs in it, another one joins that
@@ -366,7 +395,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
                      network are the first one's, so leave out {option}"
                 ));
             }
-            let joined = sandbox::join(&cgroup, &room.env, command).map_err(|e| format!("joining {name}: {e}"))?;
+            let joined = sandbox::join(&cgroup, work, &room.env, command).map_err(|e| format!("joining {name}: {e}"))?;
             if let Some(mb) = joined.over_memory {
                 eprintln!("{name} went over its {mb} MB of memory");
             }
@@ -416,7 +445,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         (true, false) => &settings.command[..],
         (true, true) => &shell[..],
     };
-    let place = Place { layers: &layers, tools: &room.tools, env: &env, root: None, system: system.as_ref() };
+    let place = Place { layers: &layers, tools: &room.tools, env: &env, root: None, system: system.as_ref(), work };
     // Each value's stand-in is the box's own and the same for every command in it.
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;

@@ -203,8 +203,9 @@ fn stopped_for_memory(events: &File) -> u64 {
 }
 
 /// Runs a command in the sandbox whose cgroup this is, with the first command's variables and these on top, and waits
-/// for it. This process must be able to move itself into that cgroup, and must not have started a thread.
-pub fn join(cgroup: &Path, env: &[(String, String)], command: &[String]) -> Result<Joined, String> {
+/// for it. It starts in `work`, where the sandbox shows what it works on. This process must be able to move itself
+/// into that cgroup, and must not have started a thread.
+pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[String]) -> Result<Joined, String> {
     let (program, args) = command.split_first().ok_or("no command")?;
     // Before anything else is opened, and while this process is still outside the sandbox: the sandbox ends this
     // process with itself, and what watches the terminal is then the one to put it back.
@@ -246,7 +247,7 @@ pub fn join(cgroup: &Path, env: &[(String, String)], command: &[String]) -> Resu
     fs::write(cgroup.join("cgroup.procs"), std::process::id().to_string()).map_err(during("joining its cgroup"))?;
     way.go()?;
     let mut c = Command::new(program);
-    c.args(args).env_clear().envs(given).envs(env.iter().cloned()).current_dir("/work");
+    c.args(args).env_clear().envs(given).envs(env.iter().cloned()).current_dir(work);
     if let Some(terminal) = &terminal {
         let [keys, out, err] = terminal.stdio().map_err(during("a terminal for the command"))?;
         c.stdin(keys).stdout(out).stderr(err);

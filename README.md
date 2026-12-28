@@ -42,6 +42,9 @@ it.
 - **What an image says of itself is honoured:** its variables, and the command that `cardboard in NAME` runs when
   you give none.
 - **A second command joins a running box:** the same files, network and limits.
+- **A place for the agent itself to run.** With `--same-path` your folder is at the path it has on your machine,
+  and a command's standard input and output are its own, so an editor or a harness starts an agent or an MCP
+  server as `cardboard in NAME -- PROGRAM`. See [`docs/agents.md`](docs/agents.md).
 
 What holds a box, and what a box is not, is in [`docs/boundary.md`](docs/boundary.md).
 
@@ -55,7 +58,10 @@ Two rounds on hosted runners, from an image's name to a command in it with the i
 | Python 3.13, slim | 4 | 1.64 s, 1.67 s | 4.57 s, 4.10 s |
 | Node 24 | 8 | 7.82 s, 6.33 s | 29.1 s, 49.2 s |
 
-A second box on a fetched image and its first command took 0.02 to 0.11 s, where `docker run` took 0.18 to 0.26 s. A mark
+A second box on a fetched image and its first command took 0.02 to 0.11 s, where `docker run` took 0.18 to 0.26 s.
+Twenty commands one after the other in a box that stands took 1.0 s, where `docker run` took 8.5 s and `podman run`
+3.5 s; beside a program that is running they took 0.26 s, where `docker exec` took 1.0 s and `podman exec` 4.7 s
+(one round, on a hosted runner). A mark
 of 4,000 files and 200 MB took 0.019 s, and a fork 0.005 s. Work inside the sandbox ran at 1.09 to 1.25 times the
 speed of no sandbox across three machines, where Docker ran at 1.18 to 1.36 times, gVisor at 3.6 times and
 Sandlock at 9 to 19 times. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken

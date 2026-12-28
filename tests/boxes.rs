@@ -502,3 +502,101 @@ fn a_mark_seals_what_a_box_wrote_and_a_fork_stands_on_it() {
     assert!(cardboard(&dir, &["drop", "b"]).status.success());
     assert_eq!(layers(), 0);
 }
+
+/// A command in a box that is given these bytes to read: what it wrote, what was said beside it, and how it ended.
+fn fed(dir: &Path, name: &str, command: &[&str], bytes: &[u8]) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut c = Command::new(&built().0);
+    c.args([&["in", name, "--"][..], command].concat());
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let (mut input, bytes) = (child.stdin.take().unwrap(), bytes.to_vec());
+    // Written beside the reading: more than a pipe holds would never be taken otherwise.
+    let writer = std::thread::spawn(move || {
+        let _ = input.write_all(&bytes);
+    });
+    let o = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    o
+}
+
+#[test]
+fn a_folder_is_shown_at_its_own_path_and_a_commands_input_and_output_are_its_own() {
+    let dir = base("same");
+    let (linux, repo) = (dir.join("linux"), fs::canonicalize(dir.join("repo")).unwrap());
+    let at = repo.to_str().unwrap();
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert_eq!(said(&["make", "a", "--image", "small", "--of", at, "--same-path"]), ("made: a".to_string(), Some(0)));
+
+    // A command starts in the folder, at the path the folder has out here, and reads and writes it there. What it
+    // writes is the box's, as it is at /work, and at /work there is nothing.
+    assert_eq!(probe("a", &["where"]), at);
+    assert_eq!(probe("a", &["read", &format!("{at}/said")]), "from the folder");
+    assert_eq!(probe("a", &["write", &format!("{at}/new"), "by the box"]), "written");
+    assert_eq!(probe("a", &["there", "/work/said"]), "false");
+    assert!(!repo.join("new").exists(), "what the box wrote reached the folder");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "where"]).0, at);
+    let listed = said(&["list"]).0;
+    assert!(listed.ends_with(&format!("on the image small, with {at} at its own path")), "{listed}");
+    // The folders that lead to it were made in the box's system for the mount, and are no part of what a mark seals.
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    let layers = dir.join("data/cardboard/layers");
+    let sealed: Vec<PathBuf> = fs::read_dir(&layers).unwrap().map(|layer| layer.unwrap().path()).collect();
+    assert!(sealed.len() == 1 && sealed[0].join("work/new").exists() && !sealed[0].join("system").exists(), "{sealed:?}");
+    // A fork shows it at the same path, and so does a command that joins a running one.
+    assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
+    assert_eq!(probe("b", &["read", &format!("{at}/new")]), "by the box");
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    assert_eq!(probe("a", &["where"]), at);
+
+    // What a command is given to read is what it reads, and what it writes is all there is on standard output:
+    // every byte there is, and more of them than a pipe holds. A command that joins is given the same.
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
+    let o = fed(&dir, "a", &["/bin/probe", "pass"], &bytes);
+    assert!(o.stdout == bytes && o.stderr.is_empty() && o.status.code() == Some(0), "joined: {}", err(&o));
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    let o = fed(&dir, "a", &["/bin/probe", "pass"], &bytes);
+    assert!(o.stdout == bytes && o.stderr.is_empty() && o.status.code() == Some(0), "{}", err(&o));
+    // It ends as the command ends, and cardboard adds no word of its own to either.
+    let o = fed(&dir, "a", &["/bin/probe", "end", "7"], b"");
+    assert!(o.stdout.is_empty() && o.stderr.is_empty() && o.status.code() == Some(7), "{}", err(&o));
+
+    // A box on this machine's programs shows the folder the same way.
+    assert!(cardboard(&dir, &["make", "plain", "--of", at, "--same-path"]).status.success());
+    assert_eq!(inside(&dir, "plain", &[], &["sh", "-c", "pwd && cat said"]).0, format!("{at}\nfrom the folder"));
+    // A folder in /tmp lies in the box's own /tmp, which is still the box's around it.
+    let tmp = std::env::temp_dir().join(format!("cardboard-same-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let tmp = fs::canonicalize(&tmp).unwrap();
+    fs::write(tmp.join("said"), "from a folder in /tmp\n").unwrap();
+    assert!(
+        cardboard(&dir, &["make", "t", "--image", "small", "--of", tmp.to_str().unwrap(), "--same-path"]).status.success()
+    );
+    assert_eq!(probe("t", &["where"]), tmp.to_str().unwrap());
+    assert_eq!(probe("t", &["read", "said"]), "from a folder in /tmp");
+    assert_eq!(probe("t", &["write", "/tmp/beside", "the box's own"]), "written");
+    assert!(!Path::new("/tmp/beside").exists());
+
+    let outer = dir.to_str().unwrap();
+    for (words, why) in [
+        (vec!["make", "x", "--same-path"], "name the folder with --of"),
+        (vec!["make", "x", "--of", "/usr/bin", "--same-path"], "/usr/bin lies in /usr, which is a box's own"),
+        (vec!["make", "x", "--of", "/", "--same-path"], "would lie over /proc"),
+        (vec!["in", "a", "--tool", outer, "--", "true"], "the two would lie over each other"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    assert!(cardboard(&dir, &["drop", "a", "b", "plain", "t"]).status.success());
+    fs::remove_dir_all(&tmp).unwrap();
+}
