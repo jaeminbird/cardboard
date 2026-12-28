@@ -45,14 +45,89 @@ pub struct Mark {
     pub layer: String,
     pub when: String,
     pub label: Option<String>,
+    /// A layer that holds this mark and every mark that leads up to it, laid together. A box whose tops lie over
+    /// this mark stands on that one layer in place of all of theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole: Option<String>,
 }
+
+/// When a box's marks are laid together to keep its stack short, its latest ones stay apart, so many of them: a
+/// box goes back to those most often, and laying together is done again the sooner the fewer stay.
+const APART: usize = 8;
 
 /// No more requests of one command than this get a line of their own in the box's record.
 const REQUESTS_KEPT: usize = 10_000;
 
-/// No more layers than this lie under one top, the parts of the image and the marks together. An overlay takes its
-/// layers as one line of text of a fixed length: 100 were mounted in the experiments and 400 were not.
-const DEEPEST: usize = 100;
+/// An overlay is handed its layers as one line of text, with the folders it writes to, and the line has to fit into
+/// one page of memory: 4096 bytes on the machines this runs on. So how many layers lie under one top is a matter of
+/// how long their paths are, not of how many they are: about fifty in a store under a home folder. In the
+/// experiments 100 were mounted and 400 were not, with shorter paths. No more of the page than this is used.
+const LINE: usize = 3900;
+
+/// A path as long as bubblewrap writes it into that line: from where bubblewrap sees this machine's files, and with
+/// a mark in front of each character that would end a path there.
+fn written(path: &Path) -> usize {
+    let text = path.as_os_str().as_encoded_bytes();
+    "/oldroot".len() + text.len() + text.iter().filter(|byte| b"\\:,".contains(byte)).count()
+}
+
+/// What a box's tops lie over, the lowest first: for its system the parts of its image and what its marks sealed of
+/// the system, and for its work the folder and what its marks sealed of the work.
+fn stood_on(made: &Made) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
+    let mut system = match &made.image {
+        Some(image) => image::layers(image)?,
+        None => vec![],
+    };
+    let mut work: Vec<PathBuf> = made.of.iter().cloned().collect();
+    for id in made.stands_on() {
+        let kept = layer(id)?;
+        if made.image.is_some() && kept.join("system").is_dir() {
+            system.push(kept.join("system"));
+        }
+        if kept.join("work").is_dir() {
+            work.push(kept.join("work"));
+        }
+    }
+    Ok((system, work))
+}
+
+/// Whether one top lies over what a box stands on, with so many more layers of marks: whether the line an overlay
+/// is handed for its system, and the one for its work, each fit.
+fn fits(found: &Found, more: usize) -> Result<bool, String> {
+    let (system, work) = stood_on(&found.made)?;
+    let another = written(&layer("0123456789abcdef")?.join("system")) + 1;
+    let line = |layers: &[PathBuf], top: &str, beside: &str| {
+        let around = "upperdir=,workdir=,lowerdir=,userxattr".len()
+            + written(&found.dir.join(top))
+            + written(&found.dir.join(beside));
+        around + layers.iter().map(|layer| written(layer) + 1).sum::<usize>() + more * another
+    };
+    Ok(line(&system, "system/top", "system/work") <= LINE && line(&work, "files", "work") <= LINE)
+}
+
+/// Makes a box stand on few enough layers for one top to lie over them and so many more: its older marks are laid
+/// together, first but for the latest few, and then all of them. Where that is not enough, it is the image.
+fn make_room(found: &mut Found, more: usize) -> Result<(), String> {
+    let mut why = String::new();
+    for apart in [APART, 0] {
+        if fits(found, more)? {
+            return Ok(());
+        }
+        if let Err(e) = lay_together(found, apart) {
+            why = format!(" Its older marks could not be laid together: {e}.");
+            break;
+        }
+    }
+    if fits(found, more)? {
+        return Ok(());
+    }
+    Err(format!(
+        "{} stands on more layers than one top lies over: they are handed to an overlay as one line of text, and the \
+         parts of its image with its marks make too long a one.{why} Go back to an earlier mark, or put a box up on an \
+         image of fewer parts",
+        found.name
+    ))
+}
 
 impl Made {
     /// The marks that lead up to a mark, the oldest first, with the mark itself last. None for no mark at all.
@@ -77,6 +152,15 @@ impl Made {
     /// The marks the tops lie over, the oldest first.
     fn under(&self) -> Vec<&Mark> {
         self.up_to(self.at)
+    }
+
+    /// The layers of marks that the tops lie over, the lowest first: from the latest mark that has everything up
+    /// to it in one layer, that layer and the layers of the marks after it.
+    fn stands_on(&self) -> Vec<&str> {
+        let chain = self.under();
+        let whole = chain.iter().rposition(|mark| mark.whole.is_some());
+        let apart = chain[whole.map_or(0, |at| at + 1)..].iter().map(|mark| mark.layer.as_str());
+        whole.and_then(|at| chain[at].whole.as_deref()).into_iter().chain(apart).collect()
     }
 }
 
@@ -230,7 +314,7 @@ fn without_the_sandboxes_own(top: &Path, work: &Path) {
 /// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it. None when it has
 /// written nothing.
 fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
-    let dir = &found.dir;
+    let dir = &found.dir.clone();
     let (system, work) = (dir.join("system/top"), dir.join("files"));
     without_the_sandboxes_own(&system, found.made.work());
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
@@ -238,14 +322,8 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     if !has_system && !has_work {
         return Ok(None);
     }
-    let parts = found.made.image.as_deref().map_or(0, |image| image::layers(image).map_or(0, |layers| layers.len()));
-    if parts + found.made.under().len() >= DEEPEST {
-        return Err(format!(
-            "{} stands on {DEEPEST} layers, the parts of its image and its marks together, which is as many as one top \
-             lies over; go back to an earlier mark",
-            found.name
-        ));
-    }
+    // Room for the layer this mark adds, before anything is moved.
+    make_room(found, 1)?;
     let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
     let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
     let kept = layer(&id)?;
@@ -264,7 +342,8 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     }
     // A file that runs as its owner would run as this user out here. In a layer nobody is to find one.
     let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&kept).output();
-    let mark = Mark { n, parent: found.made.at, layer: id.clone(), when: store::now(), label: label.map(String::from) };
+    let label_kept = label.map(String::from);
+    let mark = Mark { n, parent: found.made.at, layer: id.clone(), when: store::now(), label: label_kept, whole: None };
     let over = mark.parent;
     found.made.marks.push(mark);
     found.made.at = Some(n);
@@ -275,6 +354,51 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
         json!({"n": n, "over": over, "label": label, "layer": id, "written": written, "deleted": deleted, "paths": paths});
     keep(dir, &found.name, "mark", line);
     Ok(Some(n))
+}
+
+/// Lays the marks a box stands on together as one layer, but for the latest `apart`, and notes that layer on the
+/// last mark it holds. The marks and their own layers stay, so that the box can go back to each of them. The files are
+/// copied, which is what a mark otherwise never does: where the file system can, the copies share what they hold.
+fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
+    let chain: Vec<Mark> = found.made.under().into_iter().cloned().collect();
+    let Some(last) = chain.len().checked_sub(apart + 1).filter(|last| chain[*last].whole.is_none()) else { return Ok(()) };
+    // From the layer that holds everything up to an earlier mark, where there is one.
+    let whole = chain[..last].iter().rposition(|mark| mark.whole.is_some());
+    let apart = chain[whole.map_or(0, |at| at + 1)..=last].iter().map(|mark| mark.layer.clone());
+    let ids: Vec<String> = whole.and_then(|at| chain[at].whole.clone()).into_iter().chain(apart).collect();
+    let id = crate::kept::hash((&found.name, "whole", chain[last].n, store::now(), std::process::id()));
+    // Under a name no box knows until all of it is there.
+    let (new, kept) = (store::home()?.join("layers").join(format!(".new-{id}")), layer(&id)?);
+    let laid = (|| {
+        for part in ["system", "work"] {
+            let mut parts = vec![];
+            for id in &ids {
+                parts.push(layer(id)?.join(part));
+            }
+            parts.retain(|part| part.is_dir());
+            if !parts.is_empty() {
+                fs::create_dir_all(new.join(part)).map_err(|e| format!("{}: {e}", new.display()))?;
+                crate::together::lay(&parts, &new.join(part))?;
+            }
+        }
+        fs::rename(&new, &kept).map_err(|e| format!("{}: {e}", kept.display()))
+    })();
+    if let Err(e) = laid {
+        store::remove(&new);
+        return Err(e);
+    }
+    let n = chain[last].n;
+    if let Some(mark) = found.made.marks.iter_mut().find(|mark| mark.n == n) {
+        mark.whole = Some(id.clone());
+    }
+    save(&found.dir, &found.made)?;
+    keep(&found.dir, &found.name, "laid_together", json!({"up_to": n, "layers": ids.len(), "layer": id}));
+    eprintln!(
+        "{}: its marks up to {n} were laid together as one layer to stand on, since one top lies over no more layers \
+         than fit into one line. Each of them can still be gone back to",
+        found.name
+    );
+    Ok(())
 }
 
 /// `cardboard mark NAME [WORDS]`: seals what the box wrote since its last mark.
@@ -631,33 +755,22 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // The box is this command's from here on, and is read again: a mark or a going back may have come in between.
+    // Gone back to a mark from long ago, it may stand on more layers than one top lies over, and room is made.
+    let mut held = found(name)?;
+    make_room(&mut held, 0)?;
+    let made = held.made;
     // What the tops lie over: the image and the folder, and above them the layers of the marks, the oldest lowest.
-    let mut sealed = (vec![], vec![]);
-    for mark in made.under() {
-        let kept = layer(&mark.layer)?;
-        for (part, layers) in [("system", &mut sealed.0), ("work", &mut sealed.1)] {
-            if kept.join(part).is_dir() {
-                layers.push(kept.join(part));
-            }
-        }
-    }
+    let (of_system, of_work) = stood_on(&made)?;
     let system = match &made.image {
-        Some(image) => {
+        Some(_) => {
             sandbox::starts_anywhere()?;
             let (top, work) = (dir.join("system/top"), dir.join("system/work"));
-            let layers: Vec<PathBuf> = image::layers(image)?.into_iter().chain(sealed.0).collect();
-            if layers.len() > DEEPEST {
-                return Err(format!(
-                    "{name} would stand on {} layers, the parts of its image and its marks together, and one top lies \
-                     over {DEEPEST} at most; go back to an earlier mark",
-                    layers.len()
-                ));
-            }
-            Some(System { layers, top, work, as_root: room.as_root })
+            Some(System { layers: of_system, top, work, as_root: room.as_root })
         }
         None => None,
     };
-    let layers: Vec<&PathBuf> = made.of.iter().chain(&sealed.1).collect();
+    let layers: Vec<&PathBuf> = of_work.iter().collect();
     // What the image says of itself: its variables, under the ones given here, and the command that is run when
     // none is given. Without either, a shell.
     let settings = made.image.as_deref().map(image::settings).unwrap_or_default();
@@ -802,7 +915,9 @@ pub fn drop(names: &[String]) -> Result<(), String> {
     }
     // The layers that no box knows any more go with them. A layer is taken out of the store by a rename first, so
     // that a box that is put up meanwhile finds it whole or not at all.
-    let known: Vec<String> = all()?.iter().flat_map(|b| b.made.marks.iter().map(|m| m.layer.clone())).collect();
+    let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
+    let known: Vec<String> =
+        all()?.iter().flat_map(|b| b.made.marks.iter().flat_map(of_a_mark).collect::<Vec<_>>()).collect();
     let layers = store::home()?.join("layers");
     for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
         let gone = layers.join(format!(".gone-{id}"));

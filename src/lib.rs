@@ -25,3 +25,4 @@ pub(crate) mod kept;
 pub mod record;
 pub mod sandbox;
 pub mod store;
+pub(crate) mod together;

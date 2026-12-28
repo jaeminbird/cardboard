@@ -266,6 +266,10 @@ pub fn told(kept: &str) -> String {
             let (method, path) = (text("method").unwrap_or("?"), text("path").unwrap_or(""));
             format!("{} asked {} for {method} {path}: {how}", text("id").unwrap_or("?"), text("host").unwrap_or("?"))
         }
+        Some("laid_together") => {
+            let layers = crate::count::of(number("layers").unwrap_or(0) as usize, "layer");
+            format!("{layers} up to {} laid together as one to stand on", mark(number("up_to")))
+        }
         Some("back") => format!("back to {}", mark(number("to"))),
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
         _ => return safe(kept),

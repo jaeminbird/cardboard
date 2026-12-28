@@ -1152,3 +1152,66 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
     assert!(told.contains(&format!("asked {host} for POST /other: not sent on: 403 Forbidden")), "{told}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn a_box_with_more_marks_than_one_top_lies_over_stands_on_them_laid_together() {
+    let dir = base("deep");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat()).0;
+    // The first mark is of a box at work: a file of the folder deleted, and something installed.
+    assert_eq!(probe("a", &["remove", "/work/said"]), "removed");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
+    assert_eq!(out(&cardboard(&dir, &["mark", "a"])), "a@1\n");
+    // Then a hundred and four more, each with a file of its own and one file that every mark writes again. They
+    // are written into the box's top from out here, which is all a command in the box would do to it.
+    let top = dir.join("data/cardboard/boxes/a/files");
+    let mut told = String::new();
+    for n in 2..=105 {
+        fs::write(top.join(format!("f{n}")), n.to_string()).unwrap();
+        fs::write(top.join("same"), n.to_string()).unwrap();
+        let o = cardboard(&dir, &["mark", "a"]);
+        assert_eq!((out(&o), o.status.code()), (format!("a@{n}\n"), Some(0)), "{}", err(&o));
+        told.push_str(&err(&o));
+    }
+    // On the way the older marks were laid together, more than once, and it was said each time. How often depends
+    // on how long the paths of this test's folders are: an overlay is handed its layers as one line of text.
+    let times = told.matches("were laid together as one layer to stand on").count();
+    assert!(times >= 2 && told.starts_with("a: its marks up to "), "{told}");
+    // The box runs, over fewer layers than it has marks, and holds what all of them hold.
+    assert_eq!((probe("a", &["read", "/work/f2"]), probe("a", &["read", "/work/f105"])), ("2".into(), "105".into()));
+    assert_eq!((probe("a", &["read", "/work/same"]), probe("a", &["there", "/work/said"])), ("105".into(), "false".into()));
+    assert_eq!(probe("a", &["read", "/usr/bin/tool"]), "installed");
+    // Every mark is still its own: the box goes back to one from before, to the first, and forward again.
+    let history = out(&cardboard(&dir, &["history", "a"]));
+    assert_eq!(history.lines().count(), 105);
+    assert!(cardboard(&dir, &["back", "a", "50"]).status.success());
+    assert_eq!((probe("a", &["read", "/work/same"]), probe("a", &["there", "/work/f51"])), ("50".into(), "false".into()));
+    assert!(cardboard(&dir, &["back", "a", "1"]).status.success());
+    assert_eq!(
+        (probe("a", &["there", "/work/same"]), probe("a", &["there", "/work/said"])),
+        ("false".into(), "false".into())
+    );
+    assert!(cardboard(&dir, &["back", "a", "105"]).status.success());
+    assert_eq!(probe("a", &["read", "/work/same"]), "105");
+    // What changed between two marks is read from their own layers, as before.
+    let between = out(&cardboard(&dir, &["changed", "a", "88", "92"]));
+    assert_eq!(
+        between,
+        "added    /work/f89\nadded    /work/f90\nadded    /work/f91\nadded    /work/f92\nchanged  /work/same\n"
+    );
+    // A fork stands on the same layers, the one that was laid together among them, and they go when no box knows
+    // them any more.
+    assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
+    assert_eq!((probe("b", &["read", "/work/f2"]), probe("b", &["read", "/work/same"])), ("2".into(), "105".into()));
+    let layers = || fs::read_dir(dir.join("data/cardboard/layers")).unwrap().count();
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    let laid = record.lines().filter(|line| line.contains("laid together as one to stand on")).count();
+    assert!(laid >= times, "{record}");
+    assert_eq!(layers(), 105 + laid, "a layer for each mark, and one for each time marks were laid together");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert_eq!(probe("b", &["read", "/work/f89"]), "89");
+    assert!(cardboard(&dir, &["drop", "b"]).status.success());
+    assert_eq!(layers(), 0);
+}

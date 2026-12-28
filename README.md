@@ -35,7 +35,9 @@ it.
 - **Root inside, without root outside.** `--as-root` installs with apt, apk or dnf, and what it installs is in the
   box's layer. To a command that is not root the system is closed.
 - **Marks, forks and going back,** none of which copies a file. A mark seals what the box wrote as a layer that is
-  never written to again. A fork is a second box over the same layers. `cardboard history` lists the marks.
+  never written to again. A fork is a second box over the same layers. `cardboard history` lists the marks. A box
+  has as many marks as you make: when there are more than one mount takes, about fifty, the older ones are laid
+  together as one layer to stand on, and each can still be gone back to.
 - **No network unless you say so,** and then as narrow as you say: all of it, the hosts you name, or the requests
   you name. A value such as a token can be used by the box and never held by it. See [`docs/gate.md`](docs/gate.md).
 - **Limits:** memory, processes, processor time and disk.
@@ -98,9 +100,8 @@ released program carries a bubblewrap of its own for the systems whose own is to
 
 ## Not there yet
 
-Images that want a password, merging old marks into one (a top lies over 100 layers at most), asking from
-inside for a value or a request, a boundary
-for machines that forbid namespaces, and a machine of its own for code you do not trust at all.
+Images that want a password, asking from inside for a value or a request, a boundary for machines that forbid
+namespaces, and a machine of its own for code you do not trust at all.
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 
 ## Licence
