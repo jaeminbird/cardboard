@@ -12,7 +12,7 @@ pub mod secret;
 pub mod tty;
 
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
-pub use cgroup::{Cgroups, free_mb, sleep, wake, words};
+pub use cgroup::{Bound, Cgroups, bound, free_mb, raise, sleep, wake, words};
 pub use join::{forward, join};
 pub use proxy::{Allow, Listed};
 

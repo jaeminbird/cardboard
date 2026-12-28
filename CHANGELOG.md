@@ -34,6 +34,8 @@ has been a repository of its own since 2026-12-28.
 - `cardboard changed NAME [FROM [TO]]` lists the files a box added, changed and deleted, since it was put up or
   between two marks, and `cardboard diff NAME [FROM [TO]]` writes the same for its work as a patch that
   `git apply` and `patch -p1` take in your folder.
+- In a box that was entered with `--ask`, `cardboard ask memory MB` and `cardboard ask processes N` ask for a
+  higher limit. On a yes the limit of the running box is raised.
 - A stop that is sent to `cardboard in` is passed on to the command, which has ten seconds to end by itself
   before everything in the box is ended. A second stop ends it at once. It used to be ended at once.
 - `cardboard list`, `drop`, `machine`.

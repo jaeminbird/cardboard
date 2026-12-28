@@ -247,7 +247,13 @@ pub fn told(kept: &str) -> String {
                 (Some("no"), _) => "refused",
                 _ => "nobody answered",
             };
-            format!("{} asked for a way to {}{why}: {how}", text("id").unwrap_or("?"), text("host").unwrap_or("?"))
+            let amount = number("amount").unwrap_or(0);
+            let what = match text("for") {
+                Some("memory") => format!("{amount} MB of memory"),
+                Some("processes") => crate::count::of(amount as usize, "process"),
+                _ => format!("a way to {}", text("host").unwrap_or("?")),
+            };
+            format!("{} asked for {what}{why}: {how}", text("id").unwrap_or("?"))
         }
         Some("back") => format!("back to {}", mark(number("to"))),
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
@@ -350,6 +356,10 @@ mod tests {
         assert_eq!(
             line(json!({"what": "asked", "id": "c2", "host": "pypi.org", "answer": "none", "by": "nobody"})),
             "2026-12-28 13:03:22  c2 asked for a way to pypi.org: nobody answered"
+        );
+        assert_eq!(
+            line(json!({"what": "asked", "id": "c2", "for": "memory", "amount": 4096, "has": 1024, "answer": "yes"})),
+            "2026-12-28 13:03:22  c2 asked for 4096 MB of memory: given"
         );
         assert_eq!(line(json!({"what": "back", "to": 1})), "2026-12-28 13:03:22  back to mark 1");
         assert_eq!(line(json!({"what": "back"})), "2026-12-28 13:03:22  back to the start");

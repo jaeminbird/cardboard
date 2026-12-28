@@ -88,8 +88,8 @@ $ cd ~/code/app && cardboard diff fix | git apply
 
 ## What it needs and was not given
 
-Enter the box with `--ask`, and the agent can ask for a host while it works:
-`cardboard ask host HOST --why WORDS`. The refusal it gets for a host that is not on its list names that command,
+Enter the box with `--ask`, and the agent can ask for a host while it works,
+`cardboard ask host HOST --why WORDS`, and for more memory or more processes than the box was given. The refusal it gets for a host that is not on its list names that command,
 so an agent that reads what its tools print finds it by itself. You answer with `cardboard answer`.
 See [`gate.md`](gate.md#asking-from-inside).
 

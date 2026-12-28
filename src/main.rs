@@ -45,9 +45,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --disk MB         what the box may hold on disk: its work, its home folder and /tmp
     --env KEY=VALUE   a variable for the command. It sees no other of this shell's
     --tool DIR        a folder of this machine, shown at the same path and read-only, with its bin on the PATH
-    --ask             a command in the box may ask for a host it was not given, and waits for your answer:
-                      in the box, `cardboard ask host HOST[:PORT] --why WORDS`. A yes gives the host for
-                      as long as the command runs. No answer is a no. Not together with --network
+    --ask             a command in the box may ask for what it was not given, and waits for your answer:
+                      in the box, `cardboard ask host HOST[:PORT] --why WORDS`, and `cardboard ask memory
+                      MB` or `processes N` for a higher limit. A yes holds for as long as the command
+                      runs. No answer is a no. Not together with --network
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env. It ends when the first command does
   cardboard mark NAME [WORDS]...
@@ -404,10 +405,10 @@ fn run(words: &[String]) -> Result<i32, String> {
                 "no" => false,
                 _ => return Err(format!("`{answer}` is no answer; yes or no is: {how}")),
             };
-            let host = boxes::answer(name, n, yes)?;
+            let asked = boxes::answer(name, n, yes)?;
             say(&match yes {
-                true => format!("{name} can reach {host} for as long as its command runs"),
-                false => format!("{name} was refused {host}"),
+                true => format!("{name} has {asked} for as long as its command runs"),
+                false => format!("{name} was refused {asked}"),
             });
             Ok(0)
         }

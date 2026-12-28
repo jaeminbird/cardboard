@@ -651,6 +651,20 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     let desk = if room.ask { Some(asking::Desk::open(&dir)?) } else { None };
     let begun = begins(&dir, name, room, allow.as_ref(), command, false)?;
     let ruled = |host: &str| room.requests.names().any(|under| under == host);
+    // The box's limits are its cgroup's, which is found through the file that says where it is while it runs. What
+    // a limit was raised to is kept, to be said should the box go over it.
+    let note = dir.join("cgroup");
+    let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
+    let has = |of: sandbox::Bound| sandbox::bound(&note, of);
+    let raise = |of: sandbox::Bound, to: u64| {
+        sandbox::raise(&note, of, to)?;
+        let mut raised = raised.lock().unwrap_or_else(|e| e.into_inner());
+        match of {
+            sandbox::Bound::Memory => raised.0 = to,
+            sandbox::Bound::Processes => raised.1 = to,
+        }
+        Ok(())
+    };
     // On a terminal that passes every key on, a line ends where it is told to.
     // SAFETY: asks about an open file.
     let end = if unsafe { libc::isatty(2) } == 1 { "\r\n" } else { "\n" };
@@ -662,6 +676,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         command: &begun.id,
         listed,
         ruled: &ruled,
+        has: &has,
+        raise: &raise,
         notice: &notice,
     });
     let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
@@ -703,11 +719,12 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     };
     ends(name, begun, line);
     let done = done?;
+    let (memory_mb, processes) = *raised.lock().unwrap_or_else(|e| e.into_inner());
     if done.over_memory {
-        eprintln!("{name} went over its {} MB of memory", room.limits.memory_mb);
+        eprintln!("{name} went over its {memory_mb} MB of memory");
     }
     if done.over_processes {
-        eprintln!("{name} went over its {}", crate::count::of(room.limits.processes as usize, "process"));
+        eprintln!("{name} went over its {}", crate::count::of(processes as usize, "process"));
     }
     if let Some(mb) = room.disk_mb.filter(|_| done.over_disk) {
         eprintln!("{name} went over its {mb} MB of disk");

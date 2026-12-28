@@ -792,7 +792,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
             (kept["n"].as_u64(), kept["for"].as_str(), kept["host"].as_str()),
             (Some(1), Some("host"), Some(here.as_str()))
         );
-        assert_eq!(said(&["answer", "a", "1", "yes"]).0, format!("a can reach {here} for as long as its command runs"));
+        assert_eq!(said(&["answer", "a", "1", "yes"]).0, format!("a has a way to {here} for as long as its command runs"));
         let given = format!("given: {here} can be reached from this box for as long as its command runs");
         assert_eq!(asker.join().unwrap(), (given, Some(0)));
     });
@@ -802,13 +802,34 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&asks(&["pypi.org"])));
         waits_for(2, "pypi.org");
-        assert_eq!(said(&["answer", "a", "2", "no"]).0, "a was refused pypi.org");
+        assert_eq!(said(&["answer", "a", "2", "no"]).0, "a was refused a way to pypi.org");
         assert_eq!(asker.join().unwrap(), ("refused: pypi.org stays closed to this box".to_string(), Some(1)));
     });
     let (told, code) = in_box(&asks(&["example.org:8080", "--wait", "1"]));
     assert!(code == Some(2) && told.starts_with("no answer came, so example.org:8080 stays closed"), "{told}");
-    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "memory", "4096"]);
-    assert!(code == Some(4) && told.contains("`memory` can't be asked for; a host can"), "{told}");
+    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "disk", "4096"]);
+    assert!(code == Some(4) && told.contains("`disk` can't be asked for; a host, memory and processes can"), "{told}");
+    // More memory than the box was given: asked for with what it has beside it, and its limit is raised on a yes.
+    let limit = || {
+        let cgroup = PathBuf::from(fs::read_to_string(&running).unwrap().trim());
+        fs::read_to_string(cgroup.join("memory.max")).unwrap().trim().parse::<u64>().unwrap() >> 20
+    };
+    assert_eq!(limit(), 1024);
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box(&["/run/bin/cardboard", "ask", "memory", "2048", "--why", "the linker"]));
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).starts_with("4  "));
+        let listed = out(&cardboard(&dir, &["asked", "a"]));
+        let shown = "4  2048 MB of memory, where it has 1024 MB of memory  (in the box's own words: the linker)";
+        assert_eq!(listed.trim(), shown);
+        assert_eq!(said(&["answer", "a", "4", "yes"]).0, "a has 2048 MB of memory for as long as its command runs");
+        let given = "given: this box has 2048 MB of memory for as long as its command runs";
+        assert_eq!(asker.join().unwrap(), (given.to_string(), Some(0)));
+    });
+    assert_eq!(limit(), 2048);
+    let has = ("this box has 2048 MB of memory already".to_string(), Some(0));
+    assert_eq!(in_box(&["/run/bin/cardboard", "ask", "memory", "512"]), has);
+    let (told, code) = in_box(&["/run/bin/cardboard", "ask", "processes", "512", "--wait", "1"]);
+    assert!(code == Some(2) && told.starts_with("no answer came, so this box stays at 256 processes"), "{told}");
     for (words, why) in [
         (vec!["answer", "a", "9", "yes"], "a is not asking 9, or no longer"),
         (vec!["answer", "a", "1", "yes"], "a is not asking 1, or no longer"),
@@ -834,12 +855,20 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     let asked: Vec<&Value> = lines.iter().filter(|line| line["what"] == "asked").collect();
     let short: Vec<(&str, &str, &str)> = asked
         .iter()
-        .map(|line| (line["host"].as_str().unwrap(), line["answer"].as_str().unwrap(), line["by"].as_str().unwrap()))
+        .map(|line| {
+            let what = line["host"].as_str().unwrap_or_else(|| line["for"].as_str().unwrap());
+            (what, line["answer"].as_str().unwrap(), line["by"].as_str().unwrap())
+        })
         .collect();
-    assert_eq!(
-        short,
-        [(here.as_str(), "yes", "answer"), ("pypi.org", "no", "answer"), ("example.org:8080", "none", "nobody")]
-    );
+    let want = [
+        (here.as_str(), "yes", "answer"),
+        ("pypi.org", "no", "answer"),
+        ("example.org:8080", "none", "nobody"),
+        ("memory", "yes", "answer"),
+        ("processes", "none", "nobody"),
+    ];
+    assert_eq!(short, want);
+    assert_eq!((asked[3]["amount"].as_u64(), asked[3]["has"].as_u64()), (Some(2048), Some(1024)));
     assert!(asked.iter().all(|line| line["id"] == command["id"] && line["seconds"].as_f64().is_some()), "{asked:?}");
     assert_eq!(asked[0]["why"].as_str(), Some("to reach the test"));
     let told = said(&["log", "a"]).0;
