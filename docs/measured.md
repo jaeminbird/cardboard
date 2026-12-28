@@ -26,6 +26,19 @@ which takes them again on every change:
   container took 14.5 s, 1.2 s and 15.3 s.
 - Why Docker took as long as it did with the larger images was not looked into.
 
+Commands in a box that stands, as an editor or a harness starts them, beside containers with the folder mounted at
+its own path. One round on 2026-12-28 on a hosted runner, in the `box` job, on Python 3.13 slim. Each figure is
+the time of 20 commands one after the other, and the command was `true`:
+
+| 20 commands | cardboard | Docker | Podman |
+|---|--:|--:|--:|
+| Each in a sandbox of its own: `cardboard in`, `docker run --rm`, `podman run --rm` | 1.01 s | 8.45 s | 3.50 s |
+| Beside a program that is running: `cardboard in`, `docker exec`, `podman exec` | 0.26 s | 1.04 s | 4.72 s |
+
+- Docker and Podman were the runner's own. Which versions they were was not written down.
+- Why Podman took longer beside a running container than for a container of its own was not looked into.
+- gVisor and Sandlock were not timed this way.
+
 On the development machine (WSL 2, one round each), with an Ubuntu 26.04 image and a folder of 1.15 GB in 42,668
 entries:
 
