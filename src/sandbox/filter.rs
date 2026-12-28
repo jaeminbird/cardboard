@@ -15,7 +15,14 @@
 //!   filter is the second lock.
 //! - `socket` for any family but local sockets, IPv4, IPv6 and netlink ("family not supported"). The rest, among
 //!   them the sockets to a hypervisor, to the kernel's cryptography and to radio and bus hardware, are not kept
-//!   apart by a network namespace: a sandbox with no network could still open them.
+//!   apart by a network namespace: a sandbox with no network could still open them. A netlink socket is for
+//!   routing alone ("protocol not supported"): its other kinds set up firewalls, auditing and encryption, which is
+//!   where several of the kernel's faults were. `socketpair` is held to local sockets, since asking for a pair of
+//!   another family makes the kernel load that family's code.
+//! - Sending and receiving with the flag for out-of-band data ("not supported"), which nothing a build runs uses
+//!   and which a fault of 2025 in local sockets needed.
+//! - Every call with a number of 512 or more ("no such call"): none has one today, and a call the kernel gains
+//!   later is one nobody has looked at here.
 //!
 //! A program can be started under another instruction set than the machine's own, where every call has another
 //! number. On x86-64 the 32-bit calls are held against their own list. Every other way of calling is refused whole.
@@ -44,6 +51,14 @@ const ANSWER: u16 = 0x06;
 const NUMBER: u32 = 0;
 const SET: u32 = 4;
 const FIRST: u32 = 16;
+const THIRD: u32 = 32;
+const FOURTH: u32 = 40;
+/// Skip `yes` steps when the loaded word has any of the bits of `k`, else `no` steps.
+const IF_HAS: u16 = 0x45;
+/// The flag for out-of-band data on a send or a receive.
+const OUT_OF_BAND: u32 = 1;
+/// No call has a number this high, on any of the instruction sets.
+const CEILING: u32 = 512;
 
 const ALLOW: u32 = 0x7fff_0000;
 /// Answer the call with this error and do nothing.
@@ -55,6 +70,8 @@ const DONE: u32 = error(0);
 const NOT_PERMITTED: u32 = error(libc::EPERM);
 const NO_SUCH_CALL: u32 = error(libc::ENOSYS);
 const NO_SUCH_FAMILY: u32 = error(libc::EAFNOSUPPORT);
+const NO_SUCH_PROTOCOL: u32 = error(libc::EPROTONOSUPPORT);
+const NOT_SUPPORTED: u32 = error(libc::EOPNOTSUPP);
 
 const X86_64: u32 = 0xc000_003e;
 const I386: u32 = 0x4000_0003;
@@ -74,6 +91,9 @@ struct Numbers {
     /// that is refused stops.
     of_root: &'static [u32],
     socket: u32,
+    socketpair: u32,
+    /// The calls that send and receive, each with where its flags are among what the kernel knows of the call.
+    sending: &'static [(u32, u32)],
     /// The older call through which a 32-bit program asks for a socket, with which kind of request as its first
     /// argument.
     socketcall: Option<u32>,
@@ -88,6 +108,9 @@ const ON_X86_64: Numbers = Numbers {
     // setfsgid.
     of_root: &[92, 93, 94, 260, 105, 106, 113, 114, 116, 117, 119, 122, 123],
     socket: 41,
+    socketpair: 53,
+    // sendto, recvfrom, sendmsg, recvmsg, sendmmsg, recvmmsg.
+    sending: &[(44, FOURTH), (45, FOURTH), (46, THIRD), (47, THIRD), (307, FOURTH), (299, FOURTH)],
     socketcall: None,
 };
 const ON_AARCH64: Numbers = Numbers {
@@ -96,6 +119,8 @@ const ON_AARCH64: Numbers = Numbers {
     // The same without chown and lchown, which this instruction set never had.
     of_root: &[55, 54, 146, 144, 145, 143, 159, 147, 149, 151, 152],
     socket: 198,
+    socketpair: 199,
+    sending: &[(206, FOURTH), (207, FOURTH), (211, THIRD), (212, THIRD), (269, FOURTH), (243, FOURTH)],
     socketcall: None,
 };
 /// The same calls as a 32-bit program on x86-64 numbers them, without kexec_file_load, which it has not, and with the
@@ -106,6 +131,8 @@ const ON_I386: Numbers = Numbers {
     // A 32-bit package manager in a box is not something that is served.
     of_root: &[],
     socket: 359,
+    socketpair: 360,
+    sending: &[(369, FOURTH), (371, FOURTH), (370, THIRD), (372, THIRD), (345, FOURTH), (337, FOURTH)],
     socketcall: Some(102),
 };
 
@@ -139,26 +166,49 @@ fn held(numbers: &Numbers, as_root: bool) -> Vec<Step> {
     for number in IO_URING {
         refuse(&mut steps, number, NO_SUCH_CALL);
     }
-    if let Some(socketcall) = numbers.socketcall {
-        // Its first argument says what is asked: 1 is a new socket. Of what family is written in the program's
-        // memory, where a filter can't look, so a new socket is not had this way. The call's number is loaded again
-        // for the steps that follow.
+    // A call the kernel did not have when this was written. The loaded number stays loaded.
+    steps.extend([step(IF_AT_LEAST, 0, 1, CEILING), step(ANSWER, 0, 0, NO_SUCH_CALL)]);
+    // Sending and receiving, but for out-of-band data. The call's number is loaded again for the steps that follow.
+    for (number, flags) in numbers.sending {
         steps.extend([
-            step(IF_IS, 0, 4, socketcall),
+            step(IF_IS, 0, 4, *number),
+            step(LOAD, 0, 0, *flags),
+            step(IF_HAS, 0, 1, OUT_OF_BAND),
+            step(ANSWER, 0, 0, NOT_SUPPORTED),
+            step(LOAD, 0, 0, NUMBER),
+        ]);
+    }
+    if let Some(socketcall) = numbers.socketcall {
+        // Its first argument says what is asked: 1 is a new socket and 8 a pair of them. Of what family is written in
+        // the program's memory, where a filter can't look, so neither is had this way. What is sent this way is not
+        // looked at for the same reason.
+        steps.extend([
+            step(IF_IS, 0, 5, socketcall),
             step(LOAD, 0, 0, FIRST),
-            step(IF_IS, 0, 1, 1),
+            step(IF_IS, 1, 0, 1),
+            step(IF_IS, 0, 1, 8),
             step(ANSWER, 0, 0, NO_SUCH_FAMILY),
             step(LOAD, 0, 0, NUMBER),
         ]);
     }
     steps.extend([
-        step(IF_IS, 0, 7, numbers.socket),
+        // A pair of sockets: local ones alone.
+        step(IF_IS, 0, 4, numbers.socketpair),
         step(LOAD, 0, 0, FIRST),
-        step(IF_IS, 4, 0, libc::AF_UNIX as u32),
-        step(IF_IS, 3, 0, libc::AF_INET as u32),
-        step(IF_IS, 2, 0, libc::AF_INET6 as u32),
+        step(IF_IS, 1, 0, libc::AF_UNIX as u32),
+        step(ANSWER, 0, 0, NO_SUCH_FAMILY),
+        step(ANSWER, 0, 0, ALLOW),
+        // A socket: of the four families, and a netlink one for routing alone.
+        step(IF_IS, 0, 10, numbers.socket),
+        step(LOAD, 0, 0, FIRST),
+        step(IF_IS, 7, 0, libc::AF_UNIX as u32),
+        step(IF_IS, 6, 0, libc::AF_INET as u32),
+        step(IF_IS, 5, 0, libc::AF_INET6 as u32),
         step(IF_IS, 1, 0, libc::AF_NETLINK as u32),
         step(ANSWER, 0, 0, NO_SUCH_FAMILY),
+        step(LOAD, 0, 0, THIRD),
+        step(IF_IS, 1, 0, libc::NETLINK_ROUTE as u32),
+        step(ANSWER, 0, 0, NO_SUCH_PROTOCOL),
         step(ANSWER, 0, 0, ALLOW),
         step(ANSWER, 0, 0, ALLOW),
     ]);
@@ -217,13 +267,25 @@ mod tests {
 
     /// What the filter answers to a call, worked out step by step as the kernel does.
     fn answer(steps: &[Step], set: u32, number: u32, first: u32) -> u32 {
+        asked(steps, set, number, [first, 0, 0, 0])
+    }
+
+    /// The same with the first four arguments of the call.
+    fn asked(steps: &[Step], set: u32, number: u32, with: [u32; 4]) -> u32 {
         let (mut at, mut loaded) = (0, 0);
         loop {
             let s = steps[at];
             at += 1;
             match s.code {
-                LOAD => loaded = [(NUMBER, number), (SET, set), (FIRST, first)].iter().find(|(k, _)| *k == s.k).unwrap().1,
+                LOAD => {
+                    loaded = match s.k {
+                        NUMBER => number,
+                        SET => set,
+                        place => with[((place - FIRST) / 8) as usize],
+                    }
+                }
                 IF_IS => at += if loaded == s.k { s.yes } else { s.no } as usize,
+                IF_HAS => at += if loaded & s.k != 0 { s.yes } else { s.no } as usize,
                 IF_AT_LEAST => at += if loaded >= s.k { s.yes } else { s.no } as usize,
                 ANSWER => return s.k,
                 other => panic!("a step of kind {other:#x}"),
@@ -254,6 +316,28 @@ mod tests {
                 for family in [libc::AF_UNIX, libc::AF_INET, libc::AF_INET6, libc::AF_NETLINK] {
                     assert_eq!(asks(numbers.socket, family as u32), ALLOW, "family {family}");
                 }
+                // A netlink socket for routing, and none for auditing, the firewall or encryption.
+                let netlink = |protocol: i32| {
+                    asked(&steps, numbers.set, numbers.socket, [libc::AF_NETLINK as u32, 3, protocol as u32, 0])
+                };
+                assert_eq!(netlink(libc::NETLINK_ROUTE), ALLOW);
+                for protocol in [libc::NETLINK_AUDIT, libc::NETLINK_NETFILTER, libc::NETLINK_XFRM, libc::NETLINK_GENERIC] {
+                    assert_eq!(netlink(protocol), NO_SUCH_PROTOCOL, "netlink protocol {protocol}");
+                }
+                // A pair of local sockets, and of no other family.
+                assert_eq!(asks(numbers.socketpair, libc::AF_UNIX as u32), ALLOW);
+                for family in [libc::AF_INET, libc::AF_TIPC, libc::AF_VSOCK, 0] {
+                    assert_eq!(asks(numbers.socketpair, family as u32), NO_SUCH_FAMILY, "a pair of family {family}");
+                }
+                // Sending and receiving, with any flag but the one for out-of-band data.
+                for (number, flags) in numbers.sending {
+                    let mut with = [3, 0, 0, 0];
+                    assert_eq!(asked(&steps, numbers.set, *number, with), ALLOW, "{number}");
+                    with[((flags - FIRST) / 8) as usize] = libc::MSG_DONTWAIT as u32 | libc::MSG_NOSIGNAL as u32;
+                    assert_eq!(asked(&steps, numbers.set, *number, with), ALLOW, "{number} with other flags");
+                    with[((flags - FIRST) / 8) as usize] |= libc::MSG_OOB as u32;
+                    assert_eq!(asked(&steps, numbers.set, *number, with), NOT_SUPPORTED, "{number} out of band");
+                }
                 for family in [libc::AF_VSOCK, libc::AF_ALG, libc::AF_PACKET, 0, 45] {
                     assert_eq!(asks(numbers.socket, family as u32), NO_SUCH_FAMILY, "family {family}");
                 }
@@ -261,13 +345,17 @@ mod tests {
                 let listed = |n: u32| {
                     numbers.refused.contains(&n) || MOUNTING.contains(&n) || IO_URING.contains(&n) || n == numbers.socket
                 };
-                for number in (0..600).filter(|n| !listed(*n) && Some(*n) != numbers.socketcall) {
+                for number in (0..CEILING).filter(|n| !listed(*n) && Some(*n) != numbers.socketcall) {
                     assert_eq!(asks(number, 1), ALLOW, "{number} under {:#x}", numbers.set);
                 }
+                // A call that no kernel has yet.
+                for number in [CEILING, CEILING + 1, 600, 100_000] {
+                    assert_eq!(asks(number, 1), NO_SUCH_CALL, "{number} under {:#x}", numbers.set);
+                }
                 if let Some(socketcall) = numbers.socketcall {
-                    // A new socket is not had through the older call, and everything else it does is.
-                    assert_eq!(asks(socketcall, 1), NO_SUCH_FAMILY);
-                    assert_eq!((asks(socketcall, 2), asks(socketcall, 3)), (ALLOW, ALLOW));
+                    // Neither a new socket nor a pair is had through the older call, and everything else it does is.
+                    assert_eq!((asks(socketcall, 1), asks(socketcall, 8)), (NO_SUCH_FAMILY, NO_SUCH_FAMILY));
+                    assert_eq!((asks(socketcall, 2), asks(socketcall, 3), asks(socketcall, 9)), (ALLOW, ALLOW, ALLOW));
                 }
             }
             // Another instruction set altogether, and on x86-64 the third way of numbering.
@@ -307,6 +395,16 @@ mod tests {
         written.remove(7);
         assert_eq!(written, known.map(|n| n as u32));
         assert_eq!(here.socket, libc::SYS_socket as u32);
+        assert_eq!(here.socketpair, libc::SYS_socketpair as u32);
+        let sending = [
+            libc::SYS_sendto,
+            libc::SYS_recvfrom,
+            libc::SYS_sendmsg,
+            libc::SYS_recvmsg,
+            libc::SYS_sendmmsg,
+            libc::SYS_recvmmsg,
+        ];
+        assert_eq!(here.sending.iter().map(|(number, _)| *number).collect::<Vec<_>>(), sending.map(|n| n as u32));
         #[cfg(target_arch = "x86_64")]
         let of_root = [
             libc::SYS_chown,
