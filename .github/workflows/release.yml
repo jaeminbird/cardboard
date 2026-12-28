@@ -126,7 +126,7 @@ jobs:
           test "$(cardboard in first -- cat /work/said)" = here
           cardboard drop first
       # Another Linux than the runner's Ubuntu: Alpine, whose libc is musl and not glibc, by its name from a
-      # registry: Amazon's copy of Docker's library, or Google's when Amazon's holds runners back. Root installs
+      # registry: Google's copy of Docker's library, or Amazon's when Google's does not answer. Root installs
       # in it, a mark seals that, and a fork stands on the mark.
       - name: The installed program fetches Alpine by its name, installs in it as root, and forks what it sealed
         run: |

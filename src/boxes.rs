@@ -244,8 +244,23 @@ fn found(name: &str) -> Result<Found, String> {
     Ok(Found { name: name.to_string(), dir, made })
 }
 
-/// What a copy of a folder is called in the store while it is being made, before the number of whoever makes it.
-const BEING_COPIED: &str = ".frozen-";
+/// What a layer is called in the store while it is being made: a copy of a folder, or marks laid together.
+const BEING_MADE: &str = ".making-";
+
+/// A folder for a layer that is being made, under a name that no clearing of layers takes for a layer, and held for
+/// as long as what is handed back lives: whoever clears layers takes a folder of that name that nobody holds for
+/// one whose maker is gone. The hold is the kernel's and ends with the program, wherever that program ran.
+fn being_made(id: &str) -> Result<(PathBuf, fs::File), String> {
+    let new = store::home()?.join("layers").join(format!("{BEING_MADE}{id}"));
+    let during = |e: std::io::Error| format!("{}: {e}", new.display());
+    fs::create_dir_all(&new).map_err(during)?;
+    let held = fs::File::open(&new).map_err(during)?;
+    // SAFETY: an open folder of this function's making.
+    match unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } {
+        0 => Ok((new, held)),
+        _ => Err(during(std::io::Error::last_os_error())),
+    }
+}
 
 /// Puts a box up. With `same_path` the folder is shown at the path it has on this machine, in place of `/work`.
 /// With `frozen` the box stands on a copy of the folder as it is now, and not on the folder.
@@ -307,9 +322,8 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool,
                 ));
             }
             let id = crate::kept::hash((name, "frozen", store::now(), std::process::id()));
-            // Copied under a name that no clearing of layers takes for a layer, with this program's number in it, so
-            // that a copy whose maker is gone can be told from one that is being made.
-            let new = store::home()?.join("layers").join(format!("{BEING_COPIED}{}-{id}", std::process::id()));
+            // Copied under a name that no clearing of layers takes for a layer, and held while it is.
+            let (new, making) = being_made(&id)?;
             let into = new.join("work");
             fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
             // `/.` so that the folder's entries land in the copy, hidden ones too.
@@ -323,13 +337,13 @@ pub fn make(name: &str, image: Option<&str>, of: Option<&Path>, same_path: bool,
                 store::remove(&new);
                 return Err(format!("--frozen: {} could not be copied: {why}", folder.display()));
             }
-            Some((id, new))
+            Some((id, new, making))
         }
     };
     // The copy gets the name it is known by, and the box writes it down, with nobody clearing layers in between.
     let _known = layers_held(false)?;
     let frozen = match frozen {
-        Some((id, new)) => {
+        Some((id, new, _making)) => {
             let kept = layer(&id)?;
             if let Err(e) = fs::rename(&new, &kept) {
                 store::remove(&new);
@@ -371,7 +385,8 @@ fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(format!("{name} is running a command; {to} once it has ended"));
     }
-    Ok((found, lock))
+    // Read again now that it is held: it may have been marked meanwhile, or taken apart, by whoever held it before.
+    Ok((self::found(name)?, lock))
 }
 
 /// Whether a folder has been made anew over what lay under it, which an overlay notes on the folder.
@@ -453,26 +468,42 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     let during = |e: std::io::Error| format!("{}: {e}", kept.display());
     // From the layer's making until the box has written it down, nobody clears layers.
     let _known = layers_held(false)?;
-    fs::create_dir_all(&kept).map_err(during)?;
-    for (top, part, has) in [(&system, "system", has_system), (&work, "work", has_work), (&home, "home", has_home)] {
-        if has {
-            fs::rename(top, kept.join(part)).map_err(during)?;
-            fs::create_dir(top).map_err(during)?;
+    let tops = [(&system, "system", has_system), (&work, "work", has_work), (&home, "home", has_home)];
+    let (label_kept, over) = (label.map(String::from), found.made.at);
+    let sealed = (|| -> Result<(), String> {
+        fs::create_dir_all(&kept).map_err(during)?;
+        for (top, part, has) in tops {
+            if has {
+                fs::rename(top, kept.join(part)).map_err(during)?;
+                fs::create_dir(top).map_err(during)?;
+            }
         }
+        // What an overlay kept beside each top is of the mount that is over, and the next one starts clean.
+        for beside in [dir.join("system/work"), dir.join("work"), dir.join("home-work")] {
+            store::remove(&beside);
+            fs::create_dir_all(&beside).map_err(during)?;
+        }
+        // A file that runs as its owner would run as this user out here. In a layer nobody is to find one.
+        let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&kept).output();
+        let mark = Mark { n, parent: over, layer: id.clone(), when: store::now(), label: label_kept, whole: None };
+        found.made.marks.push(mark);
+        found.made.at = Some(n);
+        save(dir, &found.made)
+    })();
+    if let Err(why) = sealed {
+        // The box has not written the mark down, and a layer that no box has written down goes at the next clearing
+        // of layers. What was moved into it is the box's work, so it is moved back to where it lay.
+        found.made.marks.retain(|mark| mark.n != n);
+        found.made.at = over;
+        for (top, part, has) in tops {
+            if has && kept.join(part).is_dir() {
+                let _ = fs::remove_dir(top);
+                let _ = fs::rename(kept.join(part), top);
+            }
+        }
+        let _ = fs::remove_dir(&kept);
+        return Err(format!("{why}. Nothing was sealed: what {} wrote lies where it lay", found.name));
     }
-    // What an overlay kept beside each top is of the mount that is over, and the next one starts clean.
-    for beside in [dir.join("system/work"), dir.join("work"), dir.join("home-work")] {
-        store::remove(&beside);
-        fs::create_dir_all(&beside).map_err(during)?;
-    }
-    // A file that runs as its owner would run as this user out here. In a layer nobody is to find one.
-    let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&kept).output();
-    let label_kept = label.map(String::from);
-    let mark = Mark { n, parent: found.made.at, layer: id.clone(), when: store::now(), label: label_kept, whole: None };
-    let over = mark.parent;
-    found.made.marks.push(mark);
-    found.made.at = Some(n);
-    save(dir, &found.made)?;
     // What the layer holds is what the box wrote and deleted since the mark before.
     let record::Changed { written, deleted, paths } = record::changed(&kept, found.made.work());
     let line =
@@ -492,8 +523,8 @@ fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
     let apart = chain[whole.map_or(0, |at| at + 1)..=last].iter().map(|mark| mark.layer.clone());
     let ids: Vec<String> = whole.and_then(|at| chain[at].whole.clone()).into_iter().chain(apart).collect();
     let id = crate::kept::hash((&found.name, "whole", chain[last].n, store::now(), std::process::id()));
-    // Under a name no box knows until all of it is there.
-    let (new, kept) = (store::home()?.join("layers").join(format!(".new-{id}")), layer(&id)?);
+    // Under a name no box knows until all of it is there, and held while it is made.
+    let ((new, _making), kept) = (being_made(&id)?, layer(&id)?);
     let laid = (|| {
         for part in ["system", "work", "home"] {
             let mut parts = vec![];
@@ -901,6 +932,11 @@ pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
     }
 }
 
+/// Whether a box is running a command now.
+pub fn running(name: &str) -> Result<bool, String> {
+    Ok(runs(&found(name)?.dir).is_some())
+}
+
 /// The file that keeps what a command that was started with `cardboard start` has said.
 pub fn said(name: &str) -> Result<PathBuf, String> {
     let said = found(name)?.dir.join("said");
@@ -1126,6 +1162,9 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     // a limit was raised to is kept, to be said should the box go over it.
     let note = dir.join("cgroup");
     let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
+    // A command that was started and is not waited for says what it says into a file of the box out here, which is
+    // counted with what the box holds on disk.
+    let said = std::env::var_os(STARTED).map(|_| dir.join("said"));
     // What the box may hold on disk is counted out here, by what watches it, which reads this as it goes.
     let more_disk = std::sync::atomic::AtomicU64::new(0);
     let disk_now = || room.disk_mb.map(|mb| mb.max(more_disk.load(std::sync::atomic::Ordering::Relaxed)));
@@ -1177,6 +1216,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         cpus: room.cpus,
         disk_mb: room.disk_mb,
         more_disk: Some(&more_disk),
+        said: said.as_deref(),
         network: room.network,
         allow: listed.as_ref(),
         log: None,
@@ -1254,23 +1294,28 @@ pub fn drop(names: &[String]) -> Result<(), String> {
     // The layers that no box knows any more go with them. A layer is taken out of the store by a rename first, so
     // that a box that is put up meanwhile finds it whole or not at all. Nobody makes a layer known meanwhile: the
     // boxes are read only once that is so.
-    let _alone = layers_held(true)?;
-    let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
-    let of_a_box = |b: &Found| b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).collect::<Vec<_>>();
-    let known: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
     let layers = store::home()?.join("layers");
-    for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
-        let gone = layers.join(format!(".gone-{id}"));
-        if fs::rename(layers.join(&id), &gone).is_ok() {
-            store::remove(&gone);
+    {
+        // Held for the reading and the renaming, which take no time, and let go before anything is deleted, which
+        // may take long: a mark or a box that is made meanwhile waits for this and for no more.
+        let _alone = layers_held(true)?;
+        let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
+        let of_a_box = |b: &Found| b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).collect::<Vec<_>>();
+        let known: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
+        for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
+            let _ = fs::rename(layers.join(&id), layers.join(format!(".gone-{id}")));
         }
     }
-    // And what an earlier clearing could not remove, or was stopped at, and a copy of a folder whose maker is gone.
+    // What was renamed goes, with what an earlier clearing could not remove or was stopped at, and with a layer that
+    // was being made by a program that is gone: one that nobody holds.
     for left in fs::read_dir(&layers).into_iter().flatten().flatten() {
         let name = left.file_name().to_string_lossy().into_owned();
-        let maker =
-            name.strip_prefix(BEING_COPIED).and_then(|rest| rest.split('-').next()).and_then(|pid| pid.parse::<u32>().ok());
-        if name.starts_with(".gone-") || maker.is_some_and(|pid| !Path::new(&format!("/proc/{pid}")).exists()) {
+        let held_by_nobody = || {
+            // SAFETY: an open folder, let go when this ends.
+            fs::File::open(left.path())
+                .is_ok_and(|folder| unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0)
+        };
+        if name.starts_with(".gone-") || (name.starts_with(BEING_MADE) && held_by_nobody()) {
             store::remove(&left.path());
         }
     }

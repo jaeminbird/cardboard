@@ -73,6 +73,10 @@ long as it runs.
 
 - A Podman container held less than a box, by both figures. What the 1.2 MB of a box's cgroup is made of beside
   the program that waits was not looked into.
+- On ARM64, two rounds on runners with 2 processors and 7,905 MB: a box held 1,920 kB in the program that stays
+  for it, in both rounds, and 958,464 and 962,560 bytes in its cgroup. A Docker container: 10,836 and 10,580 kB
+  in its shim, 679,936 and 565,248 bytes. A Podman container: 495 and 499 kB in `conmon`, 307,200 and 503,808
+  bytes.
 - Docker's daemon, which all its containers share, is in neither figure.
 - These are one of each. Two hundred together are in the table above, where the containers had a network and
   the boxes had none: the two do not say the same thing, and neither was worked out from the other.
@@ -81,34 +85,69 @@ long as it runs.
 
 Sandlock and Firejail put no image under a command: they hold it on the machine's own system. So does a box that
 is put up without an image, and that is where the three are held against each other, and against nothing at all.
-Taken on 2026-12-28 with `.github/workflows/measure.yml` on a branch named `measure/part-1`, two rounds, each on
-a hosted runner of its own: 2 processors, 7,931 MB and 7,930 MB, Ubuntu 26.04 with kernel 7.0.0-1024-azure,
-Sandlock 0.9.3, Firejail 0.9.72. Both figures are given, the first round's first.
+Taken on 2026-12-28 with `.github/workflows/measure.yml` on branches named `measure/part-4` and
+`measure/part-arm-4`, two rounds each, every round on a hosted runner of its own. Both figures are given, the
+first round's first. The same steps were run three times before that day, on other runners, as rows were added.
+Those runs show what these show, but for the two things that are said below of them.
 
 Four pieces of work with the runner's own Python, each timed by the program that does it, and done once before
-any of it was timed, so that no tool was the one that read the files from the disk:
+any of it was timed, so that no tool was the one that read the files from the disk.
 
-| | No sandbox | cardboard | Sandlock, its work folder copied on a write | Sandlock, writing to the folder | Firejail |
-|---|--:|--:|--:|--:|--:|
-| Python's library compiled: many small files read and written | 0.84 s, 1.36 s | 0.87 s, 1.36 s | 1.51 s, 1.97 s | 1.20 s, 1.80 s | 0.86 s, 1.33 s |
-| Python's library and `/usr/include` read into an archive that is thrown away | 0.24 s, 0.23 s | 0.31 s, 0.29 s | 2.39 s, 2.29 s | 2.26 s, 2.14 s | 0.20 s, 0.23 s |
-| 5,000 files of 100 bytes made, read and removed | 0.28 s, 0.18 s | 0.43 s, 0.27 s | 61.07 s, 35.17 s | 1.34 s, 1.24 s | 0.33 s, 0.19 s |
-| Thirty million squares added up | 0.95 s, 1.61 s | 0.97 s, 1.50 s | 0.92 s, 1.48 s | 0.90 s, 1.47 s | 0.94 s, 1.47 s |
+On x86-64: 2 processors, 7,930 MB and 7,931 MB, Ubuntu 26.04 with kernel 7.0.0-1024-azure, Sandlock 0.9.3,
+Firejail 0.9.72.
 
-- What each was given. A box: a layer of its own over the folder, so that nothing it writes reaches the folder,
-  no network, 4 GB, and its filter on calls. Sandlock in the third column: the same promise about the folder, by
-  copying on a write, and 4 GB. Sandlock in the fourth column and Firejail write into the folder itself. Firejail
-  had no network and no profile, and no limit on memory.
-- Where a box was behind: reading the tree, and making the files, where no sandbox and Firejail were the
-  quicker in both rounds. Of the three that were quick it is the only one that writes to a layer. Why reading
-  was slower was not looked into. In compiling and in counting the three were close: Firejail was the quickest
-  in three of those four timings, no sandbox in one, and a box in none.
-- In the run before this one the same work was done with 20,000 files, and without doing it once first. One
-  round got through it: 515 s under Sandlock with its work folder copied on a write, where it took 0.74 s with
-  no sandbox, 1.21 s in a box and 0.74 s under Firejail. The other round was stopped while Sandlock was at it.
-- Limits under Sandlock, with 512 MB and 256 processes asked for, as they were read for the others above: the
-  program that takes memory was stopped at 505 MB in both rounds, and the program that starts threads had
-  started 8,359 and 8,358 when it was refused one. What its limit on processes counts was not looked into.
+| | Compiling Python's library | Reading it and `/usr/include` into an archive | 5,000 small files made, read, removed | Counting |
+|---|--:|--:|--:|--:|
+| No sandbox | 1.30 s, 1.13 s | 0.21 s, 0.28 s | 0.18 s, 0.31 s | 1.42 s, 1.51 s |
+| No sandbox, in a cgroup like a box's | 1.30 s, 1.15 s | 0.23 s, 0.27 s | 0.18 s, 0.31 s | 1.46 s, 1.35 s |
+| cardboard | 1.32 s, 1.18 s | 0.28 s, 0.38 s | 0.27 s, 0.47 s | 1.67 s, 1.70 s |
+| cardboard, made by a bubblewrap outside AppArmor | 1.46 s, 1.26 s | 0.23 s, 0.28 s | 0.25 s, 0.44 s | 1.50 s, 1.43 s |
+| Sandlock, its work folder copied on a write | 1.94 s, 2.07 s | 2.27 s, 3.17 s | 33.24 s, 72.61 s | 1.44 s, 1.37 s |
+| Sandlock, writing to the folder | 1.75 s, 1.64 s | 2.10 s, 2.94 s | 1.22 s, 1.84 s | 1.47 s, 1.38 s |
+| Firejail | 1.29 s, 1.13 s | 0.22 s, 0.28 s | 0.18 s, 0.31 s | 1.46 s, 1.44 s |
+
+On ARM64: 2 processors, 7,905 MB, Ubuntu 26.04 with the same kernel, Firejail 0.9.72. Sandlock 0.9.3 has no
+program for that processor among the files of its release.
+
+| | Compiling Python's library | Reading it and `/usr/include` into an archive | 5,000 small files made, read, removed | Counting |
+|---|--:|--:|--:|--:|
+| No sandbox | 0.80 s, 1.22 s | 0.14 s, 0.20 s | 0.13 s, 0.18 s | 1.62 s, 2.21 s |
+| No sandbox, in a cgroup like a box's | 0.81 s, 1.24 s | 0.15 s, 0.20 s | 0.13 s, 0.18 s | 1.55 s, 2.22 s |
+| cardboard | 0.83 s, 1.28 s | 0.18 s, 0.26 s | 0.18 s, 0.28 s | 1.64 s, 2.30 s |
+| cardboard, made by a bubblewrap outside AppArmor | 0.92 s, 1.30 s | 0.14 s, 0.20 s | 0.17 s, 0.26 s | 1.65 s, 2.30 s |
+| Firejail | 0.81 s, 1.27 s | 0.14 s, 0.21 s | 0.13 s, 0.19 s | 1.55 s, 2.22 s |
+
+- **What each was given.** A box: a layer of its own over the folder, so that nothing it writes reaches the
+  folder, no network, 4 GB, and its filter on calls. Sandlock in its first row: the same promise about the folder,
+  by copying on a write, and 4 GB. Sandlock in its second row and Firejail write into the folder itself. Firejail
+  had no network and no profile, and no limit on memory. The cgroup of the second row has what a box's has: 4 GB
+  of memory, 256 processes, and processor time shared out among groups.
+- **Where a box was behind, and why.** At reading the tree a box was behind no sandbox and Firejail in every
+  round. On Ubuntu the system's bubblewrap runs under an AppArmor profile, which it has by its path, and so does
+  everything it starts: a program in such a box said of itself that it runs under `bwrap//&unpriv_bwrap`, in
+  enforce mode, and every file it opens is looked at. The same box made by a copy of that bubblewrap at another
+  path runs under no profile, and read the tree in what the two rows without a sandbox took, in all four rounds:
+  0.23 s and 0.28 s where those took 0.21 to 0.28 s, and on ARM64 0.14 s and 0.20 s where those took 0.14 to
+  0.20 s. The cgroup is not it: with nothing around the work but a cgroup like a box's, it took what it takes
+  with none. cardboard
+  uses the system's bubblewrap on Ubuntu because by Ubuntu's settings it is the only program that may make such
+  a sandbox, and these runners had that setting switched off.
+- **At making files a box was behind in every round, under either bubblewrap.** It is the only one of the quick
+  ones that writes to a layer and not to the folder.
+- **At counting a box was behind on x86-64 in this run,** 1.67 s and 1.70 s where no sandbox took 1.42 s and
+  1.51 s, and level with it when made outside AppArmor. In the three runs before, a box was level with no
+  sandbox at counting in four rounds on x86-64 and behind it in two (2.27 s to 1.82 s, and 2.25 s to 1.79 s).
+  On ARM64 it took 1.64 s and 2.30 s in this run, where no sandbox took 1.62 s and 2.21 s. Why was not found.
+  Counting opens no file.
+- **At compiling the box outside AppArmor was the slowest of the quick ones,** in all four rounds. Why was not
+  looked into.
+- **Sandlock's copy-on-write.** In the first run of that day the files were 20,000, and nothing was done once
+  first. One round got through it: 515 s under Sandlock with its work folder copied on a write, where it took
+  0.74 s with no sandbox, 1.21 s in a box and 0.74 s under Firejail. The other round was stopped while Sandlock
+  was at it.
+- **Limits under Sandlock,** with 512 MB and 256 processes asked for, as they were read for the others above:
+  the program that takes memory was stopped at 505 MB in both rounds, and the program that starts threads had
+  started 8,355 and 8,359 when it was refused one. What its limit on processes counts was not looked into.
 - Two hundred at once were not taken with Sandlock or Firejail.
 
 ## Boxes, measured as cardboard: earlier rounds
@@ -242,4 +281,5 @@ when it would be too long.
 - One idle box with a network, and what the 1.2 MB of an idle box's cgroup is.
 - Fetching beside Docker with its other image store.
 - What a command costs with the record kept against without it, on one machine.
-- Anything on ARM64 but the test suite.
+- On ARM64: anything on an image, two hundred at once, and Sandlock.
+- A box made by the carried bubblewrap of a release, which is outside AppArmor as the copy in the table is.

@@ -2,7 +2,8 @@
 # measure.yml`, or a push to a branch whose name begins with `measure/`. Two rounds, each on a hosted runner of its
 # own. The numbers are read from the log, where every block begins with a line that starts with `==`. It fetches
 # real images from real registries, so it is not run for every change. On a branch whose name begins with
-# `measure/part` only the steps that are quick are run: work on the machine's own programs, and one idle box.
+# `measure/part` only the steps that are quick are run: work on the machine's own programs, and one idle box. With
+# `-arm` in the branch's name the runner is an ARM64 one, where Sandlock has no program to fetch.
 name: measure
 on:
   workflow_dispatch:
@@ -13,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: { round: [1, 2] }
-    runs-on: ubuntu-26.04
+    runs-on: ${{ contains(github.ref_name, '-arm') && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,20 +24,21 @@ jobs:
           sudo apt-get install -y -q bubblewrap passt musl-tools
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo loginctl enable-linger "$(id -un)"
-          rustup target add x86_64-unknown-linux-musl
-      - run: cargo build --locked --release --target x86_64-unknown-linux-musl
-      # Docker's library, from a registry that asks no more of a runner than a name: Amazon's copy, or Google's
-      # when Amazon's holds runners back. Every tool in this job takes its images from the same one.
+          echo "TARGET=$(uname -m)-unknown-linux-musl" >> "$GITHUB_ENV"
+          rustup target add "$(uname -m)-unknown-linux-musl"
+      - run: cargo build --locked --release --target "$TARGET"
+      # Docker's library, from a registry that asks no more of a runner than a name: Google's copy, or Amazon's
+      # when Google's does not answer. Every tool in this job takes its images from the same one.
       - name: Which copy of Docker's library answers
         run: |
           library=$(sh .github/library.sh alpine:3.25 ubuntu:26.04 python:3.13-slim node:24)
           echo "LIBRARY=$library" >> "$GITHUB_ENV"; echo "IMAGE=$library/python:3.13-slim" >> "$GITHUB_ENV"
       - name: What is on this machine
         run: |
-          echo "CARDBOARD=$PWD/target/x86_64-unknown-linux-musl/release/cardboard" >> "$GITHUB_ENV"
-          nproc; free -m | sed -n 2p; uname -r
-          docker --version; podman --version
-          target/x86_64-unknown-linux-musl/release/cardboard machine
+          echo "CARDBOARD=$PWD/target/$TARGET/release/cardboard" >> "$GITHUB_ENV"
+          nproc; free -m | sed -n 2p; uname -r; uname -m
+          docker --version; podman --version || echo "Podman is not on this runner"
+          "target/$TARGET/release/cardboard" machine
       # gVisor as Docker runs it. Where it can't be installed, its rows are left out and the log says so.
       - name: gVisor, as a runtime of Docker
         if: ${{ !startsWith(github.ref_name, 'measure/part') }}
@@ -138,13 +140,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sandlock"
           url=https://github.com/multikernel/sandlock/releases/download/v0.9.3/sandlock-x86_64-unknown-linux-gnu.tar.gz
           sum=0b9027de497586b277f433ab0310f76ea475936474866d5d11e0df6291bac8b6
-          if curl -fsSL -o "$RUNNER_TEMP/sandlock.tar.gz" "$url" &&
+          if test "$(uname -m)" = x86_64 && curl -fsSL -o "$RUNNER_TEMP/sandlock.tar.gz" "$url" &&
              echo "$sum  $RUNNER_TEMP/sandlock.tar.gz" | sha256sum -c - > /dev/null &&
              tar -xzf "$RUNNER_TEMP/sandlock.tar.gz" -C "$RUNNER_TEMP/sandlock" &&
              sandlock=$(find "$RUNNER_TEMP/sandlock" -type f -name sandlock | head -1) && "$sandlock" --version; then
             echo "SANDLOCK=$sandlock" >> "$GITHUB_ENV"
           else
-            echo "== Sandlock 0.9.3 could not be fetched, or was not the file of 2026-12-26: its rows are not taken"
+            echo "== Sandlock 0.9.3 has no program for this processor, could not be fetched, or was not the file of 2026-12-26: its rows are not taken"
           fi
       # Work again, with this machine's own Python and no image: with nothing around it, in a box, under Sandlock and
       # under Firejail. Each has a folder of its own to write in. A box writes to a layer over its folder and has no
@@ -197,7 +199,7 @@ jobs:
               print(count)
           EOF
           own=$RUNNER_TEMP/own
-          mkdir -p "$own/warm" "$own/bare" "$own/boxed" "$own/copied" "$own/written" "$own/firejail"
+          mkdir -p "$own/warm" "$own/bare" "$own/counted" "$own/shared" "$own/boxed" "$own/copied" "$own/written" "$own/firejail"
           # Sandlock with the words it took on a hosted runner on 2026-12-27. `copied` is its work folder copied on a
           # write and thrown away at the end, `written` is what it writes going into the folder itself. No run of it
           # is waited for longer than fifteen minutes.
@@ -215,10 +217,34 @@ jobs:
           ( cd "$own/warm" && /usr/bin/python3 - < "$RUNNER_TEMP/own.py" > /dev/null )
           echo "== own programs: no sandbox"
           ( cd "$own/bare" && /usr/bin/python3 - < "$RUNNER_TEMP/own.py" )
+          # With nothing around it but a cgroup that has the limit a box is given: what the counting of memory costs
+          # by itself, which a box pays and no sandbox and Firejail do not.
+          echo "== own programs: no sandbox, in a cgroup with 4 GB of memory"
+          ( cd "$own/counted" && systemd-run --user --scope --quiet -p MemoryMax=4G -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py" ) ||
+            echo "== the cgroup could not be made: $?"
+          # And in one in which processor time is shared out among groups as well, as it is in a box's.
+          echo "== own programs: no sandbox, in a cgroup with 4 GB of memory, 256 processes and a share of processor time"
+          ( cd "$own/shared" && systemd-run --user --scope --quiet -p MemoryMax=4G -p TasksMax=256 -p CPUWeight=100 -- \
+              /usr/bin/python3 - < "$RUNNER_TEMP/own.py" ) || echo "== the cgroup could not be made: $?"
           echo "== own programs: cardboard"
           "$CARDBOARD" make own --of "$own/boxed"
           "$CARDBOARD" in own --memory 4096 -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py"
           "$CARDBOARD" drop own
+          # The same box made by a copy of the system's bubblewrap that lies elsewhere. On Ubuntu the system's own
+          # runs under an AppArmor profile, by its path, and so does what it starts: every file a program opens is
+          # looked at. A copy elsewhere is under none, and this runner lets any program make a sandbox.
+          mkdir -p "$own/elsewhere" "$own/boxed-again"
+          cp "$(command -v bwrap)" "$own/elsewhere/bwrap"
+          cat /proc/self/attr/current 2> /dev/null | sed 's/^/== this step runs under: /' || true
+          echo "== own programs: cardboard, with a bubblewrap that no AppArmor profile is for"
+          ( export PATH="$own/elsewhere:$PATH"
+            "$CARDBOARD" make again --of "$own/boxed-again" &&
+            "$CARDBOARD" in again -- sh -c 'echo "== in the box it runs under: $(cat /proc/self/attr/current 2> /dev/null)"' &&
+            "$CARDBOARD" in again --memory 4096 -- /usr/bin/python3 - < "$RUNNER_TEMP/own.py" &&
+            "$CARDBOARD" drop again ) || echo "== that bubblewrap could not make a box here: $?"
+          "$CARDBOARD" make third --of "$own/boxed-again"
+          "$CARDBOARD" in third -- sh -c 'echo "== in a box of the system bubblewrap it runs under: $(cat /proc/self/attr/current 2> /dev/null)"' || true
+          "$CARDBOARD" drop third
           if test -n "$SANDLOCK"; then
             echo "== own programs: Sandlock, its work folder copied on a write"
             locked work copied "" -m 4096M < "$RUNNER_TEMP/own.py" || echo "== Sandlock ended with $?"
@@ -255,12 +281,14 @@ jobs:
           group=$(find /sys/fs/cgroup -type d \( -name "docker-$id.scope" -o -name "$id" \) 2> /dev/null | head -1)
           echo "== one idle container: Docker: $(outside "$shim") in its shim, $(inside "$group") bytes in its cgroup"
           docker rm -f "$id" > /dev/null
-          id=$(podman run -d --rm --network none "$IMAGE" sleep 900)
-          sleep 3
-          conmon=$(pgrep -f "conmon.*$id" | head -1)
-          group=$(find /sys/fs/cgroup -type d -name "libpod-$id.scope" 2> /dev/null | head -1)
-          echo "== one idle container: Podman: $(outside "$conmon") in its conmon, $(inside "$group") bytes in its cgroup"
-          podman rm -f "$id" > /dev/null
+          if command -v podman > /dev/null; then
+            id=$(podman run -d --rm --network none "$IMAGE" sleep 900)
+            sleep 3
+            conmon=$(pgrep -f "conmon.*$id" | head -1)
+            group=$(find /sys/fs/cgroup -type d -name "libpod-$id.scope" 2> /dev/null | head -1)
+            echo "== one idle container: Podman: $(outside "$conmon") in its conmon, $(inside "$group") bytes in its cgroup"
+            podman rm -f "$id" > /dev/null
+          fi
       # Two hundred at once, each running a program that waits: how long until all of them run, what the machine has
       # less of memory while they do, and how long until all are gone. What is free is read from /proc/meminfo after
       # what the kernel only keeps for speed is given back.
