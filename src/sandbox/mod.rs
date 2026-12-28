@@ -325,6 +325,8 @@ pub struct Means<'a> {
     /// Without this a stop ends everything at once. One sandbox of a process at a time is stopped this way; a
     /// second one meanwhile is ended at once.
     pub gently: bool,
+    /// Who is told of each request to a host whose requests are read: a host a value is for, or one under rules.
+    pub each: Option<&'a std::sync::Arc<secret::Each>>,
 }
 
 /// Answers a question from inside a sandbox: given its words, an exit code and what to say. It can ask whether
@@ -435,7 +437,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         (false, None) => {
             return Err("requests are read on the way to their host, which needs the list of hosts a box may reach".into());
         }
-        (false, Some(_)) => Some(std::sync::Arc::new(secret::Secure::new(secrets, rules)?)),
+        (false, Some(_)) => Some(std::sync::Arc::new(secret::Secure::new(secrets, rules)?.telling(means.each.cloned()))),
     };
     let authorities = keep.join("authorities.pem");
     if let Some(secure) = &secure {

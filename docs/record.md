@@ -42,6 +42,7 @@ will come.
 | `made` | The box was put up | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), and for a fork `from` with `box` and `mark` |
 | `command` | A command is about to start | `id`, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`, and `ask` when the box took askings. A command that joined a running one has `joined` in place of those, which are the running one's |
 | `ended` | That command has ended | `id`, `code`, `seconds`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `over`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |
+| `request` | A request to a host whose requests are read: one a value is for, or one under `--request` | `id` of the command, `method`, `host` (with its port where that is not 443), `path`, `values` (the names of those that were put in), and `refused` with the status it was answered with here when it was not sent on |
 | `asked` | A command asked from inside for a host or a higher limit, and that was settled | `id` of the command the box was running, `n` (the asking's number, when somebody was asked), `for` (`host`, `memory` or `processes`), `host`, or `amount` and what the box `has`, `why` (the box's own words), `answer` (`yes`, `no` or `none`), `by` (`answer`, `rule` or `nobody`), `seconds` it waited, and `problem` when a yes could not be done |
 | `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
 | `forked` | A second box was made over this one's layers | `to`, `mark` |
@@ -73,17 +74,27 @@ Of a mark:
   among the written.
 - The files are a mark's, not a command's. To know what one command changed, make a mark after it.
 
+Of a request:
+
+- **It is written down as it is read,** so the lines of a command's requests lie between the line that says it
+  began and the one that says how it ended. One that was still on its way when the command ended may come after.
+- **`path` is what the program wrote, up to a `?`.** What follows a `?` is not kept: a token is often there. The
+  method is cut at 32 characters and the path at 1,000.
+- **Without `refused`, its first lines were sent on to the host.** What the host answered is not read here.
+- **No more than 10,000 requests of one command get a line.** The counts at the command's end are of all of them.
+- A host that is only on the list of hosts, with no value and no rule, is passed on unread, and has no such lines:
+  the end of the command says that it was asked for.
+
 ## What is never in it
 
 - The value of a `--secret`: its name and its hosts are there, and how often it was put in.
 - The value of a variable given with `--env`: its name is there.
 - What a command read or wrote on its standard input and output.
-- The body or the headers of any request.
+- The body or the headers of any request, and what follows a `?` in its address.
 
 ## What it does not hold yet
 
-- **Each request to a host that is read,** as a line of its own. Today the end of a command has the counts, and
-  the requests that were not passed on.
+- **What a host answered.** A request's line says whether it was sent on, not what came back.
 - **Where a command connected under `--network`.** With the whole network open nothing stands on the way, so
   nothing is seen. The line of the command says `"network": "all"`.
 - **The programs a command started.** That takes a tracer, which an ordinary user does not have.
@@ -96,7 +107,7 @@ As their own documents said on 2026-12-27. This was read, not tried. Docker list
 and keeps what it wrote, and keeps nothing of its commands or its connections. Docker's sandboxes log connections
 by host. Codex writes an event for each decision of its proxy, without the path. nono records a session's
 command, its file changes and its network events. None of the tools that were read kept commands, changed files,
-connections and the use of values in one list for one sandbox. cardboard's list has no line for each request yet.
+connections, requests and the use of values in one list for one sandbox.
 
 ## What it costs
 

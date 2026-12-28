@@ -212,6 +212,6 @@ WSL 2, with a build that is not optimised). It has not been held against the ask
 ## What is not there yet
 
 Asking for a request, for a value, or for more disk or processor time. A yes that holds for the box and not for
-one command, an answer given by a rule, and a refused connection that becomes an asking by itself. And in
-[the record of what a box did](record.md), a line for each request to a host that is read. All of it is stage 4
-of [the design](design.md).
+one command, an answer given by a rule, and a refused connection that becomes an asking by itself. All of it is stage 4 of
+[the design](design.md). Every request to a host that is read has a line in
+[the record of what a box did](record.md).

@@ -43,7 +43,8 @@ it.
   you give none.
 - **A second command joins a running box:** the same files, network and limits.
 - **One record of what it did,** kept outside the box: each command with how it ended and what it used, the
-  hosts it asked for, the values that were put in, each mark with the files it sealed. `cardboard log NAME` reads
+  hosts it asked for, each request to a host that is read, the values that were put in, each asking and who
+  answered it, each mark with the files it sealed. `cardboard log NAME` reads
   it, and `--json` gives it to a program. See [`docs/record.md`](docs/record.md).
 - **What a box changed, and its work as a patch.** `cardboard changed NAME` lists the files a box added, changed
   and deleted, since it was put up or between any two marks. `cardboard diff NAME | git apply`, in your folder,
@@ -98,7 +99,7 @@ released program carries a bubblewrap of its own for the systems whose own is to
 ## Not there yet
 
 Images that want a password, merging old marks into one (a top lies over 100 layers at most), asking from
-inside for a value or a request, a line in the record for each request, a boundary
+inside for a value or a request, a boundary
 for machines that forbid namespaces, and a machine of its own for code you do not trust at all.
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 

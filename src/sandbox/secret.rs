@@ -718,11 +718,42 @@ pub struct Put {
     pub requests: u64,
 }
 
+/// One request to a host whose requests are read, as whoever keeps a record is told of it: what was asked for and
+/// what was done with it here. Never what follows a `?`, never a header, never a body.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Seen<'a> {
+    /// The method and the path as the program wrote them, each cut at a length a record can hold.
+    pub method: &'a str,
+    pub path: &'a str,
+    /// The host, with its port where that is not 443.
+    pub host: &'a str,
+    /// The status it was refused with here. None when its first lines were sent on to the host.
+    pub refused: Option<&'a str>,
+    /// The names of the values that were put into it.
+    pub values: &'a [String],
+}
+
+/// Who is told of each request. It is called from the thread that reads the connection.
+pub type Each = dyn Fn(&Seen) + Send + Sync;
+
+/// The method and the path in the first line of a request, for a record: without what follows a `?`, and no longer
+/// than a line of a record should be. Empty where the line is not a request's.
+fn asked_for(raw: &[u8]) -> (String, String) {
+    let first = raw.split(|b| *b == b'\r' || *b == b'\n').next().unwrap_or_default();
+    let mut words = first.split(|b| *b == b' ');
+    let cut =
+        |word: Option<&[u8]>, most: usize| String::from_utf8_lossy(word.unwrap_or_default()).chars().take(most).collect();
+    let (method, target): (String, String) = (cut(words.next(), 32), cut(words.next(), 1000));
+    (method, target.split('?').next().unwrap_or_default().to_string())
+}
+
 /// The values of one command and what puts them in, with a count of what was done.
 pub struct Secure {
     secrets: Secrets,
     rules: Rules,
     authority: Authority,
+    /// Who is told of each request that is read.
+    each: Option<Arc<Each>>,
     /// The requests that were on no rule, each once, and how many there were.
     kept_back: Mutex<(Vec<String>, u64)>,
     /// The connections to hosts under rules that were closed unread, each kind once.
@@ -738,7 +769,13 @@ impl Secure {
         let (secrets, rules, authority) = (secrets.clone(), rules.clone(), Authority::new()?);
         let (put_in, not_taken, kept_back, closed) =
             (Mutex::default(), Mutex::default(), Mutex::default(), Mutex::default());
-        Ok(Secure { secrets, rules, authority, put_in, not_taken, kept_back, closed })
+        Ok(Secure { secrets, rules, authority, each: None, put_in, not_taken, kept_back, closed })
+    }
+
+    /// The same, with somebody who is told of each request as it is read.
+    pub fn telling(mut self, each: Option<Arc<Each>>) -> Secure {
+        self.each = each;
+        self
     }
 
     /// Notes a request that was not passed on, for the end. No more than twenty are kept by name.
@@ -1063,6 +1100,11 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
                 let mut names = std::collections::BTreeSet::new();
                 let read =
                     first_lines(raw, host, port, &keys, &secure.rules, &mut |name| _ = names.insert(name.to_string()));
+                if let Some(each) = &secure.each {
+                    let ((method, path), values) = (asked_for(raw), names.iter().cloned().collect::<Vec<String>>());
+                    let refused = read.as_ref().err().map(|refused| refused.status);
+                    each(&Seen { method: &method, path: &path, host: &place(host, port), refused, values: &values });
+                }
                 let read = read.inspect_err(|refused| {
                     if let Some(asked) = &refused.on_no_rule {
                         secure.keeps_back(asked.clone());
@@ -1125,6 +1167,21 @@ mod tests {
         let read =
             first_lines(request.as_bytes(), "api.example.com", 443, &keys, &none, &mut |name| used.push(name.to_string()));
         read.map(|(lines, next)| (String::from_utf8(lines).unwrap(), next, used)).map_err(|refused| refused.status)
+    }
+
+    #[test]
+    fn what_a_record_is_told_of_a_request_is_its_method_and_its_path_alone() {
+        let told = |raw: &str| asked_for(raw.as_bytes());
+        assert_eq!(
+            told("GET /repos/me/app?token=abc&x=1 HTTP/1.1\r\nAuthorization: Bearer abc\r\n\r\n"),
+            ("GET".into(), "/repos/me/app".into())
+        );
+        assert_eq!(told("POST /gists HTTP/1.1\r\n\r\nthe body"), ("POST".into(), "/gists".into()));
+        // What is no request's first line gives what there is, and nothing is as long as a program likes.
+        assert_eq!(told("\r\n"), (String::new(), String::new()));
+        assert_eq!(told("JUSTONEWORD"), ("JUSTONEWORD".into(), String::new()));
+        let long = told(&format!("{} /{} HTTP/1.1\r\n\r\n", "M".repeat(100), "p".repeat(5000)));
+        assert_eq!((long.0.len(), long.1.len()), (32, 1000));
     }
 
     #[test]
