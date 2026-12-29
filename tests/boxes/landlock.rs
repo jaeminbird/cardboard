@@ -519,7 +519,7 @@ fn where_namespaces_can_not_be_had_the_other_way_is_named() {
 /// A command that is stopped by its name has its time to end, and what it had started ends with it, whoever wards it.
 #[test]
 fn a_named_command_in_a_box_held_by_landlock_is_told_before_it_is_ended() {
-    let dir = base("landlock-called");
+    let dir = base("landlock-told");
     if landlock(&dir).is_none() {
         return;
     }
@@ -544,6 +544,13 @@ fn a_named_command_in_a_box_held_by_landlock_is_told_before_it_is_ended() {
         assert_eq!(asleep(theirs), 0, "what it had started was left: {group:?} {warden:?}");
         assert!(!all(&["log", name]).0.contains("over its"), "{}", all(&["log", name]).0);
         assert_eq!(all(&["in", name, "--", "echo", "still there"]).0, "still there");
+        // When the box itself is over, nobody has ten seconds more, also not a command that does not listen.
+        let deaf = format!("trap '' TERM; sleep {theirs}; sleep {theirs}");
+        assert_eq!(all(&["start", name, "--called", "deaf", "--", "sh", "-c", &deaf]).1, Some(0));
+        until("the one that does not listen", || asleep(theirs) == 1);
         assert_eq!(all(&["stop", name]).1, Some(0));
+        let over = std::time::Instant::now();
+        until("all to have ended", || asleep(theirs) == 0 && !all(&["list", "--json"]).0.contains("called"));
+        assert!(over.elapsed().as_secs() < 6, "it went on after its box: {group:?} {warden:?}");
     }
 }

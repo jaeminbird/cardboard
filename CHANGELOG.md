@@ -34,6 +34,9 @@ has been a repository of its own since 2026-12-28.
   already, so that a database, a server and an agent run in one box. `said NAME WORD` and `stop NAME WORD` are about it.
 - The record leaves out the values of variables that a box is entered with, as `docs/record.md` says it does. It had them.
 - `--disk` counts what was installed in a box since its last mark too. Root in a box could fill the disk past it.
+- In a box without a cgroup the command does not begin when cardboard's process that keeps the box was killed while the
+  box was being put up. It went on with nobody to end it.
+- `cardboard stop NAME WORD` gives a command in a box held by Landlock ten seconds to end, as in any other box.
 - `--disk` no longer ends a command for a folder that can't be read at one instant, as folders are while a package is
   installed. Where one stays so for a second, the command is ended as before, and what is said names that reason.
 - A command that starts several boxes one after the other, as `make --agent` does, says so when the program was replaced

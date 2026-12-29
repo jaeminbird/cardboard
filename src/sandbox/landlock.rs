@@ -500,9 +500,9 @@ static PASSED_AS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::n
 /// The command that is told to end first, and has ten seconds to, where it was started under a name: 0 for none.
 static TOLD_FIRST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-extern "C" fn passes_on(_signal: libc::c_int) {
+extern "C" fn passes_on(signal: libc::c_int) {
     let command = TOLD_FIRST.swap(0, std::sync::atomic::Ordering::Relaxed);
-    if command > 0 {
+    if command > 0 && signal != super::cgroup::IT_IS_OVER {
         let again = passes_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
         // SAFETY: calls that are allowed in a signal's handler, to a process that has not been waited for yet.
         unsafe {
