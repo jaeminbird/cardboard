@@ -588,7 +588,7 @@ pub fn join(
     }
     let ended = ended.map_err(during("waiting for the command"))?;
     if takes_in && (warden == 0 || ended.code().is_none()) {
-        super::Stand::end_all(&[std::process::id()]);
+        super::Stand::end_all(&[std::process::id()], &super::Stand::before(cgroup));
     }
     if takes {
         calls::releases();

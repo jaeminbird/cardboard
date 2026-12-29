@@ -226,8 +226,10 @@ jobs:
       - name: A box in namespaces is put up where there is no systemd
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          caps=$(ldd "$(command -v bwrap)" | sed -n 's/.*libcap.so.2 => \([^ ]*\) .*/\1/p')
           docker run --rm --privileged --network none --tmpfs /boxes:mode=1777,exec -e XDG_DATA_HOME=/boxes \
             -v "$cardboard":/usr/local/bin/cardboard:ro -v "$(command -v bwrap)":/usr/bin/bwrap:ro \
+            -v "$(realpath "$caps")":/usr/lib/libcap.so.2:ro \
             -v "$RUNNER_TEMP/held":/held:ro "$LIBRARY"/ubuntu:26.04 bash -ec '
               no() { if "$@" > /dev/null 2>&1; then echo "this went through, and should not have: $*"; exit 1; fi; }
               left() { sleep 0.3; grep -lz "^sleep" /proc/[0-9]*/cmdline 2> /dev/null | wc -l; }

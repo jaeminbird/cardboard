@@ -82,22 +82,6 @@ pub fn releases() {
     }
 }
 
-/// What loses its parent below this process becomes its child for as long as this is held, so that it is found.
-pub struct Adopting;
-
-impl Adopting {
-    pub fn begin() -> Adopting {
-        adopts();
-        Adopting
-    }
-}
-
-impl Drop for Adopting {
-    fn drop(&mut self) {
-        releases();
-    }
-}
-
 /// Whoever waits here for a sandbox's calls or for its end is woken when the sandbox is over: by `over` being set,
 /// which is looked at now and then, and at once by the other end of `woken` being closed, where there is one.
 pub struct Over<'a> {

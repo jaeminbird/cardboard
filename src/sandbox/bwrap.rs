@@ -26,6 +26,10 @@ pub struct Maker {
 fn version(program: &Path) -> Result<(String, bool), String> {
     let o = Command::new(program).arg("--version").output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    if !o.status.success() || text.is_empty() {
+        let said = String::from_utf8_lossy(&o.stderr);
+        return Err(format!("{} does not start: {}", program.display(), said.lines().next().unwrap_or("it says nothing")));
+    }
     let mut v = text.trim_start_matches("bubblewrap ").split('.').map(|n| n.parse::<u32>().unwrap_or(0));
     let enough = (v.next(), v.next()) >= (Some(0), Some(11));
     Ok((text, enough))
@@ -88,7 +92,7 @@ pub fn maker() -> Result<&'static Maker, String> {
             }
             Ok((text, true)) => format!("this system has {text}, and the carried one was asked for"),
             Ok((text, false)) => format!("this system's is {text}"),
-            Err(e) => format!("this system has none: {e}"),
+            Err(e) => format!("this system has none that starts: {e}"),
         };
         if CARRIED.is_empty() {
             let carries = "the released cardboard carries one of its own, and this one was built without";

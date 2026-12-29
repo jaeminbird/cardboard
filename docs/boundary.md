@@ -229,9 +229,10 @@ box of either kind runs there all the same, and `cardboard machine` says so.
   that means to can have taken what the machine has. What the box holds in the kernel, as in files that lie in memory, is
   not counted.
 - **`--cpus` is refused** with a sentence. `--disk` holds as ever.
-- **It ends whole.** In namespaces the kernel ends everything in the box with its first process, and cardboard takes in
-  what is left without a parent and waits for it. A box held by Landlock has its warden for that.
-- **One program holds one such box at a time,** since it takes all that it started for the box's.
+- **It ends whole.** A process of cardboard's own keeps such a box: it is the parent of the box's first process and of
+  whatever loses its own in there, and it ends all of it once the command is over, when told, and when cardboard is gone.
+  What is not below it is not the box's, and is neither counted nor ended. A box held by Landlock has its warden for that.
+- **One program holds one such box at a time.** That is of interest only to a program built on cardboard's own library.
 - **Nothing counts it afterwards:** the record has no memory and no processor time for its commands, and says `watched`.
 
 `CARDBOARD_CGROUP=none` asks for a box without a cgroup on any machine.

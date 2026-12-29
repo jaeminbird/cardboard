@@ -347,8 +347,7 @@ fn once(words: &[String]) -> Result<i32, String> {
     let alone = before.windows(2).any(|two| two[0] == "--boundary" && two[1] == boxes::LANDLOCK);
     match alone {
         true => _ = sandbox::Cgroups::or_none(Path::new(""))?,
-        false if sandbox::Cgroups::could_be_had() && !sandbox::Cgroups::asked_for_none() => _ = sandbox::Cgroups::claim(),
-        false => {}
+        false => _ = sandbox::Cgroups::for_a_box(Path::new(""))?,
     }
     boxes::clear_passing();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();

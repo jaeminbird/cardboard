@@ -94,29 +94,14 @@ impl Cgroups {
 
     /// Whether this user has a systemd that could be asked for a cgroup.
     fn could_be_asked_for() -> bool {
-        super::scope::there()
-            || STARTED_AGAIN.load(Ordering::Relaxed)
-            || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
+        let bus = || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some();
+        let asks = |folder: PathBuf| folder.join("systemd-run").is_file();
+        let has_one = || std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(asks));
+        super::scope::there() || STARTED_AGAIN.load(Ordering::Relaxed) || bus() && has_one()
     }
 
     pub fn asked_for_none() -> bool {
         std::env::var_os(CGROUP).is_some_and(|word| word == "none")
-    }
-
-    /// Whether a cgroup can be had here, as far as that can be told without asking for one.
-    pub fn could_be_had() -> bool {
-        use std::os::unix::ffi::OsStrExt;
-        let own = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-        let own = own
-            .lines()
-            .find_map(|line| line.strip_prefix("0::"))
-            .map(|own| Path::new(KERNELS).join(own.trim_start_matches('/')));
-        let ours = own.and_then(|own| std::ffi::CString::new(own.as_os_str().as_bytes()).ok()).is_some_and(|own| {
-            // SAFETY: a string that ends in a zero, which the call only reads.
-            unsafe { libc::access(own.as_ptr(), libc::W_OK) == 0 }
-        });
-        let asks = |folder: PathBuf| folder.join("systemd-run").is_file();
-        ours || super::scope::there() || std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(asks))
     }
 
     /// Whether the groups made of this are cgroups.
@@ -265,6 +250,14 @@ pub(super) struct Cgroup(pub(super) PathBuf);
 /// for that sandbox's.
 static STANDS: AtomicBool = AtomicBool::new(false);
 
+/// One process, by what the kernel says of it: its number, its parent's, and when it began.
+struct One {
+    pid: u32,
+    parent: u32,
+    began: u64,
+    lives: bool,
+}
+
 /// A folder that stands in for a sandbox's cgroup.
 pub struct Stand;
 
@@ -296,6 +289,7 @@ impl Stand {
             fs::write(dir.join(file), holds).map_err(during(file))?;
         }
         fs::write(dir.join("holder"), std::process::id().to_string()).map_err(during("holder"))?;
+        fs::write(dir.join("before"), Stand::children(std::process::id())).map_err(during("before"))?;
         let mut heard =
             fs::OpenOptions::new().read(true).write(true).open(dir.join("cgroup.kill")).map_err(during("cgroup.kill"))?;
         let dir = dir.to_path_buf();
@@ -335,8 +329,108 @@ impl Stand {
 
     /// The processes of the sandbox itself: not the warden over its command.
     pub fn processes(dir: &Path) -> Vec<u32> {
-        let warden = Stand::number(dir, "warden");
-        Stand::family(&Stand::heads(dir)).into_iter().filter(|pid| Some(*pid) != warden).collect()
+        let first = Stand::number(dir, "warden").or(Stand::number(dir, "holder"));
+        let heads: Vec<u32> = first.into_iter().chain(Stand::joiners(dir)).collect();
+        Stand::family(&heads, &Stand::before(dir))
+    }
+
+    /// The children a process has now, one in a line: its number, and when it began, by which it is known again.
+    fn children(of: u32) -> String {
+        let all = Stand::everybody();
+        all.iter().filter(|one| one.parent == of).map(|one| format!("{} {}\n", one.pid, one.began)).collect()
+    }
+
+    /// What the holder and the commands that joined had started before the sandbox had anything to do with them: a
+    /// program that a shell becomes has the shell's children.
+    pub fn before(dir: &Path) -> Vec<(u32, u64)> {
+        let beside = fs::read_dir(dir.join("beside")).into_iter().flatten().flatten().map(|entry| entry.path());
+        let files = beside.chain([dir.join("before")]).filter_map(|file| fs::read_to_string(file).ok());
+        let one = |line: &str| line.split_once(' ').and_then(|(pid, began)| Some((pid.parse().ok()?, began.parse().ok()?)));
+        files.flat_map(|text| text.lines().filter_map(one).collect::<Vec<_>>()).collect()
+    }
+
+    /// Says which process keeps a sandbox in namespaces, so that it is told to end it, and found by whoever comes after.
+    pub fn kept(dir: &Path, keeper: u32) {
+        let began = Stand::everybody().into_iter().find(|one| one.pid == keeper).map_or(0, |one| one.began);
+        let _ = fs::write(dir.join("keeper"), format!("{keeper} {began}"));
+        Stand::warded(dir, keeper);
+    }
+
+    /// `inside --keeps DIR -- COMMAND`: starts a sandbox and stays its parent, and the parent of whatever loses its own
+    /// in it, until all of it is gone. It ends all of it once the command is over, when told, and when its starter is
+    /// gone. So a sandbox is what lies below this process, and nothing else is.
+    pub fn keeps(dir: &Path, command: &[String]) -> i32 {
+        let Some((program, args)) = command.split_first() else { return 127 };
+        // SAFETY: sets of signals that live here, and flags of this process.
+        let (wanted, before) = unsafe {
+            let (mut wanted, mut before) = (std::mem::zeroed::<libc::sigset_t>(), std::mem::zeroed::<libc::sigset_t>());
+            libc::sigemptyset(&raw mut wanted);
+            for signal in [libc::SIGTERM, libc::SIGCHLD, libc::SIGINT, libc::SIGHUP] {
+                libc::sigaddset(&raw mut wanted, signal);
+            }
+            libc::sigprocmask(libc::SIG_BLOCK, &raw const wanted, &raw mut before);
+            libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            (wanted, before)
+        };
+        let mut c = Command::new(program);
+        c.args(args);
+        // SAFETY: two calls that are allowed between fork and exec, on a set that was copied into the closure.
+        unsafe {
+            c.pre_exec(move || {
+                libc::sigprocmask(libc::SIG_SETMASK, &raw const before, std::ptr::null_mut());
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
+        let first = match c.spawn() {
+            Ok(child) => child.id() as libc::pid_t,
+            Err(e) => {
+                eprintln!("{program}: {e}");
+                return 127;
+            }
+        };
+        let (mut code, mut left) = (None, true);
+        let reap = |code: &mut Option<i32>| loop {
+            let mut status = 0;
+            // SAFETY: a number of this function's own is written to. Every child of this process is its to wait for.
+            match unsafe { libc::waitpid(-1, &raw mut status, libc::WNOHANG) } {
+                0 => return true,
+                pid if pid < 0 => return false,
+                pid if pid == first => {
+                    *code =
+                        Some(if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { 128 + libc::WTERMSIG(status) });
+                }
+                _ => {}
+            }
+        };
+        while code.is_none() && left {
+            // SAFETY: waits for a signal of a set that lives here and is blocked.
+            match unsafe { libc::sigwaitinfo(&raw const wanted, std::ptr::null_mut()) } {
+                libc::SIGTERM => break,
+                libc::SIGCHLD => left = reap(&mut code),
+                _ => {}
+            }
+        }
+        let (began, own) = (Instant::now(), std::process::id());
+        let tell = |signal: libc::c_int| {
+            for joiner in Stand::joiners(dir) {
+                // SAFETY: a signal to a program that is written down as having joined and still holds its lock.
+                unsafe { libc::kill(joiner as libc::pid_t, signal) };
+            }
+        };
+        tell(libc::SIGTERM);
+        while reap(&mut code) && began.elapsed() < LAST {
+            for pid in Stand::family(&[own], &[]) {
+                // SAFETY: a signal to a process that is below this one.
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            }
+            if began.elapsed() > Duration::from_secs(1) {
+                tell(libc::SIGKILL);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        code.unwrap_or(128 + libc::SIGKILL)
     }
 
     /// Says that a warden stands over the sandbox's command: `warden`, which this process started and has not
@@ -391,6 +485,7 @@ impl Stand {
         let file = fs::File::create(&being).map_err(during(being.display()))?;
         // SAFETY: an open file, which the caller keeps for as long as its command runs.
         unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        fs::write(&being, Stand::children(std::process::id())).map_err(during(being.display()))?;
         fs::rename(&being, &at).map_err(during(at.display()))?;
         Ok(file)
     }
@@ -408,25 +503,32 @@ impl Stand {
         threads.filter_map(state).any(|state| state != 'Z' && state != 'X')
     }
 
-    /// Every process that one of `heads` started, or that such a process started, and so on, that has not ended:
-    /// read from what the kernel says of each process's parent.
-    pub fn family(heads: &[u32]) -> Vec<u32> {
-        let mut started: std::collections::BTreeMap<u32, Vec<(u32, bool)>> = std::collections::BTreeMap::new();
-        for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
-            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
-            let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else { continue };
-            let mut after = stat.rsplit_once(") ").map_or("", |(_, after)| after).split(' ');
-            let (state, parent) = (after.next(), after.next().and_then(|parent| parent.parse::<u32>().ok()));
-            if let (Some(state), Some(parent)) = (state, parent) {
-                started.entry(parent).or_default().push((pid, Stand::lives(pid, state)));
-            }
+    /// Every process there is, as the kernel says it.
+    fn everybody() -> Vec<One> {
+        let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+        all.filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+            let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
+            let after: Vec<&str> = stat.rsplit_once(") ")?.1.split(' ').collect();
+            let (parent, began) = (after.get(1)?.parse().ok()?, after.get(19)?.parse().ok()?);
+            Some(One { pid, parent, began, lives: Stand::lives(pid, after[0]) })
+        })
+        .collect()
+    }
+
+    /// Every process that one of `heads` started, or that such a process started, and so on, that has not ended: but
+    /// for those in `besides`, by their numbers and when they began, and what they started.
+    pub fn family(heads: &[u32], besides: &[(u32, u64)]) -> Vec<u32> {
+        let mut started: std::collections::BTreeMap<u32, Vec<One>> = std::collections::BTreeMap::new();
+        for one in Stand::everybody() {
+            started.entry(one.parent).or_default().push(one);
         }
         let (mut family, mut next): (Vec<u32>, Vec<u32>) = (vec![], heads.to_vec());
         while let Some(parent) = next.pop() {
-            for (child, lives) in started.remove(&parent).unwrap_or_default() {
-                if !heads.contains(&child) {
-                    family.extend(lives.then_some(child));
-                    next.push(child);
+            for child in started.remove(&parent).unwrap_or_default() {
+                if !heads.contains(&child.pid) && !besides.contains(&(child.pid, child.began)) {
+                    family.extend(child.lives.then_some(child.pid));
+                    next.push(child.pid);
                 }
             }
         }
@@ -455,10 +557,10 @@ impl Stand {
 
     /// Ends every process of the families of `heads`, again and again until none is left: one that is ended may
     /// have started another a moment before.
-    pub fn end_all(heads: &[u32]) {
+    pub fn end_all(heads: &[u32], besides: &[(u32, u64)]) {
         let began = Instant::now();
         loop {
-            let family = Stand::family(heads);
+            let family = Stand::family(heads, besides);
             if family.is_empty() || began.elapsed() > LAST {
                 return;
             }
@@ -482,8 +584,22 @@ impl Stand {
             // SAFETY: a signal to a program that is written down as having joined and still holds its lock.
             unsafe { libc::kill(joiner as libc::pid_t, libc::SIGTERM) };
         }
-        if !warded {
-            Stand::end_all(&Stand::heads(dir));
+        if !warded && !dir.join("keeper").exists() {
+            Stand::end_all(&Stand::heads(dir), &Stand::before(dir));
+        }
+    }
+
+    /// Tells the keeper of a sandbox whose holder is gone to end it, should it not be about that already, and waits.
+    fn end_the_keeper(dir: &Path) {
+        let kept = fs::read_to_string(dir.join("keeper")).unwrap_or_default();
+        let Some((pid, began)) = kept.split_once(' ') else { return };
+        let (Ok(pid), Ok(its)) = (pid.parse::<u32>(), began.trim().parse::<u64>()) else { return };
+        let lives = || Stand::everybody().iter().any(|one| one.pid == pid && one.began == its && one.lives);
+        let began = Instant::now();
+        while lives() && began.elapsed() < Duration::from_secs(10) {
+            // SAFETY: a signal to a process that was found a moment ago to be the one that is meant.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -491,6 +607,7 @@ impl Stand {
     /// be told.
     pub fn end_what_is_left(dir: &Path, home: &Path) {
         let Some(session) = fs::read_to_string(dir.join("session")).ok().and_then(|s| s.trim().parse::<u32>().ok()) else {
+            Stand::end_the_keeper(dir);
             let _ = fs::remove_dir_all(dir);
             return;
         };

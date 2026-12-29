@@ -85,21 +85,22 @@ pub(super) fn by_landlock(why: String) -> String {
     })
 }
 
-/// Whether a sandbox starts here with its files over others in this store, tried once and then known by what it
+/// Whether a sandbox starts here, with its files over others in this store if they are to be, tried once and then known by what it
 /// depends on.
-fn starts_here() -> Result<(), String> {
+fn starts_here(over_others: bool) -> Result<(), String> {
     let store = store::home()?;
     let maker = sandbox::maker()?;
     let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     let on = std::os::unix::fs::MetadataExt::dev(&fs::metadata(&store).map_err(|e| format!("{}: {e}", store.display()))?);
     let known = crate::kept::cache().ok().map(|cache| {
-        cache.join(format!("starts-{}", crate::kept::hash((&maker.program, &maker.version, kernel, &store, on))))
+        cache
+            .join(format!("starts-{}", crate::kept::hash((&maker.program, &maker.version, kernel, &store, on, over_others))))
     });
     if known.as_ref().is_some_and(|known| known.exists()) {
         return Ok(());
     }
     let tried = store.join(format!(".starts-{}", std::process::id()));
-    let starts = sandbox::probe(Some(&tried));
+    let starts = sandbox::probe(over_others.then_some(&tried));
     store::remove(&tried);
     if let Err(why) = starts {
         let itself_over = on_an_overlay(&store);
@@ -171,7 +172,7 @@ pub fn askable(
         sandbox::landlock::there().map_err(lacking)?;
     } else {
         sandbox::check().map_err(by_landlock)?;
-        starts_here()?;
+        starts_here(image.is_some() || of.is_some())?;
     }
     let of = match of {
         Some(folder) => {

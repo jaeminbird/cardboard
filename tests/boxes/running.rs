@@ -927,6 +927,45 @@ fn a_box_in_namespaces_needs_no_cgroup() {
     let (text, code) = said(&asks);
     assert!(code == Some(0) && text.contains('0'), "{code:?}: {text}");
 
+    // What somebody started before the box is theirs: a program that a shell becomes has the shell's children. It is
+    // not counted and not ended, by a box's own command, by one that joins, and by `cardboard run`.
+    let (theirs, held) = (&mine("444."), &mine("445."));
+    let program = built().0.display().to_string();
+    let after = |words: &str| {
+        let mut c = Command::new("sh");
+        c.args(["-c", &format!("sleep {theirs} > /dev/null 2>&1 & exec {program} {words}")]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("CARDBOARD_CGROUP", "none");
+        c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+        c
+    };
+    assert!(after("in a --processes 12 -- true").status().unwrap().success());
+    assert!(after("run --of . -- true").current_dir(&repo).status().unwrap().success());
+    assert_eq!(said(&["start", "a", "--", "sleep", held]).1, Some(0));
+    until("the command to run", || running.exists() && asleep(held) == 1);
+    assert!(after("in a -- true").status().unwrap().success());
+    assert_eq!(asleep(theirs), 3, "a process that was somebody's own was ended");
+    // A command that joined and was stopped where it stands does not hold up the end.
+    let mut joined = quiet(&mut with(&["in", "a", "--", "sleep", held]));
+    until("the command that joined to run", || asleep(held) == 2);
+    assert!(Command::new("kill").args(["-STOP", &joined.id().to_string()]).status().unwrap().success());
+    let began = std::time::Instant::now();
+    assert_eq!(said(&["stop", "a"]).1, Some(0));
+    until("the box to be idle", || !running.exists());
+    assert!(began.elapsed().as_secs() < 15 && asleep(held) == 0);
+    joined.wait().unwrap();
+    // A holder that is ended from outside takes all of the box with it, also with the whole network, and whoever comes
+    // next finds it gone.
+    for options in [&[][..], &["--network"], &["--allow", "example.com"]] {
+        let mut holds = quiet(&mut with(&[&["in", "a"][..], options, &["--", "sleep", held]].concat()));
+        until("the command to run", || asleep(held) == 1);
+        holds.kill().unwrap();
+        holds.wait().unwrap();
+        assert_eq!(sh("cat made"), ("by the box".to_string(), Some(0)), "{options:?}");
+        assert_eq!(asleep(held), 0, "{options:?}: something was left of the box when the next command ran");
+    }
+    assert_eq!(asleep(theirs), 3);
+    assert!(Command::new("pkill").args(["-f", &format!("^sleep {theirs}")]).status().unwrap().success());
+
     // Its marks, and one command in a box of its own, are as they are anywhere.
     assert_eq!(said(&["mark", "a"]).0, "a@1");
     assert_eq!(said(&["run", "--of", repo.to_str().unwrap(), "--take", "--", "sh", "-c", "echo taken > taken"]).1, Some(0));
