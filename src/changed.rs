@@ -92,6 +92,16 @@ impl Stack<'_> {
         names
     }
 
+    /// Every folder at a path or below it, by its path from the top.
+    fn folders(&self, path: &Path, all: &mut BTreeSet<PathBuf>) {
+        if self.find(path).is_some_and(|(_, is)| is.is_dir()) {
+            all.insert(path.to_path_buf());
+            for name in self.names(path) {
+                self.folders(&path.join(name), all);
+            }
+        }
+    }
+
     /// Every file and link at a path or below it, by its path from the top.
     fn files(&self, path: &Path, all: &mut BTreeSet<PathBuf>) {
         match self.find(path) {
@@ -328,6 +338,12 @@ fn below(root: &Path, path: &Path, all: &mut Vec<(PathBuf, fs::Metadata)>) -> Re
     Ok(())
 }
 
+/// Where a copy holds something, and whether that is a folder. Asked of the copy by its path, what lay in a folder
+/// would seem to be there still where the box has put a link in the folder's place that leads to its like.
+fn lying(now: &[(PathBuf, fs::Metadata)]) -> std::collections::BTreeMap<&Path, bool> {
+    now.iter().map(|(path, is)| (path.as_path(), is.is_dir())).collect()
+}
+
 /// What a copy holds, written down when it is made: every file is read once for its checksum.
 pub fn began(copy: &Path) -> Result<Vec<Was>, String> {
     let mut all = vec![];
@@ -380,12 +396,11 @@ pub fn since(was: &[Was], copy: &Path) -> Result<Since, String> {
             written.push((path.clone(), is.is_dir()));
         }
     }
+    let lies = lying(&now);
     for old in was.iter().filter(|old| old.kind != Kind::Other) {
         let (path, folder) = (old.path(), old.kind == Kind::Folder);
-        match copy.join(&path).symlink_metadata() {
-            Ok(is) if is.is_dir() == folder => {}
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {}
-            _ => gone.push((path, folder)),
+        if lies.get(path.as_path()) != Some(&folder) {
+            gone.push((path, folder));
         }
     }
     Ok((written, gone))
@@ -436,13 +451,12 @@ pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Chan
         let how = if before.is_some() { How::Changed } else { How::Added };
         changes.push(Change { how, folder: false, path: path.clone(), before, after: Some(at) });
     }
+    let lies = lying(&now);
     for old in was {
         let path = old.path();
         let folder = old.kind == Kind::Folder;
-        match copy.join(&path).symlink_metadata() {
-            Ok(is) if is.is_dir() == folder => continue,
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => continue,
-            _ => {}
+        if lies.get(path.as_path()) == Some(&folder) {
+            continue;
         }
         let within =
             folder && changes.iter().any(|gone| gone.folder && gone.how == How::Deleted && path.starts_with(&gone.path));
@@ -461,10 +475,10 @@ pub fn folders(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
         for entry in fs::read_dir(layer.join(at)).into_iter().flatten().flatten() {
             let path = at.join(entry.file_name());
             let Ok(is) = entry.path().symlink_metadata() else { continue };
+            if !is.is_dir() || crate::boxes::made_anew(&entry.path()) {
+                was.folders(&path, all);
+            }
             if is.is_dir() {
-                if crate::boxes::made_anew(&entry.path()) {
-                    all.extend(was.names(&path).into_iter().map(|name| path.join(name)));
-                }
                 walk(layer, &path, was, all);
             }
             all.insert(path);
@@ -495,69 +509,159 @@ pub fn folders(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
     changes
 }
 
-/// A patch of one change, as `diff -u` writes it, with the names a patch is applied by: `a/PATH` and `b/PATH`.
+/// One side of a change, as a patch knows it.
+enum Side {
+    Nothing,
+    /// A file, and whether it may be run as a program.
+    File(PathBuf, bool),
+    /// A link, by what it leads to.
+    Link(String),
+    Other,
+}
+
+impl Side {
+    fn of(at: Option<&PathBuf>) -> Side {
+        let Some((at, is)) = at.and_then(|at| Some((at, at.symlink_metadata().ok()?))) else { return Side::Nothing };
+        match is.file_type() {
+            kind if kind.is_file() => Side::File(at.clone(), is.permissions().mode() & 0o111 != 0),
+            kind if kind.is_symlink() => {
+                match fs::read_link(at).ok().and_then(|to| to.into_os_string().into_string().ok()) {
+                    Some(to) if !to.contains('\n') => Side::Link(to),
+                    _ => Side::Other,
+                }
+            }
+            _ => Side::Other,
+        }
+    }
+
+    /// The name git has for what it holds: a checksum of its length and its bytes.
+    fn blob(&self) -> Result<String, String> {
+        use ring::digest;
+        let mut sum = digest::Context::new(&digest::SHA1_FOR_LEGACY_USE_ONLY);
+        match self {
+            Side::File(at, _) => {
+                let during = |e: std::io::Error| format!("{}: {e}", at.display());
+                let mut file = fs::File::open(at).map_err(during)?;
+                sum.update(format!("blob {}\0", file.metadata().map_err(during)?.len()).as_bytes());
+                let mut some = vec![0u8; 64 << 10];
+                loop {
+                    match std::io::Read::read(&mut file, &mut some).map_err(during)? {
+                        0 => break,
+                        n => sum.update(&some[..n]),
+                    }
+                }
+            }
+            Side::Link(to) => sum.update(format!("blob {}\0{to}", to.len()).as_bytes()),
+            Side::Nothing | Side::Other => return Ok("0".repeat(40)),
+        }
+        Ok(sum.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    /// Its kind as git writes it.
+    fn mode(&self) -> &'static str {
+        match self {
+            Side::File(_, true) => "100755",
+            Side::Link(_) => "120000",
+            _ => "100644",
+        }
+    }
+}
+
+/// A patch of one change, as git writes it: a file that was made or is gone also where nothing is in it, a link, and
+/// whether a file may be run as a program. `git apply` takes it, and `patch -p1`.
 pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMut(String)) -> Result<(), String> {
     let shown = change.path.display().to_string();
+    let safe = crate::record::safe(&shown);
+    if change.folder {
+        let what = if change.how == How::Deleted { "was removed" } else { "was made and holds nothing" };
+        aside(format!("{safe}/ is a folder that {what}, which a patch does not carry"));
+        return Ok(());
+    }
+    if shown.chars().any(char::is_control) || change.path.to_str().is_none() {
+        aside(format!("{safe} has a line break or the like in its name, which a patch does not carry"));
+        return Ok(());
+    }
+    let mut put = |text: Result<Option<Vec<u8>>, String>| match text? {
+        Some(text) => out.write_all(&text).map_err(|e| e.to_string()),
+        None => {
+            aside(format!("{safe} is not text, which a patch does not carry"));
+            Ok(())
+        }
+    };
+    match (Side::of(change.before.as_ref()), Side::of(change.after.as_ref())) {
+        (Side::Other, _) | (_, Side::Other) => {
+            aside(format!("{safe} is or was neither a file nor a link, which a patch does not carry"));
+            Ok(())
+        }
+        (was @ Side::File(..), now @ Side::Link(_)) | (was @ Side::Link(_), now @ Side::File(..)) => {
+            put(entry(&shown, &was, &Side::Nothing))?;
+            put(entry(&shown, &Side::Nothing, &now))
+        }
+        (was, now) => put(entry(&shown, &was, &now)),
+    }
+}
+
+/// What a patch says of one path: nothing where the two sides are the same to it, and none where one is not text.
+fn entry(shown: &str, was: &Side, now: &Side) -> Result<Option<Vec<u8>>, String> {
     let label = |side: &str| {
         if shown.contains(char::is_whitespace) { format!("{side}/{shown}\t") } else { format!("{side}/{shown}") }
     };
-    if change.folder {
-        let what = if change.how == How::Deleted { "was removed" } else { "was made and holds nothing" };
-        aside(format!("{}/ is a folder that {what}, which a patch does not carry", crate::record::safe(&shown)));
-        return Ok(());
-    }
-    let is = |at: &Option<PathBuf>| at.as_ref().and_then(|at| at.symlink_metadata().ok());
-    let (was, now) = (is(&change.before), is(&change.after));
-    let link = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| is.file_type().is_symlink());
-    let other = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| !is.is_file() && !is.file_type().is_symlink());
-    if shown.chars().any(char::is_control) {
-        aside(format!(
-            "{} has a line break or the like in its name, which a patch does not carry",
-            crate::record::safe(&shown)
-        ));
-        return Ok(());
-    }
-    if link(&was) || link(&now) || other(&was) || other(&now) {
-        let kind = |is: &Option<fs::Metadata>| if link(is) { "a link" } else { "neither a file nor a link" };
-        aside(match (&change.after, link(&now), other(&now)) {
-            (Some(after), true, _) => {
-                let leads = fs::read_link(after).map_or("?".into(), |to| to.display().to_string());
-                format!("{shown} is a link to {leads} now, which a patch does not carry")
-            }
-            (Some(_), _, true) => format!("{shown} is neither a file nor a link, which a patch does not carry"),
-            (Some(_), _, false) => format!("{shown} was {} and is a file now, which a patch does not carry", kind(&was)),
-            (None, _, _) => format!("{shown} was {} and is deleted, which a patch does not carry", kind(&was)),
-        });
-        return Ok(());
-    }
-    if change.how == How::Added && now.as_ref().is_some_and(|is| is.permissions().mode() & 0o111 != 0) {
-        aside(format!("{shown} is new and may be run as a program, which a patch does not say: `chmod +x` it after"));
-    }
-    let nothing = PathBuf::from("/dev/null");
-    let side = |at: &Option<PathBuf>, name: &str| match at {
-        Some(at) => (at.clone(), label(name)),
-        None => (nothing.clone(), "/dev/null".to_string()),
-    };
-    let ((old, old_name), (new, new_name)) = (side(&change.before, "a"), side(&change.after, "b"));
-    let mut diff = std::process::Command::new("diff");
-    diff.arg("-u").arg("--label").arg(&old_name).arg("--label").arg(&new_name).arg("--").arg(old).arg(new);
-    let done = diff
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("diff: {e}; a patch is written by the program `diff`, which diffutils brings"))?;
-    match done.status.code() {
-        Some(0) | Some(1) => {}
-        Some(2) if done.stderr.is_empty() => {
-            aside(format!("{shown} is not text, which a patch does not carry"));
-            return Ok(());
+    let nothing = || "/dev/null".to_string();
+    let (kinds, old_name, new_name) = match (was, now) {
+        (Side::Nothing, Side::Nothing) => return Ok(Some(vec![])),
+        (Side::Nothing, now) => (format!("new file mode {}\n", now.mode()), nothing(), label("b")),
+        (was, Side::Nothing) => (format!("deleted file mode {}\n", was.mode()), label("a"), nothing()),
+        (was, now) if was.mode() != now.mode() => {
+            (format!("old mode {}\nnew mode {}\n", was.mode(), now.mode()), label("a"), label("b"))
         }
-        _ => return Err(format!("diff: {}", String::from_utf8_lossy(&done.stderr).trim())),
+        _ => (String::new(), label("a"), label("b")),
+    };
+    let lines = match (was, now) {
+        (Side::Link(_), _) | (_, Side::Link(_)) => {
+            let one = |side: &Side, sign: char| match side {
+                Side::Link(to) => format!("{sign}{to}\n\\ No newline at end of file\n"),
+                _ => String::new(),
+            };
+            let at = |side: &Side| if matches!(side, Side::Nothing) { "0,0" } else { "1" };
+            let (old, new) = (one(was, '-'), one(now, '+'));
+            if old[old.len().min(1)..] == new[new.len().min(1)..] {
+                return Ok(Some(vec![]));
+            }
+            format!("--- {old_name}\n+++ {new_name}\n@@ -{} +{} @@\n{old}{new}", at(was), at(now)).into_bytes()
+        }
+        _ => {
+            let file = |side: &Side| match side {
+                Side::File(at, _) => at.clone(),
+                _ => PathBuf::from("/dev/null"),
+            };
+            let mut diff = std::process::Command::new("diff");
+            diff.arg("-u")
+                .arg("--label")
+                .arg(&old_name)
+                .arg("--label")
+                .arg(&new_name)
+                .arg("--")
+                .arg(file(was))
+                .arg(file(now));
+            let done = diff
+                .stdin(std::process::Stdio::null())
+                .output()
+                .map_err(|e| format!("diff: {e}; a patch is written by the program `diff`, which diffutils brings"))?;
+            match done.status.code() {
+                Some(0 | 1) if done.stdout.starts_with(b"Binary files ") => return Ok(None),
+                Some(0 | 1) => done.stdout,
+                Some(2) if done.stderr.is_empty() => return Ok(None),
+                _ => return Err(format!("diff: {}", String::from_utf8_lossy(&done.stderr).trim())),
+            }
+        }
+    };
+    let (old, new) = (was.blob()?, now.blob()?);
+    if kinds.is_empty() && old == new {
+        return Ok(Some(vec![]));
     }
-    if done.stdout.starts_with(b"Binary files ") {
-        aside(format!("{shown} is not text, which a patch does not carry"));
-        return Ok(());
-    }
-    out.write_all(&done.stdout).map_err(|e| e.to_string())
+    let both = if kinds.is_empty() { format!(" {}", now.mode()) } else { String::new() };
+    let index = if old == new { String::new() } else { format!("index {old}..{new}{both}\n") };
+    Ok(Some([format!("diff --git a/{shown} b/{shown}\n{kinds}{index}").into_bytes(), lines].concat()))
 }
 
 /// Where a change is written to in a folder: the path in it, once every folder on the way is there and is a real
@@ -1041,6 +1145,118 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The names of what each side holds are git's own, which it can find the text before a change by.
+    #[test]
+    fn a_patch_names_what_a_file_holds_as_git_does() {
+        let dir = scratch("blob");
+        write(dir.join("hello"), "hello\n");
+        assert_eq!(Side::File(dir.join("hello"), false).blob().unwrap(), "ce013625030ba8dba906f756967f9e9ca394464a");
+        assert_eq!(Side::Link(String::new()).blob().unwrap(), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+        assert_eq!(Side::Nothing.blob().unwrap(), "0".repeat(40));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Held against the two programs that apply patches: a file with nothing in it, a file that may be run, links, and
+    /// each in the place of another or of a folder. `patch` refuses a file in the place of a folder from git too.
+    #[test]
+    fn a_patch_makes_of_the_folder_what_the_box_holds_with_either_program() {
+        let dir = scratch("applied");
+        let (folder, copy) = (dir.join("folder"), dir.join("copy"));
+        let link = |to: &str, at: PathBuf| std::os::unix::fs::symlink(to, at).unwrap();
+        let run = |at: PathBuf, mode: u32| fs::set_permissions(at, fs::Permissions::from_mode(mode)).unwrap();
+        for top in [&folder, &copy] {
+            write(top.join("empty-goes"), "");
+            write(top.join("becomes-a-file/empty"), "");
+            write(top.join("becomes-a-file/more/x"), "x\n");
+            write(top.join("runs"), "#!/bin/sh\n");
+            write(top.join("becomes-a-link"), "a file\n");
+            link("before", top.join("leads"));
+            link("somewhere", top.join("no-longer-a-link"));
+        }
+        let was = began(&copy).unwrap();
+        for gone in ["empty-goes", "becomes-a-link", "leads", "no-longer-a-link"] {
+            fs::remove_file(copy.join(gone)).unwrap();
+        }
+        fs::remove_dir_all(copy.join("becomes-a-file")).unwrap();
+        write(copy.join("becomes-a-file"), "one\n");
+        write(copy.join("empty-comes"), "");
+        run(copy.join("runs"), 0o755);
+        link("target", copy.join("becomes-a-link"));
+        link("after", copy.join("leads"));
+        write(copy.join("no-longer-a-link"), "a file, with no line's end");
+        let (mut text, mut aside) = (vec![], vec![]);
+        let mut changes = apart(&was, Some(&folder), &copy).unwrap();
+        changes.sort_by_key(|change| change.how != How::Deleted);
+        for change in &changes {
+            patch(change, &mut text, &mut |said| aside.push(said)).unwrap();
+        }
+        fs::write(dir.join("patch"), &text).unwrap();
+        assert_eq!(aside, ["becomes-a-file/ is a folder that was removed, which a patch does not carry"]);
+        for program in [&["git", "apply"][..], &["patch", "-p1", "--quiet", "-i"]] {
+            let applied = dir.join(format!("by-{}", program[0]));
+            assert!(std::process::Command::new("cp").arg("-a").arg(&folder).arg(&applied).status().unwrap().success());
+            if program[0] == "patch" {
+                fs::remove_dir_all(applied.join("becomes-a-file")).unwrap();
+                let of_that = |part: &&str| !part.starts_with("a/becomes-a-file");
+                let text = String::from_utf8(text.clone()).unwrap();
+                let rest: String =
+                    text.split("diff --git ").skip(1).filter(of_that).map(|part| format!("diff --git {part}")).collect();
+                fs::write(dir.join("patch"), rest).unwrap();
+                write(applied.join("becomes-a-file"), "one\n");
+            }
+            let mut apply = std::process::Command::new(program[0]);
+            let o = apply.args(&program[1..]).arg(dir.join("patch")).current_dir(&applied).output().unwrap();
+            let said = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+            assert!(o.status.success(), "{program:?}: {said}\n{}", String::from_utf8_lossy(&text));
+            let left = apart(&began(&applied).unwrap(), Some(&applied), &copy).unwrap();
+            assert!(left.is_empty(), "{program:?} leaves {left:?}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_lay_in_a_folder_is_gone_whatever_has_taken_the_place_of_the_folder() {
+        for instead in ["a file", "a link to itself", "a link to its like"] {
+            let dir = scratch("instead");
+            let (folder, copy) = (dir.join("folder"), dir.join("copy"));
+            for top in [&folder, &copy] {
+                write(top.join("a/below/x"), "x");
+                write(top.join("like/below/x"), "x");
+            }
+            let was = began(&copy).unwrap();
+            fs::remove_dir_all(copy.join("a")).unwrap();
+            match instead {
+                "a file" => write(copy.join("a"), "now a file"),
+                "a link to itself" => std::os::unix::fs::symlink("a", copy.join("a")).unwrap(),
+                _ => std::os::unix::fs::symlink("like", copy.join("a")).unwrap(),
+            }
+            let (written, gone) = since(&was, &copy).unwrap();
+            assert_eq!(written, [(PathBuf::from("a"), false)], "{instead}");
+            let folders_and_file = [("a", true), ("a/below", true), ("a/below/x", false)];
+            assert_eq!(gone, folders_and_file.map(|(path, folder)| (PathBuf::from(path), folder)), "{instead}");
+            let changes = apart(&was, Some(&folder), &copy).unwrap();
+            assert_eq!(take(&changes, &folder), Ok((1, 1)), "{instead}: {changes:?}");
+            assert!(
+                folder.join("a").symlink_metadata().is_ok_and(|is| !is.is_dir()) && folder.join("like/below/x").exists()
+            );
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_made_again_after_a_mark_does_not_bring_back_what_it_held() {
+        let dir = scratch("made-again");
+        let (folder, one, two) = (dir.join("folder"), dir.join("one"), dir.join("two"));
+        write(folder.join("d/keeps/x"), "x");
+        fs::create_dir_all(folder.join("d/empty/deeper")).unwrap();
+        fs::create_dir_all(&one).unwrap();
+        delete(one.join("d"));
+        write(two.join("d/keeps/y"), "y");
+        let told: Vec<(How, PathBuf)> = folders(&[two, one], &[folder]).into_iter().map(|c| (c.how, c.path)).collect();
+        assert_eq!(told, [(How::Deleted, PathBuf::from("d/empty"))]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn layers_are_read_as_an_overlay_reads_them() {
         let dir = scratch("stack");
@@ -1214,20 +1430,26 @@ mod tests {
             patch(&change, &mut out, &mut |said| aside.push(said)).unwrap();
         }
         let out = String::from_utf8(out).unwrap();
-        let want = "--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-was here\n\
-                    --- /dev/null\n+++ b/new/file\n@@ -0,0 +1 @@\n+new\n\
-                    --- a/said\n+++ b/said\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n\
-                    --- /dev/null\n+++ b/tool\n@@ -0,0 +1 @@\n+#!/bin/sh\n\
-                    --- a/with space\t\n+++ b/with space\t\n@@ -1 +1 @@\n-a\n+b\n";
-        assert_eq!(out, want);
+        let out: String = out.split_inclusive('\n').filter(|line| !line.starts_with("index ")).collect();
+        let of = |name: &str, kind: &str| format!("diff --git a/{name} b/{name}\n{kind}");
+        let want = [
+            of("gone", "deleted file mode 100644\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-was here\n"),
+            of(
+                "link",
+                "new file mode 120000\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+/etc/passwd\n\\ No newline at end of file\n",
+            ),
+            of("new/file", "new file mode 100644\n--- /dev/null\n+++ b/new/file\n@@ -0,0 +1 @@\n+new\n"),
+            of("said", "--- a/said\n+++ b/said\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n"),
+            of("tool", "new file mode 100755\n--- /dev/null\n+++ b/tool\n@@ -0,0 +1 @@\n+#!/bin/sh\n"),
+            of("with space", "--- a/with space\t\n+++ b/with space\t\n@@ -1 +1 @@\n-a\n+b\n"),
+        ];
+        assert_eq!(out, want.concat());
         assert_eq!(
             aside,
             [
                 "blob is not text, which a patch does not carry",
-                "link is a link to /etc/passwd now, which a patch does not carry",
-                "pipe is neither a file nor a link, which a patch does not carry",
+                "pipe is or was neither a file nor a link, which a patch does not carry",
                 "sly\\n--- a/said\\n+++ b/said has a line break or the like in its name, which a patch does not carry",
-                "tool is new and may be run as a program, which a patch does not say: `chmod +x` it after",
             ]
         );
         fs::remove_dir_all(dir).unwrap();

@@ -106,7 +106,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(passed["result"]["structuredContent"]["out"], "through\n");
     assert_eq!(text(&call(&mut old, "box_mark", json!({"name": "a", "label": "by a tool"}))), "a@1");
     assert_eq!(text(&call(&mut old, "box_changed", json!({"name": "a"}))), r#"{"how":"added","path":"/work/new"}"#);
-    assert!(text(&call(&mut old, "box_diff", json!({"name": "a"}))).starts_with("--- /dev/null\n+++ b/new\n"));
+    assert!(text(&call(&mut old, "box_diff", json!({"name": "a"}))).contains("--- /dev/null\n+++ b/new\n"));
     let boxes: Value = serde_json::from_str(&text(&call(&mut old, "box_list", json!({})))).unwrap();
     assert_eq!((boxes["name"].as_str(), boxes["at"].as_u64()), (Some("a"), Some(1)));
     let last: Value = serde_json::from_str(&text(&call(&mut old, "box_log", json!({"name": "a", "last": 1})))).unwrap();
