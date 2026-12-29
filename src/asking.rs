@@ -276,14 +276,42 @@ pub fn told(asking: &Value) -> String {
 }
 
 /// Answers the asking that has this number. Gives what it was for, as it was shown.
-pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool) -> Result<String, String> {
+///
+/// With `always`, a yes is to hold for every command of the box from here on, and what gives it that is handed
+/// back as the options the box is then entered with. A value has none: it is given to one command at a time, by
+/// whoever holds it in their shell then. That is said before anything is answered.
+pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Option<Vec<String>>), String> {
     let (asked, answered) =
         (desk(of_box).join(format!("{n}.json")), desk(of_box).join(format!("{n}.{}", if yes { "yes" } else { "no" })));
     let gone = format!("{name} is not asking {n}, or no longer; `cardboard asked {name}` lists what it asks for");
     let asking: Value = fs::read(&asked).ok().and_then(|text| serde_json::from_slice(&text).ok()).ok_or(gone.clone())?;
+    let kept = always.then(|| entered_with(&asking));
+    if kept == Some(None) {
+        return Err(format!(
+            "{}: a value is given to one command, by whoever holds it then, and to no box for good. `cardboard answer \
+             {name} {n} yes` gives it to this one, and --secret gives it to a command from its start",
+            shown(&asking)
+        ));
+    }
     // The asking's own file becomes the answer, so that it is answered once, and not at all once it is withdrawn.
     fs::rename(&asked, &answered).map_err(|_| gone)?;
-    Ok(shown(&asking))
+    Ok((shown(&asking), kept.flatten()))
+}
+
+/// The options of `cardboard in` by which a box is entered with what an asking was for. None for a value.
+fn entered_with(asking: &Value) -> Option<Vec<String>> {
+    let text = |key: &str| asking[key].as_str().map(String::from);
+    let amount = || asking["amount"].as_u64().map(|amount| amount.to_string());
+    let (option, value) = match asking["for"].as_str()? {
+        "host" => ("--allow", text("host")?),
+        "request" => ("--request", text("request")?),
+        "memory" => ("--memory", amount()?),
+        "processes" => ("--processes", amount()?),
+        "disk" => ("--disk", amount()?),
+        "cpus" => ("--cpus", amount()?),
+        _ => return None,
+    };
+    Some(vec![option.to_string(), value])
 }
 
 /// Says of a value that was offered to a box, by its name, which hosts it is for and whether it is put in already.
@@ -463,7 +491,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
     let why = asking.why.as_ref().map_or(String::new(), |why| format!(" (in the box's own words: {why})"));
     (held.notice)(&record::safe(&format!(
         "{name}: a command asks for {shown}{}{why}. `cardboard answer {name} {n} yes` gives it that for as long as that \
-         command runs, and `cardboard answer {name} {n} no` refuses",
+         command runs, `always` in place of `yes` for every command of the box from now on, and `no` refuses",
         where_it_has(&line),
         name = held.name
     )));
@@ -689,7 +717,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 let asking = waiting(&dir).into_iter().find(|asking| asking["n"] == n).unwrap();
-                (told(&asking), answer(&dir, "a", n, yes))
+                (told(&asking), answer(&dir, "a", n, yes, false).map(|(shown, _)| shown))
             })
         };
         let answerer = answers(1, true);
@@ -705,7 +733,7 @@ mod tests {
         assert!(said.lock().unwrap()[0].starts_with(notice), "{:?}", said.lock().unwrap());
         // It is gone from the desk, and can't be answered a second time.
         assert!(waiting(&dir).is_empty());
-        assert!(answer(&dir, "a", 1, false).unwrap_err().contains("a is not asking 1, or no longer"));
+        assert!(answer(&dir, "a", 1, false, false).unwrap_err().contains("a is not asking 1, or no longer"));
 
         // A no, twice: the third time nobody is asked.
         for n in [2, 3] {

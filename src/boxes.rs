@@ -1577,8 +1577,50 @@ pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>,
 }
 
 /// Answers the asking of a box that has this number. Gives the host it was for.
-pub fn answer(name: &str, n: u32, yes: bool) -> Result<String, String> {
-    asking::answer(&found(name)?.dir, name, n, yes)
+/// With `always`, a yes holds for every command of the box from here on: what was asked for becomes part of what
+/// the box is entered with. Says what was asked for, and whether the box is now entered with it.
+pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, bool), String> {
+    let dir = found(name)?.dir;
+    let (asked, kept) = asking::answer(&dir, name, n, yes, always)?;
+    let Some(words) = kept else { return Ok((asked, false)) };
+    // The command has its answer. What follows is for the commands after it, and says so where it fails.
+    let later = |why: String| {
+        format!(
+            "{name} has {asked} for as long as its command runs, and is not entered with it from now on: {why}. \
+             `cardboard with {name}` says what it is entered with"
+        )
+    };
+    entered_with_more(&dir, name, &words).map_err(later)?;
+    Ok((asked, true))
+}
+
+/// Adds an option and its value to what a box is entered with, while a command may be running in it.
+fn entered_with_more(dir: &Path, name: &str, words: &[String]) -> Result<(), String> {
+    let [option, value] = words else { return Ok(()) };
+    let held = |file: &str, how: libc::c_int| {
+        let at = dir.join(file);
+        let lock = fs::File::create(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+        // SAFETY: an open file, which is kept for as long as the lock is to hold.
+        Ok::<_, String>((unsafe { libc::flock(lock.as_raw_fd(), how) } == 0).then_some(lock))
+    };
+    // One answer writes the box down at a time. Whoever runs a command in the box holds the box and does not
+    // write it down while the command runs. Where no command runs, and the asking was left by one that is over,
+    // the box is held here as by anyone who writes it down, or a mark made at this moment would be lost.
+    let _one = held("entered.lock", libc::LOCK_EX)?;
+    let _idle = held("lock", libc::LOCK_EX | libc::LOCK_NB)?;
+    let mut made = found(name)?.made;
+    let has = made.enters.windows(2).any(|pair| &pair[0] == option && &pair[1] == value);
+    let limit = matches!(option.as_str(), "--memory" | "--processes" | "--disk" | "--cpus");
+    match made.enters.iter().rposition(|word| word == option) {
+        // What is on a list already stays as it is.
+        _ if has => return Ok(()),
+        // Of a limit there is one, and the one given last holds.
+        Some(at) if limit && at + 1 < made.enters.len() => made.enters[at + 1] = value.clone(),
+        _ => made.enters.extend(words.iter().cloned()),
+    }
+    save(dir, &made)?;
+    keep(dir, name, "with", json!({"enters": made.enters}));
+    Ok(())
 }
 
 /// The lines of a box's record as they are kept, the oldest first.

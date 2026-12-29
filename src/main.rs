@@ -120,8 +120,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
       what the command in the box asks for now and waits to be answered, each with its number. With --wait
       it comes back as soon as something is asked, or after so many seconds, or when the box's command is
       over: a program that started a box is told of an asking without looking again and again
-  cardboard answer NAME N yes|no
-      answer the asking that has this number
+  cardboard answer NAME N yes|always|no
+      answer the asking that has this number. A yes holds for as long as the command runs. With always,
+      the box is entered with what was asked for by every command from now on, as `cardboard with` says
   cardboard log NAME [--json]
       what the box did, the oldest first: that it was put up, each command with how it ended, what it
       used, the hosts it asked for and the values that were put in, each mark with what it sealed, each
@@ -914,19 +915,24 @@ fn run(words: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "answer" => {
-            let how = "cardboard answer NAME N yes|no";
+            let how = "cardboard answer NAME N yes|always|no";
             let [name, n, answer] = rest else { return Err(format!("name the box, the asking and the answer: {how}")) };
             let n = n.parse().map_err(|_| format!("`{n}` is not the number of an asking: {how}"))?;
-            let yes = match answer.as_str() {
-                "yes" => true,
-                "no" => false,
-                _ => return Err(format!("`{answer}` is no answer; yes or no is: {how}")),
+            let (yes, always) = match answer.as_str() {
+                "yes" => (true, false),
+                "always" => (true, true),
+                "no" => (false, false),
+                _ => return Err(format!("`{answer}` is no answer; yes, always or no is: {how}")),
             };
             // What was asked for is the box's own text in places, and is said so that it can't move a terminal.
-            let asked = cardboard::record::safe(&boxes::answer(name, n, yes)?);
-            say(&match yes {
-                true => format!("{name} has {asked} for as long as its command runs"),
-                false => format!("{name} was refused {asked}"),
+            let (asked, kept) = boxes::answer(name, n, yes, always)?;
+            let asked = cardboard::record::safe(&asked);
+            say(&match (yes, kept) {
+                (true, true) => {
+                    format!("{name} has {asked} for as long as its command runs, and is entered with it from now on")
+                }
+                (true, false) => format!("{name} has {asked} for as long as its command runs"),
+                (false, _) => format!("{name} was refused {asked}"),
             });
             Ok(0)
         }

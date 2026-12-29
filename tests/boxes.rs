@@ -893,20 +893,53 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         (vec!["answer", "a", "9", "yes"], "a is not asking 9, or no longer"),
         (vec!["answer", "a", "1", "yes"], "a is not asking 1, or no longer"),
         (vec!["answer", "a", "one", "yes"], "is not the number of an asking"),
-        (vec!["answer", "a", "1", "maybe"], "yes or no is"),
+        (vec!["answer", "a", "1", "maybe"], "yes, always or no is"),
         (vec!["asked", "nope"], "no box called nope"),
         (vec!["in", "a", "--ask", "--network", "--", "true"], "give one of the two"),
     ] {
         let (text, code) = said(&words);
         assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
     }
+    // An answer that holds for the box: the command has what it asked for, and every command after it is entered
+    // with that, as `cardboard with` says. Of a limit there is one, and the one given last holds.
+    let second = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let other = format!("{}:{}", route.local_addr().unwrap().ip(), second.local_addr().unwrap().port());
+    assert_eq!(said(&["with", "a"]).0, "a is entered with nothing but what each command is given");
+    std::thread::scope(|both| {
+        let asker = both.spawn(|| in_box(&asks(&[&other])));
+        waits_for(6, &other);
+        let kept = format!("a has a way to {other} for as long as its command runs, and is entered with it from now on");
+        assert_eq!(said(&["answer", "a", "6", "always"]).0, kept);
+        let given = format!("given: {other} can be reached from this box for as long as its command runs");
+        assert_eq!(asker.join().unwrap(), (given, Some(0)));
+    });
+    assert_eq!(in_box(&["/bin/probe", "connect", &other]).0, "HTTP/1.1 200 Connection established");
+    for (n, amount) in [(7, "3072"), (8, "4096")] {
+        std::thread::scope(|both| {
+            let asker = both.spawn(|| in_box(&["/run/bin/cardboard", "ask", "memory", amount]));
+            until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).starts_with(&format!("{n}  ")));
+            let (text, code) = said(&["answer", "a", &n.to_string(), "always"]);
+            assert!(code == Some(0) && text.ends_with("and is entered with it from now on"), "{text}");
+            assert_eq!(asker.join().unwrap().1, Some(0));
+        });
+    }
+    assert_eq!(limit(), 4096);
+    assert_eq!(said(&["with", "a"]).0, format!("a is entered with: --allow {other} --memory 4096"));
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
 
-    // What was given lasted as long as that command. The next one starts with what it is given itself.
+    // What was given with a yes lasted as long as that command. The next one starts with what it is given itself,
+    // and with what the box is entered with: the host that was given for good, and the memory.
     let (told, code) = inside(&dir, "a", &["--ask"], &["/bin/probe", "connect", &here]);
     assert!(code == Some(0) && told.starts_with("HTTP/1.1 403 Forbidden"), "{told}");
+    assert_eq!(in_box(&["/bin/probe", "connect", &other]).0, "HTTP/1.1 200 Connection established");
+    let mut next = started(&dir, "a", &[], &["/bin/probe", "wait", "60"]);
+    until("the next command to run", || running.exists());
+    assert_eq!(limit(), 4096);
+    assert!(Command::new("kill").arg(next.id().to_string()).status().unwrap().success());
+    let _ = next.wait();
+    until("the box to be idle", || !running.exists());
     // Every asking is in the record, under the command that ran, with how it ended and who decided.
     let o = cardboard(&dir, &["log", "a", "--json"]);
     let lines: Vec<Value> = out(&o).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
@@ -926,6 +959,9 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         ("memory", "yes", "answer"),
         ("processes", "none", "nobody"),
         ("127.0.0.1:6379", "no", "rule"),
+        (other.as_str(), "yes", "answer"),
+        ("memory", "yes", "answer"),
+        ("memory", "yes", "answer"),
     ];
     assert_eq!(short, want);
     assert_eq!((asked[3]["amount"].as_u64(), asked[3]["has"].as_u64()), (Some(2048), Some(1024)));
@@ -1713,6 +1749,9 @@ fn a_command_asks_for_the_use_of_a_value_that_was_offered_and_never_holds_it() {
         let asker = both.spawn(|| in_box("cardboard ask value TOKEN --why 'to call the host'"));
         let shown = format!("1  the use of TOKEN on the way to {host}  (in the box's own words: to call the host)");
         until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
+        // A value is given to one command and to no box for good, which is said before anything is answered.
+        let (text, code) = said(&["answer", "a", "1", "always"]);
+        assert!(code == Some(4) && text.contains("a value is given to one command"), "{text}");
         let given = format!("a has the use of TOKEN on the way to {host} for as long as its command runs");
         assert_eq!(said(&["answer", "a", "1", "yes"]).0, given);
         let (told, code) = asker.join().unwrap();

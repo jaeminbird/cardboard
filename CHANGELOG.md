@@ -37,6 +37,10 @@ has been a repository of its own since 2026-12-28.
   `cardboard ask host HOST[:PORT] [--why WORDS] [--wait SECONDS]`, and waits. `cardboard asked NAME [--json]`
   lists what is asked and `cardboard answer NAME N yes|no` answers it. A yes adds the host for as long as the
   box's command runs. No answer is a no, and every asking is in the record.
+- `cardboard answer NAME N always`: a yes that holds for the box. What was asked for, a host, a request or a
+  higher limit, is added to what the box is entered with by every command from then on, as `cardboard with NAME`
+  says. The use of a value is given to one command alone, and `always` is refused for it. `box_answer` of the MCP
+  server takes `always`.
 - `cardboard changed NAME [FROM [TO]]` lists the files a box added, changed and deleted, since it was put up or
   between two marks, and `cardboard diff NAME [FROM [TO]]` writes the same for its work as a patch that
   `git apply` and `patch -p1` take in your folder.

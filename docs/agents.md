@@ -306,7 +306,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
 | `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking |
 | `box_diff`, `box_take` | the box's work as a patch, and written into its folder |
-| `box_answer` | `cardboard answer`: `name`, `asking`, `yes` |
+| `box_answer` | `cardboard answer`: `name`, `asking`, `yes`, `always` |
 
 - **A tool is the command.** Each call starts cardboard again with the words you would type, so a tool does what
   the command does and nothing more, and the record of a box has it as it has any command.
