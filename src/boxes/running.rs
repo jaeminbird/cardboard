@@ -252,7 +252,7 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
     let _ = fs::remove_file(&said);
     let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
     let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
-    let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
+    let me = sandbox::this_program()?;
     let mut c = Command::new(me);
     c.arg("in").arg(name).args(words).stdin(Stdio::null()).stdout(out).stderr(err);
     c.env_remove(STARTED).env_remove(CALLED);

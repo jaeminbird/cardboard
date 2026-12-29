@@ -519,7 +519,7 @@ pub fn join(
 ) -> Result<super::Joined, String> {
     use std::os::unix::process::ExitStatusExt;
     let terminal = super::tty::Terminal::open();
-    let exe = std::env::current_exe().map_err(during("finding this program"))?;
+    let exe = super::this_program()?;
     let (ours, theirs) = UnixStream::pair().map_err(during("a socket for the command"))?;
     let mut c = self::command(&exe, place, home, tmp, &theirs, command);
     let stands = !super::cgroup::real(cgroup);

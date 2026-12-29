@@ -241,7 +241,7 @@ fn staying(name: &str, inside: u16, outside: u16) -> Result<i32, String> {
     use std::io::{BufRead, Read};
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
+    let me = cardboard::sandbox::this_program()?;
     let mut c = Command::new(me);
     c.args(["port", name, &inside.to_string()]);
     if outside != 0 {
