@@ -31,6 +31,34 @@ fn version(program: &Path) -> Result<(String, bool), String> {
     Ok((text, enough))
 }
 
+/// The same for the system's, which is started once for that and then known by its file: where it lies, and all that
+/// changes when it is another.
+fn version_kept(program: &str) -> Result<(String, bool), String> {
+    use std::os::unix::fs::MetadataExt;
+    let folders = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&folders).map(|folder| folder.join(program)).find_map(|at| {
+        let is = at.metadata().ok().filter(|is| is.is_file() && is.mode() & 0o111 != 0)?;
+        let written = (is.mtime(), is.mtime_nsec(), is.ctime(), is.ctime_nsec());
+        Some(format!("{} {} {} {} {written:?}", at.display(), is.dev(), is.ino(), is.size()))
+    });
+    let kept = crate::kept::cache().map(|dir| dir.join("bubblewrap"));
+    if let (Some(found), Ok(kept)) = (&found, &kept)
+        && let Ok(text) = fs::read_to_string(kept)
+        && let Some((which, said)) = text.split_once('\n')
+        && which == found
+    {
+        return Ok((said.to_string(), true));
+    }
+    let said = version(Path::new(program))?;
+    if let (Some(found), Ok(kept), (text, true)) = (found, kept, &said) {
+        let new = kept.with_extension(std::process::id().to_string());
+        let written =
+            kept.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&new, format!("{found}\n{text}")));
+        let _ = written.and_then(|()| fs::rename(&new, &kept));
+    }
+    Ok(said)
+}
+
 /// The carried bubblewrap as a file that can be started: written once into the cache folder, under a name that says
 /// what it holds, and written again when what is there is not it.
 fn unpacked() -> Result<PathBuf, String> {
@@ -53,7 +81,7 @@ fn unpacked() -> Result<PathBuf, String> {
 pub fn maker() -> Result<&'static Maker, String> {
     static MAKER: std::sync::OnceLock<Result<Maker, String>> = std::sync::OnceLock::new();
     let found = MAKER.get_or_init(|| {
-        let system = version(Path::new("bwrap"));
+        let system = version_kept("bwrap");
         let asked = std::env::var_os("CARDBOARD_BWRAP_USE").is_some_and(|which| which == "carried");
         let wrong = match &system {
             Ok((text, true)) if !asked => {

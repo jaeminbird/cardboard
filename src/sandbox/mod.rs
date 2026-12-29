@@ -10,6 +10,7 @@ mod join;
 pub mod landlock;
 pub mod places;
 pub mod proxy;
+mod scope;
 pub mod secret;
 pub mod tty;
 

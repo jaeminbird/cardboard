@@ -188,6 +188,9 @@ has been a repository of its own since 2026-12-28.
   it writes nowhere.
 - A command that joins a box in the moment the box's own command starts waits until that one runs, always. It could
   take a process that was becoming another program for one that had, and then ran with no way out.
+- A command in a box starts and ends in a fifth of the time it took. cardboard asks the user's systemd for a cgroup
+  over its socket, where it started `systemd-run` and was then started again by it, and it starts bubblewrap to
+  learn its version once and not with every command. Where the socket gives no answer, `systemd-run` is used.
 - Under `--request`, and to a host that a value is for, a request is read more strictly. A second request could be
   hidden from the rules behind a line feed among the lines after a body in pieces, and be read by a server that ends
   lines there. Signs that some servers take for a space are refused in every line, and so are a body in pieces in

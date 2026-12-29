@@ -68,9 +68,7 @@ impl Cgroups {
         }
         // SAFETY: getuid can't fail.
         let session = format!("/run/user/{}/systemd/private", unsafe { libc::getuid() });
-        let asks = |folder: std::path::PathBuf| folder.join("systemd-run").is_file();
-        let asked = Path::new(&session).exists()
-            && std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(asks));
+        let asked = Path::new(&session).exists();
         match Cgroups::take() {
             Ok(taken) => Ok(taken),
             Err(_) if STARTED_AGAIN.load(Ordering::Relaxed) || !asked => Ok(Cgroups { root: keep.join("group") }),
@@ -83,12 +81,17 @@ impl Cgroups {
         real(&self.root)
     }
 
-    /// The current cgroup if it can be divided, else a new one from systemd, which starts this program again inside
-    /// it.
+    /// The current cgroup if it can be divided, else a new one from the user's systemd. Where that can't be asked
+    /// here, `systemd-run` asks it, which starts this program again.
     pub fn claim() -> Result<Cgroups, String> {
         Cgroups::take().or_else(|e| {
             if STARTED_AGAIN.load(Ordering::Relaxed) {
                 return Err(format!("can't set limits: {e}"));
+            }
+            if super::scope::enter().is_ok()
+                && let Ok(taken) = Cgroups::take()
+            {
+                return Ok(taken);
             }
             let exe = std::env::current_exe().map_err(during("finding this program"))?;
             let mut c = Command::new("systemd-run");
