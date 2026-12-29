@@ -929,9 +929,8 @@ struct Answers {
     at: Answer,
     /// The method and the path of the request that is being answered.
     to: (String, String),
-    /// What came of lines that have not ended, and how much of it was looked through.
+    /// What came of lines that have not ended.
     held: Vec<u8>,
-    looked: usize,
 }
 
 /// Where in an answer what comes next belongs.
@@ -971,22 +970,23 @@ impl Answers {
                 };
                 continue;
             }
-            let ends: &[u8] = if self.at == Answer::Head { b"\r\n\r\n" } else { b"\r\n" };
-            let before = self.held.len();
-            self.held.extend(got.iter().take(MOST.saturating_sub(before)));
-            let from = self.looked.saturating_sub(ends.len() - 1);
-            let Some(end) = self.held[from..].windows(ends.len()).position(|some| some == ends) else {
-                self.looked = self.held.len();
-                if self.held.len() >= MOST {
-                    self.at = Answer::Lost;
-                }
+            if self.at == Answer::None {
+                self.at = Answer::Lost;
                 break;
-            };
-            let end = from + end + ends.len();
-            got = &got[end - before..];
+            }
+            let ends: &[u8] = if self.at == Answer::Head { b"\r\n\r\n" } else { b"\r\n" };
+            let some = got.iter().position(|byte| *byte == b'\n').map_or(got.len(), |at| at + 1);
+            if self.held.len() + some > MOST {
+                self.at = Answer::Lost;
+                break;
+            }
+            self.held.extend_from_slice(&got[..some]);
+            got = &got[some..];
+            if !self.held.ends_with(ends) {
+                continue;
+            }
             let lines = std::mem::take(&mut self.held);
-            self.looked = 0;
-            let (next, status) = self.after(&lines[..end - ends.len()]);
+            let (next, status) = self.after(&lines[..lines.len() - ends.len()]);
             self.at = next;
             told = status.map(|status| (self.to.0.clone(), self.to.1.clone(), status)).or(told);
         }
@@ -1011,7 +1011,9 @@ impl Answers {
                 None => (Answer::Lost, None),
             },
             Answer::Head => {
-                let mut lines = lines.split(|byte| *byte == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+                let whole = |line| <[u8]>::strip_suffix(line, b"\r").unwrap_or(line);
+                let bare = lines.iter().enumerate().any(|(at, byte)| *byte == b'\n' && (at == 0 || lines[at - 1] != b'\r'));
+                let mut lines = lines.split(|byte| *byte == b'\n').map(whole);
                 let first = lines.next().unwrap_or_default();
                 let said = first.strip_prefix(b"HTTP/1.1 ").or(first.strip_prefix(b"HTTP/1.0 "));
                 let said = said.filter(|said| said.get(3).is_none_or(|next| *next == b' '));
@@ -1019,7 +1021,7 @@ impl Answers {
                     return (Answer::Lost, None);
                 };
                 let status = status as u16;
-                let (mut length, mut pieces, mut odd) = (None, false, false);
+                let (mut length, mut pieces, mut odd) = (None, false, bare);
                 for line in lines {
                     let Some(colon) = line.iter().position(|byte| *byte == b':') else {
                         odd = true;
@@ -1041,6 +1043,7 @@ impl Answers {
                 }
                 match status {
                     101 => (Answer::Lost, Some(status)),
+                    100..200 if odd => (Answer::Lost, None),
                     100..200 => (Answer::Head, None),
                     _ if odd || pieces && length.is_some() => (Answer::Lost, Some(status)),
                     204 | 304 => (Answer::None, Some(status)),
@@ -1466,12 +1469,13 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
                 Err(Trouble::Line) => return,
             }
             let answered = answers.came(&got);
-            if copy.tls.writer().write_all(&got).is_err() || answered.is_some() && copy.write().is_err() {
-                return;
-            }
+            let gone = copy.tls.writer().write_all(&got).is_err() || answered.is_some() && copy.write().is_err();
             if let (Some(each), Some((method, path, status))) = (&secure.each, answered) {
                 let host = &place(host, port);
                 each(&Seen { method: &method, path: &path, host, refused: None, values: &[], answered: Some(status) });
+            }
+            if gone {
+                return;
             }
         }
     }
@@ -1529,6 +1533,23 @@ mod tests {
                     &[("/a", 200), ("/b", 403)],
                 ),
                 (vec![">/a", ok, ok, ">/b", ok], one),
+                (
+                    vec![
+                        ">HEAD /a",
+                        "HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 200 ",
+                        ">/b",
+                        "HTTP/1.1 403 No\r\nContent-Length: 0\r\n\r\n",
+                    ],
+                    one,
+                ),
+                (
+                    vec![
+                        ">/a",
+                        "HTTP/1.1 100 Continue\n\nHTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nHTTP/1.1 500 X\r\n\r\n",
+                    ],
+                    &[],
+                ),
+                (vec![">/a", "HTTP/1.1 200 OK\nContent-Length: 2\r\n\r\nok", ">/b", ok], one),
                 (vec![">/a", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\n", ok, ">/b", ok], one),
                 (
                     vec![">/a", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n", ok, ">/b", ok],
