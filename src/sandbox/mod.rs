@@ -812,6 +812,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 // sandbox's processes is ended, which is after this, when the group goes. A warden takes them
                 // in first. Should it be ended before its work is done, they come here, and are found.
                 let takes_in = stands;
+                // Note is taken, and the command may go on.
+                landlock::noted(&ours);
                 // The process this program waits for is its own child, which nobody else lets go of.
                 let first = child.id();
                 // A command that could not be held says so and ends, and hands nothing over. Neither does one

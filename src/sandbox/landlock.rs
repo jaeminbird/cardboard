@@ -329,6 +329,13 @@ fn tell(outside: Option<RawFd>, command: u32, warden: u32) {
     unsafe {
         if let Some(outside) = outside {
             libc::write(outside, said.as_ptr().cast(), said.len());
+            // A warden waits until whoever started it has taken note of it, and lets the command go on only
+            // then: a stop that comes once the command runs finds a warden that is known. Whoever started it
+            // answers with a word, or is gone, which ends the wait too.
+            if warden != 0 {
+                let mut word = [0u8; 1];
+                libc::read(outside, word.as_mut_ptr().cast(), 1);
+            }
         }
         // A word, and not the pipe's end alone: the end also comes when the warden is gone.
         let waited = WAITED.swap(-1, std::sync::atomic::Ordering::Relaxed);
@@ -522,6 +529,14 @@ pub(super) fn told(from: &UnixStream) -> Option<(u32, u32)> {
     Some((number(0), number(4)))
 }
 
+/// Says to what was started that note was taken of who is who: its warden waits for that before the command goes
+/// on.
+pub(super) fn noted(to: &UnixStream) {
+    use std::io::Write;
+    let mut to = to;
+    let _ = to.write_all(b"k");
+}
+
 /// What the program outside holds such a sandbox's calls against: the folders it may write in, and its cgroup.
 pub(super) fn held(place: &Place, home: &Path, tmp: &Path, cgroup: &Path) -> calls::Held {
     let write = calls::named([place.work.to_path_buf(), home.to_path_buf(), tmp.to_path_buf()]);
@@ -588,6 +603,7 @@ pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[St
             libc::signal(signal, handler);
         }
     }
+    noted(&ours);
     // Its calls are answered for as long as this program is there, which is for as long as the command runs.
     match proxy::take(&ours) {
         Ok(listener) => {
