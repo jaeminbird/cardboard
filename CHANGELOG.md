@@ -200,6 +200,8 @@ has been a repository of its own since 2026-12-28.
   that one and any that is part of it. `no host HOST` refuses requests to that host too.
 - `cardboard forget NAME N` gives up every mark of a box but N and those that came from it, and deletes what only they
   held. A box that lived for days kept everything it had ever sealed.
+- `cardboard image save NAME --to FILE|-` writes an image out as an archive, also one that was made of a box, for
+  `cardboard image add` on another machine or for `docker import`.
 - **A way out of a box is closed.** A file or a folder that the program which starts `cardboard` had open, and had not
   marked as its own, was open in the box: through a folder, a command could read and write what is outside. Nothing but
   the command's input and its two outputs is handed on now. Boxes with `--network` and boxes held by Landlock were not

@@ -107,7 +107,9 @@ $ cardboard make fix --image with-gcc --of ~/code/app
   `--with-home` puts both in, and every box on the image then has them.
 - **What a box may reach is no part of an image.** No host, limit or value goes with it: those are said with each
   box, and a fork of a box has them.
-- **It stays on this machine.** An image made this way is not written out as an archive and not sent to a registry.
+- **It goes to another machine as an archive:** `cardboard image save with-gcc --to with-gcc.tar` writes one, and there
+  `cardboard image add with-gcc --from with-gcc.tar` takes it in, or `docker import with-gcc.tar with-gcc`. A home
+  folder that was put in is left out of it. It is sent to no registry.
 
 ## One command, and nothing left
 

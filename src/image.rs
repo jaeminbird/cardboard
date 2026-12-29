@@ -225,6 +225,36 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
     })
 }
 
+/// Writes an image out as one archive of a whole Linux, as `docker export` does: to a file, whole or not at all, or to
+/// standard output for `-`. The kernel lays its parts together and `tar` reads them, in a sandbox with nothing else.
+pub fn save(name: &str, to: &str) -> Result<(), String> {
+    let layers = layers(name)?;
+    let mut c = Command::new(&sandbox::maker()?.program);
+    c.args(["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev"]);
+    c.args(["--tmpfs", "/tmp", "--dir", "/tmp/image"]);
+    match &layers[..] {
+        [one] => c.arg("--ro-bind").arg(one).arg("/tmp/image"),
+        several => {
+            for layer in several {
+                c.arg("--overlay-src").arg(layer);
+            }
+            c.args(["--ro-overlay", "/tmp/image"])
+        }
+    };
+    c.args(["--", "tar", "-c", "--owner=0", "--group=0", "--numeric-owner", "-C", "/tmp/image", "."]);
+    let new = PathBuf::from(format!("{to}.{}", std::process::id()));
+    let out: Stdio = match to {
+        "-" => Stdio::inherit(),
+        _ => fs::File::create(&new).map_err(|e| format!("{to}: {e}"))?.into(),
+    };
+    let o = c.stdin(Stdio::null()).stdout(out).stderr(Stdio::piped()).output().map_err(|e| format!("bwrap: {e}"));
+    let written = o.and_then(|o| said(&o, "writing the image out"));
+    if to == "-" {
+        return written;
+    }
+    written.and_then(|()| fs::rename(&new, to).map_err(|e| format!("{to}: {e}"))).inspect_err(|_| drop_file(&new))
+}
+
 /// Fetches an image by its name from its registry.
 pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> Result<(), String> {
     let claimed = claimed(name)?;

@@ -338,6 +338,28 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
     assert_eq!(probe("b", &["read", "/usr/bin/second"]), "two");
     assert_eq!(probe("c", &["read", "/home/user/token"]), "a login");
 
+    // Written out as an archive it is an image on another machine, or here under another name: with what was deleted
+    // left out, and with nothing of the home folder.
+    let archive = dir.join("whole.tar");
+    probe("c", &["write", "/etc/old", "x"]);
+    let to = archive.to_str().unwrap();
+    let told = fine(&["image", "save", "whole", "--to", to]);
+    assert!(told.contains("saved: whole, to ") && told.contains("home folder is not in the archive"), "{told}");
+    fine(&["image", "add", "moved", "--from", to]);
+    fine(&["make", "g", "--image", "moved"]);
+    assert_eq!(
+        (probe("g", &["read", "/usr/bin/second"]), probe("g", &["read", "/etc/os"])),
+        ("two".into(), "the box's own".into())
+    );
+    let holds_none = !String::from_utf8_lossy(&fs::read(&archive).unwrap()).contains("a login");
+    assert!(holds_none && probe("g", &["there", "/work/private"]) == "false");
+    let piped = cardboard(&dir, &["image", "save", "whole", "--to", "-"]).stdout;
+    assert_eq!(piped, fs::read(&archive).unwrap());
+    let (text, code) = said(&["image", "save", "whole", "--to", "/no/such/folder/x.tar"]);
+    assert!(code == Some(4) && text.contains("/no/such/folder/x.tar: "), "{text}");
+    fine(&["drop", "g"]);
+    fine(&["image", "drop", "moved"]);
+
     // A box marks and goes back over it, and an image is made of a box that stands on such an image.
     probe("b", &["write", "/usr/bin/second", "three"]);
     fine(&["image", "add", "again", "--from-box", "b"]);
