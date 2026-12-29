@@ -984,3 +984,40 @@ fn a_box_in_namespaces_needs_no_cgroup() {
     assert_eq!(fs::read_to_string(repo.join("taken")).unwrap(), "taken\n");
     assert_eq!(said(&["drop", "a"]).1, Some(0));
 }
+
+/// What the running boxes use is said beside what they may, with a cgroup and without one.
+#[test]
+fn what_a_running_box_uses_is_said_beside_what_it_may() {
+    let dir = base("usage");
+    let eats = "import time\nkept = bytearray(100 << 20)\nfor at in range(0, len(kept), 4096): kept[at] = 1\n\
+                until = time.time() + 1\nwhile time.time() < until: pass\nopen('big', 'wb').write(b'x' * (20 << 20))\ntime.sleep(60)";
+    let mut runs = vec![];
+    for (name, group) in [("a", ""), ("b", "none")] {
+        assert!(cardboard(&dir, &["make", name]).status.success());
+        let mut c = Command::new(&built().0);
+        c.args(["in", name, "--memory", "700", "--processes", "50", "--", "python3", "-c", eats]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("CARDBOARD_CGROUP", group);
+        runs.push(c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap());
+    }
+    assert!(cardboard(&dir, &["make", "idle"]).status.success());
+    let used = || -> Vec<serde_json::Value> {
+        let said = out(&cardboard(&dir, &["usage", "--json"]));
+        said.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    };
+    until("both to have written", || used().iter().filter(|one| one["disk_mb"].as_u64() >= Some(20)).count() == 2);
+    for one in used() {
+        assert_eq!((one["of_memory_mb"].as_u64(), one["of_processes"].as_u64()), (Some(700), Some(50)), "{one}");
+        assert!((100..200).contains(&one["memory_mb"].as_u64().unwrap()), "{one}");
+        assert!((1..10).contains(&one["processes"].as_u64().unwrap()), "{one}");
+        assert!((0.8..10.0).contains(&one["cpu_seconds"].as_f64().unwrap()), "{one}");
+    }
+    let o = cardboard(&dir, &["usage", "a", "idle"]);
+    assert!(out(&o).starts_with("a  1") && out(&o).contains(" MB of 700 of memory, "), "{}", out(&o));
+    assert_eq!((out(&o).lines().count(), err(&o).as_str()), (1, "idle runs no command now\n"));
+    assert!(!cardboard(&dir, &["usage", "nope"]).status.success());
+    for (name, mut run) in ["a", "b"].into_iter().zip(runs) {
+        assert!(cardboard(&dir, &["stop", name]).status.success());
+        run.wait().unwrap();
+    }
+    assert!(used().is_empty());
+}

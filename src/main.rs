@@ -17,7 +17,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard in NAME -- COMMAND                           a command in it
   cardboard changed NAME, diff NAME, take NAME           what it changed, as a patch, written into the folder
   cardboard mark NAME, fork NAME NEW, back NAME N        a snapshot, a second box from it, going back to one
-  cardboard list, log NAME, drop NAME                    the boxes, what one did, taking it apart
+  cardboard list, usage, log NAME, drop NAME             the boxes, what they use, what one did, taking it apart
   cardboard machine                                      what this machine has for boxes and what it lacks
 
 `cardboard help COMMAND` says all that a command takes, and `cardboard help` says it of every command.
@@ -184,6 +184,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
       last one's, which stands for all. Keep that elsewhere, and --check SUM says later whether everything
       up to it is as it was. --file reads a record that `cardboard drop --records` kept
   cardboard list [--json]
+  cardboard usage [NAME...] [--json]
+      what each box that runs a command uses now: memory and processes, each beside what it may have, the
+      processor time since its command began, and what it holds on disk that no mark has sealed
   cardboard drop NAME... [--records DIR]
       take boxes apart: what they wrote is deleted, and what they stood on is not touched. With --records,
       the record of each is kept in that folder, as NAME.jsonl
@@ -993,6 +996,34 @@ fn run(words: &[String]) -> Result<i32, String> {
                 let at =
                     if b.made.shown.is_some() { "its own path".to_string() } else { b.made.work().display().to_string() };
                 say(&format!("{}  {}  on {system}, with {work} at {at}{with}", b.name, b.made.made));
+            }
+            Ok(0)
+        }
+        "usage" => {
+            let (names, json) = for_a_program(rest);
+            if let Some(odd) = names.iter().find(|name| name.starts_with('-')) {
+                return Err(format!("don't know `{odd}`: cardboard usage [NAME...] [--json]"));
+            }
+            let named: Vec<boxes::Found> = names.iter().map(|name| boxes::found(name)).collect::<Result<_, _>>()?;
+            for found in if names.is_empty() { boxes::all()? } else { named } {
+                match boxes::usage(&found) {
+                    Some(uses) if json => say(&told(uses)),
+                    Some(uses) => {
+                        let of = |what: &str| uses[what].as_u64().map_or(String::new(), |most| format!(" of {most}"));
+                        let disk = uses["disk_mb"].as_u64().map_or("a folder it closed".into(), |mb| format!("{mb} MB"));
+                        say(&format!(
+                            "{}  {} MB{} of memory, {}{} processes, {:.1} s of processor time, {disk} on disk",
+                            found.name,
+                            uses["memory_mb"],
+                            of("of_memory_mb"),
+                            uses["processes"],
+                            of("of_processes"),
+                            uses["cpu_seconds"].as_f64().unwrap_or(0.0)
+                        ));
+                    }
+                    None if names.is_empty() => {}
+                    None => eprintln!("{} runs no command now", found.name),
+                }
             }
             Ok(0)
         }

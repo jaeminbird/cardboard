@@ -15,7 +15,7 @@ pub mod secret;
 pub mod tty;
 
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
-pub use cgroup::{Bound, CGROUP, Cgroups, NO_LIMIT, Stand, bound, free_mb, raise, sleep, wake, words};
+pub use cgroup::{Bound, CGROUP, Cgroups, NO_LIMIT, Stand, bound, free_mb, raise, sleep, uses, wake, words};
 pub use join::{Joined, forward, join};
 pub use proxy::{Allow, Listed};
 
@@ -878,8 +878,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     Ok(stayed)
 }
 
-/// What these files and folders take on disk, in bytes.
-fn held(paths: &[PathBuf]) -> Option<u64> {
+/// What these files and folders take on disk, in bytes: none where a folder can't be read.
+pub fn held(paths: &[PathBuf]) -> Option<u64> {
     let (mut bytes, mut seen, mut left) = (0, std::collections::HashSet::new(), paths.to_vec());
     while let Some(path) = left.pop() {
         let Ok(found) = path.symlink_metadata() else { continue };

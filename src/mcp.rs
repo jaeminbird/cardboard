@@ -87,7 +87,7 @@ macro_rules! runs {
     };
 }
 
-static TOOLS: [Tool; 22] = [
+static TOOLS: [Tool; 23] = [
     Tool {
         name: "box_make",
         title: "Put a box up",
@@ -234,6 +234,14 @@ static TOOLS: [Tool; 22] = [
         name: "box_list",
         title: "List the boxes",
         says: "The boxes that are up, one JSON object in a line.",
+        takes: &[],
+        needs: &[],
+    },
+    Tool {
+        name: "box_usage",
+        title: "What running boxes use",
+        says: "What each box that runs a command uses now, one JSON object in a line: memory and processes beside what it may \
+               have, processor time, and what it holds on disk.",
         takes: &[],
         needs: &[],
     },
@@ -512,6 +520,7 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             words.extend(names);
         }
         "box_list" => words.extend(["list".to_string(), "--json".to_string()]),
+        "box_usage" => words.extend(["usage".to_string(), "--json".to_string()]),
         "box_history" => words.extend(["history".to_string(), named("name")?, "--json".to_string()]),
         "box_changed" | "box_diff" => {
             words.extend([tool.name.trim_start_matches("box_").to_string(), named("name")?]);

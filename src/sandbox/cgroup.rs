@@ -716,6 +716,37 @@ fn holds(pid: u32) -> u64 {
     shared().or_else(|| of("status", "RssAnon:")).unwrap_or(0) << 10
 }
 
+/// What a running sandbox uses now.
+pub struct Uses {
+    /// In bytes, without what the kernel keeps of files and would give back.
+    pub memory: u64,
+    pub processes: u64,
+    /// The processor time of all that ran in it, in thousandths of a second.
+    pub cpu_ms: u64,
+}
+
+pub fn uses(group: &Path) -> Result<Uses, String> {
+    let all = processes(group)?;
+    if !real(group) {
+        // SAFETY: asks for a number of this system's.
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+        let ran = |pid: &u32| -> u64 {
+            let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let after = stat.rsplit_once(") ").map_or("", |(_, after)| after).split(' ');
+            after.skip(11).take(4).filter_map(|n| n.parse::<u64>().ok()).sum()
+        };
+        let cpu_ms = all.iter().map(ran).sum::<u64>() * 1000 / ticks;
+        return Ok(Uses { memory: all.iter().map(|pid| holds(*pid)).sum(), processes: all.len() as u64, cpu_ms });
+    }
+    let get = |file: &str| fs::read_to_string(group.join(file)).unwrap_or_default();
+    let of = |file: &str, key: &str| {
+        get(file).lines().find_map(|line| line.strip_prefix(key)?.trim().parse::<u64>().ok()).unwrap_or(0)
+    };
+    let number = |file: &str| get(file).trim().parse::<u64>().unwrap_or(0);
+    let memory = number("memory.current").saturating_sub(of("memory.stat", "inactive_file "));
+    Ok(Uses { memory, processes: number("pids.current"), cpu_ms: of("cpu.stat", "usage_usec ") / 1000 })
+}
+
 /// Whether a process is the first in a namespace of its own for processes, with which all in that ends.
 fn first_of_its_own(pid: u32) -> bool {
     let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
