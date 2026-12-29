@@ -352,12 +352,21 @@ fn once(words: &[String]) -> Result<i32, String> {
         Ok(boxes::Ended { over: true, .. }) => Some("the command went over a limit".to_string()),
         Ok(_) => {
             let kept = &name.replacen("run-", "kept-", 1);
-            boxes::rename(&name, kept).map_err(|why| {
+            let renamed = boxes::rename(&name, kept).map_err(|why| {
                 format!("what the command changed was not written: {why}. It is in the box {name} until the next `cardboard run`: `cardboard fork {name} NEW` keeps it")
-            })?;
-            let (into, written, deleted) = taken_out(kept, 0, None, None).map_err(|why| {
-                format!("{why}. What the command changed is kept in the box {kept}: `cardboard take {kept}`")
-            })?;
+            });
+            let taken = renamed.and_then(|()| {
+                taken_out(kept, 0, None, None).map_err(|why| {
+                    format!("{why}. What the command changed is kept in the box {kept}: `cardboard take {kept}`")
+                })
+            });
+            let (into, written, deleted) = match taken {
+                Ok(taken) => taken,
+                Err(why) => {
+                    eprintln!("cardboard: {why}");
+                    return Ok(NOT_TAKEN);
+                }
+            };
             let files = cardboard::count::of(written, "file");
             eprintln!("written into {}: {files}, and {deleted} deleted", into.display());
             apart(kept);
@@ -529,7 +538,15 @@ fn taken_out(
             return Err(format!("{} is no folder; make it first, and the box's work is written into it", into.display()));
         }
         let elsewhere = changes.into_another(&into)?;
-        let (written, deleted) = cardboard::changed::take(elsewhere.as_ref().unwrap_or(&changes.work), &into)?;
+        let work = elsewhere.as_ref().unwrap_or(&changes.work);
+        let (written, deleted) = cardboard::changed::take(work, &into)?;
+        for change in work {
+            let is = change.after.as_ref().and_then(|after| after.symlink_metadata().ok());
+            if is.is_some_and(|is| !is.is_file() && !is.is_dir() && !is.file_type().is_symlink()) {
+                let path = cardboard::record::safe(&change.path.display().to_string());
+                eprintln!("{path} is neither a file nor a link, and was not taken");
+            }
+        }
         if elsewhere.is_none() {
             changes.taken()?;
         }
@@ -983,13 +1000,26 @@ fn run(words: &[String]) -> Result<i32, String> {
                 });
             }
             boxes::changes(&rest[0], from.unwrap_or(0), to, Some("ask for its patch"), |changes| {
-                let mut out = std::io::stdout().lock();
+                let (mut out, mut of_git) = (vec![], 0);
+                let plain = changes.of.as_deref().is_some_and(cardboard::changed::below_a_repository);
                 let gone = |change: &&cardboard::changed::Change| change.how == cardboard::changed::How::Deleted;
                 let (first, then) = (changes.work.iter().filter(gone), changes.work.iter().filter(|change| !gone(change)));
                 for change in first.chain(then) {
-                    cardboard::changed::patch(change, &mut out, &mut |aside| {
+                    if change.path.iter().any(|part| part == ".git") {
+                        of_git += 1;
+                        continue;
+                    }
+                    cardboard::changed::patch(change, plain, &mut out, &mut |aside| {
                         eprintln!("{}", cardboard::record::safe(&aside))
                     })?;
+                }
+                let _ = std::io::stdout().lock().write_all(&out);
+                if of_git > 0 {
+                    eprintln!(
+                        "{} of git's own changed too, in .git, which no patch carries: `cardboard take` brings what was \
+                         committed in the box",
+                        cardboard::count::of(of_git, "file")
+                    );
                 }
                 if !changes.system.is_empty() {
                     let files = cardboard::count::of(changes.system.len(), "file");

@@ -250,7 +250,7 @@ pub fn make(
     };
     let boundary = alone.then(|| LANDLOCK.to_string());
     let enters = enters.to_vec();
-    let made = Made { image, of, shown, frozen, boundary, enters, made: store::now(), marks: vec![], at: None };
+    let made = Made { image, of, shown, frozen, boundary, enters, made: store::now(), marks: vec![], at: None, given_up: 0 };
     save(&dir, &made)?;
     keep(&dir, name, "made", put_up(&made));
     Ok(())

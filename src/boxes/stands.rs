@@ -177,8 +177,14 @@ pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
     let ids: Vec<String> = whole.and_then(|at| chain[at].whole.clone()).into_iter().chain(apart).collect();
     let id = crate::kept::hash((&found.name, "whole", chain[last].n, store::now(), std::process::id()));
     let ((new, _making), kept) = (being_made(&id)?, layer(&id)?);
+    let of_image = |layers: fn(&str) -> Result<Vec<PathBuf>, String>| found.made.image.as_deref().map(layers).transpose();
+    let mut system = of_image(image::layers)?.unwrap_or_default();
+    let mut home = of_image(image::home)?.unwrap_or_default();
+    system.reverse();
+    home.reverse();
+    let work: Vec<PathBuf> = folder(&found.made)?.into_iter().collect();
     let laid = (|| {
-        for part in ["system", "work", "home"] {
+        for (part, below) in [("system", &system), ("work", &work), ("home", &home)] {
             let mut parts = vec![];
             for id in &ids {
                 parts.push(layer(id)?.join(part));
@@ -186,7 +192,7 @@ pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
             parts.retain(|part| part.is_dir());
             if !parts.is_empty() {
                 fs::create_dir_all(new.join(part)).map_err(|e| format!("{}: {e}", new.display()))?;
-                crate::together::lay(&parts, &new.join(part))?;
+                crate::together::lay(&parts, below, &new.join(part))?;
             }
         }
         Ok(())

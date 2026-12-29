@@ -570,6 +570,11 @@ fn leads_to(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// The same, and also by an address that this machine has on a network.
+pub fn of_this_machine(place: &str) -> bool {
+    this_machine(place) || split(place).is_some_and(|(host, _)| host.parse::<IpAddr>().is_ok_and(own))
+}
+
 /// Whether an address is this machine itself or a neighbour on the same wire, or one at which a hosted machine is
 /// told its secrets.
 fn near(ip: IpAddr) -> bool {

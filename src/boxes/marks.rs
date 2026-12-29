@@ -61,7 +61,7 @@ pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>
         return Ok(None);
     }
     make_room(found, 1)?;
-    let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
+    let n = found.made.next();
     let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
     let kept = layer(&id)?;
     let during = |e: std::io::Error| format!("{}: {e}", kept.display());
@@ -141,7 +141,7 @@ pub(super) fn seal_whole(found: &mut Found, label: Option<&str>) -> Result<Optio
     if written.is_empty() && deleted.is_empty() && !found.made.marks.is_empty() {
         return Ok(None);
     }
-    let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
+    let n = found.made.next();
     let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
     let (new, _making) = being_made(&id)?;
     let copy = HELD.iter().try_for_each(|(folder, part, record)| {
@@ -252,7 +252,18 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     let Made { image, of, shown, frozen, boundary, enters, at, .. } = &found.made;
     let (image, of, frozen, enters) = (image.clone(), of.clone(), frozen.clone(), enters.clone());
     let shown = if found.made.alone() { Some(dir.join("files")) } else { shown.clone() };
-    let made = Made { image, of, shown, frozen, boundary: boundary.clone(), enters, made: store::now(), marks, at: *at };
+    let made = Made {
+        image,
+        of,
+        shown,
+        frozen,
+        boundary: boundary.clone(),
+        enters,
+        made: store::now(),
+        marks,
+        at: *at,
+        given_up: 0,
+    };
     save(&dir, &made)?;
     let mut line = put_up(&made);
     line["from"] = json!({"box": name, "mark": at});
@@ -360,6 +371,7 @@ pub fn forget(name: &str, n: u32) -> Result<String, String> {
         mark.layer = mark.whole.take().unwrap_or(mark.layer.clone());
         mark.parent = None;
     }
+    found.made.given_up = marks.iter().map(|mark| mark.n).max().unwrap_or(0).max(found.made.given_up);
     save(&found.dir, &found.made)?;
     keep(&found.dir, name, "forgot", json!({"up_to": n, "marks": given_up}));
     clear_layers()?;

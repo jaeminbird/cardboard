@@ -42,7 +42,7 @@ impl Changes {
     /// folder they go into: none of them for any other box, whose changes are the same wherever they go.
     pub fn into_another(&self, folder: &Path) -> Result<Option<Vec<crate::changed::Change>>, String> {
         match &self.record {
-            Some(told) if told.into && self.of.as_deref() != Some(folder) => {
+            Some(told) if told.into && self.of != fs::canonicalize(folder).ok() => {
                 work_of_a_copy(&told.record, Some(folder), &told.copy).map(Some)
             }
             _ => Ok(None),
@@ -131,6 +131,15 @@ pub fn changes<T>(
         }
     }
     let [(system_upper, mut system_lower), (work_upper, mut work_lower)] = layers;
+    if let Some(closed) = crate::changed::closed(&work_upper).or_else(|| crate::changed::closed(&work_lower)) {
+        let at = made.work().join(closed);
+        return Err(format!(
+            "{} can't be read, so what the box changed can't be told: `cardboard in {name} -- chmod -R u+rwX {}` and ask \
+             again",
+            at.display(),
+            at.display()
+        ));
+    }
     if let Some(image) = &made.image {
         system_lower.extend(image::layers(image)?.into_iter().rev());
     }

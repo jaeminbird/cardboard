@@ -120,7 +120,7 @@ fn described(named: &str) -> Result<(String, Described), String> {
                 _ => {}
             }
         }
-        if let Some(host) = hosts.into_iter().find(|host| crate::sandbox::proxy::this_machine(host)) {
+        if let Some(host) = hosts.into_iter().find(|host| crate::sandbox::proxy::of_this_machine(host)) {
             return Err(format!(
                 "--agent {what}: it opens {host}, which is this machine itself. A file does not say that: leave it out \
                  there, and give it to `cardboard make` yourself"

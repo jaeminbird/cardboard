@@ -342,8 +342,10 @@ fn a_box_gives_up_old_marks_and_what_only_they_held() {
     let holds = |name: &str| ["of-1", "of-2", "of-3", "of-4"].map(|file| probe(name, &["read", &format!("/work/{file}")]));
     assert_eq!(holds("a"), ["only here 1", "only here 2", "written over", "only here 4"]);
     assert_eq!((probe("a", &["read", "/usr/bin/tool"]), probe("a", &["read", "/home/user/kept"])), ("4".into(), "4".into()));
-    assert_eq!(out(&cardboard(&dir, &["history", "a", "--json"])).lines().count(), 2);
+    assert_eq!(out(&cardboard(&dir, &["history", "a", "--json"])).lines().count(), 2, "marks 3 and 4");
     assert!(said(&["log", "a"]).0.contains("3 marks given up, all but mark 3"));
+    // No number is given twice, not even that of a mark that is gone.
+    assert_eq!(said(&["mark", "a"]).0, "a@6");
     // It goes back to what it kept and to its beginning, what it changed is told as before, and the fork has all.
     assert_eq!(said(&["back", "a", "3"]).1, Some(0));
     assert_eq!((probe("a", &["read", "/usr/bin/tool"]), probe("a", &["there", "/work/of-4"])), ("3".into(), "false".into()));
