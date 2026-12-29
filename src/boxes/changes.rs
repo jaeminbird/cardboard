@@ -303,7 +303,8 @@ pub fn changes<T>(
     let mut work = crate::changed::between(&work_upper, &work_lower);
     work.extend(crate::changed::folders(&work_upper, &work_lower));
     let log = crate::changed::Stack::of(&work_lower).find(Path::new(LOG));
-    let stood = log.and_then(|(at, _)| crate::changed::stood_at(&at));
+    let own = made.of.as_ref().map(|of| of.join(LOG));
+    let stood = log.filter(|(at, _)| Some(at) != own.as_ref()).and_then(|(at, _)| crate::changed::stood_at(&at));
     std::mem::drop(reading);
     let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
     work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));

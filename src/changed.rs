@@ -518,7 +518,8 @@ pub fn left_as(path: &Path, into: &Path) -> PathBuf {
 
 /// The commit that git stood at last by a log of its `HEAD`.
 pub fn stood_at(log: &Path) -> Option<String> {
-    text(log)?.lines().last()?.split(' ').nth(1).map(String::from)
+    let last = text(log)?;
+    last.lines().last()?.split(' ').nth(1).filter(|commit| commit.bytes().any(|digit| digit != b'0')).map(String::from)
 }
 
 /// What a plain file holds, as text: nothing of a link or of what would have to be waited for.
@@ -581,13 +582,31 @@ fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Ve
     }
 
     let (index, mut stays) = (top.join("index"), vec![]);
+    let with_the_index = || {
+        let merging = ["index", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
+        let there = merging.map(|name| top.join(name)).into_iter().filter(|path| files.contains_key(path.as_path()));
+        there.map(|path| (path, OfGit::Kept)).collect::<Vec<_>>()
+    };
     let lacks = |commit: &String| !goes.whole && top == Path::new(".git") && !has(top, commit, files, goes);
     if goes.stood.as_ref().is_some_and(lacks) {
         let stands = |change: &&&Change| change.how != How::Deleted && says_where(&change.path) && change.path != index;
         if let Some(change) = within().find(stands) {
             return vec![(change.path.clone(), OfGit::Torn("goes on from a commit that your folder does not have"))];
         }
-        stays.push((index.clone(), OfGit::Kept));
+        stays.extend(with_the_index());
+    }
+    if !goes.whole {
+        let stood_at = below("refs").filter_map(|path| kept(path).map(|commit| (path.to_path_buf(), vec![commit])));
+        let (was, ours) = (kept(&log).unwrap_or_default(), here(&log).unwrap_or_default());
+        let new = files.get(log.as_path()).and_then(|change| change.after.as_deref()).and_then(text).unwrap_or_default();
+        let went = |line: &&str| line.contains("\tcheckout: ") && !was.contains(line) && !ours.contains(line);
+        let went = new.lines().filter(went).flat_map(|line| line.split(' ').take(2)).map(String::from).collect();
+        for (path, commits) in stood_at.chain([(log.clone(), went)]) {
+            let lacks = |commit: &String| !commit.starts_with("ref:") && !has(top, commit, files, goes);
+            if commits.iter().any(lacks) {
+                return vec![(path, OfGit::Torn("goes on from a commit that your folder does not have"))];
+            }
+        }
     }
 
     let mut names: BTreeSet<PathBuf> = below("refs").map(Path::to_path_buf).collect();
@@ -648,10 +667,7 @@ fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Ve
     let moves = files.contains_key(tables.as_path()) || stands_at != will_stand_at;
     let staged = goes.into.join(&index).symlink_metadata().is_ok() && !goes.known(&index);
     if files.contains_key(index.as_path()) && staged && !moves {
-        stays.push((index, OfGit::Kept));
-        let merging =
-            ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "CHERRY_PICK_HEAD", "REVERT_HEAD"].map(|name| top.join(name));
-        stays.extend(merging.into_iter().filter(|path| files.contains_key(path.as_path())).map(|path| (path, OfGit::Kept)));
+        stays.extend(with_the_index());
     }
     stays
 }
