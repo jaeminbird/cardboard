@@ -229,9 +229,23 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
     // The first program in a sandbox is this one's helper, which becomes the command once the sandbox is ready: its
     // way out, and who answers for names in it. A command that joins waits for that moment, or it would find the
     // sandbox half made.
+    // And before it is that helper, for a moment, it is still bubblewrap, which started it: a process is the
+    // program that started it until it has become its own, and is told from the command by having the very words
+    // of the process that started it.
     let began = Instant::now();
-    let helper = |pid| fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|words| words.starts_with(b"/run/inside\0"));
-    while helper(pid) && began.elapsed() < Duration::from_secs(5) {
+    let words = |pid: u32| fs::read(format!("/proc/{pid}/cmdline")).ok().filter(|words| !words.is_empty());
+    let not_yet = |pid: u32| {
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        let said = |key: &str| status.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
+        let started_by = said("PPid:").and_then(|number| number.parse::<u32>().ok());
+        match words(pid) {
+            Some(its) => its.starts_with(b"/run/inside\0") || started_by.and_then(words).is_some_and(|theirs| theirs == its),
+            // Between two programs a process has no words for an instant. One that has ended has none either, and
+            // is not waited for.
+            None => said("State:").is_some_and(|state| !state.starts_with('Z')),
+        }
+    };
+    while not_yet(pid) && began.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(2));
     }
     let way = Way::to(pid, &ALL)?;
