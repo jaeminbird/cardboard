@@ -129,6 +129,9 @@ has been a repository of its own since 2026-12-28.
   its processes there, which is said when a limit is asked for. Its copy of the folder is made by cardboard
   itself and as whoever makes it, so that root, having given up its rights, can write to it, and so that it is
   made the same where `cp` is BusyBox's.
+- The copy that `cardboard make --frozen` stands a box on is made by cardboard itself, and no longer by `cp` with
+  options that only GNU's has. It carries files, links, folders and pipes with their modes and times, and not
+  that two names were one file, nor extended attributes.
 - A command in a box that is held by Landlock has a warden over it, from Landlock's sixth version on: its parent,
   under a lock of its own, which ends everything the command started with one call when the command is over,
   when it is told to, and when cardboard itself is gone. Nothing of the command's can signal it. Before, a box

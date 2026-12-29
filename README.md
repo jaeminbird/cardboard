@@ -4,6 +4,24 @@ A container system built for coding agents. Like a cardboard box, a box here is 
 light, and of whatever shape the task needs.
 
 ```console
+$ cardboard make fix --agent claude --of ~/code/app         # a box with Claude Code in it, your folder at /work
+fetching node:24-slim
+fix: git and ripgrep, from Debian
+fix: Claude Code, from npm
+made: fix
+$ cardboard in fix -- claude                                # sign in once. It reaches Anthropic's hosts and no other
+$ cardboard in fix -- claude -p "Fix the failing test" --permission-mode bypassPermissions
+$ cardboard changed fix                                     # what it did to your files, which it never touched
+changed  /work/src/tally.js
+$ cardboard diff fix                                        # the same as a patch
+$ cardboard take fix                                        # its work, written into your folder when you say so
+```
+
+The agent asks no questions there, because the box is what holds it: your folder is under a layer of the box's
+own, your machine's other files are not in it, and the only hosts it reaches are the ones it was put up with.
+A box is for anything else you would rather not run on your machine, too:
+
+```console
 $ cardboard make fix --image ubuntu:26.04 --of ~/code/app   # an image by its name, your folder at /work
 fetching ubuntu:26.04
 made: fix
