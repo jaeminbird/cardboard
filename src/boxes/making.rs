@@ -55,15 +55,25 @@ pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts a box up.
-pub fn make(
+/// What was asked of a box, where nothing speaks against putting it up.
+pub struct Asked {
+    /// Landlock alone is to hold it.
+    alone: bool,
+    /// The folder it works on, by its real path.
+    of: Option<PathBuf>,
+    /// Where that is shown, when that is not `/work`.
+    shown: Option<PathBuf>,
+}
+
+/// Holds what is asked of a box against what can be done, before anything is fetched, installed or made for it.
+pub fn askable(
     name: &str,
     image: Option<&str>,
     of: Option<&Path>,
     (same_path, frozen): (bool, bool),
     boundary: Option<&str>,
     enters: &[String],
-) -> Result<(), String> {
+) -> Result<Asked, String> {
     let dir = at(name)?;
     if dir.join("box.json").exists() {
         return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
@@ -86,20 +96,6 @@ pub fn make(
         not_for_a_box_alone(name, enters)?;
         sandbox::landlock::there()?;
     }
-    let image = match image {
-        Some(named) if image::layers(named).is_ok() => Some(named.to_string()),
-        Some(named) => {
-            let reference = crate::fetch::Reference::read(named)
-                .map_err(|e| format!("no image called {named} is here, and it can't be fetched: {e}"))?;
-            let name = if store::named("an image", named).is_ok() { named.to_string() } else { reference.short() };
-            if image::layers(&name).is_err() {
-                eprintln!("fetching {named}");
-                image::pull(&name, &reference, named)?;
-            }
-            Some(name)
-        }
-        None => None,
-    };
     let of = match of {
         Some(folder) => {
             let real = fs::canonicalize(folder).map_err(|e| format!("--of {}: {e}", folder.display()))?;
@@ -120,18 +116,55 @@ pub fn make(
             return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
         }
     };
-    let frozen = match (frozen, &of) {
-        (false, _) => None,
-        (true, None) => return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into()),
-        (true, Some(folder)) => {
-            let store = store::home()?;
-            if fs::canonicalize(&store).unwrap_or(store).starts_with(folder) {
-                return Err(format!(
-                    "--frozen: {} holds cardboard's own store, so a copy of it would hold itself; name a folder beside it or \
-                     in it",
-                    folder.display()
-                ));
+    let store = store::home()?;
+    let store = fs::canonicalize(&store).unwrap_or(store);
+    match &of {
+        _ if !frozen => {}
+        None => return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into()),
+        Some(folder) if store.starts_with(folder) => {
+            return Err(format!(
+                "--frozen: {} holds cardboard's own store, so a copy of it would hold itself; name a folder beside it or \
+                 in it",
+                folder.display()
+            ));
+        }
+        Some(_) => {}
+    }
+    Ok(Asked { alone, of, shown })
+}
+
+/// Puts a box up.
+pub fn make(
+    name: &str,
+    image: Option<&str>,
+    of: Option<&Path>,
+    (same_path, frozen): (bool, bool),
+    boundary: Option<&str>,
+    enters: &[String],
+) -> Result<(), String> {
+    let Asked { alone, of, shown } = askable(name, image, of, (same_path, frozen), boundary, enters)?;
+    let dir = at(name)?;
+    let image = match image {
+        Some(named) if image::layers(named).is_ok() => Some(named.to_string()),
+        Some(named) => {
+            let reference = crate::fetch::Reference::read(named)
+                .map_err(|e| format!("no image called {named} is here, and it can't be fetched: {e}"))?;
+            let name = if store::named("an image", named).is_ok() { named.to_string() } else { reference.short() };
+            if image::layers(&name).is_err() {
+                eprintln!("fetching {named}");
+                image::pull(&name, &reference, named)?;
             }
+            Some(name)
+        }
+        None => None,
+    };
+    let _standing = image::standing()?;
+    if let Some(image) = &image {
+        image::found(image)?;
+    }
+    let frozen = match (frozen, &of) {
+        (false, _) | (_, None) => None,
+        (true, Some(folder)) => {
             let id = crate::kept::hash((name, "frozen", store::now(), std::process::id()));
             let (new, making) = being_made(&id)?;
             let into = new.join("work");

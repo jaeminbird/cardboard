@@ -346,18 +346,18 @@ pub type Tried<'a> = dyn Fn(&str, &dyn Fn() -> bool) + Sync + 'a;
 pub const ASK: &str = "/run/ask/s";
 
 /// Waits for questions from the sandbox on a socket in the folder `ask`, and answers each with `asked`, one at a
-/// time, until `over` is set.
-fn answer(ask: &Path, asked: &Asked, over: &AtomicBool) -> Result<(), String> {
+/// time, until the sandbox is over.
+fn answer(ask: &Path, asked: &Asked, over: &calls::Over) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::net::UnixListener;
     let folder = fs::File::open(ask).map_err(during(ask.display()))?;
     let listener = UnixListener::bind(format!("/proc/self/fd/{}/s", folder.as_raw_fd())).map_err(during("a socket"))?;
     listener.set_nonblocking(true).map_err(during("a socket"))?;
-    while !over.load(Ordering::Relaxed) {
-        let mut wait = [libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
-        // SAFETY: one entry, as said. It looks up again five times a second to see whether the sandbox has ended.
-        if unsafe { libc::poll(wait.as_mut_ptr(), 1, 200) } <= 0 {
-            continue;
+    loop {
+        match over.waits(Some(listener.as_raw_fd())) {
+            (_, true) => return Ok(()),
+            (false, _) => continue,
+            (true, _) => {}
         }
         let Ok((asker, _)) = listener.accept() else { continue };
         let _ = asker.set_nonblocking(false);
@@ -372,12 +372,11 @@ fn answer(ask: &Path, asked: &Asked, over: &AtomicBool) -> Result<(), String> {
             let mut end = [libc::pollfd { fd: asker.as_raw_fd(), events: 0, revents: 0 }];
             // SAFETY: one entry, as said, and no waiting.
             unsafe { libc::poll(end.as_mut_ptr(), 1, 0) };
-            !over.load(Ordering::Relaxed) && end[0].revents & (libc::POLLHUP | libc::POLLERR) == 0
+            !over.set.load(Ordering::Relaxed) && end[0].revents & (libc::POLLHUP | libc::POLLERR) == 0
         };
         let (code, text) = asked(&words, &waits);
         let _ = (&asker).write_all(format!("{code}\n{text}").as_bytes());
     }
-    Ok(())
 }
 
 /// The address at which a sandbox with a network finds a resolver: pasta passes questions on to this machine's.
@@ -636,7 +635,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let (proxy, theirs) = proxied.unzip();
     let over_disk = AtomicBool::new(false);
     let ended = AtomicBool::new(false);
-    let (woken, mut wake) = match alone.then(std::io::pipe).and_then(Result::ok) {
+    let (woken, mut wake) = match (alone || means.asked.is_some()).then(std::io::pipe).and_then(Result::ok) {
         Some((woken, wake)) => (Some(woken), Some(wake)),
         None => (None, None),
     };
@@ -646,9 +645,9 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let status = std::thread::scope(|scope| {
         let (done, wait) = std::sync::mpsc::channel::<()>();
         if let Some(asked) = means.asked {
-            let (ask, ended) = (&ask, &ended);
+            let (ask, over) = (&ask, &over);
             scope.spawn(move || {
-                if let Err(e) = answer(ask, asked, ended) {
+                if let Err(e) = answer(ask, asked, over) {
                     eprintln!("nothing in the sandbox can ask this side a question: {e}");
                 }
             });
@@ -897,4 +896,30 @@ fn watch(mut c: Command, group: &Cgroup, limits: &Limits) -> Result<(bool, Strin
             (ok, o, e, false)
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The command's end waits for this thread, so every command of a box that may ask would take that much longer.
+    #[test]
+    fn whoever_waits_for_questions_is_let_go_at_once_when_the_sandbox_is_over() {
+        let folder = std::env::temp_dir().join(format!("cardboard-asked-{}", std::process::id()));
+        let began = Instant::now();
+        for _ in 0..8 {
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).unwrap();
+            let (set, (woken, wake)) = (AtomicBool::new(false), std::io::pipe().unwrap());
+            let over = calls::Over { set: &set, woken: Some(woken.as_raw_fd()) };
+            std::thread::scope(|scope| {
+                let waits = scope.spawn(|| answer(&folder, &|_, _| (0, String::new()), &over));
+                std::thread::sleep(Duration::from_millis(5));
+                drop(wake);
+                waits.join().unwrap().unwrap();
+            });
+        }
+        assert!(began.elapsed() < Duration::from_secs(1), "eight ends took {:?}", began.elapsed());
+        let _ = fs::remove_dir_all(&folder);
+    }
 }

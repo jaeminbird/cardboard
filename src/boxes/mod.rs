@@ -13,9 +13,11 @@ pub use self::changes::*;
 pub use self::making::*;
 pub use self::marks::*;
 pub use self::running::*;
+pub(crate) use self::stands::clear_layers;
 use self::stands::*;
 use crate::sandbox::secret::{Rules, Secrets};
 use crate::sandbox::{self, Allow, Cgroups, Limits, Listed, Means, Place, System};
+use crate::store::taken;
 use crate::{asking, image, record, store};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -216,12 +218,6 @@ fn keep(dir: &Path, name: &str, what: &str, line: serde_json::Value) {
     }
 }
 
-/// Takes the lock on an open file or folder where nobody holds it, for as long as that stays open.
-fn taken(lock: &fs::File) -> bool {
-    // SAFETY: an open file of the caller's, which is asked for and not waited for.
-    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
-}
-
 /// Whether nobody holds the lock on an open file: it is taken and let go of at once.
 fn nobody_holds(lock: &fs::File) -> bool {
     let free = taken(lock);
@@ -280,37 +276,33 @@ pub fn drop(names: &[String]) -> Result<(), String> {
         let _ = fs::remove_file(dir.join("box.json"));
         store::remove(dir);
     }
-    let layers = store::home()?.join("layers");
-    {
-        let _alone = layers_held(true)?;
-        let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
-        let sealing = |b: &Found| fs::read_to_string(b.dir.join(SEALING)).ok().map(|id| id.trim().to_string());
-        let of_a_box = |b: &Found| {
-            b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).chain(sealing(b)).collect::<Vec<_>>()
-        };
-        let known: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
-        for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
-            let _ = fs::rename(layers.join(&id), layers.join(format!(".gone-{id}")));
-        }
-    }
-    for left in fs::read_dir(&layers).into_iter().flatten().flatten() {
-        let name = left.file_name().to_string_lossy().into_owned();
-        if name.starts_with(".gone-") {
-            store::remove(&left.path());
-        } else if name.starts_with(BEING_MADE)
-            && let Ok(folder) = fs::File::open(left.path())
-            && taken(&folder)
-        {
-            store::remove(&left.path());
-            std::mem::drop(folder);
-        }
-    }
-    Ok(())
+    clear_layers()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_box_or_an_image_stands_on_is_not_known_when_its_file_can_not_be_read() {
+        let home = std::env::temp_dir().join(format!("cardboard-unreadable-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        assert_eq!(unreadable(&home), None);
+        fs::create_dir_all(home.join("boxes/being-made")).unwrap();
+        fs::create_dir_all(home.join("images/a")).unwrap();
+        fs::write(home.join("images/.lock"), "").unwrap();
+        let file = home.join("images/a/image.json");
+        fs::write(&file, r#"{"name": "a", "from": "b", "made": "c"}"#).unwrap();
+        assert_eq!(unreadable(&home), None);
+        for text in ["", "{}", r#"{"name": "a", "from": "b", "made": "c", "sealed": 7}"#] {
+            fs::write(&file, text).unwrap();
+            assert_eq!(unreadable(&home).as_ref(), Some(&file), "{text}");
+        }
+        fs::remove_file(&file).unwrap();
+        fs::write(home.join("boxes/being-made/box.json"), "{}").unwrap();
+        assert_eq!(unreadable(&home), Some(home.join("boxes/being-made/box.json")));
+        fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn the_folder_the_work_is_shown_at_is_no_writing_of_the_box() {

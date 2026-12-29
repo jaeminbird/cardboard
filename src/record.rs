@@ -297,6 +297,10 @@ pub fn told(kept: &str) -> String {
             let words: Vec<&str> = words.into_iter().flatten().collect();
             format!("entered from here on with: {}", safe(&words.join(" ")))
         }
+        Some("image") => {
+            let home = if line["home"] == true { ", with its home folder" } else { "" };
+            format!("made the image {} of what it held at {}{home}", text("image").unwrap_or("?"), mark(number("mark")))
+        }
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
         _ => return safe(kept),
     };
@@ -414,6 +418,10 @@ mod tests {
         );
         assert_eq!(line(json!({"what": "back", "to": 1})), "2026-12-28 13:03:22  back to mark 1");
         assert_eq!(line(json!({"what": "back"})), "2026-12-28 13:03:22  back to the start");
+        assert_eq!(
+            line(json!({"what": "image", "image": "ready", "mark": 2, "home": true})),
+            "2026-12-28 13:03:22  made the image ready of what it held at mark 2, with its home folder"
+        );
         assert_eq!(line(json!({"what": "forked", "to": "b", "mark": 4})), "2026-12-28 13:03:22  forked to b at mark 4");
         let sly = line(json!({"what": "command", "id": "c4", "words": ["printf", "\u{1b}[2J\u{7}"]}));
         assert!(!sly.contains('\u{1b}') && !sly.contains('\u{7}') && sly.contains("\\u{1b}[2J"), "{sly}");

@@ -18,10 +18,14 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image add NAME --from DIR|ARCHIVE|-
       take an image in: the files of a Linux, from a folder or from an archive of one, as
       `docker export` writes, or from such an archive on standard input
+  cardboard image add NAME --from-box BOX [--with-home]
+      an image of what a box's system holds, for other boxes to stand on: what was installed in one is then
+      in all of them. The box's work is not in it, and neither is its home folder, where
+      programs keep their logins, unless --with-home puts it there
   cardboard image list [--json]
   cardboard image drop NAME
 
-  cardboard make NAME [--agent AGENT] [--image IMAGE] [--of DIR [--same-path] [--frozen]]
+  cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE] [--of DIR [--same-path] [--frozen]]
                       [--git-author] [--boundary landlock] [OPTIONS]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
@@ -45,7 +49,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --agent AGENT     a box for an agent, with the agent in it: on the image the agent needs, entered with
                       the hosts it talks to and no other, and with the agent installed, each thing fetched
                       from the hosts it comes from and no other. AGENT is `claude`, or the path of a file
-                      that describes another. It says what to write to start the agent
+                      that describes another. It says what to write to start the agent. What was installed is
+                      kept as an image, and the next box for the same agent has it at once
+    --fresh           install the agent anew, for a later version of it, and keep that for the next box
   cardboard with NAME [OPTIONS]
       say what a box is entered with by every command, or with options, set it to those. What a command
       is given besides comes on top: a list grows, and of a limit the command's own holds. A fork is
@@ -216,6 +222,15 @@ fn images(words: &[String]) -> Result<i32, String> {
             image::add(name, from)?;
             say(&format!("image: {name}"));
         }
+        [verb, name, flag, of, rest @ ..]
+            if verb == "add" && flag == "--from-box" && (rest.is_empty() || rest == ["--with-home"]) =>
+        {
+            let left_out = boxes::as_image(of, image::claimed(name)?, !rest.is_empty(), None)?;
+            say(&format!("image: {name}"));
+            if left_out {
+                eprintln!("what {of} holds in its home folder is not in the image; --with-home puts it there");
+            }
+        }
         [verb, image, rest @ ..] if verb == "pull" && (rest.is_empty() || (rest.len() == 2 && rest[0] == "--as")) => {
             let reference = cardboard::fetch::Reference::read(image)?;
             let fits = cardboard::store::named("an image", image).is_ok();
@@ -226,16 +241,18 @@ fn images(words: &[String]) -> Result<i32, String> {
         [verb, rest @ ..] if verb == "list" && (rest.is_empty() || rest == ["--json"]) => {
             for i in image::all()? {
                 say(&match rest.is_empty() {
-                    true => format!("{}  {}  from {}", i.name, i.made, i.from),
-                    false => {
-                        told(serde_json::json!({"name": i.name, "made": i.made, "from": i.from, "checksum": i.checksum}))
+                    true => {
+                        let over = i.over.map_or(String::new(), |over| format!(", over {over}"));
+                        format!("{}  {}  from {}{over}", i.name, i.made, i.from)
                     }
+                    false => told(serde_json::json!({"name": i.name, "made": i.made, "from": i.from,
+                        "checksum": i.checksum, "over": i.over, "home": i.home.then_some(true)})),
                 });
             }
         }
         [verb, name] if verb == "drop" => image::drop(name)?,
         _ => {
-            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image list [--json], or image drop NAME";
+            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image add NAME --from-box BOX [--with-home], image list [--json], or image drop NAME";
             return Err(how.into());
         }
     }
@@ -243,9 +260,9 @@ fn images(words: &[String]) -> Result<i32, String> {
 }
 
 fn make(words: &[String]) -> Result<i32, String> {
-    let how = "cardboard make NAME [--agent AGENT] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
+    let how = "cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
-    let (mut agent, mut git_author) = (None, false);
+    let (mut agent, mut git_author, mut fresh) = (None, false, false);
     let mut with: Vec<String> = vec![];
     let mut words = words.iter();
     while let Some(w) = words.next() {
@@ -259,6 +276,7 @@ fn make(words: &[String]) -> Result<i32, String> {
             "--boundary" => boundary = Some(value(&mut words, w)?),
             "--agent" => agent = Some(agents::read(value(&mut words, w)?)?),
             "--git-author" => git_author = true,
+            "--fresh" => fresh = true,
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
@@ -270,6 +288,9 @@ fn make(words: &[String]) -> Result<i32, String> {
     }
     let (flags, boundary) = ((same_path, frozen), boundary.map(String::as_str));
     let Some((called, agent)) = agent else {
+        if fresh {
+            return Err("--fresh installs an agent anew: name it with --agent".into());
+        }
         let with = kept(&with, how)?;
         boxes::make(name, image.map(String::as_str), folder, flags, boundary, &with)?;
         say(&format!("made: {name}"));
@@ -283,28 +304,82 @@ fn make(words: &[String]) -> Result<i32, String> {
         entered(&mut read, &words).and_then(|()| room(read)).map(|room| (step, room))
     });
     let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {called}: {why}"))?;
-    if !steps.is_empty() {
-        sandbox::Cgroups::claim()?;
+    let base = image.map_or(agent.image.as_str(), String::as_str);
+    boxes::askable(name, Some(base), folder, flags, boundary, &with)?;
+    if image.is_none() && image::of_somebody(base) {
+        return Err(format!(
+            "--agent {called}: it names your image {base}, which has the home folder of a box in it. A file does not say \
+             that: name the image yourself, with --image {base}"
+        ));
     }
-    boxes::make(name, Some(image.map_or(agent.image.as_str(), String::as_str)), folder, flags, boundary, &[])?;
-    for (step, room) in &steps {
-        eprintln!("{name}: {}", step.what);
-        let ended = aside(|| boxes::run(name, room, &step.run));
-        if ended != Ok(0) {
-            let why = ended.map_or_else(|why| why, |code| format!("it ended with {code}"));
-            let _ = boxes::drop(std::slice::from_ref(name));
-            return Err(format!("{} could not be put into {name}, so no box was made: {why}", step.what));
-        }
-    }
-    boxes::enter_with(name, &with)?;
-    if !steps.is_empty() {
-        boxes::mark(name, Some(&format!("with {called}")))?;
+    if steps.is_empty() {
+        boxes::make(name, Some(base), folder, flags, boundary, &with)?;
+    } else {
+        let how = serde_json::json!({"image": base, "steps": agent.steps}).to_string();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let installed = image::Installed { called, how, when: now.as_millis() as u64 };
+        let (on, standing) = with_agent(name, base, &installed, &steps, fresh)?;
+        boxes::make(name, Some(&on), folder, flags, boundary, &with)?;
+        drop(standing);
+        image::supersedes(&installed)?;
     }
     say(&format!("made: {name}"));
     if !agent.then.is_empty() {
         eprintln!("{}", agent.then.replace("{name}", name));
     }
     Ok(0)
+}
+
+/// The image an agent is installed in, held so that it stays: the one that is here from the last time it was
+/// installed in the same way, or one that is made now, of a box that is put up for that and taken apart.
+fn with_agent(
+    name: &String,
+    base: &str,
+    agent: &image::Installed,
+    steps: &[(&agents::Step, boxes::Room)],
+    fresh: bool,
+) -> Result<(String, std::fs::File), String> {
+    let standing = image::standing()?;
+    if let Some(here) = image::installed(&agent.how)?.filter(|_| !fresh) {
+        let (called, when, image) = (&agent.called, here.made, here.name);
+        eprintln!("{name}: {called} as it was installed on {when} (the image {image}); --fresh installs it anew");
+        return Ok((image, standing));
+    }
+    drop(standing);
+    sandbox::Cgroups::claim()?;
+    clear_installing();
+    let installing = &format!("installing-{}-{}", agent.when, std::process::id());
+    boxes::make(installing, Some(base), None, (false, false), None, &[])?;
+    let install = || -> Result<(String, std::fs::File), String> {
+        for (step, room) in steps {
+            eprintln!("{name}: {}", step.what);
+            let ended = aside(|| boxes::run(installing, room, &step.run));
+            if ended != Ok(0) {
+                let why = ended.map_or_else(|why| why, |code| format!("it ended with {code}"));
+                return Err(format!("{} could not be put into {name}, so no box was made: {why}", step.what));
+            }
+        }
+        let claimed = image::claimed_for_agent(&agent.called)?;
+        let (image, standing) = (claimed.name.clone(), image::standing()?);
+        boxes::as_image(installing, claimed, true, Some(agent.clone()))?;
+        Ok((image, standing))
+    };
+    let installed = install();
+    if let Err(why) = boxes::drop(std::slice::from_ref(installing)) {
+        eprintln!("{name}: the box it was installed in is still there: {why}. `cardboard drop {installing}`");
+    }
+    installed
+}
+
+/// Takes apart the boxes in which an agent was being installed by a program that is gone: each has the number of its
+/// process at the end of its name.
+fn clear_installing() {
+    for left in boxes::all().unwrap_or_default() {
+        let of = left.name.strip_prefix("installing-").and_then(|rest| rest.split_once('-')).map(|(_, pid)| pid.to_string());
+        if of.is_some_and(|pid| pid.parse::<u32>().is_ok() && !Path::new("/proc").join(pid).exists()) {
+            let _ = boxes::drop(&[left.name]);
+        }
+    }
 }
 
 /// Who git takes you for, as variables for every command in a box: the name and the address that a commit made in

@@ -113,6 +113,7 @@ static TOOLS: [Tool; 20] = [
                 "string",
                 "A box with an agent in it: `claude`, or the path of a file that describes another. The box stands on the agent's image, is entered with the hosts the agent talks to, and has the agent installed.",
             ),
+            Takes("fresh", "boolean", "Install the agent anew, in place of taking it as it was last installed."),
             Takes(
                 "boundary",
                 "string",
@@ -370,6 +371,9 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             if let Some(agent) = text("agent")? {
                 words.extend(["--agent".to_string(), agent]);
+            }
+            if flag("fresh")? {
+                words.push("--fresh".into());
             }
             words.extend(list("with")?);
         }
@@ -800,8 +804,12 @@ mod tests {
             said("box_make", json!({"name": "a", "folder": "/home/me/app", "frozen": true})),
             Ok("make a --of /home/me/app --frozen".to_string())
         );
-        let entered = json!({"name": "a", "agent": "claude", "with": ["--allow", "example.org", "--memory", "2048"]});
-        assert_eq!(said("box_make", entered), Ok("make a --agent claude --allow example.org --memory 2048".to_string()));
+        let entered =
+            json!({"name": "a", "agent": "claude", "fresh": true, "with": ["--allow", "example.org", "--memory", "2048"]});
+        assert_eq!(
+            said("box_make", entered),
+            Ok("make a --agent claude --fresh --allow example.org --memory 2048".to_string())
+        );
         let run = json!({"name": "a", "command": ["sh", "-c", "echo a b"], "as_root": true, "allow": ["pypi.org", "example.org:8080"],
             "env": {"CI": "1"}, "memory_mb": 2048, "ask": true, "secrets": ["KEY@api.example.com"]});
         assert_eq!(

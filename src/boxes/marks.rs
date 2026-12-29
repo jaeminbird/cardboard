@@ -261,6 +261,48 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `cardboard image add IMAGE --from-box NAME`: an image of what a box's system holds, on the layers the box has
+/// sealed. Says whether the box's home folder holds something that is not in the image.
+pub fn as_image(name: &str, claimed: image::Claimed, home: bool, agent: Option<image::Installed>) -> Result<bool, String> {
+    let called = claimed.name.clone();
+    let (mut found, _held) = idle(name, "make an image of it")?;
+    let Some(over) = found.made.image.clone() else {
+        return Err(format!(
+            "{name} has no system of its own, which is what an image is: put a box up with --image, install in it, \
+             and make the image of that"
+        ));
+    };
+    seal(&mut found, Some(&format!("as the image {called}")))?;
+    if found.made.stands_on().len() > APART {
+        lay_together(&mut found, 0)?;
+    }
+    let sealed: Vec<String> = found.made.stands_on().into_iter().map(String::from).collect();
+    let mut at_home = !image::home(&over)?.is_empty();
+    for id in &sealed {
+        at_home |= layer(id)?.join("home").is_dir();
+    }
+    let from = match &agent {
+        Some(agent) => format!("the agent {}", agent.called),
+        None => format!("the box {name}"),
+    };
+    let settings = image::settings(&over);
+    let line = json!({"image": called, "mark": found.made.at, "home": home.then_some(true)});
+    let _known = layers_held(false)?;
+    claimed.is(&image::Image {
+        name: called,
+        from,
+        made: store::now(),
+        settings,
+        over: Some(over),
+        sealed,
+        home,
+        agent,
+        ..Default::default()
+    })?;
+    keep(&found.dir, name, "image", line);
+    Ok(at_home && !home)
+}
+
 /// `cardboard back NAME N`: the box's tops lie over mark N again, or over nothing but the image and the folder for
 /// 0.
 pub fn back(name: &str, n: u32) -> Result<String, String> {
