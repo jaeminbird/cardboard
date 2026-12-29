@@ -230,7 +230,7 @@ fn a_box_is_held_by_landlock_where_no_namespace_is_to_be_had() {
 /// How many processes of this machine are `sleep` for this many seconds, which is how a test finds its own. So
 /// the seconds have to be the test's own, also beside the same test run from another folder at the same time:
 /// see `mine`.
-fn asleep(seconds: &str) -> usize {
+pub fn asleep(seconds: &str) -> usize {
     let wanted = format!("sleep\0{seconds}\0");
     let processes = fs::read_dir("/proc").unwrap().flatten();
     processes
@@ -240,7 +240,7 @@ fn asleep(seconds: &str) -> usize {
 
 /// So many seconds, and a little more that no other run of the tests on this machine adds: a time to sleep by
 /// which a test knows its own processes among all of the machine's.
-fn mine(seconds: &str) -> String {
+pub fn mine(seconds: &str) -> String {
     format!("{seconds}{:05}", std::process::id() % 100_000)
 }
 
@@ -279,19 +279,29 @@ fn with_no_cgroup(test: &str, warden: bool) {
     assert_eq!(said(&["make", "a", "--of", folder.to_str().unwrap(), "--boundary", "landlock"]).1, Some(0));
     assert_eq!(sh("cat said && echo by the box > made && cat made"), ("from the folder\nby the box".to_string(), Some(0)));
     assert_eq!(sh("exit 7").1, Some(7));
-    // Nothing holds it to an amount of anything. The record says so of each command, and names no limit that
-    // nothing kept. A limit that is asked for is refused, and not passed over.
+    // No cgroup holds it to its limits, and cardboard looks after them. The record says so of each command. A share of
+    // the processors is refused, and not passed over.
     let (record, _) = said(&["log", "a"]);
     assert!(
-        record.lines().any(|line| line.contains("exit 7") && line.contains("with nothing to limit its memory")),
+        record.lines().any(|line| line.contains("exit 7") && line.contains("with no cgroup, so its memory")),
         "{record}"
     );
     let (lines, _) = said(&["log", "a", "--json"]);
-    assert!(lines.contains("\"unlimited\":true") && !lines.contains("\"memory_mb\":1024"), "{lines}");
-    for option in ["--memory", "--processes", "--cpus"] {
-        let (text, code) = said(&["in", "a", option, "2", "--", "true"]);
-        assert!(code == Some(4) && text.contains("this machine gives a no cgroup") && text.contains(option), "{text}");
-    }
+    assert!(lines.contains("\"watched\":true") && lines.contains("\"memory_mb\":1024"), "{lines}");
+    let (text, code) = said(&["in", "a", "--cpus", "2", "--", "true"]);
+    assert!(code == Some(4) && text.contains("this machine gives a no cgroup") && text.contains("--cpus"), "{text}");
+    let (text, code) = said(&[
+        "in",
+        "a",
+        "--processes",
+        "12",
+        "--",
+        "sh",
+        "-c",
+        &format!("for n in $(seq 40); do sleep {} & done; wait", mine("431.")),
+    ]);
+    assert!(code == Some(137) && text.contains("processes"), "{code:?}: {text}");
+    until("a box with too many processes to end", || asleep(&mine("431.")) == 0);
     // What a command started ends with it, also what left its session and lost its parents on the way. It is
     // seen to run first, or its being gone afterwards would say nothing.
     let seconds = &mine(if warden { "411." } else { "421." });
@@ -304,7 +314,7 @@ fn with_no_cgroup(test: &str, warden: bool) {
     if warden {
         let brief = &mine("0.04");
         let storm = format!("(while :; do sleep {brief} & done) > /dev/null 2>&1 & sleep 0.6");
-        let mut storms = quiet(&mut with(&["in", "a", "--", "sh", "-c", &storm]));
+        let mut storms = quiet(&mut with(&["in", "a", "--processes", "100000", "--", "sh", "-c", &storm]));
         until("the storm to begin", || asleep(brief) > 0);
         storms.wait().unwrap();
         until("the storm to be over", || asleep(brief) == 0);

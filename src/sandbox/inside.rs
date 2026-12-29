@@ -150,6 +150,9 @@ pub fn dispatch(words: &[String]) -> i32 {
         }
         [flag, held @ ..] if flag == "--held" => super::landlock::enter(held),
         [flag, dashes, command @ ..] if flag == "--closes" && dashes == "--" => super::direct::closes(command),
+        [flag, dir, dashes, command @ ..] if flag == "--keeps" && dashes == "--" => {
+            super::Stand::keeps(std::path::Path::new(dir), command)
+        }
         [flag, file] if flag == "--agent" => file.parse().map_or(4, super::direct::agent),
         [flag, file, dashes, command @ ..] if flag == "--proxy" && dashes == "--" => match file.parse() {
             Ok(file) => enter(command, &Way::Proxy(file), who),

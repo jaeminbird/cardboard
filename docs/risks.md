@@ -21,9 +21,13 @@ How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.m
 | A package's install script reads your keys, your browser's files or your other projects | Held: they are not there | Held: they can't be opened. That they exist, how large they are and when they changed can be asked |
 | An agent was talked into sending your code somewhere | Held to the hosts and requests you name. With `--network` nothing is held | Held: it has no network |
 | An agent was talked into using your credential for something else | Held with `--secret` to the hosts, and with `--request` to the requests. The credential itself is never in the box | It is given none |
-| A program takes all memory or processes | Held to 1,024 MB and 256 processes unless you say otherwise | The same where a cgroup can be had, and not held in most containers |
+| A program takes all memory or processes | Held to 1,024 MB and 256 processes unless you say otherwise | The same |
 | A program fills the disk | Held only with `--disk` | Held only with `--disk` |
 | Somebody wrote code to break out of just such a box | **Not what it is for.** It shares this machine's kernel, and one fault in it that the filter does not cover is a way out | **Not what it is for,** and it holds less apart |
+
+Where a machine has no cgroup to give, as without systemd and in most containers, memory and processes are [looked at four
+times a second](boundary.md#where-no-cgroup-is-to-be-had) and not held by the kernel: that stops a mistake, and not a
+program that means to take all there is.
 
 For the last line, use a machine of its own: a virtual machine, or a service that gives each task one. A boundary of
 that kind is planned here and not built.

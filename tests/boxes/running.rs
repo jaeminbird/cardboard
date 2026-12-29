@@ -833,3 +833,154 @@ fn a_box_is_not_told_the_path_of_whoever_starts_it() {
         }
     }
 }
+
+/// A machine with no systemd gives a box no cgroup. It runs there all the same: everything of it ends with it, a second
+/// command joins, and its memory and its processes are held to their limits by being looked at.
+#[test]
+fn a_box_in_namespaces_needs_no_cgroup() {
+    use landlock::{asleep, mine};
+    let dir = base("needs-no-cgroup");
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("said"), "from the folder\n").unwrap();
+    let with = |words: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.env("CARDBOARD_CGROUP", "none").stdin(std::process::Stdio::null());
+        c
+    };
+    let said = |words: &[&str]| {
+        let o = with(words).output().unwrap();
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let sh = |script: &str| said(&["in", "a", "--", "sh", "-c", script]);
+    let quiet = |c: &mut Command| c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    assert_eq!(said(&["make", "a", "--of", repo.to_str().unwrap()]).1, Some(0));
+    assert_eq!(sh("cat said; echo by the box > made; exit 7"), ("from the folder".to_string(), Some(7)));
+    let (record, _) = said(&["log", "a"]);
+    assert!(record.contains("with no cgroup, so its memory and its processes"), "{record}");
+
+    // What a command leaves behind ends with it, also what starts others faster than they could be found one by one.
+    let (left, brief) = (&mine("441."), &mine("0.05"));
+    let script = format!("(setsid sh -c 'sleep {left} & sleep {left}' > /dev/null 2>&1 &); sleep 1");
+    let mut leaves = quiet(&mut with(&["in", "a", "--", "sh", "-c", &script]));
+    until("what the command starts to run", || asleep(left) == 2);
+    leaves.wait().unwrap();
+    assert_eq!(asleep(left), 0, "something was left when the command had ended");
+    let storm = format!("(while :; do sleep {brief} & done) > /dev/null 2>&1 & sleep 0.6");
+    quiet(&mut with(&["in", "a", "--processes", "100000", "--", "sh", "-c", &storm])).wait().unwrap();
+    assert_eq!(asleep(brief), 0);
+
+    // A second command joins, a stop ends both, and a program that holds the box and is ended takes the box with it.
+    let (first, second) = (&mine("442."), &mine("443."));
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let both = format!("sleep {first} & sleep {first}");
+    let (text, code) = said(&["start", "a", "--", "sh", "-c", &both]);
+    assert_eq!(code, Some(0), "{text}");
+    until("the first command to run", || running.exists() && asleep(first) == 2);
+    assert!(!fs::read_to_string(&running).unwrap().starts_with("/sys/fs/cgroup"), "a cgroup was had after all");
+    assert_eq!(sh("cat made; ps ax -o args | grep -c '^sleep 442'"), ("by the box\n2".to_string(), Some(0)));
+    let mut joined = quiet(&mut with(&["in", "a", "--", "sleep", second]));
+    until("the command that joined to run", || asleep(second) == 1);
+    assert_eq!(said(&["stop", "a"]), ("stopped: a".to_string(), Some(0)));
+    joined.wait().unwrap();
+    until("both to end", || asleep(first) == 0 && asleep(second) == 0);
+    until("the box to be idle", || !running.exists());
+    let mut holds = quiet(&mut with(&["in", "a", "--", "sh", "-c", &both]));
+    until("the command to run", || asleep(first) == 2);
+    holds.kill().unwrap();
+    holds.wait().unwrap();
+    until("what it held to end", || asleep(first) == 0);
+    assert_eq!(sh("cat made"), ("by the box".to_string(), Some(0)));
+
+    // Over its memory, its processes or its time it is ended whole, and it is said which it was.
+    let eats = "import time\nkept = bytearray(300 << 20)\nfor at in range(0, len(kept), 4096): kept[at] = 1\ntime.sleep(20)";
+    let (text, code) = said(&["in", "a", "--memory", "128", "--", "python3", "-c", eats]);
+    assert!(code == Some(137) && text.contains("memory"), "{code:?}: {text}");
+    let (text, code) = said(&["in", "a", "--memory", "600", "--", "python3", "-c", &eats.replace("sleep(20)", "sleep(1)")]);
+    assert_eq!(code, Some(0), "{text}");
+    // What two processes have in common is one's share for each, and not all of it for both.
+    let shares = "import os, time\nkept = bytearray(200 << 20)\nfor at in range(0, len(kept), 4096): kept[at] = 1\n\
+                  others = [os.fork() for _ in range(2)]\ntime.sleep(1)";
+    assert_eq!(said(&["in", "a", "--memory", "300", "--", "python3", "-c", shares]).1, Some(0));
+    let many = format!("for n in $(seq 60); do sleep {second} & done; wait");
+    let (text, code) = said(&["in", "a", "--processes", "30", "--", "sh", "-c", &many]);
+    assert!(code == Some(137) && text.contains("processes"), "{code:?}: {text}");
+    let (_, code) = said(&["in", "a", "--seconds", "1", "--", "sh", "-c", &many]);
+    assert_eq!(code, Some(124));
+    assert_eq!(asleep(second), 0);
+    let (lines, _) = said(&["log", "a", "--json"]);
+    for over in ["memory", "processes", "time"] {
+        assert!(lines.contains(&format!("\"over\":[\"{over}\"]")), "{over}: {lines}");
+    }
+    let (text, code) = said(&["in", "a", "--cpus", "2", "--", "true"]);
+    assert!(code == Some(4) && text.contains("this machine gives a no cgroup"), "{text}");
+
+    // More memory is asked for from inside, and given to the command that runs.
+    let grows = eats
+        .replace(
+            "import time\n",
+            "import time, subprocess\nprint(subprocess.run(['cardboard', 'ask', 'memory', '600']).returncode)\n",
+        )
+        .replace("sleep(20)", "sleep(1)");
+    let asks = ["in", "a", "--memory", "128", "--ask", "--answer", "yes memory 700", "--", "python3", "-c", &grows];
+    let (text, code) = said(&asks);
+    assert!(code == Some(0) && text.contains('0'), "{code:?}: {text}");
+
+    // What somebody started before the box is theirs: a program that a shell becomes has the shell's children. It is
+    // not counted and not ended, by a box's own command, by one that joins, and by `cardboard run`.
+    let (theirs, held) = (&mine("444."), &mine("445."));
+    let program = built().0.display().to_string();
+    let after = |words: &str| {
+        let mut c = Command::new("sh");
+        c.args(["-c", &format!("sleep {theirs} > /dev/null 2>&1 & exec {program} {words}")]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("CARDBOARD_CGROUP", "none");
+        c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+        c
+    };
+    assert!(after("in a --processes 12 -- true").status().unwrap().success());
+    assert!(after("run --of . -- true").current_dir(&repo).status().unwrap().success());
+    assert_eq!(said(&["start", "a", "--", "sleep", held]).1, Some(0));
+    until("the command to run", || running.exists() && asleep(held) == 1);
+    assert!(after("in a -- true").status().unwrap().success());
+    assert_eq!(asleep(theirs), 3, "a process that was somebody's own was ended");
+    // A command that joined and was stopped where it stands does not hold up the end.
+    let mut joined = quiet(&mut with(&["in", "a", "--", "sleep", held]));
+    until("the command that joined to run", || asleep(held) == 2);
+    assert!(Command::new("kill").args(["-STOP", &joined.id().to_string()]).status().unwrap().success());
+    let began = std::time::Instant::now();
+    assert_eq!(said(&["stop", "a"]).1, Some(0));
+    until("the box to be idle", || !running.exists());
+    assert!(began.elapsed().as_secs() < 15 && asleep(held) == 0);
+    joined.wait().unwrap();
+    // A holder that is ended from outside takes all of the box with it, also with the whole network, and whoever comes
+    // next finds it gone.
+    for options in [&[][..], &["--network"], &["--allow", "example.com"]] {
+        let mut holds = quiet(&mut with(&[&["in", "a"][..], options, &["--", "sleep", held]].concat()));
+        until("the command to run", || asleep(held) == 1);
+        holds.kill().unwrap();
+        holds.wait().unwrap();
+        assert_eq!(sh("cat made"), ("by the box".to_string(), Some(0)), "{options:?}");
+        assert_eq!(asleep(held), 0, "{options:?}: something was left of the box when the next command ran");
+    }
+    // So does whatever keeps it, when that is ended itself: the box is not idle before all of it is gone.
+    for options in [&[][..], &["--network"]] {
+        let mut holds = quiet(&mut with(&[&["in", "a"][..], options, &["--", "sleep", held]].concat()));
+        until("the command to run", || running.exists() && asleep(held) == 1);
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let keeper = PathBuf::from(fs::read_to_string(&running).unwrap()).join("keeper");
+        let keeper = fs::read_to_string(keeper).unwrap().split(' ').next().unwrap().to_string();
+        assert_eq!(fs::read_to_string(format!("/proc/{keeper}/comm")).unwrap(), "box-keeper\n");
+        assert!(Command::new("kill").args(["-KILL", &keeper]).status().unwrap().success());
+        assert_eq!(holds.wait().unwrap().code(), Some(137), "{options:?}");
+        assert_eq!(asleep(held), 0, "{options:?}: something was left of the box when its holder was over");
+    }
+    assert_eq!(asleep(theirs), 3);
+    assert!(Command::new("pkill").args(["-f", &format!("^sleep {theirs}")]).status().unwrap().success());
+
+    // Its marks, and one command in a box of its own, are as they are anywhere.
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    assert_eq!(said(&["run", "--of", repo.to_str().unwrap(), "--take", "--", "sh", "-c", "echo taken > taken"]).1, Some(0));
+    assert_eq!(fs::read_to_string(repo.join("taken")).unwrap(), "taken\n");
+    assert_eq!(said(&["drop", "a"]).1, Some(0));
+}

@@ -86,8 +86,9 @@ $ cardboard drop fix                                     # the box is gone, and 
 
 ## Install
 
-cardboard needs Linux with user namespaces and bubblewrap 0.11 or later. Limits on memory and processes also
-need a systemd user session, and fetching an image takes `curl` and `tar`. There is no release yet, so it is
+cardboard needs Linux with user namespaces and bubblewrap 0.11 or later. The kernel keeps a box's limits where there
+is a systemd user session; [without one](docs/boundary.md#where-no-cgroup-is-to-be-had) cardboard looks after them
+itself. Fetching an image takes `curl` and `tar`. There is no release yet, so it is
 built from source, with Rust 1.89 or later:
 
 ```console

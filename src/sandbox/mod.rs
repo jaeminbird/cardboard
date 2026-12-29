@@ -623,13 +623,6 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 }
             }
             c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--proxy", &theirs.to_string()]);
-            // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find this socket open.
-            unsafe {
-                c.pre_exec(move || match libc::fcntl(theirs, libc::F_SETFD, 0) {
-                    0 => Ok(()),
-                    _ => Err(std::io::Error::last_os_error()),
-                });
-            }
         } else if means.network {
             // SAFETY: these only read numbers and can't fail.
             let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
@@ -647,6 +640,21 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         c.arg("--").args(command);
         if means.network { pasta(&c, &exe)? } else { c }
     };
+    if !alone && !cg.real() {
+        let mut keeper = Command::new(&exe);
+        keeper.env_clear().envs(c.get_envs().filter_map(|(k, v)| Some((k, v?))));
+        keeper.args(["inside", "--keeps"]).arg(&group.0).arg("--").arg(c.get_program()).args(c.get_args());
+        c = keeper;
+    }
+    if let Some(theirs) = proxied.as_ref().map(|(_, theirs)| theirs.as_raw_fd()).filter(|_| !alone) {
+        // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find this socket open.
+        unsafe {
+            c.pre_exec(move || match libc::fcntl(theirs, libc::F_SETFD, 0) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+    }
     within(&mut c, &group)?;
     if means.gently && !alone {
         c.process_group(0);
@@ -683,6 +691,11 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let status = std::thread::scope(|scope| {
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let (in_time, late) = std::sync::mpsc::channel::<()>();
+        let (unwatched, watched) = std::sync::mpsc::channel::<()>();
+        if !cgroup::real(&group.0) {
+            let group = &group;
+            scope.spawn(move || Stand::watch(&group.0, &watched));
+        }
         if let Some(asked) = means.asked {
             let (ask, over) = (&ask, &over);
             scope.spawn(move || {
@@ -799,6 +812,14 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 }
             }
             drop(theirs);
+            if !alone && !cg.real() {
+                if let Err(e) = Stand::kept(&group.0, child.id()) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e);
+                }
+                warded = true;
+            }
             if stopped() {
                 let _ = group.put("cgroup.kill", "1");
             }
@@ -811,6 +832,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             }
             ended
         });
+        let _ = unwatched.send(());
         drop(terminal);
         let _ = done.send(());
         let _ = in_time.send(());

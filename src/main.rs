@@ -347,8 +347,7 @@ fn once(words: &[String]) -> Result<i32, String> {
     let alone = before.windows(2).any(|two| two[0] == "--boundary" && two[1] == boxes::LANDLOCK);
     match alone {
         true => _ = sandbox::Cgroups::or_none(Path::new(""))?,
-        false if sandbox::Cgroups::could_be_had() => _ = sandbox::Cgroups::claim(),
-        false => {}
+        false => _ = sandbox::Cgroups::for_a_box(Path::new(""))?,
     }
     boxes::clear_passing();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
@@ -524,7 +523,7 @@ fn with_agent(
         return Ok((image, standing));
     }
     drop(standing);
-    sandbox::Cgroups::claim()?;
+    _ = sandbox::Cgroups::for_a_box(Path::new(""))?;
     boxes::clear_passing();
     let installing = &format!("installing-{}-{}", agent.when, std::process::id());
     boxes::make(installing, Some(base), None, (false, false), None, &[])?;
@@ -875,10 +874,10 @@ fn machine(json: bool) -> i32 {
     match limits {
         Ok(_) => line("ok", "limits: a cgroup of this user's own", ""),
         Err(e) => line(
-            "missing",
-            &format!("limits: {e}"),
+            "note",
+            &format!("limits: no cgroup for this user: {e}"),
             "a systemd user session gives one: `systemctl --user status` should answer.\n\
-             A box that is held by Landlock runs without one: nothing then limits its memory or its processes",
+             A box runs without one: cardboard then looks at its memory and its processes four times a second",
         ),
     }
     match sandbox::starts_anywhere() {

@@ -219,15 +219,28 @@ the mark holds, and a fork begins with a copy of what its box holds and knows th
 
 ### Where no cgroup is to be had
 
-Inside most containers a program can divide no cgroup and ask nobody for one. A box held by Landlock runs there
-all the same, and `cardboard machine` says so.
+A cgroup comes from systemd, and a machine without it has none to give an ordinary user, nor have most containers. A
+box of either kind runs there all the same, and `cardboard machine` says so.
 
-- **Nothing limits it:** `--memory`, `--processes` and `--cpus` are refused with a sentence, and the 1,024 MB and
-  256 processes that a box is held to unless told otherwise are not kept either. What the container itself may
-  use is all that holds the box. `--disk` holds as ever: cardboard counts that itself.
-- **Nothing counts it:** the record has no memory and no processor time for its commands.
+- **Its limits are looked after, and not held.** Four times a second cardboard counts the box's processes and the memory
+  that is their own, and ends all of the box once it has more than `--memory` or `--processes` say, or than the 1,024 MB
+  and 256 processes of a box that says nothing. A cgroup refuses the first byte and the first process too many. This
+  finds them up to a quarter of a second later, or later still on a machine that is short of time, and by then a program
+  that means to can have taken what the machine has. What the box holds in the kernel, as in files that lie in memory, is
+  not counted.
+- **`--cpus` is refused** with a sentence. `--disk` holds as ever.
+- **It ends whole.** A process of cardboard's own keeps such a box: it is the parent of the box's first process and of
+  whatever loses its own in there, and it ends all of it once the command is over, when told, and when cardboard is gone.
+  What is not below it is not the box's, and is neither counted nor ended. A box held by Landlock has its warden for that.
+- **One program holds one such box at a time.** That is of interest only to a program built on cardboard's own library.
+- **Nothing counts it afterwards:** the record has no memory and no processor time for its commands, and says `watched`.
 
 `CARDBOARD_CGROUP=none` asks for a box without a cgroup on any machine.
+
+**In a container** a box in namespaces also needs the right to make them, which Docker gives with `--privileged`, and a
+place for its boxes that is not the container's own file system, since no overlay lies over another: a volume, with
+`XDG_DATA_HOME` set to a folder on it. `cardboard make` tries both the first time and says what is missing. A box held by
+Landlock needs neither.
 
 Taken on 2026-12-28 on the development machine, as root in a Docker container of `ubuntu:26.04` with no network,
 three rounds, all three given, with the calls that Landlock does not hold refused: twenty commands one after the
