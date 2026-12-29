@@ -490,6 +490,13 @@ fn where_namespaces_can_not_be_had_the_other_way_is_named() {
         let o = c.env("PATH", &nowhere).output().unwrap();
         (err(&o), o.status.code())
     };
+    // A release carries a bubblewrap of its own, which is used where the machine has none.
+    let mut machine = Command::new(&built().0);
+    machine.arg("machine").env("PATH", &nowhere).env("XDG_CACHE_HOME", dir.join("cache"));
+    if out(&machine.output().unwrap()).contains("the one cardboard carries") {
+        assert_eq!(without_bubblewrap(&["make", "a"]).1, Some(0));
+        return assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    }
     for words in [&["make", "a"][..], &["run", "--", "true"]] {
         let (said, code) = without_bubblewrap(words);
         assert!(code == Some(3) && said.contains("bubblewrap"), "{words:?}: {code:?} {said}");
