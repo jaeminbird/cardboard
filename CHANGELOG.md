@@ -182,6 +182,8 @@ has been a repository of its own since 2026-12-28.
   root, as in most containers, it kept root's.
 - `cardboard take` no longer takes a file away where the box left a pipe, a socket or a device in its place, which
   it writes nowhere.
+- A command that joins a box in the moment the box's own command starts waits until that one runs, always. It could
+  take a process that was becoming another program for one that had, and then ran with no way out.
 - A box that is written down as running while nobody holds it has what is left of its sandbox ended by whoever
   next asks after it.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so

@@ -210,6 +210,15 @@ fn stopped_for_memory(events: &File) -> u64 {
     text.lines().find_map(|l| l.strip_prefix("oom_kill ")?.trim().parse().ok()).unwrap_or(0)
 }
 
+/// What one read gives of a process's command line, which is one program's: a second read would go on in the words
+/// of whatever program the process has become meanwhile.
+fn in_one_read(mut line: impl Read) -> Option<Vec<u8>> {
+    let mut words = vec![0u8; 64 << 10];
+    let n = line.read(&mut words).ok().filter(|n| *n > 0)?;
+    words.truncate(n);
+    Some(words)
+}
+
 /// Runs a command in the sandbox whose cgroup this is, with the first command's variables and these on top, and
 /// waits for it.
 pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[String]) -> Result<Joined, String> {
@@ -217,7 +226,7 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
     let terminal = super::tty::Terminal::open();
     let pid = command_process(cgroup)?;
     let began = Instant::now();
-    let words = |pid: u32| fs::read(format!("/proc/{pid}/cmdline")).ok().filter(|words| !words.is_empty());
+    let words = |pid: u32| File::open(format!("/proc/{pid}/cmdline")).ok().and_then(in_one_read);
     let not_yet = |pid: u32| {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
         let said = |key: &str| status.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
@@ -289,4 +298,27 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
     let status = status.map_err(during("waiting for the command"))?;
     let over_memory = limit.filter(|_| stopped_for_memory(&events) > before).map(|bytes| bytes >> 20);
     Ok(Joined { code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), over_memory })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A process that becomes another program between one read of its command line and the next.
+    struct Becomes(Vec<&'static [u8]>);
+
+    impl Read for Becomes {
+        fn read(&mut self, room: &mut [u8]) -> std::io::Result<usize> {
+            let now = if self.0.is_empty() { &[][..] } else { self.0.remove(0) };
+            room[..now.len()].copy_from_slice(now);
+            Ok(now.len())
+        }
+    }
+
+    #[test]
+    fn a_command_line_is_never_the_words_of_two_programs() {
+        let becomes = Becomes(vec![b"bwrap\0--unshare-pid\0", b"--\0sleep\0"]);
+        assert_eq!(in_one_read(becomes).as_deref(), Some(&b"bwrap\0--unshare-pid\0"[..]));
+        assert_eq!(in_one_read(Becomes(vec![])), None);
+    }
 }
