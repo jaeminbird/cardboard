@@ -22,7 +22,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image drop NAME
 
   cardboard make NAME [--agent AGENT] [--image IMAGE] [--of DIR [--same-path] [--frozen]]
-                      [--boundary landlock] [OPTIONS]
+                      [--git-author] [--boundary landlock] [OPTIONS]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
@@ -39,6 +39,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       this machine can hold such a box
     OPTIONS           any option of `cardboard in`, such as --allow HOST or --memory MB: the box is entered
                       with them by every command, so that `cardboard in NAME -- COMMAND` is all it takes
+    --git-author      commits made in the box carry your name and address: the two that git has for you in
+                      DIR, or anywhere without one, are given to every command in the box, and nothing else
+                      of what git is set up with. Without it a box knows nothing of who you are
     --agent AGENT     a box for an agent, with the agent in it: on the image the agent needs, entered with
                       the hosts it talks to and no other, and with the agent installed, each thing fetched
                       from the hosts it comes from and no other. AGENT is `claude`, or the path of a file
@@ -232,7 +235,7 @@ fn images(words: &[String]) -> Result<i32, String> {
 fn make(words: &[String]) -> Result<i32, String> {
     let how = "cardboard make NAME [--agent AGENT] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
-    let mut agent = None;
+    let (mut agent, mut git_author) = (None, false);
     // What the box is to be entered with by every command: any option of `cardboard in`.
     let mut with: Vec<String> = vec![];
     let mut words = words.iter();
@@ -246,12 +249,16 @@ fn make(words: &[String]) -> Result<i32, String> {
             "--frozen" => frozen = true,
             "--boundary" => boundary = Some(value(&mut words, w)?),
             "--agent" => agent = Some(agents::read(value(&mut words, w)?)?),
+            "--git-author" => git_author = true,
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }
     let name = name.ok_or(format!("name the box: {how}"))?;
     let folder = of.map(|dir| Path::new(dir.as_str()));
+    if git_author {
+        with.extend(author(folder)?);
+    }
     let (flags, boundary) = ((same_path, frozen), boundary.map(String::as_str));
     let Some((called, agent)) = agent else {
         let with = kept(&with, how)?;
@@ -294,6 +301,34 @@ fn make(words: &[String]) -> Result<i32, String> {
         eprintln!("{}", agent.then.replace("{name}", name));
     }
     Ok(0)
+}
+
+/// Who git takes you for, as variables for every command in a box: the name and the address that a commit made in
+/// `folder`, or anywhere when there is none, would carry. Nothing else of what git is set up with.
+fn author(folder: Option<&Path>) -> Result<Vec<String>, String> {
+    let asked = |key: &str| -> Result<String, String> {
+        let mut git = std::process::Command::new("git");
+        if let Some(folder) = folder {
+            git.arg("-C").arg(folder);
+        }
+        let said = git.args(["config", "--get", key]).output().map_err(|e| format!("--git-author: git: {e}"))?;
+        let value = String::from_utf8_lossy(&said.stdout).trim().to_string();
+        match value.is_empty() {
+            false => Ok(value),
+            true => Err(format!(
+                "--git-author: git has no {key} for you here; `git config --global {key} ...` gives it one, or leave \
+                 out --git-author"
+            )),
+        }
+    };
+    let (name, email) = (asked("user.name")?, asked("user.email")?);
+    let variables = [
+        ("GIT_AUTHOR_NAME", &name),
+        ("GIT_AUTHOR_EMAIL", &email),
+        ("GIT_COMMITTER_NAME", &name),
+        ("GIT_COMMITTER_EMAIL", &email),
+    ];
+    Ok(variables.iter().flat_map(|(variable, value)| ["--env".to_string(), format!("{variable}={value}")]).collect())
 }
 
 /// Runs something with what it writes to standard output sent to standard error.

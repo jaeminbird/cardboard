@@ -129,6 +129,8 @@ has been a repository of its own since 2026-12-28.
   its processes there, which is said when a limit is asked for. Its copy of the folder is made by cardboard
   itself and as whoever makes it, so that root, having given up its rights, can write to it, and so that it is
   made the same where `cp` is BusyBox's.
+- `cardboard make --git-author` gives a box the name and the address that git has for you, as variables for
+  every command, so that commits made in the box carry them. Nothing else of what git is set up with goes in.
 - The record says of a command that nothing limited its memory or its processes, where a box ran with no cgroup.
   It said 1,024 MB and 256 processes, which nothing kept.
 - `box_make` of the MCP server takes `with`: what the box is entered with by every command.
