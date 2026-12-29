@@ -145,7 +145,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard diff NAME [FROM [TO]]
       the same for the box's work, as a patch: in your folder, `cardboard diff NAME | git apply` or
       `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
-      error: links, files that are not text, and that a new file is a program. Needs diff
+      error: files that are not text, and folders that hold nothing. Needs diff
   cardboard take NAME [FROM [TO]] [--to DIR]
       write the box's work into your folder: what `changed` lists of the work is written or deleted
       there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
@@ -973,7 +973,9 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
             boxes::changes(&rest[0], from.unwrap_or(0), to, Some("ask for its patch"), |changes| {
                 let mut out = std::io::stdout().lock();
-                for change in &changes.work {
+                let gone = |change: &&cardboard::changed::Change| change.how == cardboard::changed::How::Deleted;
+                let (first, then) = (changes.work.iter().filter(gone), changes.work.iter().filter(|change| !gone(change)));
+                for change in first.chain(then) {
                     cardboard::changed::patch(change, &mut out, &mut |aside| {
                         eprintln!("{}", cardboard::record::safe(&aside))
                     })?;

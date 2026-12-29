@@ -47,7 +47,10 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     let o = cardboard(&dir, &["diff", "a"]);
     assert!(o.status.success(), "{}", err(&o));
     let patch = out(&o);
-    assert!(patch.starts_with("--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+newer\n--- a/src/a\n+++ b/src/a\n"), "{patch}");
+    let read = |patch: &str| -> String { patch.split_inclusive('\n').filter(|line| !line.starts_with("index ")).collect() };
+    let begins = "diff --git a/new b/new\nnew file mode 100644\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+newer\n\
+                  diff --git a/src/a b/src/a\n--- a/src/a\n+++ b/src/a\n";
+    assert!(read(&patch).starts_with(begins), "{patch}");
     assert!(err(&o).starts_with("1 file of the box's system changed too"), "{}", err(&o));
     let copy = dir.join("copy");
     assert!(Command::new("cp").arg("-r").arg(&repo).arg(&copy).status().unwrap().success());
@@ -64,7 +67,8 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     assert_eq!(holds("kept"), "as it was\n");
     // The patch of what came after the mark alone.
     let later = out(&cardboard(&dir, &["diff", "a", "1"]));
-    assert!(later.starts_with("--- a/new\n+++ b/new\n@@ -1 +1 @@\n-new\n+newer\n--- /dev/null\n+++ b/src/b\n"), "{later}");
+    let begins = "diff --git a/new b/new\n--- a/new\n+++ b/new\n@@ -1 +1 @@\n-new\n+newer\ndiff --git a/src/b b/src/b\n";
+    assert!(read(&later).starts_with(begins), "{later}");
     // The folder itself was never written to.
     assert_eq!(fs::read_to_string(repo.join("src/a")).unwrap(), "one\ntwo\nthree\n");
 

@@ -196,6 +196,12 @@ has been a repository of its own since 2026-12-28.
   take a process that was becoming another program for one that had, and then ran with no way out.
 - With `--network` a box reaches all that this machine does but the addresses at which a cloud tells a machine its
   secrets (`169.254.169.254` and its like): an agent on a hosted machine could take that machine's own credentials.
+- `cardboard diff` writes a patch as git does: with files that hold nothing, with links, and with whether a file may be
+  run. A folder that had become a file could not be patched where an empty file was in it.
+- `cardboard take` from a box held by Landlock takes a folder out that the box replaced by a file or a link: it was
+  refused every time. And a folder that a box had removed before a mark and made again after it no longer keeps, in
+  your folder, the empty folders that were in it. Both were found by a script that does things to files at random and
+  holds what is taken out against what the box sees.
 - `cardboard take` lays every file ready in the folder before any is put in its place, so that what can't be written
   leaves the folder as it was. It deleted and wrote one file after the other before.
 - `cardboard run [--take] [OPTIONS] -- COMMAND`: one command in a box that is put up for it and taken apart after it.
