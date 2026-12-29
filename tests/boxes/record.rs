@@ -202,4 +202,7 @@ fn the_value_of_a_variable_is_in_no_record() {
         assert!(!told.contains("hidden") && !record.contains("hidden"), "{told}{record}");
         assert!(record.contains(r#""--env","TOKEN","--memory","900""#), "{record}");
     }
+    // Also where a word was forgotten, and what the options are read as is not what was meant.
+    let _ = cardboard(&dir, &["with", "a", "--allow", "--env", "--env", "TOKEN=six-hidden"]);
+    assert!(!said(&["log", "a", "--json"]).contains("hidden"));
 }

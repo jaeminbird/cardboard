@@ -515,3 +515,35 @@ fn where_namespaces_can_not_be_had_the_other_way_is_named() {
     let boxes = dir.join("data/cardboard/boxes");
     assert_eq!(fs::read_dir(boxes).into_iter().flatten().count(), 0, "a box that could not run was put up");
 }
+
+/// A command that is stopped by its name has its time to end, and what it had started ends with it, whoever wards it.
+#[test]
+fn a_named_command_in_a_box_held_by_landlock_is_told_before_it_is_ended() {
+    let dir = base("landlock-called");
+    if landlock(&dir).is_none() {
+        return;
+    }
+    for (n, (group, warden)) in [("", ""), ("", "none"), ("none", ""), ("none", "none")].into_iter().enumerate() {
+        let name = &format!("a{n}");
+        let all = |words: &[&str]| {
+            let mut c = Command::new(&built().0);
+            c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+            let o = c.env("CARDBOARD_CGROUP", group).env("CARDBOARD_WARDEN", warden).output().unwrap();
+            (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+        };
+        assert_eq!(all(&["make", name, "--boundary", "landlock"]).1, Some(0));
+        assert_eq!(all(&["start", name, "--called", "base", "--", "sleep", "300"]).1, Some(0));
+        let theirs = &mine(&format!("46{n}."));
+        let line =
+            format!("sleep {theirs} & trap 'sleep 0.4; echo told; exit 0' TERM; echo up; while :; do sleep 0.05; done");
+        let db = ["start", name, "--called", "db", "--seconds", "60", "--", "sh", "-c", &line];
+        assert_eq!(all(&db).1, Some(0), "{group:?} {warden:?}");
+        until("what it started to run", || asleep(theirs) == 1);
+        assert_eq!(all(&["stop", name, "db"]), (format!("stopped: {name} db"), Some(0)), "{group:?} {warden:?}");
+        assert_eq!(all(&["said", name, "db"]).0, "up\ntold", "{group:?} {warden:?}");
+        assert_eq!(asleep(theirs), 0, "what it had started was left: {group:?} {warden:?}");
+        assert!(!all(&["log", name]).0.contains("over its"), "{}", all(&["log", name]).0);
+        assert_eq!(all(&["in", name, "--", "echo", "still there"]).0, "still there");
+        assert_eq!(all(&["stop", name]).1, Some(0));
+    }
+}

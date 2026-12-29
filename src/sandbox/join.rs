@@ -333,9 +333,8 @@ pub fn join(
         }
     };
     time(child.id(), seconds);
-    if let Some(up) = &up {
+    if up.is_some() {
         JOINED.store(-(child.id() as i32), Ordering::Relaxed);
-        let _ = up.set_len(0);
     }
     let handler = pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
     // SAFETY: the handler only sends a signal to a process by its number.
@@ -343,6 +342,9 @@ pub fn join(
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
             libc::signal(signal, handler);
         }
+    }
+    if let Some(up) = &up {
+        let _ = up.set_len(0);
     }
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
@@ -354,6 +356,10 @@ pub fn join(
         }
     };
     if up.is_some() {
+        if STOPS.load(Ordering::Relaxed) > 0 && !OVER_TIME.load(Ordering::Relaxed) {
+            // SAFETY: takes back this process's own alarm: a command that was stopped did not go over its time.
+            unsafe { libc::alarm(0) };
+        }
         let told = || STOPS.load(Ordering::Relaxed) > 0 || OVER_TIME.load(Ordering::Relaxed);
         let (began, most) = (Instant::now(), Duration::from_millis(super::TO_END as u64));
         // SAFETY: asks whether anything is left in the group that this process's own child began.

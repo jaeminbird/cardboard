@@ -1165,3 +1165,23 @@ fn a_program_that_is_replaced_while_it_runs_says_what_to_do() {
     drop(to);
     assert_eq!(server.wait().unwrap().code(), Some(0));
 }
+
+/// A folder that can't be read for an instant, as while a package is installed, is not taken for a full disk. One that
+/// stays so ends the command, and what is said names the reason.
+#[test]
+fn a_folder_that_can_not_be_read_for_an_instant_does_not_end_a_command() {
+    let dir = base("unread");
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let run = |options: &[&str], line: &str| {
+        let words = [&["in", "a"], options, &["--", "sh", "-c", line]].concat();
+        let o = cardboard(&dir, &words);
+        (err(&o), o.status.code())
+    };
+    let (text, code) = run(&["--disk", "30"], "mkdir x; chmod 000 x; sleep 0.4; chmod 700 x; sleep 0.5");
+    assert_eq!(code, Some(0), "{text}");
+    let (text, code) = run(&["--disk", "30"], "chmod 000 x; sleep 20");
+    assert!(code == Some(137) && text.contains("has a folder that can't be read"), "{code:?}: {text}");
+    assert_eq!(run(&[], "chmod 700 x").1, Some(0));
+    let (text, code) = run(&["--disk", "3"], "head -c 9000000 /dev/zero > big; sleep 20");
+    assert!(code == Some(137) && text.contains("went over its 3 MB of disk"), "{code:?}: {text}");
+}

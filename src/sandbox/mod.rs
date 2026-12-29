@@ -71,7 +71,6 @@ impl Default for Limits {
     }
 }
 
-/// For `map_err`: the error with what was being done, or the file it was done to, in front.
 /// The file of this program, to be started again or shown in a sandbox: the build that runs now, and no other.
 pub fn this_program() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(during("finding this program"))?;
@@ -81,6 +80,7 @@ pub fn this_program() -> Result<PathBuf, String> {
     }
 }
 
+/// For `map_err`: the error with what was being done, or the file it was done to, in front.
 fn during<E: std::fmt::Display>(what: impl std::fmt::Display) -> impl FnOnce(E) -> String {
     move |e| format!("{what}: {e}")
 }
@@ -309,6 +309,10 @@ static STOPPED_BY: AtomicI32 = AtomicI32::new(0);
 
 /// How long a command has to end by itself once a stop was passed on to it, in thousandths of a second.
 pub const TO_END: libc::c_int = 10_000;
+
+/// How many looks in a row may find a folder that can't be read, as one is that is being installed, before what a sandbox
+/// holds on disk is taken to be hidden.
+const UNREAD_MOST: u32 = 4;
 
 extern "C" fn end(signal: libc::c_int) {
     STOPPED.store(true, Ordering::Relaxed);
@@ -768,14 +772,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             let mut before = takes(&called).0;
             let (group, over) = (&group, &over_disk);
             scope.spawn(move || {
-                let mut pause = Duration::from_millis(250);
+                let (mut pause, mut unread) = (Duration::from_millis(250), 0);
                 while wait.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
                     let began = Instant::now();
                     let said = takes(&called).0;
                     before = before.min(said);
                     let holds = held(&folders).map(|bytes| bytes + said - before);
                     let most = mb.max(means.more_disk.map_or(0, |more| more.load(Ordering::Relaxed)));
-                    if holds.is_none_or(|bytes| bytes > most << 20) {
+                    unread = if holds.is_none() { unread + 1 } else { 0 };
+                    if unread == UNREAD_MOST || holds.is_some_and(|bytes| bytes > most << 20) {
                         over.store(true, Ordering::Relaxed);
                         let _ = group.put("cgroup.kill", "1");
                         return;

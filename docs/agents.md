@@ -339,7 +339,8 @@ stopped: fix
 - **Several at once have names.** `cardboard start fix --called db -- postgres -D data` and then
   `cardboard start fix --called web -- npm run dev` run beside each other in one box, on one `localhost`, and so does
   whatever `cardboard in fix` runs. `cardboard said fix db` and `cardboard stop fix db` are about that one. To stop
-  one ends what it had started too, all of it told and given ten seconds, but for what made itself a session of its own.
+  one ends what it had started too, all of it told and given ten seconds, but for what made itself a session of its own. In a
+  box held by Landlock the command alone is told, and what it had started ends with it.
   The box ends when the command that was started first ends, and the others end with it. So start the one that is to last
   first, or `sleep infinity`. `cardboard stop fix` ends it and all the others, and `cardboard stop fix NAME` is refused
   for it. Who the commands are, the limits and the network are the first one's. `cardboard list --json` has the names of

@@ -242,7 +242,7 @@ fn without_values(enters: &mut [serde_json::Value]) {
         if names_one {
             *word = text.split('=').next().unwrap_or_default().into();
         }
-        names_one = !names_one && text == "--env";
+        names_one = text == "--env";
     }
 }
 
