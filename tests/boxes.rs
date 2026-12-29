@@ -826,8 +826,20 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         "HTTP/1.1 403 Forbidden: cardboard: {here} is not among the hosts this box may reach. Ask for it with \
          `cardboard ask host {here} --why WORDS`"
     );
-    assert_eq!(in_box(&["/bin/probe", "connect", &here]).0, refusal);
     assert_eq!(said(&["asked", "a"]), ("a asks for nothing now".to_string(), Some(0)));
+    assert_eq!(in_box(&["/bin/probe", "connect", &here]).0, refusal);
+    // The host that was tried is asked for by that alone: whoever started the box is shown it, and nobody in the
+    // box waits.
+    let tried = |n: u32, host: &str| {
+        let line = format!("{n}  a way to {host}  (tried, and not asked for)");
+        until("what was tried to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == line);
+    };
+    tried(1, &here);
+    let kept: Value = serde_json::from_str(&out(&cardboard(&dir, &["asked", "a", "--json"]))).unwrap();
+    assert_eq!(
+        (kept["for"].as_str(), kept["host"].as_str(), kept["tried"].as_bool()),
+        (Some("host"), Some(here.as_str()), Some(true))
+    );
 
     // It asks, and waits. Out here the asking is listed with what is asked for as this side read it, and the box's
     // reason as the box's own. A yes gives the host, and the command that asked is told so.
@@ -837,25 +849,27 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     };
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&asks(&[&here, "--why", "to reach the test"])));
-        waits_for(1, &here);
-        let listed = out(&cardboard(&dir, &["asked", "a"]));
-        assert_eq!(listed.trim(), format!("1  a way to {here}  (in the box's own words: to reach the test)"));
-        let kept: Value = serde_json::from_str(&out(&cardboard(&dir, &["asked", "a", "--json"]))).unwrap();
+        let asked = format!("2  a way to {here}  (in the box's own words: to reach the test)");
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).lines().any(|line| line == asked));
+        let kept = out(&cardboard(&dir, &["asked", "a", "--json"]));
+        let kept: Value = serde_json::from_str(kept.lines().last().unwrap()).unwrap();
         assert_eq!(
-            (kept["n"].as_u64(), kept["for"].as_str(), kept["host"].as_str()),
-            (Some(1), Some("host"), Some(here.as_str()))
+            (kept["n"].as_u64(), kept["for"].as_str(), kept["host"].as_str(), kept["tried"].as_bool()),
+            (Some(2), Some("host"), Some(here.as_str()), None)
         );
-        assert_eq!(said(&["answer", "a", "1", "yes"]).0, format!("a has a way to {here} for as long as its command runs"));
+        assert_eq!(said(&["answer", "a", "2", "yes"]).0, format!("a has a way to {here} for as long as its command runs"));
         let given = format!("given: {here} can be reached from this box for as long as its command runs");
         assert_eq!(asker.join().unwrap(), (given, Some(0)));
     });
     assert_eq!(in_box(&["/bin/probe", "connect", &here]).0, "HTTP/1.1 200 Connection established");
     assert_eq!(in_box(&asks(&[&here])), (format!("{here} is on this box's list already"), Some(0)));
+    // What was tried is no longer asked for, now that the host is on the box's list.
+    until("what was tried to be taken back", || said(&["asked", "a"]).0 == "a asks for nothing now");
     // A no, an asking that nobody answers in the time it gave, and one that is not understood.
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&asks(&["pypi.org"])));
-        waits_for(2, "pypi.org");
-        assert_eq!(said(&["answer", "a", "2", "no"]).0, "a was refused a way to pypi.org");
+        waits_for(3, "pypi.org");
+        assert_eq!(said(&["answer", "a", "3", "no"]).0, "a was refused a way to pypi.org");
         assert_eq!(asker.join().unwrap(), ("refused: pypi.org stays closed to this box".to_string(), Some(1)));
     });
     let (told, code) = in_box(&asks(&["example.org:8080", "--wait", "1"]));
@@ -873,11 +887,11 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     assert_eq!(limit(), 1024);
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&["/run/bin/cardboard", "ask", "memory", "2048", "--why", "the linker"]));
-        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).starts_with("4  "));
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).starts_with("5  "));
         let listed = out(&cardboard(&dir, &["asked", "a"]));
-        let shown = "4  2048 MB of memory, where it has 1024 MB of memory  (in the box's own words: the linker)";
+        let shown = "5  2048 MB of memory, where it has 1024 MB of memory  (in the box's own words: the linker)";
         assert_eq!(listed.trim(), shown);
-        assert_eq!(said(&["answer", "a", "4", "yes"]).0, "a has 2048 MB of memory for as long as its command runs");
+        assert_eq!(said(&["answer", "a", "5", "yes"]).0, "a has 2048 MB of memory for as long as its command runs");
         let given = "given: this box has 2048 MB of memory for as long as its command runs";
         assert_eq!(asker.join().unwrap(), (given.to_string(), Some(0)));
     });
@@ -900,6 +914,35 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         let (text, code) = said(&words);
         assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
     }
+    // A host that is tried and refused, and then given by whoever was shown it: the next try reaches it. One that
+    // is refused stays closed, to a program that asks for it too, and is not shown again.
+    let third = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let third = format!("{}:{}", route.local_addr().unwrap().ip(), third.local_addr().unwrap().port());
+    assert!(in_box(&["/bin/probe", "connect", &third]).0.starts_with("HTTP/1.1 403 Forbidden"));
+    tried(7, &third);
+    assert_eq!(said(&["answer", "a", "7", "yes"]).0, format!("a has a way to {third} for as long as its command runs"));
+    until("the host to be reached", || {
+        in_box(&["/bin/probe", "connect", &third]).0 == "HTTP/1.1 200 Connection established"
+    });
+    assert!(in_box(&["/bin/probe", "connect", "tried.example:8443"]).0.starts_with("HTTP/1.1 403 Forbidden"));
+    tried(8, "tried.example:8443");
+    assert_eq!(said(&["answer", "a", "8", "no"]).0, "a was refused a way to tried.example:8443");
+    // The refusal is in the record once it is kept, and from then on a program that asks is refused unasked.
+    until("the refusal to be kept", || out(&cardboard(&dir, &["log", "a"])).contains("tried to reach tried.example:8443"));
+    let (told, code) = in_box(&asks(&["tried.example:8443"]));
+    assert!(code == Some(1) && told.contains("it was refused before"), "{told}");
+    assert!(in_box(&["/bin/probe", "connect", "tried.example:8443"]).0.starts_with("HTTP/1.1 403 Forbidden"));
+    // A program that knows of no proxy asks for a name's address and is told that there is no such name. That name
+    // is shown as well, and once it is given, it has an address.
+    assert_eq!(in_box(&["/bin/probe", "lookup", "named.example"]).0, "no address");
+    tried(9, "named.example");
+    assert_eq!(said(&["answer", "a", "9", "yes"]).0, "a has a way to named.example for as long as its command runs");
+    until("the name to have an address", || in_box(&["/bin/probe", "lookup", "named.example"]).0.starts_with("198.1"));
+    // Nor is this machine shown when it is tried, or a host again that was tried before.
+    assert!(in_box(&["/bin/probe", "connect", "127.0.0.1:6379"]).0.starts_with("HTTP/1.1 403 Forbidden"));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert_eq!(said(&["asked", "a"]).0, "a asks for nothing now");
+
     // An answer that holds for the box: the command has what it asked for, and every command after it is entered
     // with that, as `cardboard with` says. Of a limit there is one, and the one given last holds.
     let second = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
@@ -907,14 +950,14 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     assert_eq!(said(&["with", "a"]).0, "a is entered with nothing but what each command is given");
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&asks(&[&other])));
-        waits_for(6, &other);
+        waits_for(10, &other);
         let kept = format!("a has a way to {other} for as long as its command runs, and is entered with it from now on");
-        assert_eq!(said(&["answer", "a", "6", "always"]).0, kept);
+        assert_eq!(said(&["answer", "a", "10", "always"]).0, kept);
         let given = format!("given: {other} can be reached from this box for as long as its command runs");
         assert_eq!(asker.join().unwrap(), (given, Some(0)));
     });
     assert_eq!(in_box(&["/bin/probe", "connect", &other]).0, "HTTP/1.1 200 Connection established");
-    for (n, amount) in [(7, "3072"), (8, "4096")] {
+    for (n, amount) in [(11, "3072"), (12, "4096")] {
         std::thread::scope(|both| {
             let asker = both.spawn(|| in_box(&["/run/bin/cardboard", "ask", "memory", amount]));
             until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).starts_with(&format!("{n}  ")));
@@ -959,6 +1002,10 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         ("memory", "yes", "answer"),
         ("processes", "none", "nobody"),
         ("127.0.0.1:6379", "no", "rule"),
+        (third.as_str(), "yes", "answer"),
+        ("tried.example:8443", "no", "answer"),
+        ("tried.example:8443", "no", "rule"),
+        ("named.example", "yes", "answer"),
         (other.as_str(), "yes", "answer"),
         ("memory", "yes", "answer"),
         ("memory", "yes", "answer"),
@@ -971,6 +1018,8 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     let told = said(&["log", "a"]).0;
     let given = format!("asked for a way to {here} (in its own words: to reach the test): given");
     assert!(told.contains(&given) && told.contains("asked for a way to pypi.org: refused"), "{told}");
+    assert!(told.contains(&format!("tried to reach {third}, which was not on its list: given")), "{told}");
+    assert!(told.contains("tried to reach tried.example:8443, which was not on its list: refused"), "{told}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 

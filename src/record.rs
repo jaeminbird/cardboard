@@ -278,7 +278,14 @@ pub fn told(kept: &str) -> String {
                 }
                 _ => format!("a way to {}", text("host").unwrap_or("?")),
             };
-            format!("{} asked for {what}{why}: {how}", text("id").unwrap_or("?"))
+            match line["tried"] == true {
+                true => format!(
+                    "{} tried to reach {}, which was not on its list: {how}",
+                    text("id").unwrap_or("?"),
+                    text("host").unwrap_or("?")
+                ),
+                false => format!("{} asked for {what}{why}: {how}", text("id").unwrap_or("?")),
+            }
         }
         Some("request") => {
             let values = listed(&line, "values").map_or(String::new(), |values| format!(", with {values} put in"));

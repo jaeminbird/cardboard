@@ -340,6 +340,9 @@ pub struct Means<'a> {
     /// Who answers when a program in the sandbox asks this side a question, as `cardboard ask` does. Without one,
     /// a program that asks is told that nobody is there.
     pub asked: Option<&'a Asked<'a>>,
+    /// Who is told of a host that a program in the sandbox tried to reach and was refused, where it can ask for
+    /// more. It is told in a thread of its own, and may wait there for as long as the sandbox runs.
+    pub tried: Option<&'a Tried<'a>>,
     /// A stop that is sent to this program (Ctrl-C, `kill`, a terminal that goes) is passed on to the command, which
     /// then has ten seconds to end by itself. After that, or at a second stop, everything in the sandbox is ended.
     /// Without this a stop ends everything at once. One sandbox of a process at a time is stopped this way; a
@@ -354,13 +357,18 @@ pub struct Means<'a> {
 /// ended.
 pub type Asked<'a> = dyn Fn(&[String], &dyn Fn() -> bool) -> (i32, String) + Sync + 'a;
 
+/// Told of a place a program in a sandbox tried to reach and was refused: a name, or a host and its port. It can
+/// ask whether the sandbox still runs.
+pub type Tried<'a> = dyn Fn(&str, &dyn Fn() -> bool) + Sync + 'a;
+
 /// Where a sandbox that stays finds the socket for its questions, and the program that asks them.
 pub const ASK: &str = "/run/ask/s";
 
 /// Waits for questions from the sandbox on a socket in the folder `ask`, and answers each with `asked`, one at a
 /// time, until `over` is set. A question is its words with a zero byte between them. The answer is the exit code on
-/// a line of its own and then the text.
-fn answer(ask: &Path, asked: &Asked, over: &AtomicBool) -> Result<(), String> {
+/// a line of its own and then the text. `between` is called each time it looks up, which is five times a second
+/// while no question is being answered.
+fn answer(ask: &Path, asked: &Asked, over: &AtomicBool, between: &dyn Fn()) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::net::UnixListener;
     // A socket's path may be 107 bytes long and a copy's folder is often longer. Named through the open folder, it
@@ -369,6 +377,7 @@ fn answer(ask: &Path, asked: &Asked, over: &AtomicBool) -> Result<(), String> {
     let listener = UnixListener::bind(format!("/proc/self/fd/{}/s", folder.as_raw_fd())).map_err(during("a socket"))?;
     listener.set_nonblocking(true).map_err(during("a socket"))?;
     while !over.load(Ordering::Relaxed) {
+        between();
         let mut wait = [libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
         // SAFETY: one entry, as said. It looks up again five times a second to see whether the sandbox has ended.
         if unsafe { libc::poll(wait.as_mut_ptr(), 1, 200) } <= 0 {
@@ -727,7 +736,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         if let Some(asked) = means.asked {
             let (ask, ended) = (&ask, &ended);
             scope.spawn(move || {
-                if let Err(e) = answer(ask, asked, ended) {
+                // What was tried and refused meanwhile is handed on, each in a thread of its own: whoever is told
+                // may wait for a person, and a question from the sandbox is answered beside that.
+                let between = || {
+                    let (Some(tried), Some(allow)) = (means.tried, means.allow) else { return };
+                    for place in allow.tried() {
+                        scope.spawn(move || tried(&place, &|| !ended.load(Ordering::Relaxed)));
+                    }
+                };
+                if let Err(e) = answer(ask, asked, ended, &between) {
                     eprintln!("nothing in the sandbox can ask this side a question: {e}");
                 }
             });

@@ -12,7 +12,7 @@ use crate::sandbox::secret::Rules;
 use crate::sandbox::{Allow, Bound, Listed};
 use crate::{record, store};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -181,6 +181,8 @@ pub struct Desk {
     last: PathBuf,
     /// How many were put here by this command, the number of the latest, and how often each thing was refused.
     counted: Mutex<(u32, u32, BTreeMap<String, u32>)>,
+    /// The hosts this command tried and was refused that were laid here by themselves, each once.
+    tried: Mutex<BTreeSet<String>>,
 }
 
 /// How an asking ended.
@@ -204,7 +206,7 @@ impl Desk {
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let last = of_box.join("asked-last");
         let before = fs::read_to_string(&last).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
-        Ok(Desk { dir, last, counted: Mutex::new((0, before, BTreeMap::new())) })
+        Ok(Desk { dir, last, counted: Mutex::new((0, before, BTreeMap::new())), tried: Mutex::default() })
     }
 
     /// Lays an asking on the desk under its number and waits for its answer, for as long as `waits` says somebody
@@ -272,7 +274,8 @@ fn where_it_has(asking: &Value) -> String {
 pub fn told(asking: &Value) -> String {
     let why = asking["why"].as_str().map_or(String::new(), |why| format!("  (in the box's own words: {why})"));
     let n = asking["n"].as_u64().unwrap_or(0);
-    record::safe(&format!("{n}  {}{}{why}", shown(asking), where_it_has(asking)))
+    let tried = if asking["tried"] == true { "  (tried, and not asked for)" } else { "" };
+    record::safe(&format!("{n}  {}{}{why}{tried}", shown(asking), where_it_has(asking)))
 }
 
 /// Answers the asking that has this number. Gives what it was for, as it was shown.
@@ -342,6 +345,69 @@ pub struct Held<'a> {
     pub give: &'a (dyn Fn(&str) -> Option<Allow> + Sync),
     /// Tells whoever started the box that something is asked. Without one, nothing is said.
     pub notice: &'a (dyn Fn(&str) + Sync),
+}
+
+/// No more hosts than this become askings by themselves while one command runs.
+const TRIED_MOST: usize = 20;
+
+/// A host that a program in the box tried to reach and was refused, laid on the desk as an asking by itself: the
+/// program has its refusal and nobody in the box waits. Whoever answers is shown what a program that asks for
+/// that host would have shown them, and a yes opens the host from then on, for the program's next try. It lies
+/// there for as long as the command runs, or until the host is on the box's list some other way.
+///
+/// What is fixed is not laid here, and nothing is said of it: a host whose requests are under rules, this
+/// machine itself, a host that was refused before, one that was tried before, and every host after the
+/// twentieth. A host that nobody answered for is in the record among those the command was refused, and
+/// not as an asking.
+pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
+    let Ok(list) = Allow::read(&[place.to_string()]) else { return };
+    let host = list.written().join(",");
+    let name = host.rsplit_once(':').map_or(host.as_str(), |(name, _)| name);
+    let on_the_list = || held.listed.now().covers(&list);
+    if !list.one_place() || (held.ruled)(name) || crate::sandbox::proxy::this_machine(&host) || on_the_list() {
+        return;
+    }
+    let n = {
+        let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tried = held.desk.tried.lock().unwrap_or_else(|e| e.into_inner());
+        let refused = counted.2.get(&host).is_some_and(|refused| *refused >= REFUSED_ENOUGH);
+        if counted.0 >= MOST || tried.len() >= TRIED_MOST || refused || !tried.insert(host.clone()) {
+            return;
+        }
+        counted.0 += 1;
+        counted.1 += 1;
+        let _ = fs::write(&held.desk.last, counted.1.to_string());
+        counted.1
+    };
+    let line = json!({"n": n, "at": store::moment(), "command": held.command, "for": "host", "host": host, "tried": true});
+    (held.notice)(&record::safe(&format!(
+        "{name}: a command tried to reach {host}, which this box may not. `cardboard answer {name} {n} yes` opens it for \
+         as long as that command runs, `always` in place of `yes` for every command of the box from now on, and `no` \
+         leaves it closed",
+        name = held.name
+    )));
+    let began = Instant::now();
+    // As long as the command runs: a day is longer than that is waited for.
+    let Ok(answer) = held.desk.put(n, &line, Duration::from_secs(86_400), &|| waits() && !on_the_list()) else { return };
+    let answer = match answer {
+        Answer::Yes => {
+            held.listed.add(&list);
+            "yes"
+        }
+        Answer::No => {
+            // Refused for good, to a program that asks for it too.
+            let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
+            *counted.2.entry(host.clone()).or_default() += REFUSED_ENOUGH;
+            "no"
+        }
+        Answer::Nobody => return,
+    };
+    let seconds = (began.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+    let line = json!({"id": held.command, "n": n, "answer": answer, "by": "answer", "seconds": seconds, "for": "host",
+        "host": host, "tried": true});
+    if let Err(e) = record::note(held.of_box, "asked", line) {
+        eprintln!("{}: this could not be written into its record: {e}", held.name);
+    }
 }
 
 /// Answers one question from the box: reads it, holds it against what is fixed, lays it on the desk, waits, and

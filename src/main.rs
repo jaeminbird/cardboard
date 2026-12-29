@@ -74,7 +74,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       in the box, `cardboard ask host HOST[:PORT] --why WORDS`, `cardboard ask request
                       'METHODS HOST/PATH'` for that request and no other to the host, and `cardboard ask
                       memory MB`, `processes N`, `disk MB` or `cpus N` for a higher limit. A yes holds for
-                      as long as the command runs. No answer is a no. Not together with --network
+                      as long as the command runs. No answer is a no. A host that a program tried and was
+                      refused is asked for by that alone, and nobody waits. Not together with --network
     --offer NAME@HOST   a value as with --secret, which is put in only once a command in the box has asked
                       for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
@@ -117,7 +118,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
       --at, and passes every connection on to that port in the box, for as long as the box's command runs.
       With --stay it says where it listens and is over, and the port stays until the box's command ends
   cardboard asked NAME [--json] [--wait SECONDS]
-      what the command in the box asks for now and waits to be answered, each with its number. With --wait
+      what the command in the box asks for now and waits to be answered, each with its number, and the
+      hosts its programs tried and were refused. With --wait
       it comes back as soon as something is asked, or after so many seconds, or when the box's command is
       over: a program that started a box is told of an asking without looking again and again
   cardboard answer NAME N yes|always|no

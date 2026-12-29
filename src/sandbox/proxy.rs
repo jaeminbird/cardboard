@@ -148,22 +148,39 @@ pub struct Listed {
     list: Arc<RwLock<Allow>>,
     /// A program in the sandbox can ask for more, so a refusal tells it how.
     asking: bool,
+    /// What a program in the sandbox tried to reach and was refused, where it can ask for more, until whoever
+    /// holds the list takes these up: a name, or a host and its port.
+    tried: Arc<Mutex<Vec<String>>>,
 }
 
 impl Listed {
     /// A list that stays as it is.
     pub fn fixed(allow: Allow) -> Listed {
-        Listed { list: Arc::new(RwLock::new(allow)), asking: false }
+        Listed { list: Arc::new(RwLock::new(allow)), asking: false, tried: Arc::default() }
     }
 
     /// A list that grows by what is asked for from inside and given.
     pub fn asking(allow: Allow) -> Listed {
-        Listed { list: Arc::new(RwLock::new(allow)), asking: true }
+        Listed { list: Arc::new(RwLock::new(allow)), asking: true, tried: Arc::default() }
     }
 
     /// The list as it is now.
     pub fn now(&self) -> Allow {
         self.list.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Keeps a place that was refused for whoever takes these up, in a sandbox that can ask for more. No more
+    /// than a few wait at once: a program that tries one made-up host after the other fills nothing up.
+    fn refused(&self, place: &str) {
+        let mut tried = self.tried.lock().unwrap_or_else(|e| e.into_inner());
+        if self.asking && tried.len() < 64 && !tried.iter().any(|kept| kept == place) {
+            tried.push(place.to_string());
+        }
+    }
+
+    /// The places that were refused since this was last asked, each once.
+    pub fn tried(&self) -> Vec<String> {
+        std::mem::take(&mut *self.tried.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Adds hosts to it. Connections that are asked for from now on are held against the longer list.
@@ -382,7 +399,10 @@ pub fn serve(
             }
             // And its questions about names. A name that is not on the list is kept, to be said at the end.
             if wait[2].revents != 0 {
-                direct.answer(&allow.now(), &mut |name: &str| note(&log, &theirs, name, false));
+                direct.answer(&allow.now(), &mut |name: &str| {
+                    note(&log, &theirs, name, false);
+                    allow.refused(name);
+                });
             }
         }
     };
@@ -525,6 +545,9 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
     let allowed = allow.now().allows(&host, port);
     note(log, asked, &address(&host, port), allowed);
     if !allowed {
+        // Kept as it would be asked for: a name on the ports a name is given, and anything else with its port.
+        let usual = [80, 443].contains(&port) && host.parse::<IpAddr>().is_err();
+        allow.refused(&if usual { host.clone() } else { address(&host, port) });
         // What to do about it, for whoever reads this: in a box that takes askings, the program itself.
         let next = match allow.asking {
             true => format!("Ask for it with `cardboard ask host {} --why WORDS`", address(&host, port)),

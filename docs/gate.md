@@ -184,6 +184,16 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
 - **A refusal says how to ask.** The 403 that a program gets for a host that is not on the list names the command
   to ask with, and so does the 403 for a request that is on no rule. An agent that reads what its tools print
   needs no other telling.
+- **A host that was tried is asked for by that alone.** A program that knows nothing of asking, `npm` or `git` or
+  a compiler's own fetching, tries a host and is refused. In a box that takes askings, you are shown that host
+  as an asking with a number, as if the program had asked: `4  a way to registry.npmjs.org  (tried, and not asked
+  for)`. The program has its refusal and nobody waits. A yes opens the host from then on, for the program's next
+  try or for the command the agent runs again; `always` opens it for every command of the box; a no leaves it
+  closed, also to a program that then asks. It lies there for as long as the command runs, and is taken back
+  when the host gets onto the list another way. This holds for a program that asks the proxy and for one that
+  asks for a name's address and is told there is none: an address that is tried by its number, with no name, is
+  seen by nobody, since the box has no route to it. Each host once, twenty of them while one command runs, and
+  never this machine, a host whose requests are under rules, or one that was refused before.
 - **One host is asked for at a time:** a name or an address, on ports 80 and 443, or `HOST:PORT` for one other
   port. Not a pattern such as `*.example.com`, and not every port.
 - **A request is asked for as a rule is written:** `cardboard ask request 'POST api.github.com/repos/me/app/pulls'`,
@@ -246,7 +256,9 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   `hosts`, and `cardboard answer NAME N yes|always|no` answers it. With `--wait SECONDS` the same command comes back
   as soon as something is asked, or after that long, or when the box's command is over, so a program that
   started a box is told of an asking without looking again and again.
-- **Every asking that was understood is in [the record](record.md),** with how it ended and who decided.
+- **Every asking that was understood is in [the record](record.md),** with how it ended and who decided. A host
+  that was tried is there as an asking when it was answered, and among the hosts the command was refused
+  either way.
 
 An asking that was answered as soon as it was listed took 59 to 102 ms from the program asking to its being told,
 where a command that joins the box and ends took 9 to 38 ms (five and three rounds on the development machine,

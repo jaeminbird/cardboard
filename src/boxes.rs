@@ -1861,6 +1861,11 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         Some(held) => asking::serve(held, words, waits),
         None => (2, "nobody is there to ask".to_string()),
     };
+    let tries = |place: &str, waits: &dyn Fn() -> bool| {
+        if let Some(held) = &held {
+            asking::tried(held, place, waits)
+        }
+    };
     let means = Means {
         limits: &room.limits,
         cpus: room.cpus,
@@ -1873,6 +1878,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         secrets: Some(&secrets),
         rules: Some(&room.requests),
         asked: held.is_some().then_some(&answers),
+        tried: held.is_some().then_some(&tries),
         gently: true,
         each: Some(&each),
     };
