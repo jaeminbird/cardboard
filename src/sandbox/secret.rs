@@ -918,6 +918,61 @@ pub struct Seen<'a> {
     pub refused: Option<&'a str>,
     /// The names of the values that were put into it.
     pub values: &'a [String],
+    /// What the host answered, when this is told for the second time, of a request that was told of before.
+    pub answered: Option<u16>,
+}
+
+/// Reads along what a host answers, for the status of each answer and nothing else, and says none where it can't be
+/// told which request an answer is to.
+#[derive(Default)]
+struct Answers {
+    /// The method and the path of the request whose answer has not begun.
+    waits: Option<(String, String)>,
+    begun: Vec<u8>,
+    lost: bool,
+}
+
+impl Answers {
+    /// The most that is kept of an answer that has not said its status, with what a host says beforehand.
+    const MOST: usize = 16 << 10;
+
+    fn sent(&mut self, method: String, path: String) {
+        self.lost |= self.waits.replace((method, path)).is_some();
+        self.begun.clear();
+    }
+
+    fn came(&mut self, got: &[u8]) -> Option<(String, String, u16)> {
+        if self.lost || got.is_empty() || self.waits.is_none() {
+            return None;
+        }
+        self.begun.extend(got.iter().take(Answers::MOST - self.begun.len()));
+        loop {
+            let line = self.begun.windows(2).position(|two| two == b"\r\n");
+            let status = line.and_then(|end| {
+                let line = self.begun[..end].strip_prefix(b"HTTP/1.1 ").or(self.begun[..end].strip_prefix(b"HTTP/1.0 "))?;
+                let (number, rest) = line.split_at_checked(3)?;
+                let whole = number.iter().all(u8::is_ascii_digit) && rest.first().is_none_or(|next| *next == b' ');
+                std::str::from_utf8(number).ok().filter(|_| whole)?.parse::<u16>().ok()
+            });
+            let more = match status {
+                Some(100 | 102..200) => self.begun.windows(4).position(|four| four == b"\r\n\r\n").map(|at| at + 4),
+                Some(status) => {
+                    self.begun.clear();
+                    return self.waits.take().map(|(method, path)| (method, path, status));
+                }
+                None if line.is_some() => {
+                    self.lost = true;
+                    return None;
+                }
+                None => None,
+            };
+            let Some(end) = more else {
+                self.lost = self.begun.len() >= Answers::MOST;
+                return None;
+            };
+            self.begun.drain(..end);
+        }
+    }
 }
 
 /// Who is told of each request.
@@ -1221,7 +1276,7 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             return;
         }
     }
-    let (mut requests, mut asked) = (Requests::new(), false);
+    let (mut requests, mut asked, mut answers) = (Requests::new(), false, Answers::default());
     let gone = "it ended the connection without a request";
     loop {
         if copy.write().is_err() {
@@ -1282,7 +1337,11 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
                 if let Some(each) = &secure.each {
                     let ((method, path), values) = (asked_for(raw), names.iter().cloned().collect::<Vec<String>>());
                     let refused = read.as_ref().err().map(|refused| refused.status);
-                    each(&Seen { method: &method, path: &path, host: &place(host, port), refused, values: &values });
+                    let host = &place(host, port);
+                    each(&Seen { method: &method, path: &path, host, refused, values: &values, answered: None });
+                    if refused.is_none() {
+                        answers.sent(method, path);
+                    }
                 }
                 let read = read.map_err(|mut refused| {
                     if let Some(asked) = &refused.on_no_rule {
@@ -1320,6 +1379,10 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
                 }
                 Err(Trouble::Line) => return,
             }
+            if let (Some(each), Some((method, path, status))) = (&secure.each, answers.came(&got)) {
+                let host = &place(host, port);
+                each(&Seen { method: &method, path: &path, host, refused: None, values: &[], answered: Some(status) });
+            }
             if copy.tls.writer().write_all(&got).is_err() {
                 return;
             }
@@ -1333,6 +1396,36 @@ mod hidden;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_status_of_an_answer_is_told_of_the_request_it_is_to_or_not_at_all() {
+        let all = |steps: &[&str]| -> Vec<(String, u16)> {
+            let (mut answers, mut told) = (Answers::default(), vec![]);
+            for step in steps {
+                match step.strip_prefix('>') {
+                    Some(path) => answers.sent("GET".into(), path.into()),
+                    None => told.extend(answers.came(step.as_bytes()).map(|(_, path, status)| (path, status))),
+                }
+            }
+            told
+        };
+        let is = |path: &str, status: u16| (path.to_string(), status);
+        let ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        assert_eq!(all(&[">/a", ok, ">/b", "HTTP/1.1 404\r\n\r\n"]), [is("/a", 200), is("/b", 404)]);
+        assert_eq!(all(&[">/a", "HT", "TP/1.1 2", "04 No Content\r", "\n\r\n"]), [is("/a", 204)]);
+        assert_eq!(all(&[">/a", "HTTP/1.1 100 Continue\r\n\r", "\n", ok]), [is("/a", 200)]);
+        assert_eq!(all(&[">/a", "HTTP/1.1 103 Early\r\nLink: x\r\n\r\nHTTP/1.1 500 No\r\n"]), [is("/a", 500)]);
+        assert_eq!(all(&[">/a", "HTTP/1.1 101 Switching\r\n\r\n", "HTTP/1.1 200 OK\r\n"]), [is("/a", 101)]);
+        assert_eq!(all(&[">/a", ok, "HTTP/1.1 500 in the body\r\n"]), [is("/a", 200)]);
+        assert_eq!(all(&[">/a", ">/b", ok, ok, ">/c", ok]), [], "two were on their way at once");
+        assert_eq!(all(&[">/a", ok, ">/b", "the rest of a\r\n", ok]), [is("/a", 200)], "the answer before went on");
+        for odd in ["HTTP/1.1 2000 OK\r\n", "HTTP/1.1 20\r\n", "HTTP/1.1 +20 x\r\n", "HTTP/2 200\r\n", "\r\n"] {
+            assert_eq!(all(&[">/a", odd, ok]), [], "{odd:?}");
+        }
+        let long = "x".repeat(Answers::MOST);
+        assert_eq!(all(&[">/a", &long, &long, ok]), []);
+        assert_eq!(all(&[">/a", "HTTP/1.1 100 Continue\r\nA: ", &long, "\r\n\r\n", ok]), []);
+    }
 
     fn secrets(words: &[&str]) -> Result<Secrets, String> {
         let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
@@ -1603,6 +1696,10 @@ mod tests {
         let long = vec![b'a'; MOST + 2];
         let mut first = |raw: &[u8]| first_lines(raw, "api.example.com", 443, &keys, &Rules::default(), &mut |_| {});
         assert_eq!(requests.take(&long, &mut vec![], &mut first).unwrap_err().status, "431 Request Header Fields Too Large");
+        let cookies = "c".repeat(60_000);
+        let head = format!("GET / HTTP/1.1\r\nHost: api.example.com\r\nCookie: {cookies}\r\n\r\n");
+        let taken = Requests::new().take(head.as_bytes(), &mut vec![], &mut first);
+        assert!(taken.is_ok(), "60,000 bytes of first lines are let through");
         for body in [
             "zz\r\n",
             "+5\r\n",
