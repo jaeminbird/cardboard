@@ -1,6 +1,7 @@
 //! What a box changed, between any two of its moments.
 
 use super::*;
+use std::collections::BTreeSet;
 
 /// What a box changed between two moments, in its system and in its work.
 pub struct Changes {
@@ -12,6 +13,8 @@ pub struct Changes {
     pub work: Vec<crate::changed::Change>,
     /// The box's own folder of what is kept of it.
     pub(super) dir: PathBuf,
+    /// When they began to be told, for a box whose work is about to be taken.
+    pub(super) begun: Option<Moment>,
     /// That they are told from how the box began, up to what it holds now, and by its folder as that is now.
     pub(super) from_first: bool,
     pub(super) till_now: bool,
@@ -58,9 +61,13 @@ impl Changes {
     /// What the changes are held against as they go into a folder.
     pub fn goes<'g>(&self, into: &'g Path) -> crate::changed::Goes<'g> {
         let own = self.is_own(into);
-        let agreed = || fs::metadata(self.dir.join(AGREED)).and_then(|is| is.modified()).ok();
+        let agreed = Agreed::of(&self.dir).filter(|_| own);
         let live = self.live && (own || self.record.is_some());
-        crate::changed::Goes { into, live, since: agreed().filter(|_| own && self.from_first) }
+        let when = |agreed: &Agreed| if self.till_now { agreed.since } else { agreed.first };
+        let since = agreed.as_ref().filter(|_| self.from_first).map(when);
+        let since = since.map(|(seconds, more)| std::time::UNIX_EPOCH + std::time::Duration::new(seconds, more));
+        let gave = agreed.filter(|_| self.till_now).map(|agreed| agreed.gave).unwrap_or_default();
+        crate::changed::Goes { into, live, since, own: self.of.clone(), gave }
     }
 
     fn is_own(&self, folder: &Path) -> bool {
@@ -68,15 +75,24 @@ impl Changes {
         own.is_some() && own == fs::canonicalize(folder).ok()
     }
 
-    /// Called once the work was written into `into`: when that is the box's own folder, the copy as it is now is what
+    /// Called once `work` was written into `into`: when that is the box's own folder, the copy as it is now is what
     /// the folder was given, so it is written down anew, but for the paths in `left`, which were not written.
-    pub fn taken(&self, into: &Path, left: &[PathBuf]) -> Result<(), String> {
+    pub fn taken(&self, into: &Path, work: &[crate::changed::Change], left: &BTreeSet<PathBuf>) -> Result<(), String> {
         if !self.is_own(into) {
             return Ok(());
         }
         let sees_the_folder = self.live && self.till_now && self.record.is_none();
-        if sees_the_folder && !left.iter().any(|path| path.ends_with("index")) {
-            agree(&self.dir)?;
+        if let Some(mut agreed) = Agreed::of(&self.dir) {
+            if let Some(begun) = self.begun.filter(|_| sees_the_folder && !left.iter().any(|path| path.ends_with("index"))) {
+                agreed.since = begun;
+            }
+            for (path, sum) in crate::changed::given(work) {
+                match sum {
+                    Some(sum) => agreed.gave.insert(path, sum),
+                    None => agreed.gave.remove(&path),
+                };
+            }
+            agreed.keep(&self.dir)?;
         }
         let Some(told) = self.record.as_ref().filter(|told| told.whole) else { return Ok(()) };
         let stays = |was: &crate::changed::Was| left.contains(&was.path());
@@ -87,9 +103,40 @@ impl Changes {
     }
 }
 
-/// Writes down that a box and its folder know the same of each other now.
-pub(super) fn agree(dir: &Path) -> Result<(), String> {
-    fs::write(dir.join(AGREED), "").map_err(|e| format!("{}: {e}", dir.display()))
+/// Seconds since 1970, and thousandths of a millionth of one.
+pub(super) type Moment = (u64, u32);
+
+/// This moment, as the kernel writes it on a file that is made now, so that it can be held against other files' times.
+pub(super) fn moment() -> Result<Moment, String> {
+    let home = store::home()?;
+    let at = home.join(format!(".moment-{}", std::process::id()));
+    let made = fs::create_dir_all(&home).and_then(|()| fs::write(&at, "")).and_then(|()| at.metadata()?.modified());
+    let _ = fs::remove_file(&at);
+    let since = made.map_err(|e| format!("{}: {e}", at.display()))?.duration_since(std::time::UNIX_EPOCH);
+    since.map(|since| (since.as_secs(), since.subsec_nanos())).map_err(|e| e.to_string())
+}
+
+/// What a box and its folder know of each other.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Agreed {
+    /// When the box was about to be made, and when it last saw all of its folder.
+    pub(super) first: Moment,
+    pub(super) since: Moment,
+    /// Where git stood in what the box gave the folder: files with their checksums.
+    pub(super) gave: std::collections::BTreeMap<PathBuf, String>,
+}
+
+impl Agreed {
+    pub(super) fn of(dir: &Path) -> Option<Agreed> {
+        serde_json::from_slice(&fs::read(dir.join(AGREED)).ok()?).ok()
+    }
+
+    /// Writes it down whole or not at all.
+    pub(super) fn keep(&self, dir: &Path) -> Result<(), String> {
+        let (new, at) = (dir.join(format!("{AGREED}.new")), dir.join(AGREED));
+        let written = serde_json::to_vec(self).map_err(std::io::Error::other).and_then(|text| fs::write(&new, text));
+        written.and_then(|()| fs::rename(&new, &at)).map_err(|e| format!("{}: {e}", at.display()))
+    }
 }
 
 /// What a box changed from mark `from`, or from what it stood on at first for 0, to mark `to`, or to what it holds
@@ -111,6 +158,7 @@ pub fn changes<T>(
             }
         }
     };
+    let begun = still.map(|_| moment()).transpose()?;
     let made = &found.made;
     let how = format!("`cardboard history {name}` lists its marks");
     if let Some(n) = [Some(from), to].into_iter().flatten().find(|n| *n != 0 && !made.marks.iter().any(|m| m.n == *n)) {
@@ -155,6 +203,7 @@ pub fn changes<T>(
             system: vec![],
             work,
             dir,
+            begun,
             from_first,
             till_now,
             live: from_first,
@@ -202,5 +251,16 @@ pub fn changes<T>(
     work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
     let (of, work_at, dir) = (made.of.clone(), made.work().to_path_buf(), found.dir.clone());
     let live = from == 0 && made.frozen.is_none();
-    then(&Changes { of, work_at, system, work, dir, from_first: from == 0, till_now: to.is_none(), live, record: None })
+    then(&Changes {
+        of,
+        work_at,
+        system,
+        work,
+        dir,
+        begun,
+        from_first: from == 0,
+        till_now: to.is_none(),
+        live,
+        record: None,
+    })
 }

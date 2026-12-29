@@ -537,6 +537,67 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 assert_eq!(sh(&repo, "git log --format=%s main | tr '\\n' ' '"), "two one b a", "{kind}");
                 whole(&repo);
 
+                if kind != "landlock" {
+                    let (name, repo) = put_up("from-a-mark");
+                    inside(&name, "echo box > new");
+                    assert!(cardboard(dir, &["mark", &name]).status.success());
+                    inside(&name, &commit("one"));
+                    sh(&repo, &format!("{}; cp -a . ../try", commit("own")));
+                    take(&[&name, "1"], Some(gone));
+                    let other = repo.join("../try");
+                    take(&[&name, "--to", other.to_str().unwrap()], Some(gone));
+                    sh(&repo, "git gc -q --prune=now");
+                    take(&[&name, "1"], Some(gone));
+                    assert_eq!(sh(&repo, "git log -1 --format=%s main; git -C ../try log -1 --format=%s main"), "own\nown");
+                }
+
+                let (name, repo) = put_up("part");
+                sh(&repo, &format!("mkdir part; cd part; git init -q -b main .; {}", commit("p")));
+                let other = format!("{name}-2");
+                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                words.extend(&more);
+                assert!(cardboard(dir, &words).status.success());
+                inside(&other, "rm -rf part");
+                sh(&repo.join("part"), &commit("own"));
+                take(&[&other], Some("was gone on with in your folder"));
+                assert_eq!(sh(&repo.join("part"), "git log -1 --format=%s"), "own");
+
+                let (name, repo) = put_up("detached");
+                sh(&repo, &format!("git checkout -q --detach; {}; git checkout -q main", commit("own")));
+                let own = sh(&repo, "git rev-parse HEAD@{1}");
+                if kind != "plain" {
+                    inside(&name, &commit("one"));
+                    take(&[&name], None);
+                    assert!(sh(&repo, "git log -g --format=%H HEAD").contains(&own), "{kind}: the reflog names it no more");
+                    assert_eq!(sh(&repo, "git log -1 --format=%s main"), "one");
+                }
+
+                let (name, repo) = put_up("staged");
+                if kind != "plain" {
+                    sh(&repo, "echo own > own; git add own; sleep 0.05");
+                    inside(&name, "echo box > new; git add new");
+                    take(&[&name], None);
+                    assert_eq!(sh(&repo, "git status --porcelain"), "A  own\n?? new", "{kind}");
+                }
+
+                let (name, repo) = put_up("back");
+                inside(&name, &commit("one"));
+                assert!(cardboard(dir, &["mark", &name]).status.success());
+                take(&[&name], None);
+                if kind == "plain" {
+                    sh(&repo, &commit("own"));
+                    let own = sh(&repo, "git rev-parse HEAD");
+                    take(&[&name], Some(gone));
+                    assert!(cardboard(dir, &["back", &name, "1"]).status.success());
+                    inside(&name, &commit("three"));
+                    take(&[&name], Some(gone));
+                    assert_eq!(sh(&repo, "git rev-parse HEAD"), own);
+                } else {
+                    inside(&name, &commit("two"));
+                    take(&[&name], None);
+                    assert_eq!(sh(&repo, "git log -1 --format=%s main"), "two");
+                }
+
                 let (name, repo) = put_up("marked");
                 inside(&name, "echo box > new");
                 assert!(cardboard(dir, &["mark", &name]).status.success());

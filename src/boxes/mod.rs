@@ -31,7 +31,7 @@ pub const LANDLOCK: &str = "landlock";
 /// In the folder of a box that is held by it: what its copy of the folder held when it was made.
 const BEGAN: &str = "began";
 
-/// A file in a box's folder that holds nothing: it was written when the box and its folder last knew the same.
+/// A file in a box's folder, which holds what the box and its folder know of each other.
 const AGREED: &str = "agreed";
 
 /// What is said of a box that is held by Landlock when it is asked for what such a box does not have yet.
