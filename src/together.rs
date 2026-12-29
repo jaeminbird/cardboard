@@ -1,12 +1,13 @@
 //! Laying layers together: several layers that lie one over the other, written out as the one layer that reads the
 //! same over whatever lies below them.
 
+use crate::changed::Stack;
 use crate::store;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn deleted(is: &fs::Metadata) -> bool {
     is.file_type().is_char_device() && is.rdev() == 0
@@ -60,7 +61,7 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
         let (from, to) = (entry.path(), into.join(entry.file_name()));
         let (is, there) = (from.symlink_metadata()?, to.symlink_metadata().ok());
         if is.is_dir() {
-            let anew = crate::boxes::made_anew(&from);
+            let anew = opened(&from, &is, || Ok(crate::boxes::made_anew(&from)))?;
             let over_other = there.as_ref().is_some_and(|there| !there.is_dir());
             if let Some(there) = there.as_ref().filter(|_| anew || over_other) {
                 clear(&to, there)?;
@@ -125,21 +126,75 @@ fn opened<T>(at: &Path, is: &fs::Metadata, read: impl FnOnce() -> io::Result<T>)
     done
 }
 
+/// Takes out of a layer each note of something deleted in a folder that starts anew, or that `below` does not have: the
+/// kernel lists such a note as a file, which is then not there. Any other stays, also where nothing by its name lies
+/// below now: what a box stands on may be a folder of the user's, which gets files back.
+fn hides_nothing(into: &Path, path: &Path, below: Option<&Stack>) -> io::Result<()> {
+    for entry in fs::read_dir(into.join(path))?.collect::<io::Result<Vec<_>>>()? {
+        let (at, path, is) = (entry.path(), path.join(entry.file_name()), entry.path().symlink_metadata()?);
+        if is.is_dir() {
+            fs::set_permissions(&at, fs::Permissions::from_mode(0o700))?;
+            let there = |below: &&Stack| below.find(&path).is_some_and(|(_, is)| is.is_dir());
+            let below = below.filter(|_| !crate::boxes::made_anew(&at)).filter(there);
+            hides_nothing(into, &path, below)?;
+            fs::set_permissions(&at, fs::Permissions::from_mode(is.permissions().mode() & 0o7777))?;
+            changed_at(&at, &is)?;
+        } else if deleted(&is) && below.is_none() {
+            fs::remove_file(&at)?;
+        }
+    }
+    Ok(())
+}
+
 /// Writes into the empty folder `into` what these folders hold when they lie one over the other, the lowest first:
-/// one layer that reads as they do over whatever lies below them.
-pub fn lay(layers: &[std::path::PathBuf], into: &Path) -> Result<(), String> {
+/// one layer that reads as they do over what lies `below` them, which is given from the top down.
+pub fn lay(layers: &[PathBuf], below: &[PathBuf], into: &Path) -> Result<(), String> {
     for layer in layers {
         over(layer, into).map_err(|e| format!("{} over {}: {e}", layer.display(), into.display()))?;
     }
-    Ok(())
+    hides_nothing(into, Path::new(""), Some(&Stack(below))).map_err(|e| format!("{}: {e}", into.display()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::changed::Stack;
+
+    #[test]
+    fn what_was_deleted_is_noted_only_where_something_lies_below() {
+        let dir = std::env::temp_dir().join(format!("cardboard-hides-{}", std::process::id()));
+        store::remove(&dir);
+        let (folder, one, two, whole) = (dir.join("folder"), dir.join("one"), dir.join("two"), dir.join("whole"));
+        for place in [folder.join("d"), one.join("new"), one.join("anew"), two.join("new"), two.join("anew"), two.join("d")]
+        {
+            fs::create_dir_all(place).unwrap();
+        }
+        fs::create_dir_all(folder.join("anew")).unwrap();
+        fs::create_dir(&whole).unwrap();
+        starts_anew(&one.join("anew")).unwrap();
+        for file in [folder.join("d/x"), folder.join("anew/x"), one.join("new/x"), one.join("anew/x")] {
+            fs::write(file, "x").unwrap();
+        }
+        for gone in ["new/x", "anew/x", "d/x", "d/of another day"] {
+            let gone = named(&two.join(gone)).unwrap();
+            // SAFETY: a string that ends in a zero.
+            assert_eq!(unsafe { libc::mknod(gone.as_ptr(), libc::S_IFCHR, 0) }, 0);
+        }
+        lay(&[one, two.clone()], &[folder], &whole).unwrap();
+        let places = ["new", "new/x", "anew", "anew/x", "d/x", "d/of another day"];
+        let there = places.map(|path| whole.join(path).symlink_metadata().is_ok());
+        assert_eq!(there, [true, false, true, false, true, true]);
+        fs::set_permissions(two.join("anew"), fs::Permissions::from_mode(0o000)).unwrap();
+        starts_anew(&two.join("new")).unwrap();
+        fs::set_permissions(two.join("new"), fs::Permissions::from_mode(0o300)).unwrap();
+        store::remove(&whole);
+        fs::create_dir(&whole).unwrap();
+        lay(&[two], &[], &whole).unwrap();
+        fs::set_permissions(whole.join("new"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(crate::boxes::made_anew(&whole.join("new")), "a folder that is closed starts anew all the same");
+        store::remove(&dir);
+    }
+
     use std::collections::BTreeSet;
-    use std::path::PathBuf;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cardboard-together-{name}-{}", std::process::id()));
@@ -221,7 +276,7 @@ mod tests {
         let apart = [three.clone(), two.clone(), one.clone(), under.clone()];
         let into = dir.join("together");
         fs::create_dir(&into).unwrap();
-        lay(&[one.clone(), two.clone(), three.clone()], &into).unwrap();
+        lay(&[one.clone(), two.clone(), three.clone()], std::slice::from_ref(&under), &into).unwrap();
         let together = [into.clone(), under.clone()];
         let want = shown(&apart);
         assert_eq!(shown(&together), want);
@@ -239,7 +294,7 @@ mod tests {
         fs::set_permissions(shut.join("folder/file"), fs::Permissions::from_mode(0o000)).unwrap();
         fs::set_permissions(shut.join("folder"), fs::Permissions::from_mode(0o000)).unwrap();
         fs::create_dir(&laid).unwrap();
-        lay(std::slice::from_ref(&shut), &laid).unwrap();
+        lay(std::slice::from_ref(&shut), &[], &laid).unwrap();
         let mode = |at: PathBuf| at.symlink_metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(laid.join("folder")), mode(shut.join("folder"))), (0o000, 0o000));
         fs::set_permissions(laid.join("folder"), fs::Permissions::from_mode(0o700)).unwrap();
@@ -253,8 +308,8 @@ mod tests {
         let (first, second) = (dir.join("first"), dir.join("second"));
         fs::create_dir(&first).unwrap();
         fs::create_dir(&second).unwrap();
-        lay(&[one.clone(), two.clone()], &first).unwrap();
-        lay(&[first.clone(), three.clone()], &second).unwrap();
+        lay(&[one.clone(), two.clone()], std::slice::from_ref(&under), &first).unwrap();
+        lay(&[first.clone(), three.clone()], std::slice::from_ref(&under), &second).unwrap();
         assert_eq!(shown(&[second.clone(), under.clone()]), want);
         assert_eq!(shown(std::slice::from_ref(&into)), shown(&[three, two, one]));
         store::remove(&dir);

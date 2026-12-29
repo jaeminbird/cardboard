@@ -72,7 +72,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     );
     let listed = old.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() == 21 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
+    assert!(tools.len() == 22 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
     assert!(
         listed["result"].get("resultType").is_none() && tools.iter().all(|tool| tool["inputSchema"]["type"] == "object")
     );
@@ -176,7 +176,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "cardboard");
     let listed = new.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}));
     let result = &listed["result"];
-    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(21)));
+    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(22)));
     assert!(result["ttlMs"].is_u64() && result["cacheScope"] == "public", "{listed}");
     let dropped = new.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
         {"name": "box_drop", "arguments": {"names": ["a"]}, "_meta": meta}}));

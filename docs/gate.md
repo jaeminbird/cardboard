@@ -269,7 +269,8 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   program that asks is told that you said so beforehand.
 
   - **What is written after `--answer`:** `yes host HOST` or `no host HOST`, with a host as `--allow` takes one,
-    or `*` for every host; `yes memory MB`, and so for `processes`, `disk` and `cpus`, for up to so much; `no
+    or `*` for every host; `yes memory MB`, and so for `processes`, `disk` and `cpus`, for up to so much; `yes
+    request METHODS HOST/PATH`, as `--request` takes one, for that request and for any that is part of it; `no
     host`, `no memory`, `no request`, `no value` for all of a kind; and `no` for everything.
   - **The first that names what is asked for holds,** in the order they were given, and those given with a
     command come before those the box is entered with. So a `no` at the end makes a box that never waits for
@@ -284,9 +285,9 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
     one spelling: one that is written as a single number, or with numbers to the eight or the sixteen, is no
     host at all, here or on a list of hosts.
   - **What is fixed stays fixed:** this machine by `localhost` and its loopback, and a host under rules, are
-    refused whatever was said. No request and no value is given this way: those are given from the start,
-    with `--request` and `--secret`.
-  - **A hundred hosts at most are given to one command this way.** After that a program that asks is refused,
+    refused whatever was said. No value is given this way: that is given from the start, with `--secret`.
+  - **A no to a host that is named is a no to requests to it.**
+  - **A hundred hosts and requests at most are given to one command this way.** After that a program that asks is refused,
     and one that tries is left with its refusal.
   - **It is not `--allow`.** A host that is given this way is not on the box's list until it is asked for or
     tried, and each time that happens is in the record, with `beforehand` for who decided.
@@ -318,6 +319,5 @@ WSL 2, with a build that is not optimised). It has not been held against the ask
 
 ## What is not there yet
 
-Asking for a value that was not offered beforehand, and an answer beforehand for a request. Both are stage 4
-of [the design](design.md). Every request to a host that is read has a line in
+Asking for a value that was not offered beforehand: the hosts it would go to are yours to say, and not the box's. Every request to a host that is read has a line in
 [the record of what a box did](record.md).

@@ -106,14 +106,17 @@ enum Said {
     },
     /// So much of something, or less.
     UpTo(Bound, u64),
+    /// The requests a rule names, or fewer.
+    Requests(Rules),
 }
 
 impl Answers {
-    /// Each as it is written after `--answer`: `yes host *.example.com`, `no host`, `yes memory 8192`, `no`.
+    /// Each as it is written after `--answer`: `yes host *.example.com`, `no host`, `yes memory 8192`, `yes request GET
+    /// api.example.com/v1/*`, `no`.
     pub fn read(words: &[String]) -> Result<Answers, String> {
         let how = "write `yes host HOST` or `no host HOST`, with a host as --allow takes one or * for every host; `yes \
-                   memory MB`, and so for processes, disk and cpus, for up to so much; `no memory`, `no host`, `no \
-                   request`, `no value` for all of a kind; or `no` for everything that no answer before it names";
+                   memory MB`, and so for processes, disk and cpus, for up to so much; `yes request METHODS \
+                   HOST/PATH`, as --request takes one; `no memory`, `no host`, `no request`, `no value` for all of a kind; or `no` for everything that no answer before it names";
         let mut read = vec![];
         for word in words {
             let parts: Vec<&str> = word.split_whitespace().collect();
@@ -144,10 +147,15 @@ impl Answers {
                     let amount = amount.parse::<u64>().ok().filter(|amount| (1..=MOST_OF_ANYTHING).contains(amount));
                     Said::UpTo(limit(of).unwrap_or(Bound::Memory), amount.ok_or_else(wrong)?)
                 }
-                (true, Some("request" | "value"), _) => {
+                (true, Some("request"), [_, methods, place]) => {
+                    let rule = Rules::read(&[format!("{methods} {place}")]);
+                    Said::Requests(
+                        rule.map_err(|why| format!("--answer '{word}': {}", why.replace("--request", "a request")))?,
+                    )
+                }
+                (true, Some("value"), _) => {
                     return Err(format!(
-                        "--answer '{word}': a request is given beforehand with --request and a value with --secret, \
-                         and neither by an answer"
+                        "--answer '{word}': a value is given beforehand with --secret, and not by an answer"
                     ));
                 }
                 (false, Some(kind), [_]) => Said::Kind(kind),
@@ -181,15 +189,17 @@ impl Answers {
                 let address = crate::sandbox::proxy::host_of(host).parse::<std::net::IpAddr>().is_ok();
                 named.covers(list) && !(*yes && *every && address)
             }
+            (Said::Hosts { named, every: false }, Wanted::Request(_, rule)) => !*yes && named.covers(&rule.hosts()),
             (Said::UpTo(of, most), Wanted::More(more, amount)) => word(*of) == word(*more) && amount <= most,
+            (Said::Requests(given), Wanted::Request(_, rule)) => given.cover_all_of(rule),
             _ => false,
         };
         self.0.iter().find(|answer| names(answer))
     }
 }
 
-/// No more hosts than this are given to one command by what was said beforehand: each is a place on its list, and
-/// for an address a socket that waits.
+/// No more hosts and requests than this are given to one command by what was said beforehand: each is a place on its
+/// list, and for an address a socket that waits.
 const GIVEN_MOST: u32 = 100;
 
 /// The words a thing is asked for by.
@@ -673,12 +683,13 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
     };
     let counted_as = host.or(value).or(to.as_deref()).map_or(wanted.kind().to_string(), String::from);
     let said = held.answers.says(wanted);
-    if let (Some(true), Wanted::Host(..)) = (said, wanted) {
+    if let (Some(true), Wanted::Host(..) | Wanted::Request(..)) = (said, wanted) {
         let mut given = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
         if *given >= GIVEN_MOST {
             drop(given);
             kept(None, "no", "rule", None, None);
-            let why = format!("this command was given {GIVEN_MOST} hosts by what was said beforehand, and no more");
+            let why =
+                format!("this command was given {GIVEN_MOST} hosts and requests by what was said beforehand, and no more");
             return (1, format!("refused: {shown}: {why}"));
         }
         *given += 1;
@@ -981,8 +992,10 @@ mod tests {
             ("yes memory much", "write `yes host HOST`"),
             ("no memory 512", "write `yes host HOST`"),
             ("no weather", "write `yes host HOST`"),
-            ("yes request GET a.example/x", "given beforehand with --request"),
-            ("yes value TOKEN", "a value with --secret"),
+            ("yes value TOKEN", "with --secret"),
+            ("yes request GET", "write `yes host HOST`"),
+            ("yes request GET *.example.com/x", "is not one host"),
+            ("no request GET api.example.com/x", "write `yes host HOST`"),
         ] {
             let e = Answers::read(&words(&[text])).unwrap_err();
             assert!(e.contains(why) && e.contains(text), "{text}: {e}");
@@ -1044,6 +1057,31 @@ mod tests {
                 (&["host", "192.0.2.7:22"], no),
                 (&["request", "GET any.example/x"], no),
             ],
+        );
+        held_against(
+            &[
+                "no host shut.example",
+                "yes request GET,HEAD api.example.com/v1/*/open",
+                "yes request * any.example:8443",
+                "no request",
+            ],
+            &[
+                (&["request", "GET api.example.com/v1/x/open"], yes),
+                (&["request", "HEAD api.example.com/v1/x/y/open"], yes),
+                (&["request", "GET,HEAD api.example.com/v1/*/open"], yes),
+                (&["request", "GET api.example.com/v1/*"], no),
+                (&["request", "GET api.example.com/*/open"], no),
+                (&["request", "GET,POST api.example.com/v1/x/open"], no),
+                (&["request", "* api.example.com/v1/x/open"], no),
+                (&["request", "GET api.example.com:444/v1/x/open"], no),
+                (&["request", "DELETE any.example:8443/x"], yes),
+                (&["request", "GET any.example/x"], no),
+                (&["host", "api.example.com"], None),
+            ],
+        );
+        held_against(
+            &["no host shut.example", "yes request * shut.example"],
+            &[(&["request", "GET shut.example/x"], no), (&["request", "GET other.example/x"], None)],
         );
         held_against(
             &["no host"],
@@ -1129,7 +1167,7 @@ mod tests {
         }
         assert!(on(&format!("h{GIVEN_MOST}.example")) && !on(&format!("h{}.example", GIVEN_MOST + 1)));
         let (code, text) = ask(&["host", "one-more.example"]);
-        assert!(code == 1 && text.contains("was given 100 hosts by what was said beforehand"), "{text}");
+        assert!(code == 1 && text.contains("was given 100 hosts and requests by what was said beforehand"), "{text}");
         assert!(waiting(&dir).is_empty() && began.elapsed() < Duration::from_secs(2));
         let _ = fs::remove_dir_all(&dir);
     }

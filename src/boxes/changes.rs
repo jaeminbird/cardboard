@@ -42,7 +42,10 @@ impl Changes {
     /// folder they go into: none of them for any other box, whose changes are the same wherever they go.
     pub fn into_another(&self, folder: &Path) -> Result<Option<Vec<crate::changed::Change>>, String> {
         match &self.record {
-            Some(told) if told.into && self.of.as_deref() != Some(folder) => {
+            Some(told)
+                if told.into
+                    && self.of.as_ref().and_then(|of| fs::canonicalize(of).ok()) != fs::canonicalize(folder).ok() =>
+            {
                 work_of_a_copy(&told.record, Some(folder), &told.copy).map(Some)
             }
             _ => Ok(None),
@@ -131,6 +134,12 @@ pub fn changes<T>(
         }
     }
     let [(system_upper, mut system_lower), (work_upper, mut work_lower)] = layers;
+    let own = [&system_upper[..], &system_lower, &work_upper, &work_lower].concat();
+    let _still = match _held.is_none() && crate::changed::Opened::needed(&own) {
+        true => Some(idle(name, "ask again, since something in it is closed to reading and is opened for that")?),
+        false => None,
+    };
+    let _opened = crate::changed::Opened::all(&own)?;
     if let Some(image) = &made.image {
         system_lower.extend(image::layers(image)?.into_iter().rev());
     }

@@ -288,6 +288,22 @@ impl Rules {
         self.0.write().unwrap_or_else(|e| e.into_inner()).extend(more);
     }
 
+    /// Whether every request that these allow is one that one of the rules allows. A `*` in the path of these is only
+    /// ever met by a `*` of the rule, which takes whatever the first stands for.
+    pub fn cover_all_of(&self, these: &Rules) -> bool {
+        let own = self.all();
+        let methods = |rule: &Rule, one: &Rule| {
+            rule.methods.is_empty()
+                || (!one.methods.is_empty() && one.methods.iter().all(|method| rule.methods.contains(method)))
+        };
+        let covers = |rule: &Rule, one: &Rule| {
+            (&rule.host, rule.port) == (&one.host, one.port)
+                && methods(rule, one)
+                && fits(rule.path.as_bytes(), one.path.as_bytes())
+        };
+        these.all().iter().all(|one| own.iter().any(|rule| covers(rule, one)))
+    }
+
     /// Whether every one of these is among them, as it is written.
     pub fn has(&self, these: &Rules) -> bool {
         let own = self.all();

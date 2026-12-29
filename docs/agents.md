@@ -77,7 +77,7 @@ names one, and so is the line that says how to start the agent. What each instal
 second project on Claude Code installs its own part alone.
 
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
-of yours: a file that says `--tool`, `--secret` or `--offer`, that opens `localhost`, or that names an image of yours
+of yours: a file that says `--tool`, `--secret` or `--offer`, that opens this machine, by `localhost` or by an address it has, also with `--answer`, or that names an image of yours
 with a box's home folder in it, is refused, and you give those with `cardboard make`. What it goes on from lies beside
 it or below.
 A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
@@ -188,7 +188,7 @@ old file, the new one, or neither. You go on working in the folder while an agen
   stands on it is dropped.
 - **Taking the work out writes into the folder as it is by then.** `cardboard take` writes the files the box
   changed, and leaves alone what the box did not touch, your later changes among them. Where both of you changed
-  one file, the box's is written. `cardboard diff NAME | git apply` is the way that refuses instead.
+  one file, the box's is written. `cardboard diff NAME | git apply -p1` is the way that refuses instead.
 
 ## A program that speaks over standard input and output
 
@@ -237,7 +237,7 @@ $ cardboard changed fix
 added    /usr/bin/rg
 added    /home/me/code/app/tests/test_parse.py
 changed  /home/me/code/app/src/parse.py
-$ cd ~/code/app && cardboard diff fix | git apply      # as a patch, to read first
+$ cd ~/code/app && cardboard diff fix | git apply -p1  # as a patch, to read first
 $ cardboard take fix                                   # or all of it, written into the folder
 taken out of fix into /home/me/code/app: 2 files written, 0 deleted
 ```
@@ -248,16 +248,18 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   `cardboard changed fix 1 2` what lies between the two. It can be asked while a command runs.
 - **`cardboard diff NAME [FROM [TO]]`** writes the same for the box's work as a patch, with paths as a patch for
   your folder has them, in the form git writes them: with files that hold nothing, with links, and with whether a file
-  may be run as a program. `git apply` takes it, `git apply --3way` too where your folder has moved on, and so does
-  `patch -p1`, but for an empty file with a space in its name and a file in the place of a folder. It needs the program `diff`, and a box in which
+  may be run as a program. `git apply` takes it, and `git apply --3way` where your folder has moved on and git knows of it. `patch -p1` takes
+  most of it, and says what it does not. Where your folder lies in a repository and is not its top, git would pass
+  over such a patch without a word, so there it is the lines that differ and nothing else, for `git apply -p1`, and links, files that hold
+  nothing and who may run a file are said on standard error. It needs the program `diff`, and a box in which
   no command is running.
 - **`cardboard take NAME [FROM [TO]] [--to DIR]`** writes the box's work into its folder, or into `DIR`: every
   file `changed` lists of the work is written there as the box has it or deleted there, with its mode, and a link
   as the link it is. It carries what a patch does not. Nothing is written through a link in the folder, and where
   the box has a file and the folder still has a folder with files in it, nothing is thrown away and it says so.
   A folder that is left empty stays. It needs a box in which no command is running.
-- **What a patch does not carry is said on standard error:** a file that is not text, and a folder that holds
-  nothing. Nothing a link leads to is ever read. What the box's system gained is no part of a
+- **What a patch does not carry is said on standard error:** a file that is not text, a folder that holds nothing, and
+  what git keeps in `.git`: `take` brings a commit that was made in the box. Nothing a link leads to is ever read. What the box's system gained is no part of a
   patch for your folder; `changed` names it.
 - **A file that was written again with what it held is no change,** and a file whose mode changed is one.
 - **From one mark to another only where the one leads up to the other.** After `cardboard back`, what was sealed
@@ -379,7 +381,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
-| `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
+| `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names |
 | `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking |
 | `box_diff`, `box_take` | the box's work as a patch, and written into its folder |
 | `box_answer` | `cardboard answer`: `name`, `asking`, `yes`, `always` |

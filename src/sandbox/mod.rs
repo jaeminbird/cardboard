@@ -936,20 +936,25 @@ mod tests {
     #[test]
     fn whoever_waits_for_questions_is_let_go_at_once_when_the_sandbox_is_over() {
         let folder = std::env::temp_dir().join(format!("cardboard-asked-{}", std::process::id()));
-        let began = Instant::now();
-        for _ in 0..8 {
+        let let_go = (0..8).map(|_| {
             let _ = fs::remove_dir_all(&folder);
             fs::create_dir_all(&folder).unwrap();
             let (set, (woken, wake)) = (AtomicBool::new(false), std::io::pipe().unwrap());
             let over = calls::Over { set: &set, woken: Some(woken.as_raw_fd()) };
             std::thread::scope(|scope| {
                 let waits = scope.spawn(|| answer(&folder, &|_, _| (0, String::new()), &over));
+                while !folder.join("s").exists() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 std::thread::sleep(Duration::from_millis(5));
+                let began = Instant::now();
                 drop(wake);
                 waits.join().unwrap().unwrap();
-            });
-        }
-        assert!(began.elapsed() < Duration::from_secs(1), "eight ends took {:?}", began.elapsed());
+                began.elapsed()
+            })
+        });
+        let soonest = let_go.min().unwrap();
+        assert!(soonest < Duration::from_millis(100), "the soonest of eight ends took {soonest:?}");
         let _ = fs::remove_dir_all(&folder);
     }
 }

@@ -40,6 +40,10 @@ on the same runners and in the same two rounds:
   `docker run --rm IMAGE true` and `podman run --rm IMAGE true`. The two hundred are `cardboard in NAME -- sleep
   900` beside `docker run -d --rm IMAGE sleep 900` and the same for Podman, after the two hundred boxes were put
   up in 0.56 s and 0.75 s. Docker's and Podman's last row includes removing the containers.
+- **A command has become cheaper since those rounds.** On a development machine twenty throwaway boxes on an Ubuntu
+  image, each `cardboard run --image ubuntu -- true`, take 0.20 to 0.24 s, where twenty of `docker run --rm` take
+  6.51 to 6.62 s and twenty of `podman run --rm` 6.26 to 6.69 s: three rounds, x86-64, 20 processors, WSL 2. The
+  hosted runners have not measured it yet.
 - **Not every measurement goes cardboard's way.** Docker fetched Ubuntu sooner in one round and Podman fetched
   Node 24 sooner in one, and a single idle Podman container holds less memory than a single idle box.
 - **Take them again.** [`docs/measured.md`](docs/measured.md) has every number with where it was taken and what
@@ -200,7 +204,7 @@ the version.
 | Put a box up and take it apart | `cardboard make`, `cardboard list`, `cardboard drop` |
 | Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |
 | Run in a box | `cardboard in`, and `cardboard start`, `said`, `stop` and `port` for what is not waited for |
-| Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history` |
+| Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history`, and `forget` for marks that are not needed any more |
 | See and take a box's work | `cardboard changed`, `diff`, `take` |
 | Answer what a box asks for | `cardboard asked`, `answer`, and `--answer` beforehand |
 | Read what a box did | `cardboard log` |

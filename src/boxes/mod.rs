@@ -98,6 +98,9 @@ pub struct Made {
     /// The mark the box's tops lie over now.
     #[serde(default)]
     pub at: Option<u32>,
+    /// The highest number a mark had that was given up: no later one is given it.
+    #[serde(default)]
+    pub given_up: u32,
 }
 
 /// What a box had written between two moments, sealed.
@@ -116,6 +119,11 @@ pub struct Mark {
 }
 
 impl Made {
+    /// The number of the next mark.
+    fn next(&self) -> u32 {
+        self.marks.iter().map(|mark| mark.n).max().unwrap_or(0).max(self.given_up) + 1
+    }
+
     /// The marks that lead up to a mark, the oldest first, with the mark itself last.
     fn up_to(&self, at: Option<u32>) -> Vec<&Mark> {
         let (mut chain, mut next) = (vec![], at);
@@ -263,11 +271,9 @@ pub fn passing(name: &str) -> Option<u32> {
     (when.len() >= 13 && digits(when) && digits(pid)).then(|| pid.parse().ok())?
 }
 
-/// How long ago such a box was put up, by its name.
-fn passed(name: &str) -> std::time::Duration {
-    let when = name.split('-').nth(1).and_then(|when| when.parse::<u64>().ok()).unwrap_or(u64::MAX);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    now.saturating_sub(std::time::Duration::from_millis(when))
+/// How long ago a file or a folder was last written to.
+fn written_ago(at: &Path) -> std::time::Duration {
+    at.symlink_metadata().and_then(|is| is.modified()).ok().and_then(|when| when.elapsed().ok()).unwrap_or_default()
 }
 
 /// Refuses a name that such boxes have, for a box that is to stay.
@@ -289,7 +295,11 @@ pub fn clear_passing() {
         }
         let dir = boxes.join(&name);
         let whole = dir.join("box.json").exists();
-        if passed(&name) < std::time::Duration::from_secs(if whole { 1 } else { 3600 }) {
+        let left_alone = match whole {
+            true => written_ago(&dir.join("box.json")) < std::time::Duration::from_secs(1),
+            false => written_ago(&dir) < std::time::Duration::from_secs(3600),
+        };
+        if left_alone {
             continue;
         }
         if whole {
