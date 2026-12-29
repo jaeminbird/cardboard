@@ -297,8 +297,9 @@ pub fn push(name: &str, to: &crate::fetch::Reference) -> Result<String, String> 
     }
     let settings = found(name)?.settings;
     clear_rooms()?;
-    let room = Room(store::home()?.join(format!("{SENDING}{}", std::process::id())));
-    fs::create_dir_all(&room.0).map_err(|e| format!("{}: {e}", room.0.display()))?;
+    let room =
+        Room(store::home()?.join(format!("{SENDING}{}", crate::kept::hash((name, store::now(), std::process::id())))));
+    let _held = store::held(&room.0)?.ok_or("somebody holds the folder it is made ready in: send it again")?;
     let during = |e: std::io::Error| format!("{}: {e}", room.0.display());
     let (whole, packed) = (room.0.join("whole"), room.0.join("packed"));
     save(name, &whole.display().to_string())?;
@@ -342,15 +343,14 @@ pub fn push(name: &str, to: &crate::fetch::Reference) -> Result<String, String> 
     crate::fetch::checksum(&listed)
 }
 
-/// How the folder is called in which an image is made ready to be sent, before the number of the process whose it is.
+/// How the folder is called in which an image is made ready to be sent, before a name of its own: whoever sends holds it.
 const SENDING: &str = ".sending-";
 
-/// Clears away such folders of processes that are gone.
+/// Clears away such folders that nobody holds.
 fn clear_rooms() -> Result<(), String> {
     for left in fs::read_dir(store::home()?).into_iter().flatten().flatten() {
-        let name = left.file_name().to_string_lossy().into_owned();
-        let whose = name.strip_prefix(SENDING).and_then(|pid| pid.parse::<u32>().ok());
-        if whose.is_some_and(|pid| !Path::new("/proc").join(pid.to_string()).exists()) {
+        let ours = left.file_name().to_string_lossy().starts_with(SENDING);
+        if ours && fs::File::open(left.path()).is_ok_and(|folder| store::taken(&folder)) {
             store::remove(&left.path());
         }
     }
