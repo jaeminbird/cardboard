@@ -200,6 +200,8 @@ has been a repository of its own since 2026-12-28.
   that one and any that is part of it. `no host HOST` refuses requests to that host too.
 - `cardboard forget NAME N` gives up every mark of a box but N and those that came from it, and deletes what only they
   held. A box that lived for days kept everything it had ever sealed.
+- An image's files have the modes the image gives them: `/tmp` is open to all. Write bits for the group and for others
+  were taken off, as this user's own habit for new files has it. What an image would have run as its owner does not.
 - A box whose older marks were laid together could list a file that was not there: something that had been deleted, in
   a folder of which nothing lay below.
 - `cardboard changed`, `diff` and `take` read what a box closed to reading. What was in such a folder was left out without

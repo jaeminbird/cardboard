@@ -187,6 +187,22 @@ for its checksum. Taken again when a command got a warden over it, which is what
 - Not measured: a file system that shares what two files hold, and any of it on a hosted runner or on ARM64. A
   large folder is in the table of earlier rounds below: 2.26 to 2.66 s to put a box up on 1.5 GB.
 
+## The same images as Docker's, file by file
+
+Held against each other on 2026-12-29 on the development machine: every file, folder and link of an image as cardboard
+lays its parts together, and as `docker export` writes a container of the same image. Kind, mode, size, SHA-256 and
+where a link leads. Left out are owners, since in a box everything is the user's; the bits by which a file runs as its
+owner or group, which cardboard takes off; the owner's own bits, which it adds where an image leaves them out; and
+what Docker lays into every container.
+
+| Image | Parts | Files, folders and links | Different |
+|---|--:|--:|--:|
+| Alpine 3.25 | 1 | 514 | 0 |
+| Ubuntu 26.04 | 2 | 6,653 | 0 |
+| Python 3.13, slim | 4 | 5,626 | 0 |
+| Node 24, slim | 5 | 7,206 | 0 |
+| Fedora 43 | 1 | 8,810 | 0 |
+
 ## What a command costs, since cardboard asks systemd itself
 
 Taken on 2026-12-29 on the development machine: 20 processors, 15.9 GB, kernel 6.18 in WSL 2, Ubuntu 26.04, Docker
