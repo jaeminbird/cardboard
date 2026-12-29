@@ -46,6 +46,18 @@ pub(super) fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 
     }
 }
 
+/// Gives the top of what a box holds its owner's bits again where the box took them off: it is cardboard's own folder,
+/// and nothing in it could be moved into a mark.
+fn opened(top: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let during = |e: std::io::Error| format!("{}: {e}", top.display());
+    let mode = top.symlink_metadata().map_err(during)?.permissions().mode() & 0o7777;
+    match mode & 0o700 {
+        0o700 => Ok(()),
+        _ => fs::set_permissions(top, fs::Permissions::from_mode(mode | 0o700)).map_err(during),
+    }
+}
+
 /// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it.
 pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     if found.made.alone() {
@@ -55,6 +67,9 @@ pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>
     let (system, work, home) = (dir.join("system/top"), dir.join("files"), dir.join("home"));
     without_the_sandboxes_own(&system, &found.made);
     without_the_place_of_the_work(&home, [Some(found.made.work()), found.made.start().as_deref()]);
+    for top in [&system, &work, &home] {
+        opened(top)?;
+    }
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
     let (has_system, has_work, has_home) = (holds(&system), holds(&work), holds(&home));
     if !has_system && !has_work && !has_home {

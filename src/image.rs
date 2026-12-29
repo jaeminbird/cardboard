@@ -217,8 +217,12 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
                 "-" => Stdio::inherit(),
                 file => fs::File::open(file).map_err(|e| format!("{file}: {e}"))?.into(),
             };
-            let o =
-                within(files)?.args(UNPACK).args(["-f", "-"]).stdin(archive).output().map_err(|e| format!("bwrap: {e}"))?;
+            let o = within(files)?
+                .args(unpack())
+                .args(["-f", "-"])
+                .stdin(archive)
+                .output()
+                .map_err(|e| format!("bwrap: {e}"))?;
             said(&o, "unpacking")?;
         }
         Ok((None, Default::default()))
@@ -228,9 +232,21 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
 /// Writes an image out as one archive of a whole Linux, as `docker export` does: to a file, whole or not at all, or to
 /// standard output for `-`. The kernel lays its parts together and `tar` reads them, in a sandbox with nothing else.
 pub fn save(name: &str, to: &str) -> Result<(), String> {
+    let _standing = standing()?;
     let layers = layers(name)?;
     let mut c = Command::new(&sandbox::maker()?.program);
-    c.args(["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev"]);
+    c.args([
+        "--cap-add",
+        "CAP_DAC_READ_SEARCH",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+    ]);
     c.args(["--tmpfs", "/tmp", "--dir", "/tmp/image"]);
     match &layers[..] {
         [one] => c.arg("--ro-bind").arg(one).arg("/tmp/image"),
@@ -242,17 +258,27 @@ pub fn save(name: &str, to: &str) -> Result<(), String> {
         }
     };
     c.args(["--", "tar", "-c", "--owner=0", "--group=0", "--numeric-owner", "-C", "/tmp/image", "."]);
-    let new = PathBuf::from(format!("{to}.{}", std::process::id()));
-    let out: Stdio = match to {
-        "-" => Stdio::inherit(),
-        _ => fs::File::create(&new).map_err(|e| format!("{to}: {e}"))?.into(),
+    let place = fs::canonicalize(to).unwrap_or(PathBuf::from(to));
+    let straight = to == "-" || place.metadata().is_ok_and(|is| !is.is_file());
+    let new = PathBuf::from(format!("{}.{}", place.display(), std::process::id()));
+    let during = |e: std::io::Error| format!("{to}: {e}");
+    let out: Stdio = match (to, straight) {
+        ("-", _) => Stdio::inherit(),
+        (_, true) => fs::OpenOptions::new().write(true).open(&place).map_err(during)?.into(),
+        _ => fs::File::create(&new).map_err(during)?.into(),
     };
     let o = c.stdin(Stdio::null()).stdout(out).stderr(Stdio::piped()).output().map_err(|e| format!("bwrap: {e}"));
-    let written = o.and_then(|o| said(&o, "writing the image out"));
-    if to == "-" {
+    let written = o.and_then(|o| match o.status.success() {
+        true => Ok(()),
+        false => Err(format!(
+            "writing the image out: {}",
+            String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("it failed")
+        )),
+    });
+    if straight {
         return written;
     }
-    written.and_then(|()| fs::rename(&new, to).map_err(|e| format!("{to}: {e}"))).inspect_err(|_| drop_file(&new))
+    written.and_then(|()| fs::rename(&new, &place).map_err(during)).inspect_err(|_| drop_file(&new))
 }
 
 /// Fetches an image by its name from its registry.
@@ -373,7 +399,7 @@ fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(
         let complaints = store.join(format!(".said-{hex}-{}", std::process::id()));
         let said = fs::File::create(&complaints).map_err(|e| format!("{}: {e}", complaints.display()))?;
         let mut tar = within(&new)?;
-        tar.args(UNPACK);
+        tar.args(unpack());
         match of.packed {
             crate::fetch::Packed::Gzip => tar.arg("-z"),
             crate::fetch::Packed::Zstd => tar.arg("--zstd"),
@@ -467,6 +493,21 @@ fn writable(files: &Path) -> Result<(), String> {
 
 /// How an archive of a whole Linux is unpacked into the folder a command stands in.
 const UNPACK: [&str; 6] = ["tar", "-x", "--no-same-owner", "-p", "--exclude=dev/*", "--exclude=./dev/*"];
+
+/// The same, where the two patterns are of the archive's top alone: GNU's `tar` holds them against every folder unless
+/// it is told so, and another one does not know the word.
+fn unpack() -> Vec<&'static str> {
+    static GNU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let gnu = GNU.get_or_init(|| {
+        let says = Command::new("tar").arg("--version").stdin(Stdio::null()).output();
+        says.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("GNU"))
+    });
+    let mut words = UNPACK.to_vec();
+    if *gnu {
+        words.insert(2, "--anchored");
+    }
+    words
+}
 
 /// A command in a sandbox that can write to the one folder and to nothing else, with no network, standing in that
 /// folder: an archive from somewhere else can name paths that lead out of the folder it is unpacked into.

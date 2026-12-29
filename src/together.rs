@@ -3,6 +3,7 @@
 
 use crate::changed::Stack;
 use crate::store;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -54,7 +55,9 @@ fn changed_at(at: &Path, is: &fs::Metadata) -> io::Result<()> {
 }
 
 /// Lays what one layer holds in a folder over what `into` holds there so far from the layers below it.
-fn over(layer: &Path, into: &Path) -> io::Result<()> {
+///
+/// Notes in `from_below` each deletion of something that no layer so far had: it lay in what is below them all.
+fn over(layer: &Path, into: &Path, from_below: &mut BTreeSet<PathBuf>) -> io::Result<()> {
     let mut entries: Vec<fs::DirEntry> = fs::read_dir(layer)?.collect::<io::Result<_>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
@@ -73,7 +76,7 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
             if anew || over_other {
                 starts_anew(&to)?;
             }
-            opened(&from, &is, || over(&from, &to))?;
+            opened(&from, &is, || over(&from, &to, from_below))?;
             fs::set_permissions(&to, fs::Permissions::from_mode(is.permissions().mode() & 0o7777))?;
             changed_at(&to, &is)?;
             continue;
@@ -83,6 +86,9 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
         }
         let kind = is.file_type();
         if deleted(&is) {
+            if there.is_none() {
+                from_below.insert(to.clone());
+            }
             let to = named(&to)?;
             // SAFETY: a string that ends in a zero.
             if unsafe { libc::mknod(to.as_ptr(), libc::S_IFCHR, 0) } != 0 {
@@ -126,20 +132,26 @@ fn opened<T>(at: &Path, is: &fs::Metadata, read: impl FnOnce() -> io::Result<T>)
     done
 }
 
-/// Takes out of a layer each note of something deleted in a folder that starts anew, or that `below` does not have: the
-/// kernel lists such a note as a file, which is then not there. Any other stays, also where nothing by its name lies
-/// below now: what a box stands on may be a folder of the user's, which gets files back.
-fn hides_nothing(into: &Path, path: &Path, below: Option<&Stack>) -> io::Result<()> {
+/// Takes out of a layer each note of something deleted that hides nothing, since the kernel lists such a note as a file
+/// that is then not there: in a folder that starts anew, and in one that `below` does not have, unless what was deleted
+/// lay below once. A folder of the user's may have it again tomorrow, and it is to stay deleted then.
+fn hides_nothing(
+    into: &Path,
+    path: &Path,
+    below: Option<&Stack>,
+    anew: bool,
+    from_below: &BTreeSet<PathBuf>,
+) -> io::Result<()> {
     for entry in fs::read_dir(into.join(path))?.collect::<io::Result<Vec<_>>>()? {
         let (at, path, is) = (entry.path(), path.join(entry.file_name()), entry.path().symlink_metadata()?);
         if is.is_dir() {
             fs::set_permissions(&at, fs::Permissions::from_mode(0o700))?;
             let there = |below: &&Stack| below.find(&path).is_some_and(|(_, is)| is.is_dir());
-            let below = below.filter(|_| !crate::boxes::made_anew(&at)).filter(there);
-            hides_nothing(into, &path, below)?;
+            let anew = anew || crate::boxes::made_anew(&at);
+            hides_nothing(into, &path, below.filter(there), anew, from_below)?;
             fs::set_permissions(&at, fs::Permissions::from_mode(is.permissions().mode() & 0o7777))?;
             changed_at(&at, &is)?;
-        } else if deleted(&is) && below.is_none() {
+        } else if deleted(&is) && (anew || (below.is_none() && !from_below.contains(&at))) {
             fs::remove_file(&at)?;
         }
     }
@@ -149,10 +161,12 @@ fn hides_nothing(into: &Path, path: &Path, below: Option<&Stack>) -> io::Result<
 /// Writes into the empty folder `into` what these folders hold when they lie one over the other, the lowest first:
 /// one layer that reads as they do over what lies `below` them, which is given from the top down.
 pub fn lay(layers: &[PathBuf], below: &[PathBuf], into: &Path) -> Result<(), String> {
+    let mut from_below = BTreeSet::new();
     for layer in layers {
-        over(layer, into).map_err(|e| format!("{} over {}: {e}", layer.display(), into.display()))?;
+        over(layer, into, &mut from_below).map_err(|e| format!("{} over {}: {e}", layer.display(), into.display()))?;
     }
-    hides_nothing(into, Path::new(""), Some(&Stack(below))).map_err(|e| format!("{}: {e}", into.display()))
+    hides_nothing(into, Path::new(""), Some(&Stack(below)), false, &from_below)
+        .map_err(|e| format!("{}: {e}", into.display()))
 }
 
 #[cfg(test)]
@@ -174,15 +188,16 @@ mod tests {
         for file in [folder.join("d/x"), folder.join("anew/x"), one.join("new/x"), one.join("anew/x")] {
             fs::write(file, "x").unwrap();
         }
-        for gone in ["new/x", "anew/x", "d/x", "d/of another day"] {
+        fs::create_dir_all(two.join("away")).unwrap();
+        for gone in ["new/x", "anew/x", "d/x", "d/of another day", "away/x"] {
             let gone = named(&two.join(gone)).unwrap();
             // SAFETY: a string that ends in a zero.
             assert_eq!(unsafe { libc::mknod(gone.as_ptr(), libc::S_IFCHR, 0) }, 0);
         }
         lay(&[one, two.clone()], &[folder], &whole).unwrap();
-        let places = ["new", "new/x", "anew", "anew/x", "d/x", "d/of another day"];
+        let places = ["new", "new/x", "anew", "anew/x", "d/x", "d/of another day", "away/x"];
         let there = places.map(|path| whole.join(path).symlink_metadata().is_ok());
-        assert_eq!(there, [true, false, true, false, true, true]);
+        assert_eq!(there, [true, false, true, false, true, true, true], "the last lay in a folder that is away today");
         fs::set_permissions(two.join("anew"), fs::Permissions::from_mode(0o000)).unwrap();
         starts_anew(&two.join("new")).unwrap();
         fs::set_permissions(two.join("new"), fs::Permissions::from_mode(0o300)).unwrap();
@@ -193,8 +208,6 @@ mod tests {
         assert!(crate::boxes::made_anew(&whole.join("new")), "a folder that is closed starts anew all the same");
         store::remove(&dir);
     }
-
-    use std::collections::BTreeSet;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cardboard-together-{name}-{}", std::process::id()));

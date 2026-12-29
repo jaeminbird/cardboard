@@ -639,18 +639,26 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
     assert!(cardboard(&dir, &["drop", &kept]).status.success());
     assert_eq!(left(), (0, 0));
 
-    // What the box closed to reading is taken as the rest is.
-    let o = run(&["--take", "--of", folder, "--", "sh", "-c", "mkdir out; echo x > out/f; chmod 000 out/f out"]);
-    assert!(o.status.code() == Some(0) && err(&o).contains(": 1 file, and 0 deleted"), "{:?} {}", o.status, err(&o));
-    assert_eq!(fs::read_to_string(repo.join("out/f")).unwrap(), "x\n");
-    // Also out of a mark, and the box has it closed as before.
-    assert!(cardboard(&dir, &["make", "a"]).status.success());
-    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "mkdir out; echo x > out/f; chmod 000 out"]).1, Some(0));
-    for _ in 0..2 {
-        assert_eq!(out(&cardboard(&dir, &["changed", "a"])), "added    /work/out/f\n");
-        assert_eq!(inside(&dir, "a", &[], &["stat", "-c", "%a", "out"]).0, "0");
-        cardboard(&dir, &["mark", "a"]);
+    // What the box closed to reading, a folder, a file or all of its work, is not left out without a word and is not
+    // lost: what to do is said, and does it.
+    for (n, closes) in
+        ["mkdir out; echo x > out/f; chmod 000 out", "echo x > f; chmod 000 f", "echo x > g; chmod 000 ."].iter().enumerate()
+    {
+        let o = run(&["--take", "--of", folder, "--", "sh", "-c", closes]);
+        let said = err(&o);
+        assert!(o.status.code() == Some(125) && said.contains("can't be read"), "{closes}: {:?} {said}", o.status);
+        let kept = said.split("`cardboard take ").nth(1).unwrap().split('`').next().unwrap().to_string();
+        let opens = said.split("`chmod").nth(1).unwrap().split('`').next().unwrap();
+        assert!(Command::new("sh").args(["-c", &format!("chmod{opens}")]).status().unwrap().success());
+        assert!(cardboard(&dir, &["take", &kept]).status.success(), "{closes}");
+        assert_eq!(fs::read_to_string(repo.join(["out/f", "f", "g"][n])).unwrap(), "x\n");
+        assert!(cardboard(&dir, &["drop", &kept]).status.success());
     }
+    // A box that closed all of its work is marked all the same.
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo x > g; chmod 000 ."]).1, Some(0));
+    assert_eq!(out(&cardboard(&dir, &["mark", "a"])), "a@1\n");
+    assert_eq!(inside(&dir, "a", &[], &["cat", "g"]).0, "x");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 
     // A command that was stopped, or that went over a limit, did not end well, whatever it ended with itself.

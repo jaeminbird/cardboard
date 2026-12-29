@@ -705,56 +705,36 @@ fn entry(shown: &str, was: &Side, now: &Side, plain: bool) -> Result<Option<Entr
     Ok(Some(Entry { head: format!("diff --git {} {}\n{kinds}{index}", name("a"), name("b")), lines }))
 }
 
-/// What a box closed to reading in its layers, opened for as long as this lives: every folder and file is this user's
-/// own, and has its mode again afterwards.
-pub struct Opened(Vec<(PathBuf, u32)>);
-
-impl Opened {
-    /// Whether anything below these is closed.
-    pub fn needed(layers: &[PathBuf]) -> bool {
-        fn walk(at: &Path) -> bool {
-            fs::read_dir(at).into_iter().flatten().flatten().any(|entry| {
-                let Ok(is) = entry.path().symlink_metadata() else { return false };
-                Opened::closed(&is) || (is.is_dir() && walk(&entry.path()))
-            })
-        }
-        layers.iter().any(|layer| walk(layer))
-    }
-
-    fn closed(is: &fs::Metadata) -> bool {
-        let needs = if is.is_dir() { 0o500 } else { 0o400 };
-        (is.is_dir() || is.is_file()) && is.permissions().mode() & needs != needs
-    }
-
-    pub fn all(layers: &[PathBuf]) -> Result<Opened, String> {
-        fn walk(at: &Path, opened: &mut Opened) -> Result<(), String> {
-            for entry in fs::read_dir(at).into_iter().flatten().flatten() {
-                let at = entry.path();
-                let Ok(is) = at.symlink_metadata() else { continue };
-                if Opened::closed(&is) {
-                    let (mode, needs) = (is.permissions().mode() & 0o7777, if is.is_dir() { 0o500 } else { 0o400 });
-                    fs::set_permissions(&at, fs::Permissions::from_mode(mode | needs))
-                        .map_err(|e| format!("{} can't be read, and could not be opened: {e}", at.display()))?;
-                    opened.0.push((at.clone(), mode));
+/// A folder at or below one of these that can't be read, where there is one: what a box wrote there would be left out
+/// without a word.
+pub fn closed(layers: &[PathBuf]) -> Option<PathBuf> {
+    fn walk(at: &Path) -> Option<PathBuf> {
+        let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        let entries = match fs::read_dir(at) {
+            Ok(entries) => entries,
+            Err(e) if gone(&e) => return None,
+            Err(_) => return Some(at.to_path_buf()),
+        };
+        for entry in entries.flatten() {
+            match entry.path().symlink_metadata() {
+                Ok(is) if is.is_dir() => {
+                    if let Some(closed) = walk(&entry.path()) {
+                        return Some(closed);
+                    }
                 }
-                if is.is_dir() {
-                    walk(&at, opened)?;
-                }
+                Err(e) if !gone(&e) => return Some(at.to_path_buf()),
+                _ => {}
             }
-            Ok(())
         }
-        let mut opened = Opened(vec![]);
-        layers.iter().try_for_each(|layer| walk(layer, &mut opened))?;
-        Ok(opened)
+        None
     }
+    layers.iter().find_map(|layer| walk(layer))
 }
 
-impl Drop for Opened {
-    fn drop(&mut self) {
-        for (at, mode) in self.0.iter().rev() {
-            let _ = fs::set_permissions(at, fs::Permissions::from_mode(*mode));
-        }
-    }
+/// What to do about something of a box's that can't be read out here, where it is this user's own.
+pub fn open_it(at: &Path) -> String {
+    let at = at.display();
+    format!("{at} can't be read, which is where the box's own is kept: `chmod -R u+rwX '{at}'` and ask again")
 }
 
 /// Where a change is written to in a folder: the path in it, once every folder on the way is there and is a real
@@ -975,6 +955,7 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
         if is.file_type().is_symlink() {
             std::os::unix::fs::symlink(fs::read_link(after).map_err(during)?, &new).map_err(during)?;
         } else {
+            fs::File::open(after).map_err(|_| open_it(after))?;
             fs::copy(after, &new).map_err(during)?;
         }
         laid.insert(n, new);

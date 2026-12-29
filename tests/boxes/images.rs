@@ -341,7 +341,6 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
     // Written out as an archive it is an image on another machine, or here under another name: with what was deleted
     // left out, and with nothing of the home folder.
     let archive = dir.join("whole.tar");
-    probe("c", &["write", "/etc/old", "x"]);
     let to = archive.to_str().unwrap();
     let told = fine(&["image", "save", "whole", "--to", to]);
     assert!(told.contains("saved: whole, to ") && told.contains("home folder is not in the archive"), "{told}");
@@ -438,6 +437,12 @@ fn a_file_has_the_mode_its_image_gives_it_and_runs_as_nobody_else() {
     let modes =
         [("tmp", 0o1777), ("etc/shared", 0o664), ("usr/bin/su", 0o4755), ("usr/mail", 0o2775), ("etc/closed", 0o400)];
     let _ = Command::new("chmod").args(["-R", "u+w", "--"]).arg(&linux).status();
+    // A folder that is called as the one of devices is, and is another.
+    fs::create_dir_all(linux.join("usr/lib/dev/deep")).unwrap();
+    fs::create_dir(linux.join("dev")).unwrap();
+    for file in ["usr/lib/dev/index.js", "usr/lib/dev/deep/x", "dev/device"] {
+        fs::write(linux.join(file), "x").unwrap();
+    }
     for (place, mode) in modes {
         match ["tmp", "usr/mail"].contains(&place) {
             true => fs::create_dir(linux.join(place)).unwrap(),
@@ -456,6 +461,8 @@ fn a_file_has_the_mode_its_image_gives_it_and_runs_as_nobody_else() {
         let files = dir.join("data/cardboard/images").join(name).join("files");
         let has = modes.map(|(place, _)| files.join(place).symlink_metadata().unwrap().permissions().mode() & 0o7777);
         assert_eq!(has.map(|mode| format!("{mode:o}")), ["1777", "664", "755", "775", "600"], "{name}");
+        assert!(files.join("usr/lib/dev/index.js").exists() && files.join("usr/lib/dev/deep/x").exists(), "{name}");
+        assert_eq!(files.join("dev/device").exists(), name == "of-a-folder", "what lies in /dev of an archive stays there");
         assert!(cardboard(&dir, &["image", "drop", name]).status.success());
     }
 }

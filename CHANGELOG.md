@@ -206,12 +206,15 @@ has been a repository of its own since 2026-12-28.
   marked as its own, was open in the box: through a folder, a command could read and write what is outside. Nothing but
   the command's input and its two outputs is handed on now. Boxes with `--network` and boxes held by Landlock were not
   affected.
-- An image's files have the modes the image gives them: `/tmp` is open to all. Write bits for the group and for others
+- An image that is fetched from now on has the modes the image gives its files: `/tmp` is open to all. Write bits for the group and for others
   were taken off, as this user's own habit for new files has it. What an image would have run as its owner does not.
 - A box whose older marks were laid together could list a file that was not there: something that had been deleted, in
   a folder of which nothing lay below.
-- `cardboard changed`, `diff` and `take` read what a box closed to reading. What was in such a folder was left out without
-  a word.
+- `cardboard changed`, `diff` and `take` say which folder of the box's work can't be read, where the box closed one, and
+  what opens it. What was in it was left out without a word.
+- An image has what lies in its folders called `dev`, other than the one at its top. All of it was left out when an
+  image was fetched or taken in from an archive. An image that is here already is fetched again with `image drop` and
+  `image pull`.
 - `cardboard diff` writes a patch as git does: with files that hold nothing, with links, and with whether a file may be
   run. A folder that had become a file could not be patched where an empty file was in it.
 - `cardboard take` from a box held by Landlock takes a folder out that the box replaced by a file or a link: it was
