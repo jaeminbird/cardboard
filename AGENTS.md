@@ -8,7 +8,13 @@ way, what is built of it and what comes next.
 ```
 src/main.rs        the `cardboard` command: its usage text, its arguments, the exit code for each kind of error
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
-src/boxes.rs       boxes: make, in (and joining), mark, fork, back, history, list, drop
+src/boxes/mod.rs       a box as it is written down and found: what it stands on, its marks, its lock, list, drop
+src/boxes/making.rs    putting a box up: on an image, on a folder or a copy of one, with an agent in it
+src/boxes/running.rs   a command in a box: what it is given, starting, joining, stopping, what it said
+src/boxes/marks.rs     mark, fork, back, history: a layer sealed by a rename, or a whole copy under Landlock
+src/boxes/stands.rs    the layers a box stands on: how many one mount takes, and a mark stopped midway
+src/boxes/changes.rs   what a box changed between any two of its moments
+src/boxes/asked.rs     what a box asks for and how it is answered, from this side of the desk
 src/together.rs    several layers written out as the one layer that reads the same, for a box with many marks
 src/changed.rs     what a box changed: layers read as an overlay reads them, the files that differ, a patch,
                    and the same written into a folder

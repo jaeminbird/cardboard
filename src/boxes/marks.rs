@@ -1,0 +1,336 @@
+//! Marks, forks and going back: what a box wrote sealed as a layer, or copied whole for a box held by Landlock.
+
+use super::*;
+
+/// Takes out of a system's top what the sandbox put there for itself: the empty files it lays its own over, and the
+/// folders it mounts in or starts commands in, the one the work is shown at among them, where nothing else is in
+/// them.
+pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) {
+    use crate::sandbox::places;
+    let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
+    for file in places::FILES.iter().copied().chain(lists) {
+        let at = top.join(file);
+        if at.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
+            let _ = fs::remove_file(&at);
+        }
+    }
+    let (work, start) = (made.work(), made.start());
+    let own = [Some(work), start.as_deref()].into_iter().flatten().map(|folder| folder.strip_prefix("/").unwrap_or(folder));
+    let of_lists = sandbox::secret::LISTS.iter().filter_map(|list| Path::new(list.trim_start_matches('/')).parent());
+    let mounted = places::FOLDERS.iter().map(Path::new).chain(own).chain(of_lists);
+    let mut folders: Vec<PathBuf> = mounted.flat_map(|f| f.ancestors().map(PathBuf::from)).collect();
+    folders.retain(|f| !f.as_os_str().is_empty());
+    folders.sort_by_key(|f| std::cmp::Reverse(f.components().count()));
+    folders.dedup();
+    for folder in folders {
+        let at = top.join(&folder);
+        if at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !made_anew(&at) {
+            let _ = fs::remove_dir(&at);
+        }
+    }
+}
+
+/// Takes out of a home folder's top the folders the sandbox made there to show the work at, or to start commands
+/// in, where the box put nothing in them.
+pub(super) fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 2]) {
+    let own = shown.into_iter().flatten().filter_map(|folder| folder.strip_prefix("/home/user").ok());
+    let mut folders: Vec<PathBuf> = own.flat_map(|folder| folder.ancestors().map(PathBuf::from)).collect();
+    folders.retain(|folder| !folder.as_os_str().is_empty());
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
+    folders.dedup();
+    for folder in folders {
+        let at = home.join(&folder);
+        if at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !made_anew(&at) {
+            let _ = fs::remove_dir(&at);
+        }
+    }
+}
+
+/// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it.
+pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
+    if found.made.alone() {
+        return seal_whole(found, label);
+    }
+    let dir = &found.dir.clone();
+    let (system, work, home) = (dir.join("system/top"), dir.join("files"), dir.join("home"));
+    without_the_sandboxes_own(&system, &found.made);
+    without_the_place_of_the_work(&home, [Some(found.made.work()), found.made.start().as_deref()]);
+    let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
+    let (has_system, has_work, has_home) = (holds(&system), holds(&work), holds(&home));
+    if !has_system && !has_work && !has_home {
+        return Ok(None);
+    }
+    make_room(found, 1)?;
+    let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
+    let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
+    let kept = layer(&id)?;
+    let during = |e: std::io::Error| format!("{}: {e}", kept.display());
+    let _known = layers_held(false)?;
+    let tops = [(&system, "system", has_system), (&work, "work", has_work), (&home, "home", has_home)];
+    let (label_kept, over) = (label.map(String::from), found.made.at);
+    fs::write(dir.join(SEALING), &id).map_err(|e| format!("{}: {e}", dir.join(SEALING).display()))?;
+    let sealed = (|| -> Result<(), String> {
+        fs::create_dir_all(&kept).map_err(during)?;
+        for (top, part, has) in tops {
+            if has {
+                fs::rename(top, kept.join(part)).map_err(during)?;
+                fs::create_dir(top).map_err(during)?;
+            }
+        }
+        for beside in [dir.join("system/work"), dir.join("work"), dir.join("home-work")] {
+            store::remove(&beside);
+            fs::create_dir_all(&beside).map_err(during)?;
+        }
+        let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&kept).output();
+        let mark = Mark { n, parent: over, layer: id.clone(), when: store::now(), label: label_kept, whole: None };
+        found.made.marks.push(mark);
+        found.made.at = Some(n);
+        save(dir, &found.made)
+    })();
+    if let Err(why) = sealed {
+        found.made.marks.retain(|mark| mark.n != n);
+        found.made.at = over;
+        return Err(match put_back(dir, &found.made) {
+            Ok(()) => format!("{why}. Nothing was sealed: what {} wrote lies where it lay", found.name),
+            Err(e) => format!(
+                "{why}. Nothing was sealed, and what {} wrote could not be put back yet ({e}): it is kept, and is put \
+                 back before the box's next command or mark",
+                found.name
+            ),
+        });
+    }
+    let _ = fs::remove_file(dir.join(SEALING));
+    let record::Changed { written, deleted, paths } = record::changed(&kept, found.made.work());
+    let line =
+        json!({"n": n, "over": over, "label": label, "layer": id, "written": written, "deleted": deleted, "paths": paths});
+    keep(dir, &found.name, "mark", line);
+    Ok(Some(n))
+}
+
+/// What a box that is held by Landlock holds, and what a mark of it keeps of each: the folder in the box, the
+/// folder in the mark's layer, and the file in which the folder is written down as it was at the mark.
+pub(super) const HELD: [(&str, &str, &str); 2] = [("files", "work", BEGAN), ("home", "home", "began-home")];
+
+/// What such a box's folders were written down as when it was last marked, or when it was put up where it has no
+/// mark: its work as the copy that was made of the folder, and its home folder empty.
+pub(super) fn written_down(dir: &Path, made: &Made) -> Result<[Vec<crate::changed::Was>; 2], String> {
+    let last = made.at.and_then(|at| made.marks.iter().find(|mark| mark.n == at));
+    let read = |record: &str| match last {
+        Some(mark) => crate::changed::kept(&layer(&mark.layer)?.join(record)),
+        None if record == BEGAN => crate::changed::kept(&dir.join(BEGAN)),
+        None => Ok(vec![]),
+    };
+    Ok([read(HELD[0].2)?, read(HELD[1].2)?])
+}
+
+/// A mark of a box that is held by Landlock.
+pub(super) fn seal_whole(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
+    use crate::changed;
+    let dir = found.dir.clone();
+    let was = written_down(&dir, &found.made)?;
+    let (mut written, mut deleted) = (vec![], vec![]);
+    for ((folder, ..), was) in HELD.iter().zip(&was) {
+        let at = dir.join(folder);
+        let (new, gone) = changed::since(was, &at)?;
+        let named = |(path, folder): &(PathBuf, bool)| {
+            (format!("{}{}", at.join(path).display(), if *folder { "/" } else { "" }), *folder)
+        };
+        written.extend(new.iter().map(named));
+        deleted.extend(gone.iter().map(named));
+    }
+    if written.is_empty() && deleted.is_empty() && !found.made.marks.is_empty() {
+        return Ok(None);
+    }
+    let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
+    let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
+    let (new, _making) = being_made(&id)?;
+    let copy = HELD.iter().try_for_each(|(folder, part, record)| {
+        let (from, into) = (dir.join(folder), new.join(part));
+        fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+        let down = changed::began(&from)?;
+        copied(&from, &into)?;
+        let (written, gone) = changed::since(&down, &from)?;
+        if !written.is_empty() || !gone.is_empty() {
+            return Err(format!("{} changed while it was copied, though no command runs in the box", from.display()));
+        }
+        changed::keep(&down, &new.join(record))
+    });
+    let known = copy.and_then(|()| layers_held(false));
+    let _known = match known {
+        Ok(known) => known,
+        Err(why) => {
+            store::remove(&new);
+            return Err(format!("{why}. Nothing was marked, and {} holds what it held", found.name));
+        }
+    };
+    let kept = layer(&id)?;
+    if let Err(e) = fs::rename(&new, &kept) {
+        store::remove(&new);
+        return Err(format!("{}: {e}. Nothing was marked, and {} holds what it held", kept.display(), found.name));
+    }
+    let over = found.made.at;
+    let mark = Mark { n, parent: over, layer: id.clone(), when: store::now(), label: label.map(String::from), whole: None };
+    found.made.marks.push(mark);
+    found.made.at = Some(n);
+    if let Err(why) = save(&dir, &found.made) {
+        found.made.marks.retain(|mark| mark.n != n);
+        found.made.at = over;
+        store::remove(&kept);
+        return Err(format!("{why}. Nothing was marked, and {} holds what it held", found.name));
+    }
+    let first = |paths: &[(String, bool)]| paths.iter().take(200).map(|(path, _)| path.clone()).collect::<Vec<_>>();
+    let files = written.iter().filter(|(_, folder)| !folder).count();
+    let paths = json!({"written": first(&written), "deleted": first(&deleted)});
+    let counted = json!({"n": n, "over": over, "label": label, "layer": id, "written": files, "deleted": deleted.len(), "paths": paths});
+    keep(&dir, &found.name, "mark", counted);
+    Ok(Some(n))
+}
+
+/// Gives a box that is held by Landlock what a mark of it holds: its work and its home folder become copies of the
+/// mark's.
+pub(super) fn hold_again(dir: &Path, mark: &Mark) -> Result<(), String> {
+    let kept = layer(&mark.layer)?;
+    let coming = |folder: &str| dir.join(format!("{folder}.coming"));
+    let exchanged = |folder: &str| -> Result<(), String> {
+        let name = |path: &Path| {
+            std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let (one, other) = (name(&dir.join(folder))?, name(&coming(folder))?);
+        // SAFETY: two strings that end in a zero. The 2 is the word for exchanging the two names.
+        match unsafe {
+            libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, one.as_ptr(), libc::AT_FDCWD, other.as_ptr(), 2u32)
+        } {
+            0 => Ok(()),
+            _ => Err(format!("{}: {}", dir.join(folder).display(), std::io::Error::last_os_error())),
+        }
+    };
+    let clear = || HELD.iter().for_each(|(folder, ..)| store::remove(&coming(folder)));
+    let copies = HELD.iter().try_for_each(|(folder, part, _)| {
+        store::remove(&coming(folder));
+        fs::create_dir_all(coming(folder)).map_err(|e| format!("{}: {e}", coming(folder).display()))?;
+        copied(&kept.join(part), &coming(folder))
+    });
+    let put = copies
+        .and_then(|()| exchanged(HELD[0].0))
+        .and_then(|()| exchanged(HELD[1].0).inspect_err(|_| _ = exchanged(HELD[0].0)));
+    clear();
+    put.map_err(|why| format!("{why}. The box holds what it held before"))
+}
+
+/// `cardboard mark NAME [WORDS]`: seals what the box wrote since its last mark.
+pub fn mark(name: &str, label: Option<&str>) -> Result<String, String> {
+    let (mut found, _held) = idle(name, "mark it")?;
+    Ok(match (seal(&mut found, label)?, found.made.at) {
+        (Some(n), _) => format!("{name}@{n}"),
+        (None, Some(at)) => format!("{name}@{at}: nothing has changed since"),
+        (None, None) => format!("{name} has written nothing yet, so there is nothing to mark"),
+    })
+}
+
+/// `cardboard fork NAME NEW`: a second box over the same layers.
+pub fn fork(name: &str, new: &str) -> Result<(), String> {
+    let dir = at(new)?;
+    if dir.join("box.json").exists() {
+        return Err(format!("there is a box called {new} already; `cardboard drop {new}` takes it apart"));
+    }
+    let (mut found, _held) = idle(name, "fork it")?;
+    seal(&mut found, Some(&format!("before the fork to {new}")))?;
+    store::remove(&dir);
+    for part in ["files", "work", "home", "system/top", "system/work"] {
+        fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    if found.made.alone() {
+        let begun = HELD.iter().try_for_each(|(folder, ..)| copied(&found.dir.join(folder), &dir.join(folder)));
+        let begun =
+            begun.and_then(|()| fs::copy(found.dir.join(BEGAN), dir.join(BEGAN)).map(|_| ()).map_err(|e| e.to_string()));
+        if let Err(why) = begun {
+            store::remove(&dir);
+            return Err(format!("{new} could not be given what {name} holds: {why}"));
+        }
+    }
+    let marks = found.made.under().into_iter().cloned().collect();
+    let Made { image, of, shown, frozen, boundary, enters, at, .. } = &found.made;
+    let (image, of, frozen, enters) = (image.clone(), of.clone(), frozen.clone(), enters.clone());
+    let shown = if found.made.alone() { Some(dir.join("files")) } else { shown.clone() };
+    let made = Made { image, of, shown, frozen, boundary: boundary.clone(), enters, made: store::now(), marks, at: *at };
+    save(&dir, &made)?;
+    let mut line = put_up(&made);
+    line["from"] = json!({"box": name, "mark": at});
+    keep(&dir, new, "made", line);
+    keep(&found.dir, name, "forked", json!({"to": new, "mark": at}));
+    Ok(())
+}
+
+/// `cardboard back NAME N`: the box's tops lie over mark N again, or over nothing but the image and the folder for
+/// 0.
+pub fn back(name: &str, n: u32) -> Result<String, String> {
+    let (mut found, _held) = idle(name, "go back")?;
+    if n != 0 && !found.made.marks.iter().any(|m| m.n == n) {
+        return Err(format!("{name} has no mark {n}; `cardboard history {name}` lists its marks"));
+    }
+    if n == 0 && found.made.alone() {
+        return Err(format!(
+            "{name} is held by Landlock, and such a box keeps what it held at each mark and not how it began, unless \
+             it was marked then: `cardboard history {name}` lists its marks, and `cardboard mark` before a box's \
+             first command keeps its beginning as mark 1"
+        ));
+    }
+    let kept = seal(&mut found, Some(&format!("before going back to {n}")))?;
+    if found.made.alone() {
+        let mark = found.made.marks.iter().find(|mark| mark.n == n).cloned();
+        hold_again(&found.dir, &mark.ok_or(format!("{name} has no mark {n}"))?)?;
+    }
+    found.made.at = (n != 0).then_some(n);
+    save(&found.dir, &found.made)?;
+    keep(&found.dir, name, "back", json!({"to": found.made.at}));
+    let before = kept.map_or(String::new(), |k| format!(". What it held before is mark {k}"));
+    Ok(match n {
+        0 => format!("{name} holds what it stood on at first{before}"),
+        n => format!("{name} holds what it held at mark {n}{before}"),
+    })
+}
+
+/// The marks of a box as a program reads them: each with the mark it lies over, and whether the box's tops lie over
+/// it (`here`) or over one that came from it (`under`).
+pub fn marks(name: &str) -> Result<Vec<serde_json::Value>, String> {
+    let found = found(name)?;
+    let under: Vec<u32> = found.made.under().iter().map(|m| m.n).collect();
+    let one = |m: &Mark| {
+        let here = (found.made.at == Some(m.n)).then_some(true);
+        let below = (here.is_none() && under.contains(&m.n)).then_some(true);
+        json!({"n": m.n, "over": m.parent, "when": m.when, "label": m.label, "layer": m.layer, "here": here, "under": below})
+    };
+    Ok(found.made.marks.iter().map(one).collect())
+}
+
+/// A box as a program reads it: what it stands on, the mark its tops lie over, and whether a command runs in it.
+pub fn standing(found: &Found) -> serde_json::Value {
+    let mut line = put_up(&found.made);
+    let running = runs(&found.dir).is_some();
+    line["name"] = json!(found.name);
+    line["made"] = json!(found.made.made);
+    line["at"] = json!(found.made.at);
+    line["marks"] = json!(found.made.marks.len());
+    line["running"] = json!(running.then_some(true));
+    line
+}
+
+/// `cardboard history NAME`: the marks of a box, which of them its tops lie over, and whether it has written since.
+pub fn history(name: &str) -> Result<Vec<String>, String> {
+    let found = found(name)?;
+    let under: Vec<u32> = found.made.under().iter().map(|m| m.n).collect();
+    let mut lines = vec![];
+    for m in &found.made.marks {
+        let here = if found.made.at == Some(m.n) {
+            "*"
+        } else if under.contains(&m.n) {
+            "|"
+        } else {
+            " "
+        };
+        let over = m.parent.map_or("the start".to_string(), |p| format!("mark {p}"));
+        let label = m.label.as_ref().map_or(String::new(), |l| format!("  \"{l}\""));
+        lines.push(format!("{here} {:>3}  {}  over {over}{label}", m.n, m.when));
+    }
+    Ok(lines)
+}
