@@ -258,7 +258,16 @@ static TOOLS: [Tool; 20] = [
         name: "box_answer",
         title: "Answer what a box asks for",
         says: "Answers an asking of a box. A yes gives what was asked for, for as long as the box's command runs.",
-        takes: &[NAME, Takes("asking", "integer", "The number of the asking."), Takes("yes", "boolean", "Yes or no.")],
+        takes: &[
+            NAME,
+            Takes("asking", "integer", "The number of the asking."),
+            Takes("yes", "boolean", "Yes or no."),
+            Takes(
+                "always",
+                "boolean",
+                "With a yes: the box is entered with what was asked for by every command from now on.",
+            ),
+        ],
         needs: &["name", "asking", "yes"],
     },
     Tool {
@@ -468,7 +477,11 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
         }
         "box_answer" => {
-            let answer = if flag("yes")? { "yes" } else { "no" };
+            let answer = match (flag("yes")?, flag("always")?) {
+                (true, true) => "always",
+                (true, false) => "yes",
+                (false, _) => "no",
+            };
             words.extend([
                 "answer".to_string(),
                 named("name")?,
@@ -849,6 +862,8 @@ mod tests {
         assert_eq!(said("box_diff", json!({"name": "a", "from": 1, "to": 3})), Ok("diff a 1 3".to_string()));
         assert_eq!(said("box_take", json!({"name": "a", "into": "/tmp/out"})), Ok("take a --to /tmp/out".to_string()));
         assert_eq!(said("box_answer", json!({"name": "a", "asking": 2, "yes": false})), Ok("answer a 2 no".to_string()));
+        let always = json!({"name": "a", "asking": 3, "yes": true, "always": true});
+        assert_eq!(said("box_answer", always), Ok("answer a 3 always".to_string()));
         assert_eq!(said("box_list", json!({})), Ok("list --json".to_string()));
         assert_eq!(said("machine", json!({})), Ok("machine --json".to_string()));
         assert_eq!(words(tool("box_log"), &given(json!({"name": "a", "last": 5}))).unwrap().last, Some(5));

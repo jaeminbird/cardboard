@@ -224,6 +224,13 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
 - **A yes lasts as long as the command that the box runs:** the one that was started with `--ask`, and the
   commands that join it. The next `cardboard in` starts with what it is given itself. A yes adds one host to the
   list. Nothing is taken off the box, and no command is run outside it.
+- **`always` in place of `yes` holds for the box.** `cardboard answer a1 1 always` gives the command what it asked
+  for, as a yes does, and adds it to what the box is entered with by every command from then on: `--allow HOST`
+  for a host, `--request` for a request, and the limit for more of something, in place of the one the box was
+  entered with before. `cardboard with a1` says what that has come to, and sets it anew. So a box learns what its
+  work needs as the work goes, and the second run asks for nothing the first was given for good. A fork made
+  after that is entered with it too. The use of a value is given to one command and never to a box: it is put in
+  by whoever holds it in their surroundings then, and `always` is refused for it before anything is answered.
 - **What is fixed is not asked about.** A host whose requests are under rules is not opened as a whole, and is
   refused at once: more of it is asked for as a request. So is a host that was refused twice while this command
   ran, a limit or a request that was, and every asking after the fiftieth.
@@ -236,7 +243,7 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
 - **One at a time.** A second asking waits until the first has its answer.
 - **A program answers as a person does.** `cardboard asked NAME --json` prints each asking as one JSON object
   with `n`, `at`, `command`, `for`, `why`, and `host`, or `request`, or `amount` and `has`, or `value` and
-  `hosts`, and `cardboard answer NAME N yes|no` answers it. With `--wait SECONDS` the same command comes back
+  `hosts`, and `cardboard answer NAME N yes|always|no` answers it. With `--wait SECONDS` the same command comes back
   as soon as something is asked, or after that long, or when the box's command is over, so a program that
   started a box is told of an asking without looking again and again.
 - **Every asking that was understood is in [the record](record.md),** with how it ended and who decided.
