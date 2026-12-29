@@ -325,7 +325,8 @@ fn once(words: &[String]) -> Result<i32, String> {
     let alone = before.windows(2).any(|two| two[0] == "--boundary" && two[1] == boxes::LANDLOCK);
     match alone {
         true => _ = sandbox::Cgroups::or_none(Path::new(""))?,
-        false => _ = sandbox::Cgroups::claim()?,
+        false if sandbox::Cgroups::could_be_had() => _ = sandbox::Cgroups::claim(),
+        false => {}
     }
     boxes::clear_passing();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
@@ -1224,7 +1225,7 @@ fn main() {
     }
     std::process::exit(run(&words).unwrap_or_else(|e| {
         eprintln!("cardboard: {e}");
-        4
+        if boxes::lacked() { 3 } else { 4 }
     }));
 }
 

@@ -477,3 +477,24 @@ fn a_box_held_by_landlock_is_marked_forked_and_gone_back_in() {
     let left = fs::read_dir(dir.join("data/cardboard/layers")).map(|layers| layers.count()).unwrap_or(0);
     assert_eq!(left, 0, "a mark's layer was left behind");
 }
+
+/// What somebody meets who runs cardboard inside a container for the first time.
+#[test]
+fn where_namespaces_can_not_be_had_the_other_way_is_named() {
+    let dir = base("lacking");
+    let nowhere = dir.join("nothing-in-it");
+    fs::create_dir(&nowhere).unwrap();
+    let without_bubblewrap = |words: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let o = c.env("PATH", &nowhere).output().unwrap();
+        (err(&o), o.status.code())
+    };
+    for words in [&["make", "a"][..], &["run", "--", "true"]] {
+        let (said, code) = without_bubblewrap(words);
+        assert!(code == Some(3) && said.contains("bubblewrap"), "{words:?}: {code:?} {said}");
+        assert!(said.contains("--boundary landlock") || said.contains("`cardboard machine` says what"), "{said}");
+    }
+    let boxes = dir.join("data/cardboard/boxes");
+    assert_eq!(fs::read_dir(boxes).into_iter().flatten().count(), 0, "a box that could not run was put up");
+}

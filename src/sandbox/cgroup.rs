@@ -76,6 +76,22 @@ impl Cgroups {
         }
     }
 
+    /// Whether a cgroup can be had here, as far as that can be told without asking for one.
+    pub fn could_be_had() -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        let own = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        let own = own
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .map(|own| Path::new(KERNELS).join(own.trim_start_matches('/')));
+        let ours = own.and_then(|own| std::ffi::CString::new(own.as_os_str().as_bytes()).ok()).is_some_and(|own| {
+            // SAFETY: a string that ends in a zero, which the call only reads.
+            unsafe { libc::access(own.as_ptr(), libc::W_OK) == 0 }
+        });
+        let asks = |folder: PathBuf| folder.join("systemd-run").is_file();
+        ours || super::scope::there() || std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(asks))
+    }
+
     /// Whether the groups made of this are cgroups.
     pub fn real(&self) -> bool {
         real(&self.root)

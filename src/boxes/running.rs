@@ -339,12 +339,12 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     }
     let cg = match alone {
         true => {
-            sandbox::landlock::there()?;
+            sandbox::landlock::there().map_err(lacking)?;
             Cgroups::or_none(&dir)?
         }
         false => {
-            let cg = Cgroups::claim()?;
-            sandbox::check()?;
+            let cg = Cgroups::claim().map_err(by_landlock)?;
+            sandbox::check().map_err(by_landlock)?;
             cg
         }
     };

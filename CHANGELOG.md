@@ -5,6 +5,8 @@
 What is there, none of it released yet. cardboard began on 2026-12-27 as a crate in shaketable's repository and
 has been a repository of its own since 2026-12-28.
 
+- Where a box can't be held by namespaces, `cardboard make` says so and puts none up, in place of the first command in
+  it, names `--boundary landlock` where that would do, and ends with 3.
 - `cardboard help COMMAND`, or `--help` after a command, prints what that one takes, and `cardboard` alone the few
   commands to begin with.
 - `cardboard --help` prints what every command takes, and `cardboard --version` the version.

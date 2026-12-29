@@ -55,6 +55,30 @@ pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether something was not done because this machine lacks what it takes.
+static LACKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn lacked() -> bool {
+    LACKING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Notes that this machine lacks something, which is said.
+pub(super) fn lacking(why: String) -> String {
+    LACKING.store(true, std::sync::atomic::Ordering::Relaxed);
+    why
+}
+
+/// What is said where no box can be held by namespaces: why, and the other way where this machine has it.
+pub(super) fn by_landlock(why: String) -> String {
+    lacking(match sandbox::landlock::there() {
+        Ok(_) => format!(
+            "{why}. This machine can hold a box by Landlock: put it up with `--boundary landlock`. `cardboard machine` \
+             says what such a box lacks, and what this machine does"
+        ),
+        Err(_) => format!("{why}. `cardboard machine` says what this machine lacks, and what to do about it"),
+    })
+}
+
 /// What was asked of a box, where nothing speaks against putting it up.
 pub struct Asked {
     /// Landlock alone is to hold it.
@@ -94,7 +118,12 @@ pub fn askable(
             return Err(format!("--boundary landlock does not go with {cant}"));
         }
         not_for_a_box_alone(name, enters)?;
-        sandbox::landlock::there()?;
+        sandbox::landlock::there().map_err(lacking)?;
+    } else {
+        sandbox::check().map_err(by_landlock)?;
+        if !Cgroups::could_be_had() {
+            return Err(by_landlock("this user has no systemd session, which gives a box its cgroup".into()));
+        }
     }
     let of = match of {
         Some(folder) => {

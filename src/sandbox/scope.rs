@@ -125,6 +125,11 @@ fn socket() -> Option<PathBuf> {
     named.into_iter().chain([usual]).map(|dir| dir.join("systemd/private")).find(|socket| socket.exists())
 }
 
+/// Whether there is a systemd of this user's to ask.
+pub fn there() -> bool {
+    socket().is_some()
+}
+
 /// Moves this process into a scope of its own, which it may divide up, and comes back when it is there.
 pub fn enter() -> Result<(), String> {
     let socket = socket().ok_or("this user has no systemd session")?;
