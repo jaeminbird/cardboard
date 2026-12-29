@@ -42,7 +42,8 @@ fix: as it was up to line 41
 ```
 
 - **Keep the checksum where the record is not:** in a ticket, a commit, another machine. Then a line that was changed,
-  added or taken out up to it is found, and it ends with 4 and says where.
+  added or taken out up to it is found, and it ends with 4. It says where, unless it was that line itself or every later checksum was worked
+  out anew.
 - **Without a checksum that was kept it shows little.** Somebody who can write the file can also work every checksum
   out anew. What it finds then is a file that was damaged, or changed by somebody who did not take that trouble.
 - **It says nothing of what came after** the line it was taken from. That the end of a record was cut off is not found.
@@ -53,7 +54,7 @@ fix: as it was up to line 41
 ## The lines
 
 Every line has `after`: the SHA-256 of the line before it without its line break, or of all the text before it where that
-line has no `after`, and in the first line nothing. Lines of an earlier build have none. Every line has `at`, the time in UTC to the thousandth of a second, as `2026-12-28T11:20:00.941Z`, and `what`,
+line has no `after`, and an empty text in the first line. Lines of an earlier build have none. Every line has `at`, the time in UTC to the thousandth of a second, as `2026-12-28T11:20:00.941Z`, and `what`,
 which is one of the kinds below. What has nothing in it is left out of a line: no empty list, no missing value.
 A reader takes a name that is not there as nothing, and passes over kinds and names it does not know, since more
 will come.

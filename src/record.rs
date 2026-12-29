@@ -72,7 +72,25 @@ struct Alone<'a>(&'a fs::File);
 
 impl Alone<'_> {
     fn on(file: &fs::File) -> std::io::Result<Alone<'_>> {
-        file.lock().map(|()| Alone(file))
+        in_time(|| file.try_lock()).map(|()| Alone(file))
+    }
+}
+
+/// How long a lock on a record is waited for. cardboard holds one for as long as one line takes to write.
+const WAITS: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Takes a lock as soon as it can be had, and gives up after a while: whoever can read a file can hold a lock on it.
+fn in_time(lock: impl Fn() -> Result<(), fs::TryLockError>) -> std::io::Result<()> {
+    let began = std::time::Instant::now();
+    loop {
+        match lock() {
+            Ok(()) => return Ok(()),
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+            Err(fs::TryLockError::WouldBlock) if began.elapsed() > WAITS => {
+                return Err(std::io::Error::other("another program holds a lock on it; end that program, and try again"));
+            }
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_micros(200)),
+        }
     }
 }
 
@@ -112,9 +130,9 @@ fn before(file: &fs::File, long: u64) -> std::io::Result<(String, bool)> {
 }
 
 /// The text of a record, with no line in it that is half written.
-fn text(record: &Path) -> std::io::Result<Vec<u8>> {
+pub fn text(record: &Path) -> std::io::Result<Vec<u8>> {
     let mut file = fs::File::open(record)?;
-    file.lock_shared()?;
+    in_time(|| file.try_lock_shared())?;
     let mut text = vec![];
     std::io::Read::read_to_end(&mut file, &mut text).map(|_| text)
 }

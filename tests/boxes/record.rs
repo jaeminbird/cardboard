@@ -155,6 +155,14 @@ fn a_box_keeps_one_record_of_what_it_did() {
         let (text, code) = said(&words);
         assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
     }
+    // Another program that holds a lock on the record holds a command up for a while and not for good, and it is said.
+    let record = dir.join("data/cardboard/boxes/a/record.jsonl");
+    let holder = fs::File::open(&record).unwrap();
+    holder.lock_shared().unwrap();
+    let (why, code) = probe("a", &["there", "/work/one"]);
+    assert!(code == Some(4) && why.contains("another program holds a lock on it"), "{why}");
+    std::mem::drop(holder);
+    assert_eq!(probe("a", &["there", "/work/one"]).1, Some(0));
     // A record outlives its box where a folder for it is named, and is laid over nothing that is there.
     let (sum, records) = (said(&["log", "a", "--check"]).0, dir.join("records"));
     fs::create_dir(&records).unwrap();

@@ -364,9 +364,8 @@ fn records(boxes: &[(PathBuf, fs::File)], into: &Path) -> Result<(), String> {
         let during = |e: std::io::Error| format!("{}: {e}, so nothing was taken apart", to.display());
         let mut new = fs::OpenOptions::new().write(true).create_new(true).open(&to).map_err(during)?;
         written.push(to.clone());
-        let mut old = fs::File::open(record::file(dir)).map_err(during)?;
-        old.lock_shared().map_err(during)?;
-        std::io::copy(&mut old, &mut new).and_then(|_| new.sync_all()).map_err(during)
+        let text = record::text(&record::file(dir)).map_err(during)?;
+        std::io::Write::write_all(&mut new, &text).and_then(|()| new.sync_all()).map_err(during)
     });
     done.inspect_err(|_| {
         for file in &written {
