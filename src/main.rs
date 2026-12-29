@@ -564,11 +564,10 @@ fn taken_out(
         if !into.is_dir() {
             return Err(format!("{} is no folder; make it first, and the box's work is written into it", into.display()));
         }
-        let elsewhere = changes.into_another(&into)?;
         let sorted = || -> Result<_, String> {
+            let going = changes.as_they_go(&into)?;
             let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
-            for (change, of) in cardboard::changed::of_git(elsewhere.as_ref().unwrap_or(&changes.work), &changes.goes(&into))
-            {
+            for (change, of) in cardboard::changed::of_git(going.as_ref().unwrap_or(&changes.work), &changes.goes(&into)) {
                 match of {
                     cardboard::changed::OfGit::Torn(why) if !git_settings => {
                         let path = cardboard::record::as_typed(&[change.path.display().to_string()]);
@@ -588,10 +587,12 @@ fn taken_out(
         };
         let (left, kept, work) = sorted()?;
         let still = || {
-            let (left_now, kept_now, _) = sorted()?;
-            match left_now == left && kept_now == kept {
+            let (left_now, kept_now, work_now) = sorted()?;
+            let paths =
+                |work: &[cardboard::changed::Change]| -> Vec<_> { work.iter().map(|one| one.path.clone()).collect() };
+            match left_now == left && kept_now == kept && paths(&work_now) == paths(&work) {
                 true => Ok(()),
-                false => Err("nothing was written, since git was used in the folder meanwhile: take again".to_string()),
+                false => Err("nothing was written, since the folder was changed meanwhile: take again".to_string()),
             }
         };
         let (written, deleted) = cardboard::changed::take(&work, &into, &still)?;
@@ -613,9 +614,7 @@ fn taken_out(
                 eprintln!("{path} is neither a file nor a link, and was not taken");
             }
         }
-        if elsewhere.is_none() {
-            changes.taken(&into, &work, &left.into_iter().chain(kept).collect())?;
-        }
+        changes.taken(&into, &work, &left.into_iter().chain(kept).collect())?;
         Ok((into, written, deleted))
     })
 }

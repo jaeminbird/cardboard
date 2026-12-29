@@ -278,7 +278,8 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   taken, as with submodules of its own, its files are taken and its `.git` is left out and named.
 - **What you committed meanwhile is not written over.** Where you committed, stashed or moved a branch in the folder and
   the box did not know of it, a take that would move that branch writes nothing and says so. The box knows of a commit
-  when it is in the box's own reflog, so without reflogs it refuses more often. To have both, bring the box's work over
+  when it is in the box's own reflog, so without reflogs it refuses more often. After `cardboard back` it knows what it
+  knew at that mark, so that work which you took from it after the mark counts as yours. To have both, bring the box's work over
   with `cardboard diff NAME | git apply --3way`. What you staged since stays where the box itself committed nothing, and
   then what the box staged is not taken; where it did commit, the box's index is written, and your files stay.
 - **Commits and worktrees are never deleted.** When the box ran `git gc` or `git worktree prune`, your folder keeps what

@@ -559,7 +559,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 assert!(cardboard(dir, &words).status.success());
                 inside(&other, "rm -rf part");
                 sh(&repo.join("part"), &commit("own"));
-                take(&[&other], Some("was gone on with in your folder"));
+                take(&[&other], Some("may hold what the box does not know"));
                 assert_eq!(sh(&repo.join("part"), "git log -1 --format=%s"), "own");
 
                 let (name, repo) = put_up("detached");
@@ -578,6 +578,54 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                     inside(&name, "echo box > new; git add new");
                     take(&[&name], None);
                     assert_eq!(sh(&repo, "git status --porcelain"), "A  own\n?? new", "{kind}");
+                }
+
+                let (name, repo) = put_up("looked-at");
+                inside(&name, "echo box > new; git add new; git tag v1; git branch another");
+                sh(&repo, "touch -d 2001-01-01 a b; git status > /dev/null");
+                take(&[&name], None);
+                assert_eq!(sh(&repo, "git status --porcelain"), "A  new", "{kind}: git looked at the folder meanwhile");
+
+                let (name, repo) = put_up("tagged");
+                if kind != "plain" {
+                    sh(&repo, "echo own > own; git add own");
+                    inside(&name, "echo box > new; git add new; git tag v1; git branch another");
+                    take(&[&name], None);
+                    assert_eq!(sh(&repo, "git status --porcelain; git tag"), "A  own\n?? new\nv1", "{kind}");
+                }
+
+                let (name, repo) = put_up("less");
+                sh(&repo, "git init -q part; cd part; git commit -q --allow-empty -m p");
+                let other = format!("{name}-2");
+                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                words.extend(&more);
+                assert!(cardboard(dir, &words).status.success());
+                inside(&other, "echo box > new");
+                assert!(cardboard(dir, &["mark", &other]).status.success());
+                inside(&other, "rm -rf part; git branch -D old");
+                take(&[&other, "1"], None);
+                assert!(!repo.join("part/.git/HEAD").exists() && sh(&repo, "git branch") == "* main", "{kind}");
+
+                let (name, repo) = put_up("tag-from-a-mark");
+                inside(&name, &commit("one"));
+                assert!(cardboard(dir, &["mark", &name]).status.success());
+                inside(&name, "git tag v1; git branch -D old");
+                take(&[&name, "1"], Some("names a commit that your folder would not have"));
+                take(&[&name], None);
+                sh(&repo, "git gc -q --prune=now");
+                inside(&name, "git tag v2");
+                take(&[&name, "1"], None);
+                assert_eq!(sh(&repo, "git tag | tr '\\n' ' '"), "v1 v2", "{kind}");
+                whole(&repo);
+
+                let (name, repo) = put_up("stands-on");
+                inside(&name, "git branch topic");
+                take(&[&name], None);
+                sh(&repo, "git checkout -q topic");
+                if kind != "plain" {
+                    inside(&name, "git branch -D topic");
+                    take(&[&name], Some("is the branch that your folder is on"));
+                    assert_eq!(sh(&repo, "git log -1 --format=%s"), "b");
                 }
 
                 let (name, repo) = put_up("back");
@@ -707,5 +755,95 @@ fn a_repository_fetched_into_the_work_does_not_hold_up_the_rest() {
         let o = cardboard(&dir, &["take", kind]);
         assert!(o.status.success(), "{kind}, once it was taken: {}", err(&o));
         assert_eq!(sh(&repo, "git log -1 --format=%s main"), "later");
+    }
+}
+
+/// What a box undid after a take is undone in the folder by the next one, in every kind of box, and what somebody made
+/// of such a file in the folder meanwhile is left alone where the box stands on a copy.
+#[test]
+fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
+    let dir = base("put-back");
+    for (kind, more) in [("plain", vec![]), ("frozen", vec!["--frozen"]), ("landlock", vec!["--boundary", "landlock"])] {
+        let repo = dir.join(format!("{kind}-repo"));
+        let sh = |words: &str| {
+            let o = Command::new("sh").args(["-c", words]).current_dir(&repo).output().unwrap();
+            assert!(o.status.success(), "{words}: {}", err(&o));
+            out(&o).trim().to_string()
+        };
+        fs::create_dir_all(&repo).unwrap();
+        sh("echo f > f; echo h > h; echo m > m; ln -s f l; git init -q -b main .");
+        let mut words = vec!["make", kind, "--of", repo.to_str().unwrap()];
+        words.extend(more);
+        assert!(cardboard(&dir, &words).status.success());
+        let step = |does: &str| {
+            let o = cardboard(&dir, &["in", kind, "--", "sh", "-c", does]);
+            assert!(o.status.success(), "{kind}: {}", err(&o));
+            let o = cardboard(&dir, &["take", kind]);
+            assert!(o.status.success(), "{kind}: {}", err(&o));
+        };
+        let holds = "cat f; cat g h k 2> /dev/null; readlink l; test -x m && echo runs; cat .git/HEAD";
+        let first = sh(holds);
+        step("echo new > f; echo g > g; echo k > k; rm h; ln -sf m l; git symbolic-ref HEAD refs/heads/other");
+        assert_eq!(sh(holds), "new\ng\nk\nm\nref: refs/heads/other", "{kind}");
+        step("echo f > f; rm g k; echo h > h; ln -sf f l; git symbolic-ref HEAD refs/heads/main");
+        assert_eq!(sh(holds), first, "{kind}");
+        step("echo again > f; echo g > g");
+        assert_eq!(sh("cat f g"), "again\ng", "{kind}");
+        // A folder that became a file or a link, a file that became a folder, and a name that is no text.
+        sh("mkdir -p d; echo a > d/a");
+        step("mkdir -p e; echo a > e/a; echo x > x; touch \"$(printf 'caf\\351')\"");
+        step("rm -r e x; ln -s f e; mkdir x; echo a > x/a");
+        assert_eq!(sh("readlink e; cat x/a; ls | wc -l"), sh("echo f; echo a; ls | wc -l"), "{kind}");
+        step("rm -r e x; mkdir e; echo a > e/a; echo x > x");
+        assert_eq!(sh("cat e/a x"), "a\nx", "{kind}");
+        if kind == "frozen" {
+            step("rm -r m l; mkdir m; echo a > m/a; mkdir l; echo a > l/a");
+            step("rm -r m l; echo m > m; ln -s f l; chmod 644 m");
+            assert_eq!(sh("cat m; readlink l"), "m\nf", "a file and a link became folders and files again");
+            step("rm m; mkdir m; echo a > m/a");
+            sh("echo mine > m/mine");
+            step("rm -r m; echo m > m; chmod 644 m");
+            assert_eq!(sh("cat m/mine"), "mine");
+            sh("rm -rf m; echo m > m; chmod 644 m");
+            // A repository that the box made and deleted, which somebody went on with in the folder.
+            let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com
+                       export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com";
+            for part in ["part", "other", "switched", "looked"] {
+                step(&format!("{who}; git init -q -b main {part}; cd {part}; echo p > p; git add p; git commit -qm p"));
+            }
+            sh(&format!("{who}; cd part; echo own > own; git add own; git commit -qm own"));
+            sh(&format!("{who}; cd switched; git switch -q -c mine; echo own > own; git add own; git commit -qm own"));
+            sh("cd looked; git checkout -q --detach");
+            step("rm -rf part other switched looked");
+            let module =
+                "git init -q --separate-git-dir .git/modules/held held; cd held; echo p > p; git add p; git commit -qm p";
+            let does = format!("{who}; mkdir -p .git/modules; {module}; rm .git");
+            assert!(cardboard(&dir, &["in", kind, "--", "sh", "-c", &does]).status.success());
+            assert!(cardboard(&dir, &["take", kind, "--git-settings"]).status.success());
+            sh(&format!("{who}; export GIT_DIR=.git/modules/held; git commit -q --allow-empty -m own"));
+            step("rm -rf .git/modules/held held");
+            assert_eq!(
+                sh(
+                    "git --git-dir=.git/modules/held log --format=%s; git --git-dir=.git/modules/held fsck 2>&1 | grep -c missing; true"
+                ),
+                "own\np\n0"
+            );
+            for at in ["switched", "looked"] {
+                assert_eq!(
+                    sh(&format!("cd {at}; git log --format=%s main; git fsck 2>&1 | grep -c missing; cat p")),
+                    "p\n0\np"
+                );
+            }
+            assert_eq!(
+                sh("cd part; git log --format=%s; git fsck 2>&1 | grep -c missing; git status --porcelain; ls"),
+                "own\np\n0\nown\np"
+            );
+            assert!(!repo.join("other/.git/HEAD").exists() && !repo.join("other/p").exists());
+            sh("echo mine > f; echo mine > g");
+            step("echo f > f; rm g");
+            assert_eq!(sh("cat f g"), "mine\nmine");
+        }
+        step("true");
+        assert!(cardboard(&dir, &["drop", kind]).status.success());
     }
 }
