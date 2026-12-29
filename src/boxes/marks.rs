@@ -263,9 +263,8 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
             return Err(format!("{new} could not be given what {name} holds: {why}"));
         }
     }
-    if let Ok(when) = fs::metadata(found.dir.join(AGREED)).and_then(|is| is.modified()) {
-        let agreed = fs::File::create(dir.join(AGREED)).and_then(|file| file.set_modified(when));
-        agreed.map_err(|e| format!("{}: {e}", dir.display()))?;
+    if let Some(agreed) = changes::Agreed::of(&found.dir) {
+        agreed.keep(&dir)?;
     }
     let marks = found.made.under().into_iter().cloned().collect();
     let Made { image, of, shown, frozen, boundary, enters, at, .. } = &found.made;
@@ -351,6 +350,9 @@ pub fn back(name: &str, n: u32) -> Result<String, String> {
     if found.made.alone() {
         let mark = found.made.marks.iter().find(|mark| mark.n == n).cloned();
         hold_again(&found.dir, &mark.ok_or(format!("{name} has no mark {n}"))?)?;
+    }
+    if let Some(agreed) = changes::Agreed::of(&found.dir) {
+        changes::Agreed { since: agreed.first, first: agreed.first, gave: Default::default() }.keep(&found.dir)?;
     }
     found.made.at = (n != 0).then_some(n);
     save(&found.dir, &found.made)?;

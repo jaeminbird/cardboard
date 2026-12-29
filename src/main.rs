@@ -565,24 +565,36 @@ fn taken_out(
             return Err(format!("{} is no folder; make it first, and the box's work is written into it", into.display()));
         }
         let elsewhere = changes.into_another(&into)?;
-        let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
-        for (change, of) in cardboard::changed::of_git(elsewhere.as_ref().unwrap_or(&changes.work), &changes.goes(&into)) {
-            match of {
-                cardboard::changed::OfGit::Torn(why) if !git_settings => {
-                    let path = cardboard::record::as_typed(&[change.path.display().to_string()]);
-                    return Err(format!(
-                        "nothing was written, since your repository would lose something or be left in pieces: {path} \
-                         {why}. Finish or undo that in the box, or bring the work over without its commits: `cardboard \
-                         diff {name}` writes it as a patch. `cardboard take {name} --git-settings` takes all of it as \
-                         it is, so look at it first"
-                    ));
+        let sorted = || -> Result<_, String> {
+            let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
+            for (change, of) in cardboard::changed::of_git(elsewhere.as_ref().unwrap_or(&changes.work), &changes.goes(&into))
+            {
+                match of {
+                    cardboard::changed::OfGit::Torn(why) if !git_settings => {
+                        let path = cardboard::record::as_typed(&[change.path.display().to_string()]);
+                        return Err(format!(
+                            "nothing was written, since your repository would lose something or be left in pieces: {path} \
+                             {why}. Finish or undo that in the box, or bring the work over without its commits: `cardboard \
+                             diff {name}` writes it as a patch. `cardboard take {name} --git-settings` takes all of it as \
+                             it is, so look at it first"
+                        ));
+                    }
+                    cardboard::changed::OfGit::Kept => kept.push(change.path.clone()),
+                    cardboard::changed::OfGit::Left if !git_settings => left.push(change.path.clone()),
+                    _ => work.push(change.clone()),
                 }
-                cardboard::changed::OfGit::Kept => kept.push(change.path.clone()),
-                cardboard::changed::OfGit::Left if !git_settings => left.push(change.path.clone()),
-                _ => work.push(change.clone()),
             }
-        }
-        let (written, deleted) = cardboard::changed::take(&work, &into)?;
+            Ok((left, kept, work))
+        };
+        let (left, kept, work) = sorted()?;
+        let still = || {
+            let (left_now, kept_now, _) = sorted()?;
+            match left_now == left && kept_now == kept {
+                true => Ok(()),
+                false => Err("nothing was written, since git was used in the folder meanwhile: take again".to_string()),
+            }
+        };
+        let (written, deleted) = cardboard::changed::take(&work, &into, &still)?;
         let told = left.iter().filter(|path| path.extension().is_none_or(|kind| kind != "sample"));
         let told: std::collections::BTreeSet<_> = told.map(|path| cardboard::changed::left_as(path, &into)).collect();
         if !told.is_empty() {
@@ -602,7 +614,7 @@ fn taken_out(
             }
         }
         if elsewhere.is_none() {
-            changes.taken(&into, &[left, kept].concat())?;
+            changes.taken(&into, &work, &left.into_iter().chain(kept).collect())?;
         }
         Ok((into, written, deleted))
     })
