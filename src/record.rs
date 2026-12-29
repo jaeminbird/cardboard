@@ -5,7 +5,7 @@ use crate::store;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -239,13 +239,15 @@ pub fn follow(record: &Path, each: &mut dyn FnMut(&str) -> bool, still: &dyn Fn(
     let mut file = fs::File::open(record).map_err(said)?;
     let which = |is: fs::Metadata| (is.dev(), is.ino());
     let its = which(file.metadata().map_err(said)?);
-    let mut held = vec![];
+    let mut at = 0;
     loop {
         let there = fs::metadata(record).is_ok_and(|is| which(is) == its);
-        file.read_to_end(&mut held).map_err(said)?;
-        let whole = held.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
-        let lines: Vec<u8> = held.drain(..whole).collect();
-        for line in String::from_utf8_lossy(&lines).lines().filter(|line| !line.trim().is_empty()) {
+        let mut new = vec![];
+        file.seek(std::io::SeekFrom::Start(at)).and_then(|_| file.read_to_end(&mut new)).map_err(said)?;
+        let whole = new.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
+        new.truncate(if there { whole } else { new.len() });
+        at += new.len() as u64;
+        for line in String::from_utf8_lossy(&new).lines().filter(|line| !line.trim().is_empty()) {
             if !each(line) {
                 return Ok(());
             }

@@ -268,12 +268,12 @@ fn says(line: &str) -> bool {
     writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
 }
 
-/// Whether somebody may still read what goes to standard output: a pipe whose other end is closed says so.
+/// Whether somebody may still read what goes to standard output: a pipe or a socket whose other end is closed says so.
 fn heard() -> bool {
     let mut out = [libc::pollfd { fd: 1, events: 0, revents: 0 }];
     // SAFETY: the one entry is this function's own.
     unsafe { libc::poll(out.as_mut_ptr(), 1, 0) };
-    out[0].revents & (libc::POLLERR | libc::POLLNVAL) == 0
+    out[0].revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP) == 0
 }
 
 /// One line for a program that reads what this one lists: an object as JSON, without what has nothing in it.

@@ -325,13 +325,14 @@ impl Stand {
             let all = Stand::processes(dir);
             if all != seen && dir.join("keeper").exists() {
                 let firsts = all.iter().filter(|pid| first_of_its_own(**pid)).map(|pid| format!("{}\n", Stand::known(*pid)));
-                let now: String = firsts.collect();
-                if now != inner && fs::write(dir.join("inner"), &now).is_ok() {
-                    inner = now;
+                let new: String = firsts.filter(|one| !inner.contains(one.as_str())).collect();
+                if !new.is_empty() {
+                    inner.push_str(&new);
+                    let _ = fs::write(dir.join("inner"), &inner);
                 }
             }
-            let within =
-                number("memory.max").is_none_or(|most| all.iter().map(|pid| holds_at_most(*pid)).sum::<u64>() <= most);
+            let within = number("memory.max")
+                .is_none_or(|most| all.iter().map(|pid| holds_at_most(*pid)).sum::<u64>() <= most / 8 * 7);
             let has_more = |most: &str, has: u64| number(most).is_some_and(|most| has > most);
             let event = if has_more("pids.max", all.len() as u64) {
                 Some(("pids.events", "max 1"))
@@ -569,9 +570,10 @@ impl Stand {
             return Stand::family(heads, besides);
         }
         let (mut family, mut next): (Vec<u32>, Vec<u32>) = (vec![], heads.to_vec());
+        let mut seen: std::collections::HashSet<u32> = heads.iter().copied().collect();
         while let Some(parent) = next.pop() {
             for child in Stand::children(parent) {
-                if !heads.contains(&child.pid) && !besides.contains(&(child.pid, child.began)) {
+                if !besides.contains(&(child.pid, child.began)) && seen.insert(child.pid) {
                     family.extend(child.lives.then_some(child.pid));
                     next.push(child.pid);
                 }
@@ -586,7 +588,7 @@ impl Stand {
         let listed = threads.filter_map(|thread| fs::read_to_string(thread.path().join("children")).ok());
         let listed: Vec<u32> =
             listed.flat_map(|all| all.split(' ').filter_map(|n| n.parse().ok()).collect::<Vec<_>>()).collect();
-        listed.into_iter().filter_map(One::of).collect()
+        listed.into_iter().filter_map(One::of).filter(|one| one.parent == of).collect()
     }
 
     /// Every process that one of `heads` started, or that such a process started, and so on, that has not ended: but
@@ -754,7 +756,8 @@ pub struct Uses {
     /// In bytes, without what the kernel keeps of files and would give back.
     pub memory: u64,
     pub processes: u64,
-    /// The processor time of all that ran in it, in thousandths of a second.
+    /// The processor time of all that ran in it, in thousandths of a second: without a cgroup, less what a command
+    /// that joined and is over had used.
     pub cpu_ms: u64,
 }
 

@@ -385,8 +385,8 @@ line, with what has nothing in it left out:
 | `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `at` (the mark its tops lie over), `marks`, and `running` while a command runs in it |
 | `cardboard history NAME --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
 | `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
-| `cardboard usage [NAME...] --json` | box that runs a command: `name`, `memory_mb` and `processes` with `of_memory_mb` and `of_processes`, what it may have, `cpu_seconds` since its command began, and `disk_mb`, what it holds that no mark has sealed. Memory is without what the kernel keeps of files |
-| `cardboard log NAME --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is dropped |
+| `cardboard usage [NAME...] --json` | box that runs a command: `name`, `memory_mb` and `processes` with `of_memory_mb` and `of_processes`, what it may have, `cpu_seconds` since its command began, and `disk_mb`, what it holds that no mark has sealed, which for a box held by Landlock is its whole copy. Memory is without what the kernel keeps of files. [Without a cgroup](boundary.md#where-no-cgroup-is-to-be-had) `cpu_seconds` leaves out commands that joined and are over |
+| `cardboard log NAME --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is dropped or nobody reads any more |
 | `cardboard asked NAME --json [--wait SECONDS \| --follow]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one; with `--follow`, each once as it comes, until the box's command ends |
 | `cardboard image list --json` | image: `name`, `made`, `from`, `checksum` |
 | `cardboard machine --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `{"boxes": true}` or `false` |

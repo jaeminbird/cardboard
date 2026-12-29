@@ -776,6 +776,12 @@ fn askings_and_the_record_are_followed_as_they_come() {
     let (mut unread, some) = follows(&["log", "a", "--follow"]);
     drop(some);
     assert!(unread.wait().unwrap().success(), "nobody reads it");
+    let (reads, writes) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut c = Command::new(&built().0);
+    c.args(["log", "a", "--follow"]).env("XDG_DATA_HOME", dir.join("data")).stdout(std::os::fd::OwnedFd::from(writes));
+    let mut unread = c.spawn().unwrap();
+    drop((c, reads));
+    assert!(unread.wait().unwrap().success(), "nobody reads the socket it writes to");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
     assert!(lines.next().is_none() && log.wait().unwrap().success());
     for (words, why) in [
