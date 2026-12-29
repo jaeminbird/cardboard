@@ -129,6 +129,9 @@ has been a repository of its own since 2026-12-28.
   its processes there, which is said when a limit is asked for. Its copy of the folder is made by cardboard
   itself and as whoever makes it, so that root, having given up its rights, can write to it, and so that it is
   made the same where `cp` is BusyBox's.
+- The record says of a command that nothing limited its memory or its processes, where a box ran with no cgroup.
+  It said 1,024 MB and 256 processes, which nothing kept.
+- `box_make` of the MCP server takes `with`: what the box is entered with by every command.
 - The copy that `cardboard make --frozen` stands a box on is made by cardboard itself, and no longer by `cp` with
   options that only GNU's has. It carries files, links, folders and pipes with their modes and times, and not
   that two names were one file, nor extended attributes.

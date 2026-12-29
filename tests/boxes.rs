@@ -2753,7 +2753,15 @@ fn with_no_cgroup(test: &str, warden: bool) {
     assert_eq!(said(&["make", "a", "--of", folder.to_str().unwrap(), "--boundary", "landlock"]).1, Some(0));
     assert_eq!(sh("cat said && echo by the box > made && cat made"), ("from the folder\nby the box".to_string(), Some(0)));
     assert_eq!(sh("exit 7").1, Some(7));
-    // Nothing holds it to an amount of anything, and that is said and not passed over.
+    // Nothing holds it to an amount of anything. The record says so of each command, and names no limit that
+    // nothing kept. A limit that is asked for is refused, and not passed over.
+    let (record, _) = said(&["log", "a"]);
+    assert!(
+        record.lines().any(|line| line.contains("exit 7") && line.contains("with nothing to limit its memory")),
+        "{record}"
+    );
+    let (lines, _) = said(&["log", "a", "--json"]);
+    assert!(lines.contains("\"unlimited\":true") && !lines.contains("\"memory_mb\":1024"), "{lines}");
     for option in ["--memory", "--processes", "--cpus"] {
         let (text, code) = said(&["in", "a", option, "2", "--", "true"]);
         assert!(code == Some(4) && text.contains("this machine gives a no cgroup") && text.contains(option), "{text}");

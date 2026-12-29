@@ -107,6 +107,11 @@ static TOOLS: [Tool; 20] = [
                 "Stand on a copy of the folder as it is now: what changes in the folder later is not seen.",
             ),
             Takes(
+                "with",
+                "strings",
+                "What the box is entered with by every command, as options are written, one word each: [\"--allow\", \"api.example.com\", \"--memory\", \"4096\"]. box_run then needs none of them.",
+            ),
+            Takes(
                 "agent",
                 "string",
                 "A box with an agent in it: `claude`, or the path of a file that describes another. The box stands on the agent's image, is entered with the hosts the agent talks to, and has the agent installed.",
@@ -362,6 +367,8 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             if let Some(agent) = text("agent")? {
                 words.extend(["--agent".to_string(), agent]);
             }
+            // What the box is entered with by every command, as the options of `cardboard in` are written.
+            words.extend(list("with")?);
         }
         "box_run" | "box_start" => {
             let verb = if tool.name == "box_run" { "in" } else { "start" };
