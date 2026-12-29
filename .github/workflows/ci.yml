@@ -206,12 +206,14 @@ jobs:
               test "$(cardboard in a -- cat said)" = here
               cardboard in a -- sh -c "echo by the box > made"
               cardboard changed a | grep -q "added .*/made"
-              # Nothing of the container outside its copy, no right in the kernel, and no limit that is not kept.
+              # Nothing of the container outside its copy, no right in the kernel, and no more processes than it may have.
               no cardboard in a -- cat /held/said
               no cardboard in a -- cat /etc/shadow
               no cardboard in a -- sh -c "echo x > /held/x || echo x > /root/x"
               cardboard in a -- grep CapEff /proc/self/status | grep -q "0000000000000000"
-              no cardboard in a --memory 64 -- true
+              no cardboard in a --cpus 1 -- true
+              no cardboard in a --processes 10 -- sh -c "for n in \$(seq 40); do sleep 20 & done; wait"
+              sleep 0.5; no pgrep -x sleep
               # What a command started ends with it, also what left its session, and a stop ends the rest.
               cardboard in a -- sh -c "(setsid sleep 400 > /dev/null 2>&1 &); sleep 0.3"
               sleep 0.5; no pgrep -x sleep
@@ -220,6 +222,29 @@ jobs:
               cardboard stop a
               sleep 0.5; no pgrep -x sleep
               cardboard drop a'
+      # A machine with no systemd, for a box in namespaces: a container that may make them.
+      - name: A box in namespaces is put up where there is no systemd
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          docker run --rm --privileged --network none --tmpfs /boxes:mode=1777,exec -e XDG_DATA_HOME=/boxes \
+            -v "$cardboard":/usr/local/bin/cardboard:ro -v "$(command -v bwrap)":/usr/bin/bwrap:ro \
+            -v "$RUNNER_TEMP/held":/held:ro "$LIBRARY"/ubuntu:26.04 bash -ec '
+              no() { if "$@" > /dev/null 2>&1; then echo "this went through, and should not have: $*"; exit 1; fi; }
+              left() { sleep 0.3; grep -lz "^sleep" /proc/[0-9]*/cmdline 2> /dev/null | wc -l; }
+              export CARDBOARD_CGROUP=none
+              cardboard make a --of /held
+              test "$(cardboard in a -- cat said)" = here
+              cardboard in a -- sh -c "echo by the box > made; (setsid sleep 400 > /dev/null 2>&1 &); sleep 0.3"
+              test "$(left)" = 0
+              no cardboard in a --processes 10 -- sh -c "for n in \$(seq 40); do sleep 20 & done; wait"
+              test "$(left)" = 0
+              cardboard start a -- sh -c "sleep 300 & sleep 300"; sleep 0.5
+              test "$(cardboard in a -- cat made)" = "by the box"
+              cardboard stop a
+              test "$(left)" = 0
+              cardboard drop a
+              # And where its boxes would lie over the container itself, it says what to do.
+              XDG_DATA_HOME=/tmp/boxes cardboard make a 2>&1 | tee /dev/stderr | grep -q "a folder on a volume"'
   # The oldest Rust that Cargo.toml promises to build with.
   oldest-rust:
     runs-on: ubuntu-26.04

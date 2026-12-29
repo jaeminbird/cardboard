@@ -85,6 +85,50 @@ pub(super) fn by_landlock(why: String) -> String {
     })
 }
 
+/// Whether a sandbox starts here with its files over others in this store, tried once and then known by what it
+/// depends on.
+fn starts_here() -> Result<(), String> {
+    let store = store::home()?;
+    let maker = sandbox::maker()?;
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let on = std::os::unix::fs::MetadataExt::dev(&fs::metadata(&store).map_err(|e| format!("{}: {e}", store.display()))?);
+    let known = crate::kept::cache().ok().map(|cache| {
+        cache.join(format!("starts-{}", crate::kept::hash((&maker.program, &maker.version, kernel, &store, on))))
+    });
+    if known.as_ref().is_some_and(|known| known.exists()) {
+        return Ok(());
+    }
+    let tried = store.join(format!(".starts-{}", std::process::id()));
+    let starts = sandbox::probe(Some(&tried));
+    store::remove(&tried);
+    if let Err(why) = starts {
+        let itself_over = on_an_overlay(&store);
+        return Err(match itself_over && sandbox::probe(None).is_ok() {
+            true => format!(
+                "cardboard keeps its boxes in {}, which lies on the file system of a container, and no box can lie over that: \
+                 set XDG_DATA_HOME to a folder on a volume",
+                store.display()
+            ),
+            false => by_landlock(format!("no sandbox starts here: {}", why.trim_end_matches('.'))),
+        });
+    }
+    if let Some(known) = known {
+        let _ = known.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&known, ""));
+    }
+    Ok(())
+}
+
+/// Whether a folder lies on an overlay.
+fn on_an_overlay(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(folder) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else { return false };
+    // SAFETY: a string that ends in a zero, and room for the answer, which is read only when it was given.
+    unsafe {
+        let mut is = std::mem::zeroed::<libc::statfs>();
+        libc::statfs(folder.as_ptr(), &raw mut is) == 0 && is.f_type as u64 == 0x794c_7630
+    }
+}
+
 /// What was asked of a box, where nothing speaks against putting it up.
 pub struct Asked {
     /// Landlock alone is to hold it.
@@ -127,6 +171,7 @@ pub fn askable(
         sandbox::landlock::there().map_err(lacking)?;
     } else {
         sandbox::check().map_err(by_landlock)?;
+        starts_here()?;
     }
     let of = match of {
         Some(folder) => {

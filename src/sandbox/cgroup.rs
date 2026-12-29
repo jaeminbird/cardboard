@@ -79,12 +79,24 @@ impl Cgroups {
     /// For a box in namespaces: a cgroup, and a folder in `keep` to stand in for one where this machine has none to
     /// give, or where that was asked for.
     pub fn for_a_box(keep: &Path) -> Result<Cgroups, String> {
-        match Cgroups::asked_for_none() || !Cgroups::could_be_had() {
-            true => Ok(Cgroups { root: keep.join("group") }),
-            false => Cgroups::claim().map_err(|why| {
+        let stands = || Cgroups { root: keep.join("group") };
+        if Cgroups::asked_for_none() {
+            return Ok(stands());
+        }
+        match Cgroups::take() {
+            Ok(taken) => Ok(taken),
+            Err(_) if !Cgroups::could_be_asked_for() => Ok(stands()),
+            Err(_) => Cgroups::claim().map_err(|why| {
                 format!("{why}. With {CGROUP}=none a box runs without a cgroup, and cardboard itself looks after its limits")
             }),
         }
+    }
+
+    /// Whether this user has a systemd that could be asked for a cgroup.
+    fn could_be_asked_for() -> bool {
+        super::scope::there()
+            || STARTED_AGAIN.load(Ordering::Relaxed)
+            || std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
     }
 
     pub fn asked_for_none() -> bool {

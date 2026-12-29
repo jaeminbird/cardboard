@@ -236,6 +236,11 @@ box of either kind runs there all the same, and `cardboard machine` says so.
 
 `CARDBOARD_CGROUP=none` asks for a box without a cgroup on any machine.
 
+**In a container** a box in namespaces also needs the right to make them, which Docker gives with `--privileged`, and a
+place for its boxes that is not the container's own file system, since no overlay lies over another: a volume, with
+`XDG_DATA_HOME` set to a folder on it. `cardboard make` tries both the first time and says what is missing. A box held by
+Landlock needs neither.
+
 Taken on 2026-12-28 on the development machine, as root in a Docker container of `ubuntu:26.04` with no network,
 three rounds, all three given, with the calls that Landlock does not hold refused: twenty commands one after the
 other took 0.05, 0.05 and 0.05 s in a box and 0.01, 0.01 and 0.01 s with no sandbox. Making, reading and removing
