@@ -347,8 +347,17 @@ pub fn all() -> Result<Vec<Found>, String> {
 
 /// Copies the record of each box into a folder, as a file by the box's name: all of them or none, and over no file.
 fn records(boxes: &[(PathBuf, fs::File)], into: &Path) -> Result<(), String> {
+    let during = |e: std::io::Error| format!("{}: {e}, so nothing was taken apart", into.display());
+    let real = fs::canonicalize(into).map_err(during)?;
+    if boxes.iter().any(|(dir, _)| fs::canonicalize(dir).is_ok_and(|dir| real.starts_with(dir))) {
+        return Err(format!("{} goes with the box, so nothing was taken apart: name another folder", into.display()));
+    }
     let mut written: Vec<PathBuf> = vec![];
-    let done = boxes.iter().filter(|(dir, _)| record::file(dir).exists()).try_for_each(|(dir, _)| {
+    let done = boxes.iter().try_for_each(|(dir, _)| {
+        if !record::file(dir).exists() {
+            eprintln!("{} has no record to keep", dir.file_name().unwrap_or_default().display());
+            return Ok(());
+        }
         let mut to = into.join(dir.file_name().unwrap_or_default()).into_os_string();
         to.push(".jsonl");
         let to = PathBuf::from(to);
@@ -356,6 +365,7 @@ fn records(boxes: &[(PathBuf, fs::File)], into: &Path) -> Result<(), String> {
         let mut new = fs::OpenOptions::new().write(true).create_new(true).open(&to).map_err(during)?;
         written.push(to.clone());
         let mut old = fs::File::open(record::file(dir)).map_err(during)?;
+        old.lock_shared().map_err(during)?;
         std::io::copy(&mut old, &mut new).and_then(|_| new.sync_all()).map_err(during)
     });
     done.inspect_err(|_| {

@@ -175,7 +175,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
       used, the hosts it asked for and the values that were put in, each mark with what it sealed, each
       fork and each going back. Times are UTC. It is kept outside the box, and no command runs that
       could not be written into it. With --json, the lines as they are kept, each one JSON object.
-      Each line has the checksum of the one before: --check holds them against each other and prints the
+      Each line has the checksum of what came before: --check holds them against each other and prints the
       last one's, which stands for all. Keep that elsewhere, and --check SUM says later whether everything
       up to it is as it was. --file reads a record that `cardboard drop --records` kept
   cardboard list [--json]
@@ -1241,7 +1241,13 @@ fn run(words: &[String]) -> Result<i32, String> {
             while let Some(w) = words.next() {
                 match w.as_str() {
                     "--json" => json = true,
-                    "--check" => check = Some(words.next_if(is_sum)),
+                    "--check" => {
+                        check = Some(words.next_if(is_sum));
+                        let other = words.peek().filter(|w| (name.is_some() || file.is_some()) && !w.starts_with('-'));
+                        if let (Some(None), Some(other)) = (check, other) {
+                            return Err(format!("`{other}` is not a checksum that --check printed: 64 of 0-9 and a-f"));
+                        }
+                    }
                     "--file" => file = Some(words.next().ok_or(format!("--file needs a file: {how}"))?),
                     _ if !w.starts_with('-') && name.is_none() => name = Some(w),
                     _ => return Err(format!("don't know `{w}`: {how}")),
@@ -1260,16 +1266,20 @@ fn run(words: &[String]) -> Result<i32, String> {
                 }
                 let is = cardboard::record::whole(&record, wanted.map(String::as_str))
                     .map_err(|why| format!("the record of {name} is not whole: {why}"))?;
-                if is.loose > 1 {
-                    eprintln!("its first {} lines are from before a line held the one before it", is.loose);
+                if is.loose > 0 {
+                    let lines = cardboard::count::of(is.loose, "line");
+                    eprintln!("{lines} without a checksum of what came before, from an earlier build or cut off");
+                }
+                if let Some(wrong) = &is.wrong {
+                    eprintln!("what came after is not whole: {wrong}");
                 }
                 match is.at {
-                    Some(at) => say(&format!("{name}: as it was up to line {at} of {}", is.lines)),
+                    Some(at) => say(&format!("{name}: as it was up to line {at}")),
                     None => say(&is.last),
                 }
                 return Ok(0);
             }
-            let lines = cardboard::record::kept(&record);
+            let lines = cardboard::record::kept(&record)?;
             if lines.is_empty() {
                 eprintln!("{name} has no record: it was put up by a cardboard that kept none");
             }

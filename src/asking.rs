@@ -970,7 +970,7 @@ mod tests {
         });
         assert!(waiting(&dir).is_empty());
         let lines: Vec<Value> =
-            record::kept(&record::file(&dir)).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+            record::kept(&record::file(&dir)).unwrap().iter().map(|line| serde_json::from_str(line).unwrap()).collect();
         let short: Vec<String> =
             lines.iter().map(|line| format!("{} {} {}", line["host"], line["answer"], line["tried"])).collect();
         assert_eq!(short, [r#""new.example:443" "yes" true"#, r#""no.example" "no" true"#, r#""no.example" "no" null"#]);
@@ -1144,7 +1144,7 @@ mod tests {
         assert!(!on("ruled.example:8443") && !on("localhost:8080"));
         assert!(waiting(&dir).is_empty() && said.lock().unwrap().is_empty() && began.elapsed() < Duration::from_secs(2));
         let lines: Vec<Value> =
-            record::kept(&record::file(&dir)).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+            record::kept(&record::file(&dir)).unwrap().iter().map(|line| serde_json::from_str(line).unwrap()).collect();
         let short: Vec<String> =
             lines.iter().map(|line| format!("{} {} {} {}", line["for"], line["answer"], line["by"], line["n"])).collect();
         let want = [
@@ -1157,7 +1157,7 @@ mod tests {
         ];
         assert_eq!(short, want);
         assert_eq!((lines[0]["why"].as_str(), lines[5]["tried"].as_bool()), (Some("it is needed"), Some(true)));
-        let told = record::told(&record::kept(&record::file(&dir))[1]);
+        let told = record::told(&record::kept(&record::file(&dir)).unwrap()[1]);
         assert!(told.ends_with("asked for a way to closed.example: refused, as was said beforehand"), "{told}");
 
         for n in 3..=GIVEN_MOST + 1 {
@@ -1297,7 +1297,7 @@ mod tests {
         answerer.join().unwrap().1.unwrap();
 
         let lines: Vec<Value> =
-            record::kept(&record::file(&dir)).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+            record::kept(&record::file(&dir)).unwrap().iter().map(|line| serde_json::from_str(line).unwrap()).collect();
         let short: Vec<String> = lines
             .iter()
             .map(|line| {
@@ -1343,7 +1343,7 @@ mod tests {
         assert!(code == 1 && text.contains("is no value this box may ask for the use of"), "{text}");
         assert_eq!(ask(&["value", "not a name"]).0, 4);
         let lines: Vec<Value> =
-            record::kept(&record::file(&dir)).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+            record::kept(&record::file(&dir)).unwrap().iter().map(|line| serde_json::from_str(line).unwrap()).collect();
         let last = &lines[lines.len() - 2..];
         assert_eq!(
             (last[0]["value"].as_str(), last[0]["answer"].as_str(), &last[0]["hosts"]),
@@ -1394,7 +1394,7 @@ mod tests {
         let (code, text) = serve(&blind, &words(&["request", "GET other.example/v1/*"]), &|| true);
         assert!(code == 1 && text.contains("no request of this box can be read on its way"), "{text}");
         let lines: Vec<Value> =
-            record::kept(&record::file(&dir)).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+            record::kept(&record::file(&dir)).unwrap().iter().map(|line| serde_json::from_str(line).unwrap()).collect();
         let short = |line: &Value| format!("{} {} {}", line["request"].as_str().unwrap_or("-"), line["answer"], line["by"]);
         let last: Vec<String> = lines[lines.len() - 6..].iter().map(short).collect();
         let want = [

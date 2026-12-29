@@ -32,25 +32,28 @@ $ cardboard log fix
 
 ## Whether it is as it was
 
-Each line has in it the checksum of the line before, so that the last one stands for them all.
+Each line has in it the checksum of what came before, so that the last one stands for them all.
 
 ```console
 $ cardboard log fix --check
 9f2c5d0e7a41b8c36d1f0e95a7b24c8813f6ade0529b7c4417e08d3b6a5f1c72
 $ cardboard log fix --check 9f2c5d0e7a41b8c36d1f0e95a7b24c8813f6ade0529b7c4417e08d3b6a5f1c72      # later
-fix: as it was up to line 41 of 57
+fix: as it was up to line 41
 ```
 
 - **Keep the checksum where the record is not:** in a ticket, a commit, another machine. Then a line that was changed,
   added or taken out up to it is found, and it ends with 4 and says where.
 - **Without a checksum that was kept it shows little.** Somebody who can write the file can also work every checksum
   out anew. What it finds then is a file that was damaged, or changed by somebody who did not take that trouble.
-- **It says nothing of what came after** the line it was taken from, that the end of a record was cut off among it.
-- Lines from before cardboard did this have no checksum. How many of them there are is said.
+- **It says nothing of what came after** the line it was taken from. That the end of a record was cut off is not found.
+  Where a later line is not what the next one was written after, that is said beside the answer.
+- A line that an earlier build of cardboard wrote, or that was cut off, says nothing of what came before it. The next line
+  then has the checksum of the whole text before it, so that such lines are held too. How many there are is said.
 
 ## The lines
 
-Every line but the first has `after`, the SHA-256 of the line before it without its line break. Every line has `at`, the time in UTC to the thousandth of a second, as `2026-12-28T11:20:00.941Z`, and `what`,
+Every line has `after`: the SHA-256 of the line before it without its line break, or of all the text before it where that
+line has no `after`, and in the first line nothing. Lines of an earlier build have none. Every line has `at`, the time in UTC to the thousandth of a second, as `2026-12-28T11:20:00.941Z`, and `what`,
 which is one of the kinds below. What has nothing in it is left out of a line: no empty list, no missing value.
 A reader takes a name that is not there as nothing, and passes over kinds and names it does not know, since more
 will come.
@@ -136,6 +139,6 @@ connections, requests and the use of values in one list for one sandbox.
 
 On the development machine (WSL 2, one round): a mark of 4,001 files and 200 MB took 0.029 s with its files read
 for the record, and the line that names the first 200 of them is 6.5 kB long. The same mark took 0.019 s before
-boxes kept a record, in another round on another day. With the checksum of the line before in every line, twenty
-commands one after the other took 0.20 to 0.25 s there in five rounds, and 0.20 s in each without it. On a record of
-100,020 lines they took 0.21 to 0.22 s, and `--check` read it in 0.78 to 0.90 s (three rounds). [`measured.md`](measured.md) has the rest.
+boxes kept a record, in another round on another day. With the checksum of what came before in every line, twenty
+commands one after the other took 0.20 s there in each of five rounds, and 0.20 s in each without it. On a record of
+100,020 lines they took 0.21 to 0.23 s, and `--check` read it in 0.44 to 0.45 s (three rounds). [`measured.md`](measured.md) has the rest.

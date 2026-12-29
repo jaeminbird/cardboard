@@ -122,13 +122,12 @@ fn a_box_keeps_one_record_of_what_it_did() {
     let (sum, code) = said(&["log", "a", "--check"]);
     assert!(code == Some(0) && sum.len() == 64, "{sum}");
     assert_eq!(probe("a", &["there", "/work/one"]).1, Some(0));
-    let (n, all) = (lines.len(), lines.len() + 2);
-    assert_eq!(said(&["log", "a", "--check", &sum]), (format!("a: as it was up to line {n} of {all}"), Some(0)));
+    assert_eq!(said(&["log", "a", "--check", &sum]), (format!("a: as it was up to line {}", lines.len()), Some(0)));
     let kept = dir.join("data/cardboard/boxes/a/record.jsonl");
     let text = fs::read_to_string(&kept).unwrap();
     fs::write(&kept, text.replace("/usr/bin/tool", "/usr/bin/fool")).unwrap();
     let (why, code) = said(&["log", "a", "--check", &sum]);
-    assert!(code == Some(4) && why.contains("the record of a is not whole: line 4 is not the one that line 5"), "{why}");
+    assert!(code == Some(4) && why.contains("the record of a is not whole: what line 5 was written after"), "{why}");
     fs::write(&kept, text).unwrap();
     // It is out here, where nothing in the box reaches it, and a command that could not be written into it is not
     // run.
@@ -149,6 +148,7 @@ fn a_box_keeps_one_record_of_what_it_did() {
         (vec!["log", "--json"], "name the box"),
         (vec!["log", "a", "--file", "x"], "name a box or a file, not both"),
         (vec!["log", "a", "--json", "--check"], "goes without --json"),
+        (vec!["log", "a", "--check", "9f2c"], "`9f2c` is not a checksum"),
         (vec!["drop", "--records", "x"], "name the boxes"),
         (vec!["drop", "a", "b", "--records", "/no/such/folder"], "so nothing was taken apart"),
     ] {
@@ -164,6 +164,9 @@ fn a_box_keeps_one_record_of_what_it_did() {
     assert!(code == Some(4) && text.contains("b.jsonl: ") && text.contains("nothing was taken apart"), "{text}");
     assert!(!Path::new(records).join("a.jsonl").exists() && said(&["log", "b"]).1 == Some(0));
     fs::remove_file(Path::new(records).join("b.jsonl")).unwrap();
+    let within = dir.join("data/cardboard/boxes/a/files");
+    let (text, code) = said(&["drop", "a", "b", "--records", within.to_str().unwrap()]);
+    assert!(code == Some(4) && text.contains("goes with the box, so nothing was taken apart"), "{text}");
     let told = said(&["log", "a"]).0;
     assert_eq!(said(&["drop", "a", "b", "--records", records]).1, Some(0));
     let kept = format!("{records}/a.jsonl");
