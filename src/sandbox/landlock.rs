@@ -515,6 +515,7 @@ pub fn join(
     tmp: &Path,
     command: &[String],
     seconds: Option<u64>,
+    up: Option<std::fs::File>,
 ) -> Result<super::Joined, String> {
     use std::os::unix::process::ExitStatusExt;
     let terminal = super::tty::Terminal::open();
@@ -556,6 +557,9 @@ pub fn join(
         }
     }
     noted(&ours);
+    if let Some(mut up) = up {
+        let _ = std::io::Write::write_all(&mut up, b"up");
+    }
     match proxy::take(&ours) {
         Ok(listener) => {
             let mut held = held(place, home, tmp, cgroup);

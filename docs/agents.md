@@ -337,9 +337,10 @@ stopped: fix
   disk, as nothing bounds what the box writes.
 - **Several at once have names.** `cardboard start fix --called db -- postgres -D data` and then
   `cardboard start fix --called web -- npm run dev` run beside each other in one box, on one `localhost`, and so does
-  whatever `cardboard in fix` runs. `cardboard said fix db` and `cardboard stop fix db` are about that one. The box
-  ends with the command that was started first, and the others with it, so start with the one that is to last, or with
-  `sleep infinity`. Who it is, the limits and the network are the first one's. `cardboard list --json` has the names of
+  whatever `cardboard in fix` runs. `cardboard said fix db` and `cardboard stop fix db` are about that one. To stop
+  one ends what it had started too, but for what made itself a session of its own. The box ends with the command that was
+  started first, and the others with it, so start with the one that is to last, or with `sleep infinity`: that one is
+  ended by `cardboard stop fix`, with all beside it, and not by its name. Who it is, the limits and the network are the first one's. `cardboard list --json` has the names of
   those that run, as `called`.
 - **Commands join it** as they join any running box, and a box that runs something already is not started in without
   `--called`.

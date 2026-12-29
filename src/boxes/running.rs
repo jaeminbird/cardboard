@@ -207,7 +207,7 @@ pub(super) fn running_already(name: &str) -> String {
 const CALLED: &str = "CARDBOARD_CALLED";
 
 /// A file of a command that was started under a name of its own: what it `said`, the `pid` of the program that runs it,
-/// and `up` once it is about to run.
+/// `up`, which says so once it runs beside others, and `lock`, which whoever starts it holds meanwhile.
 fn of_called(dir: &Path, called: &str, file: &str) -> PathBuf {
     dir.join("called").join(format!("{called}.{file}"))
 }
@@ -232,13 +232,19 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let found = found(name)?;
+    let mut _starting = None;
     if let Some(called) = called {
         store::named("a command", called)?;
+        fs::create_dir_all(found.dir.join("called")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
+        let lock = fs::File::create(of_called(&found.dir, called, "lock")).map_err(|e| format!("{called}: {e}"))?;
+        if !taken(&lock) {
+            return Err(format!("a command called {called} is being started in {name} at this moment"));
+        }
+        _starting = Some(lock);
         if runs_called(&found.dir, called).is_some() {
             return Err(format!("{name} runs a command called {called} already: `cardboard stop {name} {called}` ends it"));
         }
-        fs::create_dir_all(found.dir.join("called")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
-        let _ = fs::remove_file(of_called(&found.dir, called, "up"));
+        fs::write(of_called(&found.dir, called, "up"), "").map_err(|e| format!("{called}: {e}"))?;
     } else if runs(&found.dir).is_some() {
         return Err(running_already(name));
     }
@@ -263,11 +269,14 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
     }
     let mut child = c.spawn().map_err(|e| format!("starting the command: {e}"))?;
     let its = child.id().to_string();
-    if let Some(called) = called {
-        let kept = fs::write(of_called(&found.dir, called, "pid"), sandbox::Stand::known(child.id()));
-        kept.map_err(|e| format!("{}: {e}", found.dir.display()))?;
+    if let Some(called) = called
+        && let Err(e) = fs::write(of_called(&found.dir, called, "pid"), sandbox::Stand::known(child.id()))
+    {
+        // SAFETY: a signal to this process's own child, which it has not waited for.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        return Err(format!("{}: {e}", found.dir.display()));
     }
-    let joins = || called.is_some_and(|called| of_called(&found.dir, called, "up").exists());
+    let joins = || called.is_some_and(|called| fs::read(of_called(&found.dir, called, "up")).is_ok_and(|up| !up.is_empty()));
     let held_by_it = || fs::read_to_string(found.dir.join("pid")).is_ok_and(|pid| pid.trim() == its);
     loop {
         let up = joins();
@@ -321,11 +330,11 @@ pub fn said(name: &str, called: Option<&str>) -> Result<PathBuf, String> {
 pub fn stop_called(name: &str, called: &str) -> Result<bool, String> {
     store::named("a command", called)?;
     let found = found(name)?;
-    let Some(pid) = runs_called(&found.dir, called) else { return Ok(false) };
+    let Some(pid) = runs_called(&found.dir, called) else { return said(name, Some(called)).map(|_| false) };
     let first = fs::read_to_string(found.dir.join("pid")).is_ok_and(|first| first.trim() == pid.to_string());
-    if first && runs(&found.dir).is_some() && called_now(&found.dir).len() > 1 {
+    if first && runs(&found.dir).is_some() {
         return Err(format!(
-            "{called} is the command that {name} stands by, and all it runs end with it: `cardboard stop {name}` ends all"
+            "{called} was started first, and whatever {name} runs ends with it: `cardboard stop {name}` ends all of it"
         ));
     }
     for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
@@ -455,12 +464,13 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                 return Err(running_already(name));
             }
             let begun = begins(&dir, name, room, None, command, true, false)?;
-            if let Ok(called) = std::env::var(CALLED) {
-                let _ = fs::write(of_called(&dir, &called, "up"), "");
-            }
+            let up = std::env::var(CALLED)
+                .ok()
+                .map(|called| fs::OpenOptions::new().write(true).open(of_called(&dir, &called, "up")));
+            let up = up.transpose().map_err(|e| format!("{name}: {e}"))?;
             let start = made.start();
             let joined = match alone {
-                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command, room.seconds),
+                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command, room.seconds, up),
                 true => {
                     let tools: Vec<PathBuf> = fs::read_to_string(dir.join("tools"))
                         .ok()
@@ -471,7 +481,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                         Place { layers: &[], tools, env, root: None, system: None, work, start: None, home: &[], alone };
                     let shell = ["sh".to_string()];
                     let command = if command.is_empty() { &shell[..] } else { command };
-                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds)
+                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds, up)
                 }
             }
             .map_err(|e| format!("joining {name}: {e}"));

@@ -755,13 +755,14 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         if let Some(mb) = means.disk_mb {
             let mut folders = vec![keep.join("files"), home.clone(), tmp.clone(), keep.join("log")];
             folders.extend(means.said.map(Path::to_path_buf));
-            folders.push(keep.join("called"));
+            let called = [keep.join("called")];
+            let before = takes(&called).0;
             let (group, over) = (&group, &over_disk);
             scope.spawn(move || {
                 let mut pause = Duration::from_millis(250);
                 while wait.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
                     let began = Instant::now();
-                    let holds = held(&folders);
+                    let holds = held(&folders).map(|bytes| bytes + takes(&called).0.saturating_sub(before));
                     let most = mb.max(means.more_disk.map_or(0, |more| more.load(Ordering::Relaxed)));
                     if holds.is_none_or(|bytes| bytes > most << 20) {
                         over.store(true, Ordering::Relaxed);
