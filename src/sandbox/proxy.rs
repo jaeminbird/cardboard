@@ -552,6 +552,12 @@ const TOLD_SECRETS: [IpAddr; 7] = [
     IpAddr::V6(Ipv6Addr::new(0xfd00, 0xc1, 0, 0, 0, 0, 0xa9fe, 0xa9fe)),
 ];
 
+/// All of them, with those on the wire: the usual one, and the two of Amazon's containers.
+pub(super) fn tell_secrets() -> impl Iterator<Item = IpAddr> {
+    let on_the_wire = [Ipv4Addr::new(169, 254, 169, 254), Ipv4Addr::new(169, 254, 170, 2), Ipv4Addr::new(169, 254, 170, 23)];
+    on_the_wire.into_iter().map(IpAddr::V4).chain(TOLD_SECRETS)
+}
+
 /// An address as the one it leads to: an IPv4 address that is written as an IPv6 one, also as networks that have
 /// only IPv6 write it (`64:ff9b::/96`).
 fn leads_to(ip: IpAddr) -> IpAddr {

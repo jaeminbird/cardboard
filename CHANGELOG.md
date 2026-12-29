@@ -192,6 +192,8 @@ has been a repository of its own since 2026-12-28.
   it writes nowhere.
 - A command that joins a box in the moment the box's own command starts waits until that one runs, always. It could
   take a process that was becoming another program for one that had, and then ran with no way out.
+- With `--network` a box reaches all that this machine does but the addresses at which a cloud tells a machine its
+  secrets (`169.254.169.254` and its like): an agent on a hosted machine could take that machine's own credentials.
 - `cardboard take` lays every file ready in the folder before any is put in its place, so that what can't be written
   leaves the folder as it was. It deleted and wrote one file after the other before.
 - `cardboard run [--take] [OPTIONS] -- COMMAND`: one command in a box that is put up for it and taken apart after it.

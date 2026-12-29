@@ -399,8 +399,8 @@ fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signal: libc::c_
     command.is_ok_and(|pid| unsafe { libc::kill(pid as libc::pid_t, signal) } == 0)
 }
 
-/// Puts pasta in front of a sandbox.
-fn pasta(inner: &Command) -> Result<Command, String> {
+/// Puts pasta in front of a sandbox, and between the two this program, which closes what no box is to reach.
+fn pasta(inner: &Command, exe: &Path) -> Result<Command, String> {
     let found = Command::new("pasta").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status();
     if !found.is_ok_and(|s| s.success()) {
         return Err("--network needs pasta, which gives a box a way out and leaves its ports its own: install passt".into());
@@ -409,7 +409,7 @@ fn pasta(inner: &Command) -> Result<Command, String> {
     c.env_clear().envs(inner.get_envs().filter_map(|(k, v)| Some((k, v?))));
     c.args(["--quiet", "--config-net", "--no-map-gw", "--dns-forward", RESOLVER]);
     c.args(["-t", "none", "-u", "none", "-T", "none", "-U", "none", "--"]);
-    c.arg(inner.get_program()).args(inner.get_args());
+    c.arg(exe).args(["inside", "--closes", "--"]).arg(inner.get_program()).args(inner.get_args());
     Ok(c)
 }
 
@@ -624,7 +624,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             c.args(closed).args(["--", "/run/inside", "inside"]).args(who);
         }
         c.arg("--").args(command);
-        if means.network { pasta(&c)? } else { c }
+        if means.network { pasta(&c, &exe)? } else { c }
     };
     within(&mut c, &group)?;
     if means.gently && !alone {

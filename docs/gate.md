@@ -6,7 +6,7 @@ nothing that runs in the box can change it. There are four ways to give one, fro
 | | A command in the box can |
 |---|---|
 | nothing | reach nothing but itself |
-| `--network` | reach everything this machine can reach, except this machine's own `localhost` |
+| `--network` | reach everything this machine can reach, except this machine's own `localhost` and the addresses at which a cloud tells a machine its secrets |
 | `--allow HOST` | reach the hosts you name, and be told that no other exists |
 | `--request 'METHODS HOST/PATH'` | make the requests you name to a host, and no other request to it |
 | `--secret NAME@HOST` | use a value on a host without ever holding it |
