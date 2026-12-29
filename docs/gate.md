@@ -257,17 +257,31 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
 
   A host under `npmjs.org` is open as soon as a program asks for it or tries it, memory is raised up to
   8,192 MB when it is asked for, and every other host is refused at once: no notice, nothing to answer, and a
-  program that asks is told that you said so beforehand. What is written after `--answer`: `yes host HOST` or
-  `no host HOST`, with a host as `--allow` takes one, or `*` for every host; `yes memory MB`, and so for
-  `processes`, `disk` and `cpus`, for up to so much; `no host`, `no memory`, `no request`, `no value` for all
-  of a kind; and `no` for everything. They are read in the order they were given and the first that names what
-  is asked for holds, so a `no` at the end makes a box that never waits for anybody. What none of them names
-  is asked of you, as without them. No request and no value is given this way: those are given from the start,
-  with `--request` and `--secret`. What is fixed stays fixed: this machine and a host under rules are refused
-  whatever was said. A host that is given this way is not on the box's list until it is asked for or tried, and
-  each time that happens is in the record with `beforehand` for who decided, which is what tells it from
-  `--allow`. A box keeps its answers as it keeps what else it is entered with: `cardboard make` and
-  `cardboard with` take them.
+  program that asks is told that you said so beforehand.
+
+  - **What is written after `--answer`:** `yes host HOST` or `no host HOST`, with a host as `--allow` takes one,
+    or `*` for every host; `yes memory MB`, and so for `processes`, `disk` and `cpus`, for up to so much; `no
+    host`, `no memory`, `no request`, `no value` for all of a kind; and `no` for everything.
+  - **The first that names what is asked for holds,** in the order they were given, and those given with a
+    command come before those the box is entered with. So a `no` at the end makes a box that never waits for
+    anybody. What none of them names is asked of you, as without them.
+  - **A yes to a host is for the ports it names,** as on a list of hosts: 80 and 443 where it names none, one
+    port with `HOST:PORT`, every port with `HOST:*`. **A no to a host is for the host:** every port of it,
+    unless it names one. So `no host github.com` before `yes host *:*` keeps `github.com:22` closed.
+  - **`*` is every name, and no address.** An address is given only by a yes that names that address, as
+    `yes host 192.0.2.7:5432` does: nobody reads what `*` opens, and behind an address may be this machine by
+    another of its addresses, or its neighbours. A no refuses addresses with the rest. An address is known by
+    one spelling: one that is written as a single number, or with numbers to the eight or the sixteen, is no
+    host at all, here or on a list of hosts.
+  - **What is fixed stays fixed:** this machine by `localhost` and its loopback, and a host under rules, are
+    refused whatever was said. No request and no value is given this way: those are given from the start,
+    with `--request` and `--secret`.
+  - **A hundred hosts at most are given to one command this way.** After that a program that asks is refused,
+    and one that tries is left with its refusal.
+  - **It is not `--allow`.** A host that is given this way is not on the box's list until it is asked for or
+    tried, and each time that happens is in the record, with `beforehand` for who decided.
+  - **A box keeps its answers** as it keeps what else it is entered with: `cardboard make` and `cardboard with`
+    take them, read them then, and want `--ask` with them.
 - **What is fixed is not asked about.** A host whose requests are under rules is not opened as a whole, and is
   refused at once: more of it is asked for as a request. So is a host that was refused twice while this command
   ran, a limit or a request that was, and every asking after the fiftieth.

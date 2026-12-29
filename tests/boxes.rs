@@ -1036,6 +1036,11 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
 #[test]
 fn what_was_said_beforehand_answers_a_box_and_nobody_is_asked() {
     use serde_json::Value;
+    // The host of this test listens at an address of this machine that is not its loopback, where it has one.
+    let Some(own) = an_address_of_this_machine() else {
+        eprintln!("this machine has no address but its loopback: no host was given by what was said beforehand");
+        return;
+    };
     let dir = base("beforehand");
     let linux = dir.join("linux");
     let said = |words: &[&str]| {
@@ -1045,17 +1050,26 @@ fn what_was_said_beforehand_answers_a_box_and_nobody_is_asked() {
     let in_box = |words: &[&str]| inside(&dir, "a", &[], words);
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
     assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
-    // A host that this test is, at an address of this machine that is not its loopback.
     let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
-    let route = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-    route.connect("192.0.2.1:9").expect("the test needs an address of this machine besides its loopback");
-    let here = format!("{}:{}", route.local_addr().unwrap().ip(), listener.local_addr().unwrap().port());
+    let here = format!("{own}:{}", listener.local_addr().unwrap().port());
 
     // An answer is for a box whose commands may ask, and is written as an answer.
     let (told, code) = inside(&dir, "a", &["--answer", "no"], &["/bin/probe", "pass"]);
     assert!(code == Some(4) && told.contains("enter the box with --ask as well"), "{told}");
     let (told, code) = inside(&dir, "a", &["--ask", "--answer", "perhaps"], &["/bin/probe", "pass"]);
     assert!(code == Some(4) && told.contains("--answer 'perhaps': write `yes host HOST`"), "{told}");
+    // That is said when a box is to keep one, too, and not when it is first entered.
+    for words in
+        [&["with", "a", "--ask", "--answer", "perhaps"][..], &["make", "b", "--image", "small", "--ask", "--answer", "yes"]]
+    {
+        let (told, code) = said(words);
+        assert!(code == Some(4) && told.contains("write `yes host HOST`"), "{told}");
+    }
+    for words in [&["with", "a", "--answer", "no"][..], &["make", "b", "--image", "small", "--answer", "no host"]] {
+        let (told, code) = said(words);
+        assert!(code == Some(4) && told.contains("give --ask as well"), "{told}");
+    }
+    assert_eq!(said(&["with", "a"]).0, "a is entered with nothing but what each command is given");
 
     // The host of this test and memory up to 2048 MB are given, every other host and every asking for processes
     // is refused, and of the rest nothing is said.
@@ -1069,6 +1083,7 @@ fn what_was_said_beforehand_answers_a_box_and_nobody_is_asked() {
     // said, and its next try reaches the host.
     assert!(in_box(&["/bin/probe", "connect", &here]).0.starts_with("HTTP/1.1 403 Forbidden"));
     until("the host to be reached", || in_box(&["/bin/probe", "connect", &here]).0 == "HTTP/1.1 200 Connection established");
+    until("that to be in the record", || out(&cardboard(&dir, &["log", "a"])).contains("tried to reach"));
     // A host that the answers refuse: a program that asks is told so at once, and one that tries is left alone.
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "host", "other.example", "--why", "to see"]);
     assert!(code == Some(1) && told.contains("other.example stays closed to this box"), "{told}");
@@ -1126,6 +1141,15 @@ fn what_was_said_beforehand_answers_a_box_and_nobody_is_asked() {
     assert!(code == Some(1) && told.contains("said so beforehand"), "{told}");
     let given = ("given: this box has 1536 MB of memory for as long as its command runs".to_string(), Some(0));
     assert_eq!(in_box(&["/run/bin/cardboard", "ask", "memory", "1536"]), given);
+    // What a command is given itself comes before what the box is entered with: its yes holds over the box's no.
+    let own = ["--answer", "yes host named.example"];
+    let (told, code) = inside(&dir, "a", &own, &["/run/bin/cardboard", "ask", "host", "named.example"]);
+    assert_eq!(
+        (told.as_str(), code),
+        ("given: named.example can be reached from this box for as long as its command runs", Some(0))
+    );
+    let (told, code) = inside(&dir, "a", &own, &["/run/bin/cardboard", "ask", "host", "other.example"]);
+    assert!(code == Some(1) && told.contains("said so beforehand"), "{told}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 

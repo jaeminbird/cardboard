@@ -79,11 +79,13 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --offer NAME@HOST   a value as with --secret, which is put in only once a command in the box has asked
                       for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask
     --answer ANSWER   your answer beforehand, so that nobody is asked: `yes host HOST` or `no host HOST`,
-                      with a host as --allow takes one or * for every host, for one that is asked for or
-                      tried; `yes memory MB`, and so for processes, disk and cpus, for up to so much; `no
-                      memory`, `no host`, `no request`, `no value` for all of a kind; and `no` for all the
-                      rest. The first that names what is asked for holds. What none names is asked of you.
-                      Needs --ask
+                      with a host as --allow takes one or * for every name, for one that is asked for or
+                      tried. A yes is for ports 80 and 443 unless it names a port, or `:*` for all; a no
+                      is for every port unless it names one; and an address is given only by a yes that
+                      names it. `yes memory MB`, and so for processes, disk and cpus, for up to so much;
+                      `no memory`, `no host`, `no request`, `no value` for all of a kind; and `no` for
+                      all the rest. The first that names what is asked for holds, a command's own before
+                      the box's. What none names is asked of you. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env. It ends when the first command does
   cardboard start NAME [OPTIONS] [-- COMMAND [ARG]...]
@@ -472,7 +474,11 @@ fn enter(words: &[String]) -> Result<i32, String> {
     let mut all = Entered::default();
     entered(&mut all, &boxes::enters(&name)?)?;
     all.room.shaping.clear();
+    let of_the_box = all.answers.len();
     entered(&mut all, before)?;
+    // Of answers the first that names a thing holds, so those given with this command come before the box's own:
+    // as with a limit, what the command is given holds over what the box is entered with.
+    all.answers.rotate_left(of_the_box);
     let room = boxes::Room { fits: Some(fits), ..room(all)? };
     boxes::run(&name, &room, command)
 }
@@ -521,6 +527,10 @@ fn kept(options: &[String], how: &str) -> Result<Vec<String>, String> {
     entered(&mut read, options).map_err(|why| why.replace(HOW_IN, how))?;
     if let Some(word) = read.name {
         return Err(format!("don't know `{word}`: {how}"));
+    }
+    // An answer is read now and not when the box is first entered, and is for a box that takes askings.
+    if !cardboard::asking::Answers::read(&read.answers)?.is_empty() && !read.room.ask {
+        return Err("an answer is given to a command that asks, or tries a host: give --ask as well".into());
     }
     let mut kept = options.to_vec();
     for at in (1..kept.len()).filter(|at| options[at - 1] == "--tool") {
