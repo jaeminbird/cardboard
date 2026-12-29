@@ -437,6 +437,11 @@ pub fn told(kept: &str) -> String {
             let (method, path) = (text("method").unwrap_or("?"), text("path").unwrap_or(""));
             format!("{} asked {} for {method} {path}: {how}", text("id").unwrap_or("?"), text("host").unwrap_or("?"))
         }
+        Some("answered") => {
+            let (method, path) = (text("method").unwrap_or("?"), text("path").unwrap_or(""));
+            let (id, host, status) = (text("id").unwrap_or("?"), text("host").unwrap_or("?"), number("status").unwrap_or(0));
+            format!("{id} had {status} from {host} for {method} {path}")
+        }
         Some("laid_together") => {
             let layers = crate::count::of(number("layers").unwrap_or(0) as usize, "layer");
             format!("{layers} up to {} laid together as one to stand on", mark(number("up_to")))
@@ -664,6 +669,9 @@ mod tests {
             line(held),
             "2026-12-28 13:03:22  c2 asked api.example.com:8443 for POST /gists: not sent on: 403 Forbidden"
         );
+        let answered = json!({"what": "answered", "id": "c2", "method": "GET", "host": "api.example.com", "path": "/v1/x",
+            "status": 404});
+        assert_eq!(line(answered), "2026-12-28 13:03:22  c2 had 404 from api.example.com for GET /v1/x");
         assert_eq!(line(json!({"what": "back", "to": 1})), "2026-12-28 13:03:22  back to mark 1");
         assert_eq!(line(json!({"what": "back"})), "2026-12-28 13:03:22  back to the start");
         assert_eq!(

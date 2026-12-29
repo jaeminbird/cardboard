@@ -46,6 +46,12 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
         (field(sent, "values"), sent.get("refused"), field(sent, "id")),
         (json!(["TOKEN"]), None, command["id"].clone())
     );
+    let answered: Vec<&Value> = lines.iter().filter(|line| line["what"] == "answered").collect();
+    assert_eq!(answered.len(), 1, "{record}");
+    assert_eq!(
+        (field(answered[0], "status"), field(answered[0], "path"), field(answered[0], "id")),
+        (json!(200), json!("/ok/1"), command["id"].clone())
+    );
     let held = requests[1];
     assert_eq!((field(held, "method"), field(held, "path")), (json!("POST"), json!("/other")));
     assert_eq!((field(held, "refused"), held.get("values")), (json!("403 Forbidden"), None));
@@ -60,6 +66,7 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
     // And for a person.
     let told = out(&cardboard(&dir, &["log", "a"]));
     assert!(told.contains(&format!("asked {host} for GET /ok/1: sent on, with TOKEN put in")), "{told}");
+    assert!(told.contains(&format!("had 200 from {host} for GET /ok/1")), "{told}");
     assert!(told.contains(&format!("asked {host} for POST /other: not sent on: 403 Forbidden")), "{told}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }

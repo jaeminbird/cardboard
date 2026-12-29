@@ -14,6 +14,7 @@ has been a repository of its own since 2026-12-28.
   and out of a box held by Landlock it brings again what your own `git gc` cleared away since the last take. A repository
   with submodules that the box fetched into a folder of the work is taken as files, without its `.git`.
 - What a box changed is told sooner where there are many files: a folder is looked up once, and not once for each file.
+- The record says what a host answered to a request that is read: a line `answered` with the number, as 200 or 404.
 - What went wrong is said with nothing in it that a terminal acts on, also where a box chose the name of a file.
 - `docs/risks.md` says which kind of box is for which risk, what comes out of a box, and what nobody has looked at.
 - What makes a sandbox is started with a plain `PATH`. A program in a box could read yours, and with it which programs

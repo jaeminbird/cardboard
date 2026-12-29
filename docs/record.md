@@ -65,6 +65,7 @@ will come.
 | `command` | A command is about to start | `id`, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`, `ask` when the box took askings, and `offers`, the values that were offered and not given. Where the box ran with no cgroup, `unlimited` is there, and `limits` names the disk alone: nothing held the command to an amount of memory or a number of processes. A command that joined a running one has `joined` in place of those, which are the running one's |
 | `ended` | That command has ended | `id`, `code`, `seconds`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `over`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |
 | `request` | A request to a host whose requests are read: one a value is for, or one under `--request` | `id` of the command, `method`, `host` (with its port where that is not 443), `path`, `values` (the names of those that were put in), and `refused` with the status it was answered with here when it was not sent on |
+| `answered` | The host began to answer such a request | `id`, `method`, `host` and `path` as in the request's line, and `status`, the number it answered with |
 | `asked` | A command asked from inside for a host, a request, a higher limit or the use of a value, and that was settled | `id` of the command the box was running, `n` (the asking's number, when somebody was asked), `for` (`host`, `request`, `memory`, `processes`, `disk`, `cpus` or `value`), `host`, or `request` as it is written, or `amount` and what the box `has`, or `value` and the `hosts` it was offered for, `why` (the box's own words), `answer` (`yes`, `no` or `none`), `by` (`answer`, `beforehand` for what `--answer` said, `rule` or `nobody`), `seconds` it waited, `tried` where a host was tried and not asked for, and `problem` when a yes could not be done |
 | `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
 | `forgot` | Marks were given up | `up_to`, the mark that was kept with what came from it, and `marks`, how many were given up |
@@ -107,8 +108,10 @@ Of a request:
   began and the one that says how it ended. One that was still on its way when the command ended may come after.
 - **`path` is what the program wrote, up to a `?`.** What follows a `?` is not kept: a token is often there. The
   method is cut at 32 characters and the path at 1,000.
-- **Without `refused`, its first lines were sent on to the host.** What the host answered is not read here.
-- **No more than 10,000 requests of one command get a line.** The counts at the command's end are of all of them.
+- **Without `refused`, its first lines were sent on to the host.** What the host answered is a line of its own, `answered`,
+  with the number and nothing else of the answer. That line is missing where no answer came, and where it can't be told
+  which request an answer is to: from the moment on a connection when a second request is sent before the first is answered.
+- **No more than 10,000 requests of one command get a line,** and no more than 10,000 answers. The counts at the command's end are of all of them.
 - A host that is only on the list of hosts, with no value and no rule, is passed on unread, and has no such lines:
   the end of the command says that it was asked for.
 
@@ -117,11 +120,11 @@ Of a request:
 - The value of a `--secret`: its name and its hosts are there, and how often it was put in.
 - The value of a variable given with `--env`: its name is there.
 - What a command read or wrote on its standard input and output.
-- The body or the headers of any request, and what follows a `?` in its address.
+- The body or the headers of any request or answer, and what follows a `?` in its address.
 
 ## What it does not hold yet
 
-- **What a host answered.** A request's line says whether it was sent on, not what came back.
+- **What a host answered, but for the number of its answer.**
 - **Where a command connected under `--network`.** With the whole network open nothing stands on the way, so
   nothing is seen. The line of the command says `"network": "all"`.
 - **The programs a command started.** That takes a tracer, which an ordinary user does not have.

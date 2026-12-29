@@ -458,12 +458,14 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
         allow.as_ref().map(|allow| if room.ask { Listed::asking(allow.clone()) } else { Listed::fixed(allow.clone()) });
     let desk = if room.ask { Some(asking::Desk::open(&dir)?) } else { None };
     let begun = begins(&dir, name, room, allow.as_ref(), command, false, !cg.real())?;
-    let (of_box, id, lines) = (dir.clone(), begun.id.clone(), std::sync::atomic::AtomicUsize::new(0));
+    let (of_box, id) = (dir.clone(), begun.id.clone());
+    let lines: [std::sync::atomic::AtomicUsize; 2] = Default::default();
     let each: std::sync::Arc<sandbox::secret::Each> = std::sync::Arc::new(move |seen: &sandbox::secret::Seen| {
-        if lines.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < REQUESTS_KEPT {
+        let answered = seen.answered.is_some();
+        if lines[usize::from(answered)].fetch_add(1, std::sync::atomic::Ordering::Relaxed) < REQUESTS_KEPT {
             let line = json!({"id": id, "method": seen.method, "host": seen.host, "path": seen.path,
-                "refused": seen.refused, "values": seen.values});
-            let _ = record::note(&of_box, "request", line);
+                "refused": seen.refused, "values": seen.values, "status": seen.answered});
+            let _ = record::note(&of_box, if answered { "answered" } else { "request" }, line);
         }
     });
     let ruled = |host: &str| room.requests.names().iter().any(|under| under == host);
