@@ -180,6 +180,7 @@ pub fn make(
     let Asked { alone, of, shown } = askable(name, image, of, (same_path, frozen), boundary, enters)?;
     let dir = at(name)?;
     let begun = changes::moment()?;
+    let gave = of.as_deref().map(crate::changed::stands).unwrap_or_default();
     let image = match image {
         Some(named) if image::layers(named).is_ok() => Some(named.to_string()),
         Some(named) => {
@@ -258,7 +259,7 @@ pub fn make(
     let boundary = alone.then(|| LANDLOCK.to_string());
     let enters = enters.to_vec();
     let made = Made { image, of, shown, frozen, boundary, enters, made: store::now(), marks: vec![], at: None, given_up: 0 };
-    changes::Agreed { first: begun, since: begun, gave: Default::default() }.keep(&dir)?;
+    changes::Agreed { first: begun, since: begun, gave }.keep(&dir)?;
     save(&dir, &made)?;
     keep(&dir, name, "made", put_up(&made));
     Ok(())

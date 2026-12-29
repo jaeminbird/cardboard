@@ -199,7 +199,7 @@ pub struct Goes<'g> {
     pub since: Option<std::time::SystemTime>,
     /// The box's own folder, as it is now: what is told by it is no moment that was kept.
     pub own: Option<PathBuf>,
-    /// Where git stood in what the box last gave the folder: files with their checksums.
+    /// What the box last gave the folder, by path, as `state` tells it: at least where git stood.
     pub gave: BTreeMap<PathBuf, String>,
 }
 
@@ -209,7 +209,7 @@ impl Goes<'_> {
     fn known(&self, path: &Path) -> bool {
         let at = self.into.join(path);
         let untouched = || self.since.is_some_and(|since| at.symlink_metadata().is_ok_and(|is| changed_at(&is) <= since));
-        untouched() || self.gave.get(path).is_some_and(|gave| sum(&at).as_ref() == Some(gave))
+        untouched() || self.gave.get(path).is_some_and(|gave| !gave.is_empty() && *gave == state(&at))
     }
 
     /// What a file held at the earlier moment, where that is one that was kept.
@@ -227,10 +227,116 @@ fn says_where(path: &Path) -> bool {
     !any("objects") && (within.ends_with("logs/HEAD") || !any("logs") && (ends || any("refs")))
 }
 
-/// What of a take says where git stands, with the checksum of each file; none for one that was deleted.
-pub fn given(work: &[Change]) -> Vec<(PathBuf, Option<String>)> {
-    let of = work.iter().filter(|change| !change.folder && says_where(&change.path));
-    of.map(|change| (change.path.clone(), change.after.as_deref().and_then(sum))).collect()
+/// What lies at a path, in short: nothing, a link and where it leads, a file's checksum and mode, or something else.
+fn state(at: &Path) -> String {
+    let Ok(is) = at.symlink_metadata() else { return String::new() };
+    if at.file_name().is_some_and(|name| name == "index")
+        && is.is_file()
+        && let Some(staged) = fs::read(at).ok().and_then(|index| staged(&index))
+    {
+        return staged;
+    }
+    match (sum(at), fs::read_link(at)) {
+        (Some(sum), _) => format!("{sum} {:o}", is.permissions().mode() & 0o7777),
+        (None, Ok(to)) => format!("-> {}", to.display()),
+        (None, Err(_)) => "?".to_string(),
+    }
+}
+
+/// What an index of git's has staged, as one checksum: each file's name, mode and content, and not when git last looked
+/// at it, which every `git status` writes anew. None for what is no whole index.
+fn staged(index: &[u8]) -> Option<String> {
+    fn read(index: &[u8], of_a_sum: usize) -> Option<ring::digest::Digest> {
+        let number = |at: usize| Some(u32::from_be_bytes(index.get(at..at + 4)?.try_into().ok()?));
+        let (version, count) = (number(4)?, number(8)?);
+        if index.get(..4)? != b"DIRC" || !(2..=4).contains(&version) {
+            return None;
+        }
+        let mut all = ring::digest::Context::new(&ring::digest::SHA256);
+        let (mut at, mut name) = (12, vec![]);
+        for _ in 0..count {
+            let begins = at;
+            all.update(index.get(at + 24..at + 28)?);
+            at += 40;
+            all.update(index.get(at..at + of_a_sum)?);
+            at += of_a_sum;
+            let flags = u16::from_be_bytes(index.get(at..at + 2)?.try_into().ok()?);
+            at += 2;
+            all.update(&(flags & 0x3000).to_be_bytes());
+            if flags & 0x4000 != 0 {
+                all.update(index.get(at..at + 2).filter(|_| version > 2)?);
+                at += 2;
+            }
+            if version == 4 {
+                let mut byte = *index.get(at)?;
+                let mut less = usize::from(byte & 127);
+                while byte & 128 != 0 {
+                    at += 1;
+                    byte = *index.get(at)?;
+                    less = less.checked_add(1)?.checked_mul(128)? | usize::from(byte & 127);
+                }
+                at += 1;
+                name.truncate(name.len().checked_sub(less)?);
+            } else {
+                name.clear();
+            }
+            let long = index.get(at..)?.iter().position(|byte| *byte == 0)?;
+            name.extend_from_slice(&index[at..at + long]);
+            at += long + 1;
+            if version < 4 {
+                at = begins + (at - 1 - begins + 8) / 8 * 8;
+            }
+            if name.is_empty() {
+                return None;
+            }
+            all.update(&(name.len() as u64).to_be_bytes());
+            all.update(&name);
+        }
+        while at + of_a_sum < index.len() {
+            if index.get(at..at + 4)? == b"link" {
+                return None;
+            }
+            at = at.checked_add(8)?.checked_add(number(at + 4)? as usize)?;
+        }
+        (at + of_a_sum == index.len()).then(|| all.finish())
+    }
+    let sum = read(index, 20).or_else(|| read(index, 32))?;
+    Some(format!("staged {}", sum.as_ref().iter().map(|byte| format!("{byte:02x}")).collect::<String>()))
+}
+
+/// Where git stands in the folder itself before anything was taken into it: what is staged there.
+pub fn stands(folder: &Path) -> BTreeMap<PathBuf, String> {
+    let index = Path::new(".git/index");
+    let is = state(&folder.join(index));
+    [(index.to_path_buf(), is)].into_iter().filter(|(_, is)| !is.is_empty()).collect()
+}
+
+/// What a take gave a folder, each file as `state` tells it: `all` of them, or those that say where git stands.
+pub fn given(work: &[Change], all: bool) -> Vec<(PathBuf, String)> {
+    let of = work.iter().filter(|change| !change.folder && (all || says_where(&change.path)));
+    of.map(|change| (change.path.clone(), change.after.as_deref().map(state).unwrap_or_default())).collect()
+}
+
+/// What a box on a copy of its folder put back since a take, so that it is no change to the copy any more: each file
+/// that lies in the folder as the box gave it, and in the copy otherwise.
+pub fn put_back(gave: &BTreeMap<PathBuf, String>, work: &[Change], copy: &Path, into: &Path) -> Vec<Change> {
+    let changed: BTreeSet<&Path> = work.iter().filter(|change| !change.folder).map(|change| change.path.as_path()).collect();
+    let mut back = vec![];
+    for (path, gave) in gave.iter().filter(|(path, _)| !changed.contains(path.as_path())) {
+        let (here, first) = (into.join(path), copy.join(path));
+        let (is, was) = (state(&here), state(&first));
+        if is != *gave || is == was || [&is, &was].iter().any(|one| *one == "?") {
+            continue;
+        }
+        let how = match (is.is_empty(), was.is_empty()) {
+            (_, true) => How::Deleted,
+            (true, _) => How::Added,
+            _ => How::Changed,
+        };
+        let (before, after) = ((!is.is_empty()).then_some(here), (!was.is_empty()).then_some(first));
+        back.push(Change { how, folder: false, path: path.clone(), before, after });
+    }
+    back
 }
 
 /// Sorts what a box changed, as it is about to be written into a folder.
@@ -264,11 +370,12 @@ pub fn of_git<'c>(changes: &'c [Change], goes: &Goes) -> Vec<(&'c Change, OfGit)
     let gone_on_with = |change: &Change| {
         let (at, here) = (goes.into.join(&change.path), change.how == How::Deleted && !change.folder);
         let as_kept = || goes.kept(change).is_some_and(|kept| text(&at) == Some(kept));
-        here && says_where(&change.path) && at.symlink_metadata().is_ok() && !goes.known(&change.path) && !as_kept()
+        let where_it_stands = says_where(&change.path) && !change.path.ends_with("index");
+        here && where_it_stands && at.symlink_metadata().is_ok() && !goes.known(&change.path) && !as_kept()
     };
     for (change, of) in all.iter_mut().filter(|(_, of)| *of == OfGit::Taken) {
         if buried.contains(&change.path) && gone_on_with(change) {
-            *of = OfGit::Torn("is of a repository that the box deleted and that was gone on with in your folder");
+            *of = OfGit::Torn("is of a repository that the box deleted, and it may hold what the box does not know");
         }
     }
     let of_git = |change: &Change| in_a_repository(&change.path).is_some();
@@ -386,9 +493,13 @@ fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Ve
         stays.push((log, OfGit::Kept));
     }
     let index = top.join("index");
-    let moves = |c: &&&Change| [&head, &packed, &tables].contains(&&c.path) || c.path.starts_with(top.join("refs"));
+    let will_stand_at = after(&head).and_then(|is| match is.strip_prefix("ref: ") {
+        Some(branch) => after(&top.join(branch)).or(theirs.get(branch).cloned()),
+        None => Some(is),
+    });
+    let moves = files.contains_key(tables.as_path()) || stands_at != will_stand_at;
     let staged = goes.into.join(&index).symlink_metadata().is_ok() && !goes.known(&index);
-    if files.contains_key(index.as_path()) && staged && within().filter(moves).count() == 0 {
+    if files.contains_key(index.as_path()) && staged && !moves {
         stays.push((index, OfGit::Kept));
     }
     stays
@@ -1475,6 +1586,41 @@ mod tests {
 
     fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
         super::take(changes, into, &|| Ok(()))
+    }
+
+    #[test]
+    fn what_is_staged_is_the_same_after_git_looked_again_and_another_when_something_was_staged() {
+        let dir = scratch("staged");
+        for (name, how) in [
+            ("two", "git init -q ."),
+            ("four", "git init -q .; git config index.version 4"),
+            ("other-sums", "git init -q --object-format=sha256 ."),
+            ("intended", "git init -q .; echo n > n; git add -N n"),
+        ] {
+            let at = dir.join(name);
+            fs::create_dir_all(&at).unwrap();
+            let sh = |words: &str| {
+                let mut c = std::process::Command::new("sh");
+                let o = c.args(["-c", words]).current_dir(&at).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+                assert!(o.status.success(), "{words}: {}", String::from_utf8_lossy(&o.stderr));
+                staged(&fs::read(at.join(".git/index")).unwrap()).expect(name)
+            };
+            let files =
+                "for n in 1 22 333 4444 55555 666666 7777777 88888888; do echo $n > f$n; done; mkdir -p d/e; echo x > d/e/f";
+            let first = sh(&format!("{how}; {files}; git add ."));
+            let bytes = fs::read(at.join(".git/index")).unwrap();
+            assert_eq!(sh("sleep 0.02; touch -d 2001-01-01 f1 d/e/f; git status"), first, "{name}");
+            assert_ne!(fs::read(at.join(".git/index")).unwrap(), bytes, "{name}: git looked again");
+            let more = sh("echo more > f22; git add f22");
+            assert_ne!(more, first, "{name}");
+            assert_eq!(sh("echo 22 > f22; git add f22"), first, "{name}");
+            assert_ne!(sh("chmod +x f1; git add f1"), first, "{name}");
+            assert_ne!(sh("chmod -x f1; git add f1; git rm -q --cached d/e/f"), first, "{name}");
+            for cut in [0, 3, 11, 40, bytes.len() / 2, bytes.len() - 1] {
+                assert_eq!(staged(&bytes[..cut]), None, "{name}, cut off at {cut}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -564,11 +564,10 @@ fn taken_out(
         if !into.is_dir() {
             return Err(format!("{} is no folder; make it first, and the box's work is written into it", into.display()));
         }
-        let elsewhere = changes.into_another(&into)?;
+        let going = changes.as_they_go(&into)?;
         let sorted = || -> Result<_, String> {
             let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
-            for (change, of) in cardboard::changed::of_git(elsewhere.as_ref().unwrap_or(&changes.work), &changes.goes(&into))
-            {
+            for (change, of) in cardboard::changed::of_git(going.as_ref().unwrap_or(&changes.work), &changes.goes(&into)) {
                 match of {
                     cardboard::changed::OfGit::Torn(why) if !git_settings => {
                         let path = cardboard::record::as_typed(&[change.path.display().to_string()]);
@@ -613,9 +612,7 @@ fn taken_out(
                 eprintln!("{path} is neither a file nor a link, and was not taken");
             }
         }
-        if elsewhere.is_none() {
-            changes.taken(&into, &work, &left.into_iter().chain(kept).collect())?;
-        }
+        changes.taken(&into, &work, &left.into_iter().chain(kept).collect())?;
         Ok((into, written, deleted))
     })
 }

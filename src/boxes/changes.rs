@@ -13,6 +13,8 @@ pub struct Changes {
     pub work: Vec<crate::changed::Change>,
     /// The box's own folder of what is kept of it.
     pub(super) dir: PathBuf,
+    /// The copy of the folder that the box stands on, where it stands on one.
+    pub(super) frozen: Option<PathBuf>,
     /// When they began to be told, for a box whose work is about to be taken.
     pub(super) begun: Option<Moment>,
     /// That they are told from how the box began, up to what it holds now, and by its folder as that is now.
@@ -47,9 +49,15 @@ pub(super) fn work_of_a_copy(
 }
 
 impl Changes {
-    /// The work's changes as they go into another folder than the box's own, where a box holds them against the
-    /// folder they go into: none of them for any other box, whose changes are the same wherever they go.
-    pub fn into_another(&self, folder: &Path) -> Result<Option<Vec<crate::changed::Change>>, String> {
+    /// The work's changes as they go into a folder, where they are not the same wherever they go: into another folder
+    /// than the box's own for a box that holds them against that folder, and into its own for a box on a copy of it.
+    pub fn as_they_go(&self, folder: &Path) -> Result<Option<Vec<crate::changed::Change>>, String> {
+        if let Some(copy) = self.frozen.as_ref().filter(|_| self.from_first && self.till_now && self.is_own(folder)) {
+            let gave = Agreed::of(&self.dir).map(|agreed| agreed.gave).unwrap_or_default();
+            let mut work = self.work.clone();
+            work.extend(crate::changed::put_back(&gave, &self.work, copy, folder));
+            return Ok(Some(work));
+        }
         match &self.record {
             Some(told) if told.into && !self.is_own(folder) => {
                 work_of_a_copy(&told.record, Some(folder), &told.copy).map(Some)
@@ -63,8 +71,8 @@ impl Changes {
         let own = self.is_own(into);
         let agreed = Agreed::of(&self.dir).filter(|_| own);
         let live = self.live && (own || self.record.is_some());
-        let when = |agreed: &Agreed| if self.till_now { agreed.since } else { agreed.first };
-        let since = agreed.as_ref().filter(|_| self.from_first).map(when);
+        let when = |agreed: &Agreed| if self.from_first && self.till_now { agreed.since } else { agreed.first };
+        let since = agreed.as_ref().map(when);
         let since = since.map(|(seconds, more)| std::time::UNIX_EPOCH + std::time::Duration::new(seconds, more));
         let gave = agreed.filter(|_| self.till_now).map(|agreed| agreed.gave).unwrap_or_default();
         crate::changed::Goes { into, live, since, own: self.of.clone(), gave }
@@ -82,14 +90,15 @@ impl Changes {
             return Ok(());
         }
         let sees_the_folder = self.live && self.till_now && self.record.is_none();
-        if let Some(mut agreed) = Agreed::of(&self.dir) {
+        {
+            let mut agreed = Agreed::of(&self.dir).unwrap_or_default();
             if let Some(begun) = self.begun.filter(|_| sees_the_folder && !left.iter().any(|path| path.ends_with("index"))) {
                 agreed.since = begun;
             }
-            for (path, sum) in crate::changed::given(work) {
-                match sum {
-                    Some(sum) => agreed.gave.insert(path, sum),
-                    None => agreed.gave.remove(&path),
+            for (path, is) in crate::changed::given(work, self.frozen.is_some()) {
+                match self.till_now {
+                    true => agreed.gave.insert(path, is),
+                    false => agreed.gave.remove(&path),
                 };
             }
             agreed.keep(&self.dir)?;
@@ -117,12 +126,12 @@ pub(super) fn moment() -> Result<Moment, String> {
 }
 
 /// What a box and its folder know of each other.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Agreed {
     /// When the box was about to be made, and when it last saw all of its folder.
     pub(super) first: Moment,
     pub(super) since: Moment,
-    /// Where git stood in what the box gave the folder: files with their checksums.
+    /// What the box gave the folder, each file with its checksum: where git stood, and all of it for a box on a copy.
     pub(super) gave: std::collections::BTreeMap<PathBuf, String>,
 }
 
@@ -203,6 +212,7 @@ pub fn changes<T>(
             system: vec![],
             work,
             dir,
+            frozen: None,
             begun,
             from_first,
             till_now,
@@ -251,12 +261,14 @@ pub fn changes<T>(
     work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
     let (of, work_at, dir) = (made.of.clone(), made.work().to_path_buf(), found.dir.clone());
     let live = from == 0 && made.frozen.is_none();
+    let frozen = made.frozen.as_ref().and(folder(made)?);
     then(&Changes {
         of,
         work_at,
         system,
         work,
         dir,
+        frozen,
         begun,
         from_first: from == 0,
         till_now: to.is_none(),
