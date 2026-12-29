@@ -110,7 +110,9 @@ Of a request:
   method is cut at 32 characters and the path at 1,000.
 - **Without `refused`, its first lines were sent on to the host.** What the host answered is a line of its own, `answered`,
   with the number and nothing else of the answer. That line is missing where no answer came, and where it can't be told
-  which request an answer is to: from the moment on a connection when a second request is sent before the first is answered.
+  which request an answer is to: from the moment on a connection when a second request is sent before the answer to the
+  first is over, or when an answer does not say where it ends. Requests that came at once with one that was refused were not
+  sent on either, and are written down as refused with it.
 - **No more than 10,000 requests of one command get a line,** and no more than 10,000 answers. The counts at the command's end are of all of them.
 - A host that is only on the list of hosts, with no value and no rule, is passed on unread, and has no such lines:
   the end of the command says that it was asked for.
