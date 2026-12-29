@@ -425,7 +425,7 @@ fn pasta(inner: &Command, exe: &Path) -> Result<Command, String> {
     if !found.is_ok_and(|s| s.success()) {
         return Err("--network needs pasta, which gives a box a way out and leaves its ports its own: install passt".into());
     }
-    let mut c = Command::new("pasta");
+    let mut c = Command::new(bwrap::found(Path::new("pasta")).ok_or("pasta is not on the PATH")?);
     c.env_clear().envs(inner.get_envs().filter_map(|(k, v)| Some((k, v?))));
     c.args(["--quiet", "--config-net", "--no-map-gw", "--dns-forward", RESOLVER]);
     c.args(["-t", "none", "-u", "none", "-T", "none", "-U", "none", "--"]);

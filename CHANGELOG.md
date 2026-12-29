@@ -5,6 +5,16 @@
 What is there, none of it released yet. cardboard began on 2026-12-27 as a crate in shaketable's repository and
 has been a repository of its own since 2026-12-28.
 
+- **A way out of a box is closed: `cardboard take` and `run --take` leave out what git may run or be set by,** and say so:
+  hooks, `.git/config` and the like, which a box could write and your next `git` command ran outside it. Where a
+  repository would be in pieces without them, as in a rebase that is not over, nothing is written. `--git-settings`
+  takes all of it.
+- `cardboard take` no longer takes a branch off commits that you made in the folder meanwhile and that the box does not
+  know of: it writes nothing and says so. It deletes no commits and no worktree of yours where the box ran `git gc`.
+- What went wrong is said with nothing in it that a terminal acts on, also where a box chose the name of a file.
+- `docs/risks.md` says which kind of box is for which risk, what comes out of a box, and what nobody has looked at.
+- What makes a sandbox is started with a plain `PATH`. A program in a box could read yours, and with it which programs
+  are installed on this machine and what your user is called.
 - Each line of a box's record has the checksum of what came before. `cardboard log NAME --check` holds them against each
   other and prints the last, and `--check SUM` says whether everything up to a checksum that was kept is as it was.
 - `cardboard drop NAME --records DIR` keeps the record of a box that is taken apart, and `cardboard log --file FILE`

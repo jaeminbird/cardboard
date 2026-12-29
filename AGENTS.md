@@ -54,8 +54,8 @@ tests/boxes/        real boxes, a file for each area (images, running, marks, ch
                    (probe.rs), a TLS host of their own, and what is tried from inside a box that Landlock
                    holds (alone.py)
 tests/rules.rs     the rules of this repository that a machine can hold, each with what to do when it fails
-docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an
-                   agent in a box), record.md (what a box did), measured.md
+docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), risks.md (which box
+                   for which risk), agents.md (an agent in a box), record.md (what a box did), measured.md
 ```
 
 ## Commands

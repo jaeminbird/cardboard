@@ -265,7 +265,7 @@ a filter and not as a box.
 
 - **It shares this machine's kernel.** It limits the damage of mistakes and of an agent that was talked into
   something. It is not the place for code you believe was written to break out: a fault in the kernel that the
-  filter does not cover is a way out. A boundary with a kernel of its own is stage 5 of [the design](design.md).
+  filter does not cover is a way out. [`risks.md`](risks.md) says which box is for which risk. A boundary with a kernel of its own is stage 5 of [the design](design.md).
 - **A box in namespaces does not start where user namespaces are forbidden,** such as inside most containers. A
   box held by Landlock needs none, see above, and holds less apart.
 - **`/work` stands on your folder as it is.** Change the folder while a box stands on it and the box sees a mix.

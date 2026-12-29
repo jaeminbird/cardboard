@@ -191,7 +191,8 @@ old file, the new one, or neither. You go on working in the folder while an agen
   stands on it is dropped.
 - **Taking the work out writes into the folder as it is by then.** `cardboard take` writes the files the box
   changed, and leaves alone what the box did not touch, your later changes among them. Where both of you changed
-  one file, the box's is written. `cardboard diff NAME | git apply -p1` is the way that refuses instead.
+  one file, the box's is written. `cardboard diff NAME | git apply -p1` is the way that refuses instead. Commits are
+  [not written over](#what-it-changed-and-taking-its-work-out).
 
 ## A program that speaks over standard input and output
 
@@ -262,6 +263,26 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   command that opens it is said. Of a mark that is so in every fork that shares it. It carries what a patch does not. Nothing is written through a link in the folder, and where
   the box has a file and the folder still has a folder with files in it, nothing is thrown away and it says so.
   A folder that is left empty stays. It needs a box in which no command is running.
+- **Commits, branches, tags, stashes and the index are taken,** with a merge or a bisect that is going on, and also of a
+  submodule or a worktree that your folder has. What git may run or be set by is left out and named: hooks, the
+  configuration, `.git/info/exclude`, and any file in a `.git` that cardboard does not know. The next `git` you type runs
+  outside the box, as you, and what a box wrote there would run with it. So a branch that was pushed in the box has no
+  upstream outside.
+- **Nothing at all is written where half of it would leave the repository in pieces,** and it says which file that is: a
+  rebase or a cherry-pick of several that is not over, a submodule or a worktree that was made in the box, a repository
+  in another format than yours or one that fetches what it lacks from elsewhere, a repository that the box deleted,
+  git-annex, any link or `.git` file that leads git elsewhere, and, with a mark or with `--to`, a folder that never had
+  the commits the box went on from. A rebase can be finished in the box and taken then. The others can be undone there,
+  or the work brought over without its commits, by `cardboard diff`.
+- **What you committed meanwhile is not written over.** Where you committed, stashed or moved a branch in the folder and
+  the box did not know of it, a take that would move that branch writes nothing and says so. The box knows of a commit
+  when it is in the box's own reflog, so without reflogs it refuses more often. To have both, bring the box's work over
+  with `cardboard diff NAME | git apply --3way`. What you staged stays where the box itself committed nothing; where it
+  did, the box's index is written, and your files stay.
+- **Commits and worktrees are never deleted.** When the box ran `git gc` or `git worktree prune`, your folder keeps what
+  it had, and git clears it at its next `gc`. A repository in a folder below the top goes when the box deleted it.
+- **`cardboard take NAME --git-settings` takes all of it as it is,** and moves your branches to where the box has them.
+  Look at it first: `cardboard changed NAME` lists it.
 - **What a patch does not carry is said on standard error:** a file that is not text, a folder that holds nothing, and
   what git keeps in `.git`: `take` brings a commit that was made in the box. Nothing a link leads to is ever read. What the box's system gained is no part of a
   patch for your folder; `changed` names it.

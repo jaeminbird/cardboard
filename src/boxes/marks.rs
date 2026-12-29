@@ -263,6 +263,10 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
             return Err(format!("{new} could not be given what {name} holds: {why}"));
         }
     }
+    if let Ok(when) = fs::metadata(found.dir.join(AGREED)).and_then(|is| is.modified()) {
+        let agreed = fs::File::create(dir.join(AGREED)).and_then(|file| file.set_modified(when));
+        agreed.map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
     let marks = found.made.under().into_iter().cloned().collect();
     let Made { image, of, shown, frozen, boundary, enters, at, .. } = &found.made;
     let (image, of, frozen, enters) = (image.clone(), of.clone(), frozen.clone(), enters.clone());

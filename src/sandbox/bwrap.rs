@@ -35,9 +35,8 @@ fn version(program: &Path) -> Result<(String, bool), String> {
 /// changes when it is another.
 fn version_kept(program: &str) -> Result<(String, bool), String> {
     use std::os::unix::fs::MetadataExt;
-    let folders = std::env::var_os("PATH").unwrap_or_default();
-    let found = std::env::split_paths(&folders).map(|folder| folder.join(program)).find_map(|at| {
-        let is = at.metadata().ok().filter(|is| is.is_file() && is.mode() & 0o111 != 0)?;
+    let found = found(Path::new(program)).and_then(|at| {
+        let is = at.metadata().ok()?;
         let written = (is.mtime(), is.mtime_nsec(), is.ctime(), is.ctime_nsec());
         Some(format!("{} {} {} {} {written:?}", at.display(), is.dev(), is.ino(), is.size()))
     });
@@ -293,10 +292,23 @@ impl Place<'_> {
     }
 }
 
+/// Where a program of this machine is that is started by its name.
+pub(super) fn found(program: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let folders = std::env::var_os("PATH").unwrap_or_else(|| PLAIN.into());
+    let runs = |at: &PathBuf| at.metadata().is_ok_and(|is| is.is_file() && is.permissions().mode() & 0o111 != 0);
+    std::env::split_paths(&folders).map(|folder| folder.join(program)).find(runs)
+}
+
+/// The PATH of what makes a sandbox, which a program in it can read: this user's own would tell it which programs are
+/// installed here and what the user is called.
+pub(super) const PLAIN: &str = "/usr/local/bin:/usr/bin:/bin";
+
 /// The host's programs and libraries, or a root's, and none of the host's settings or homes.
 pub(super) fn bwrap(place: &Place, network: bool) -> Command {
-    let mut c = Command::new(maker().map_or(Path::new("bwrap"), |maker| maker.program.as_path()));
-    c.env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into()));
+    let program = maker().map_or(Path::new("bwrap"), |maker| maker.program.as_path());
+    let mut c = Command::new(found(program).as_deref().unwrap_or(program));
+    c.env_clear().env("PATH", PLAIN);
     c.args([
         "--unshare-all",
         "--unshare-user",
