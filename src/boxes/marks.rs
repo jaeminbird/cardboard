@@ -352,7 +352,7 @@ pub fn back(name: &str, n: u32) -> Result<String, String> {
         hold_again(&found.dir, &mark.ok_or(format!("{name} has no mark {n}"))?)?;
     }
     if let Some(agreed) = changes::Agreed::of(&found.dir) {
-        changes::Agreed { since: agreed.first, first: agreed.first, gave: Default::default() }.keep(&found.dir)?;
+        agreed.at_a_mark().keep(&found.dir)?;
     }
     found.made.at = (n != 0).then_some(n);
     save(&found.dir, &found.made)?;

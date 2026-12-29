@@ -199,6 +199,8 @@ pub struct Goes<'g> {
     pub since: Option<std::time::SystemTime>,
     /// That they are all that the box did, on their way into its own folder: that then has what they go on from.
     pub whole: bool,
+    /// The commit that git stood at when what is told began, where that is not how the box began.
+    pub stood: Option<String>,
     /// The box's own folder, as it is now: what is told by it is no moment that was kept.
     pub own: Option<PathBuf>,
     /// What the box last gave the folder, by path, as `state` tells it: at least where git stood.
@@ -227,6 +229,11 @@ impl Goes<'_> {
         let before = change.before.as_deref().filter(|_| !self.live)?;
         text(before).filter(|_| self.own.as_ref().is_none_or(|own| own.join(&change.path) != before))
     }
+}
+
+/// Whether a path lies in what git keeps of a repository.
+pub fn is_gits(path: &Path) -> bool {
+    in_a_repository(path).is_some()
 }
 
 /// Whether a file says where git stands in a repository: at which commits, on which branch, with what staged.
@@ -368,6 +375,11 @@ pub fn put_back(gave: &BTreeMap<PathBuf, String>, work: &[Change], copy: &Path, 
         back.iter().filter(|change| change.how == How::Deleted).map(|change| change.path.clone()).collect();
     let deleted: BTreeSet<&Path> = deleted.iter().map(PathBuf::as_path).collect();
     back.retain(|change| !is_folder(&into.join(&change.path)) || !keeps_files(into, &change.path, &deleted));
+    let in_the_way = |above: &Path| {
+        let is = into.join(above).symlink_metadata();
+        is.is_ok_and(|is| !is.is_dir()) && !deleted.contains(above)
+    };
+    back.retain(|change| change.how == How::Deleted || !change.path.ancestors().skip(1).any(in_the_way));
     back
 }
 
@@ -504,6 +516,12 @@ pub fn left_as(path: &Path, into: &Path) -> PathBuf {
     whole.unwrap_or_else(|| path.to_path_buf())
 }
 
+/// The commit that git stood at last by a log of its `HEAD`.
+pub fn stood_at(log: &Path) -> Option<String> {
+    let last = text(log)?;
+    last.lines().last()?.split(' ').nth(1).filter(|commit| commit.bytes().any(|digit| digit != b'0')).map(String::from)
+}
+
 /// What a plain file holds, as text: nothing of a link or of what would have to be waited for.
 fn text(at: &Path) -> Option<String> {
     at.symlink_metadata().ok().filter(fs::Metadata::is_file)?;
@@ -563,6 +581,34 @@ fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Ve
         }
     }
 
+    let (index, mut stays) = (top.join("index"), vec![]);
+    let with_the_index = || {
+        let merging = ["index", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
+        let there = merging.map(|name| top.join(name)).into_iter().filter(|path| files.contains_key(path.as_path()));
+        there.map(|path| (path, OfGit::Kept)).collect::<Vec<_>>()
+    };
+    let lacks = |commit: &String| !goes.whole && top == Path::new(".git") && !has(top, commit, files, goes);
+    if goes.stood.as_ref().is_some_and(lacks) {
+        let stands = |change: &&&Change| change.how != How::Deleted && says_where(&change.path) && change.path != index;
+        if let Some(change) = within().find(stands) {
+            return vec![(change.path.clone(), OfGit::Torn("goes on from a commit that your folder does not have"))];
+        }
+        stays.extend(with_the_index());
+    }
+    if !goes.whole {
+        let stood_at = below("refs").filter_map(|path| kept(path).map(|commit| (path.to_path_buf(), vec![commit])));
+        let (was, ours) = (kept(&log).unwrap_or_default(), here(&log).unwrap_or_default());
+        let new = files.get(log.as_path()).and_then(|change| change.after.as_deref()).and_then(text).unwrap_or_default();
+        let went = |line: &&str| line.contains("\tcheckout: ") && !was.contains(line) && !ours.contains(line);
+        let went = new.lines().filter(went).flat_map(|line| line.split(' ').take(2)).map(String::from).collect();
+        for (path, commits) in stood_at.chain([(log.clone(), went)]) {
+            let lacks = |commit: &String| !commit.starts_with("ref:") && !has(top, commit, files, goes);
+            if commits.iter().any(lacks) {
+                return vec![(path, OfGit::Torn("goes on from a commit that your folder does not have"))];
+            }
+        }
+    }
+
     let mut names: BTreeSet<PathBuf> = below("refs").map(Path::to_path_buf).collect();
     names.insert(head.clone());
     if files.contains_key(packed.as_path()) {
@@ -603,11 +649,9 @@ fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Ve
         return vec![(tables, OfGit::Torn("would take a branch off a commit that the box does not know"))];
     }
 
-    let mut stays = vec![];
     if files.contains_key(log.as_path()) && names_more(&goes.into.join(top), &log, files, goes, &kept(&log)) {
         stays.push((log, OfGit::Kept));
     }
-    let index = top.join("index");
     let will_stand_at = after(&head).and_then(|is| match is.strip_prefix("ref: ") {
         Some(branch) => after(&top.join(branch)).or(theirs.get(branch).cloned()),
         None => Some(is),
@@ -623,7 +667,7 @@ fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Ve
     let moves = files.contains_key(tables.as_path()) || stands_at != will_stand_at;
     let staged = goes.into.join(&index).symlink_metadata().is_ok() && !goes.known(&index);
     if files.contains_key(index.as_path()) && staged && !moves {
-        stays.push((index, OfGit::Kept));
+        stays.extend(with_the_index());
     }
     stays
 }
@@ -2031,7 +2075,7 @@ mod tests {
         write(copy.join("sparse"), "[extensions]\n\tworktreeConfig = true\n");
         write(copy.join("plain"), "x");
         std::os::unix::fs::symlink("plain", copy.join("link")).unwrap();
-        let goes = Goes { into: &into, live: true, since: None, whole: true, own: None, gave: BTreeMap::new() };
+        let goes = Goes { into: &into, live: true, since: None, whole: true, stood: None, own: None, gave: BTreeMap::new() };
         let sort = |path: &str, how: How, after: &str| {
             let after = (how != How::Deleted).then(|| copy.join(after));
             let change = Change { how, folder: false, path: path.into(), before: None, after };

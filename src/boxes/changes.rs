@@ -3,6 +3,9 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// Where git writes down what was checked out in the repository at the top of a box's work.
+const LOG: &str = ".git/logs/HEAD";
+
 /// What a box changed between two moments, in its system and in its work.
 pub struct Changes {
     /// The folder the box works on, where it has one.
@@ -15,6 +18,8 @@ pub struct Changes {
     pub(super) dir: PathBuf,
     /// The copy of the folder that the box stands on, where it stands on one.
     pub(super) frozen: Option<PathBuf>,
+    /// The commit that git stood at at the earlier moment, by the log of the repository at the top of the work.
+    pub(super) stood: Option<String>,
     /// When they began to be told, for a box whose work is about to be taken.
     pub(super) begun: Option<Moment>,
     /// That they are told from how the box began, up to what it holds now, and by its folder as that is now.
@@ -76,7 +81,8 @@ impl Changes {
         let since = since.map(|(seconds, more)| std::time::UNIX_EPOCH + std::time::Duration::new(seconds, more));
         let gave = agreed.filter(|_| self.till_now).map(|agreed| agreed.gave).unwrap_or_default();
         let whole = own && self.from_first;
-        crate::changed::Goes { into, live, since, whole, own: self.of.clone(), gave }
+        let stood = self.stood.clone();
+        crate::changed::Goes { into, live, since, whole, stood, own: self.of.clone(), gave }
     }
 
     fn is_own(&self, folder: &Path) -> bool {
@@ -167,6 +173,13 @@ mod by_bytes {
 }
 
 impl Agreed {
+    /// What is left of it when a box goes back to a mark: when it began, and what it gave where git had no part in it.
+    pub(super) fn at_a_mark(self) -> Agreed {
+        let gits = self.gave.keys().filter(|path| crate::changed::is_gits(path)).count();
+        let gave = if gits > 0 { Default::default() } else { self.gave };
+        Agreed { first: self.first, since: self.first, gave }
+    }
+
     pub(super) fn of(dir: &Path) -> Option<Agreed> {
         serde_json::from_slice(&fs::read(dir.join(AGREED)).ok()?).ok()
     }
@@ -234,6 +247,7 @@ pub fn changes<T>(
             n => (Some(marked(n)?.join("work")), false),
         };
         let work = work_of_a_copy(&record, before.as_deref(), &copy)?;
+        let stood = before.as_ref().filter(|_| from != 0).and_then(|at| crate::changed::stood_at(&at.join(LOG)));
         let record = CopyOf { record, copy, into, whole: from == 0 && to.is_none() };
         let (of, work_at) = (made.of.clone(), made.work().to_path_buf());
         let (dir, from_first, till_now) = (found.dir.clone(), from == 0, to.is_none());
@@ -244,6 +258,7 @@ pub fn changes<T>(
             work,
             dir,
             frozen: None,
+            stood,
             begun,
             from_first,
             till_now,
@@ -287,6 +302,9 @@ pub fn changes<T>(
     });
     let mut work = crate::changed::between(&work_upper, &work_lower);
     work.extend(crate::changed::folders(&work_upper, &work_lower));
+    let log = crate::changed::Stack::of(&work_lower).find(Path::new(LOG));
+    let own = made.of.as_ref().map(|of| of.join(LOG));
+    let stood = log.filter(|(at, _)| Some(at) != own.as_ref()).and_then(|(at, _)| crate::changed::stood_at(&at));
     std::mem::drop(reading);
     let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
     work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
@@ -300,6 +318,7 @@ pub fn changes<T>(
         work,
         dir,
         frozen,
+        stood,
         begun,
         from_first: from == 0,
         till_now: to.is_none(),
