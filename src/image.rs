@@ -43,6 +43,7 @@ pub struct Installed {
     /// The image it was installed on and every step, as one text: the same text is the same installing.
     pub how: String,
     /// When, in thousandths of a second since 1970, by which the latest is told.
+    #[serde(default)]
     pub when: u64,
 }
 
@@ -151,6 +152,12 @@ pub fn supersedes(agent: &Installed) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether an image has in it what a box of somebody's held in its home folder, and not only what installing an
+/// agent left there.
+pub fn of_somebody(name: &str) -> bool {
+    found(name).is_ok_and(|image| image.home && (image.agent.is_none() || image.over.is_some_and(|over| of_somebody(&over))))
 }
 
 /// Claims a name for an image with this agent.
@@ -455,7 +462,11 @@ pub fn drop(name: &str) -> Result<(), String> {
             return Err(format!("{count} {stand} on the image {name}: {}; drop them first", on_it.join(", ")));
         }
     }
-    store::remove(&at(name)?);
+    let dir = at(name)?;
+    let Some(_held) = store::held(&dir)? else {
+        return Err(format!("{name} is being removed already"));
+    };
+    store::remove(&dir);
     sweep()?;
     crate::boxes::clear_layers()
 }

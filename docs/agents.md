@@ -31,7 +31,7 @@ which is Claude Code.
   Nothing of yours is there while that runs: no folder, no variable, no value.
 - **It is installed once.** What was installed is kept as an image, which `cardboard image list` names, and the next
   box for the same agent stands on it and is there at once. `--fresh` installs it anew, for a later version, and
-  the image from before goes once no box stands on it. `cardboard back NAME 0` brings a box back to having the
+  the image from before is removed with that if no box stands on it. `cardboard back NAME 0` brings a box back to having the
   agent and nothing more.
 - **You sign in yourself,** in the box, the first time you start the agent. What it is given lies in the box's
   home folder, which is the box's own and goes with its marks and forks.
@@ -55,9 +55,10 @@ Another agent is described by a file, and `--agent ./mine.json` takes it:
 ```
 
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
-of yours: a file that says `--tool`, `--secret` or `--offer` is refused, and you give those with `cardboard make`.
+of yours: a file that says `--tool`, `--secret` or `--offer`, or that names an image of yours with a box's home
+folder in it, is refused, and you give those with `cardboard make`.
 A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
-installing, and is done.
+installing, and is done. The image of the one before stays until you remove it with `cardboard image drop`.
 
 Taken once on the development machine, with the image there already: 13.3 s from the command to a box with Claude
 Code 2.1.358, git and ripgrep in it, and 0.004 s to a second one.

@@ -116,8 +116,19 @@ pub fn askable(
             return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
         }
     };
-    if frozen && of.is_none() {
-        return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into());
+    let store = store::home()?;
+    let store = fs::canonicalize(&store).unwrap_or(store);
+    match &of {
+        _ if !frozen => {}
+        None => return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into()),
+        Some(folder) if store.starts_with(folder) => {
+            return Err(format!(
+                "--frozen: {} holds cardboard's own store, so a copy of it would hold itself; name a folder beside it or \
+                 in it",
+                folder.display()
+            ));
+        }
+        Some(_) => {}
     }
     Ok(Asked { alone, of, shown })
 }
@@ -154,14 +165,6 @@ pub fn make(
     let frozen = match (frozen, &of) {
         (false, _) | (_, None) => None,
         (true, Some(folder)) => {
-            let store = store::home()?;
-            if fs::canonicalize(&store).unwrap_or(store).starts_with(folder) {
-                return Err(format!(
-                    "--frozen: {} holds cardboard's own store, so a copy of it would hold itself; name a folder beside it or \
-                     in it",
-                    folder.display()
-                ));
-            }
             let id = crate::kept::hash((name, "frozen", store::now(), std::process::id()));
             let (new, making) = being_made(&id)?;
             let into = new.join("work");

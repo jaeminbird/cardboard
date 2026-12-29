@@ -66,7 +66,7 @@ $ cardboard drop fix                                     # the box is gone, and 
 - **Snapshots and forks that copy nothing.** `cardboard mark` seals what a box wrote, `cardboard back` returns to
   any mark, and `cardboard fork` starts a second box on the same layers.
 - **Set up once.** `cardboard image add NAME --from-box BOX` makes what was installed in one box an image for
-  every other, and an agent that was installed for one box is there at once for the next. Nothing is copied.
+  every other, and an agent that was installed for one box is there at once for the next.
 - **Root inside, not outside.** The agent installs with apt, apk or dnf as root in its box. On your machine
   that command is still you.
 - **A network that is closed until you open it.** All of it, the hosts you name, or single requests. A token

@@ -284,6 +284,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_a_box_or_an_image_stands_on_is_not_known_when_its_file_can_not_be_read() {
+        let home = std::env::temp_dir().join(format!("cardboard-unreadable-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        assert_eq!(unreadable(&home), None);
+        fs::create_dir_all(home.join("boxes/being-made")).unwrap();
+        fs::create_dir_all(home.join("images/a")).unwrap();
+        fs::write(home.join("images/.lock"), "").unwrap();
+        let file = home.join("images/a/image.json");
+        fs::write(&file, r#"{"name": "a", "from": "b", "made": "c"}"#).unwrap();
+        assert_eq!(unreadable(&home), None);
+        for text in ["", "{}", r#"{"name": "a", "from": "b", "made": "c", "sealed": 7}"#] {
+            fs::write(&file, text).unwrap();
+            assert_eq!(unreadable(&home).as_ref(), Some(&file), "{text}");
+        }
+        fs::remove_file(&file).unwrap();
+        fs::write(home.join("boxes/being-made/box.json"), "{}").unwrap();
+        assert_eq!(unreadable(&home), Some(home.join("boxes/being-made/box.json")));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn the_folder_the_work_is_shown_at_is_no_writing_of_the_box() {
         let home = std::env::temp_dir().join(format!("cardboard-home-top-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);

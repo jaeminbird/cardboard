@@ -20,7 +20,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
       `docker export` writes, or from such an archive on standard input
   cardboard image add NAME --from-box BOX [--with-home]
       an image of what a box's system holds, for other boxes to stand on: what was installed in one is then
-      in all of them. Nothing is copied. The box's work is not in it, and neither is its home folder, where
+      in all of them. The box's work is not in it, and neither is its home folder, where
       programs keep their logins, unless --with-home puts it there
   cardboard image list [--json]
   cardboard image drop NAME
@@ -306,6 +306,12 @@ fn make(words: &[String]) -> Result<i32, String> {
     let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {called}: {why}"))?;
     let base = image.map_or(agent.image.as_str(), String::as_str);
     boxes::askable(name, Some(base), folder, flags, boundary, &with)?;
+    if image.is_none() && image::of_somebody(base) {
+        return Err(format!(
+            "--agent {called}: it names your image {base}, which has the home folder of a box in it. A file does not say \
+             that: name the image yourself, with --image {base}"
+        ));
+    }
     if steps.is_empty() {
         boxes::make(name, Some(base), folder, flags, boundary, &with)?;
     } else {
@@ -341,6 +347,7 @@ fn with_agent(
     }
     drop(standing);
     sandbox::Cgroups::claim()?;
+    clear_installing();
     let installing = &format!("installing-{}-{}", agent.when, std::process::id());
     boxes::make(installing, Some(base), None, (false, false), None, &[])?;
     let install = || -> Result<(String, std::fs::File), String> {
@@ -362,6 +369,17 @@ fn with_agent(
         eprintln!("{name}: the box it was installed in is still there: {why}. `cardboard drop {installing}`");
     }
     installed
+}
+
+/// Takes apart the boxes in which an agent was being installed by a program that is gone: each has the number of its
+/// process at the end of its name.
+fn clear_installing() {
+    for left in boxes::all().unwrap_or_default() {
+        let of = left.name.strip_prefix("installing-").and_then(|rest| rest.split_once('-')).map(|(_, pid)| pid.to_string());
+        if of.is_some_and(|pid| pid.parse::<u32>().is_ok() && !Path::new("/proc").join(pid).exists()) {
+            let _ = boxes::drop(&[left.name]);
+        }
+    }
 }
 
 /// Who git takes you for, as variables for every command in a box: the name and the address that a commit made in

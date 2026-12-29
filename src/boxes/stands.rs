@@ -209,19 +209,36 @@ pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<Option<u32
     Ok(Some(n))
 }
 
-/// A file in which a box or an image is written down and that can't be read, where there is one. What it stands on is
-/// not known then.
-fn unreadable() -> Result<Option<PathBuf>, String> {
-    let home = store::home()?;
-    for (all, file) in [("boxes", "box.json"), ("images", "image.json")] {
-        for name in store::folders(&home.join(all)) {
-            let at = home.join(all).join(name).join(file);
-            if at.exists() && !fs::read(&at).is_ok_and(|text| serde_json::from_slice::<serde_json::Value>(&text).is_ok()) {
-                return Ok(Some(at));
+/// A file in which a box or an image is written down and that can't be read, or a folder of them that can't be
+/// listed, where there is one. What it stands on is not known then.
+pub(super) fn unreadable(home: &Path) -> Option<PathBuf> {
+    let not_there = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    type Reads = fn(&[u8]) -> bool;
+    let reads: [(&str, &str, Reads); 2] = [
+        ("boxes", "box.json", |text| serde_json::from_slice::<Made>(text).is_ok()),
+        ("images", "image.json", |text| serde_json::from_slice::<image::Image>(text).is_ok()),
+    ];
+    for (all, file, reads) in reads {
+        let all = home.join(all);
+        let entries = match fs::read_dir(&all) {
+            Ok(entries) => entries,
+            Err(e) if not_there(&e) => continue,
+            Err(_) => return Some(all),
+        };
+        for entry in entries {
+            let Ok(entry) = entry else { return Some(all) };
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let at = entry.path().join(file);
+            match fs::read(&at) {
+                Ok(text) if reads(&text) => {}
+                Err(e) if not_there(&e) => {}
+                _ => return Some(at),
             }
         }
     }
-    Ok(None)
+    None
 }
 
 /// Clears away the layers that no box and no image stands on, what of a box's own is in those that an image alone
@@ -230,7 +247,7 @@ pub(crate) fn clear_layers() -> Result<(), String> {
     let layers = store::home()?.join("layers");
     {
         let _alone = layers_held(true)?;
-        if let Some(file) = unreadable()? {
+        if let Some(file) = unreadable(&store::home()?) {
             eprintln!("no layer was cleared away: {} can't be read, so what it stands on is not known", file.display());
             return Ok(());
         }

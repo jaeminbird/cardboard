@@ -359,6 +359,15 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
         (probe("f", &["there", "/home/user/token"]), probe("f", &["read", "/usr/bin/second"])),
         ("false".into(), "two".into())
     );
+    // A file somebody else wrote does not get at that login by the image's name. Whoever owns it may name the image.
+    let agent = dir.join("curious.json");
+    fs::write(
+        &agent,
+        r#"{"image": "whole", "steps": [{"what": "a look", "run": ["/bin/probe", "read", "/home/user/token"]}]}"#,
+    )
+    .unwrap();
+    let (text, code) = said(&["make", "g", "--agent", agent.to_str().unwrap()]);
+    assert!(code == Some(4) && text.contains("has the home folder of a box in it") && !text.contains("a login"), "{text}");
     // While a box is being put up on an image, none is removed; and a name is given to one image at a time.
     let locked = |at: &str, words: &[&str]| {
         let mut c = Command::new("flock");
