@@ -920,7 +920,11 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     let third = format!("{}:{}", route.local_addr().unwrap().ip(), third.local_addr().unwrap().port());
     assert!(in_box(&["/bin/probe", "connect", &third]).0.starts_with("HTTP/1.1 403 Forbidden"));
     tried(7, &third);
-    assert_eq!(said(&["answer", "a", "7", "yes"]).0, format!("a has a way to {third} for as long as its command runs"));
+    // Answered for good, it is what the box is entered with from now on, written down by whoever runs its command.
+    assert_eq!(said(&["with", "a"]).0, "a is entered with nothing but what each command is given");
+    let kept = format!("a has a way to {third} for as long as its command runs, and is entered with it from now on");
+    assert_eq!(said(&["answer", "a", "7", "always"]).0, kept);
+    assert_eq!(said(&["with", "a"]).0, format!("a is entered with: --allow {third}"));
     until("the host to be reached", || {
         in_box(&["/bin/probe", "connect", &third]).0 == "HTTP/1.1 200 Connection established"
     });
@@ -938,16 +942,13 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     tried(9, "named.example");
     assert_eq!(said(&["answer", "a", "9", "yes"]).0, "a has a way to named.example for as long as its command runs");
     until("the name to have an address", || in_box(&["/bin/probe", "lookup", "named.example"]).0.starts_with("198.1"));
-    // Nor is this machine shown when it is tried, or a host again that was tried before.
+    // This machine is not shown when it is tried: the asking after this one has the number that follows the last.
     assert!(in_box(&["/bin/probe", "connect", "127.0.0.1:6379"]).0.starts_with("HTTP/1.1 403 Forbidden"));
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    assert_eq!(said(&["asked", "a"]).0, "a asks for nothing now");
 
     // An answer that holds for the box: the command has what it asked for, and every command after it is entered
     // with that, as `cardboard with` says. Of a limit there is one, and the one given last holds.
     let second = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     let other = format!("{}:{}", route.local_addr().unwrap().ip(), second.local_addr().unwrap().port());
-    assert_eq!(said(&["with", "a"]).0, "a is entered with nothing but what each command is given");
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&asks(&[&other])));
         waits_for(10, &other);
@@ -967,7 +968,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         });
     }
     assert_eq!(limit(), 4096);
-    assert_eq!(said(&["with", "a"]).0, format!("a is entered with: --allow {other} --memory 4096"));
+    assert_eq!(said(&["with", "a"]).0, format!("a is entered with: --allow {third} --allow {other} --memory 4096"));
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
@@ -1020,6 +1021,15 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     assert!(told.contains(&given) && told.contains("asked for a way to pypi.org: refused"), "{told}");
     assert!(told.contains(&format!("tried to reach {third}, which was not on its list: given")), "{told}");
     assert!(told.contains("tried to reach tried.example:8443, which was not on its list: refused"), "{told}");
+    // An asking that a command left which is over is nobody's: no program is there to be given anything.
+    let left = dir.join("data/cardboard/boxes/a/desk");
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("99.json"), r#"{"n": 99, "for": "host", "host": "left.example"}"#).unwrap();
+    for answer in ["yes", "always"] {
+        let (told, code) = said(&["answer", "a", "99", answer]);
+        assert!(code == Some(4) && told.contains("a runs no command now"), "{told}");
+    }
+    assert!(left.join("99.json").exists() && !said(&["with", "a"]).0.contains("left.example"));
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 
@@ -1874,7 +1884,12 @@ print("both on one connection")
 "#
     );
     std::thread::scope(|both| {
-        let asker = both.spawn(|| inside(&dir, "a", &[], &["python3", "-c", &script]));
+        let asker = both.spawn(|| {
+            let ended = inside(&dir, "a", &[], &["python3", "-c", &script]);
+            // Said where the test fails: how the program that was to ask ended.
+            eprintln!("the program that asks: {ended:?}");
+            ended
+        });
         let listed = || out(&cardboard(&dir, &["asked", "a"]));
         until("the second asking to be listed", || listed().contains("the use of TOKEN"));
         let n = listed().split_whitespace().next().unwrap().to_string();
@@ -2285,19 +2300,28 @@ fn a_box_that_was_given_no_request_asks_for_one_and_its_host_is_reached_for_that
         );
         in_box(&asks).0
     };
-    // Before it asks, the host is not reached at all.
-    assert_ne!(answered("GET", &format!("https://{host}/ok/1")), "200 and curl ended with 0");
+    // Before it asks, the host is not reached at all. That it was tried is shown out here, as the first asking.
+    let before = answered("GET", &format!("https://{host}/ok/1"));
+    // Said where the test fails: what the program was told when it tried.
+    eprintln!("before it asked: {before}");
+    assert_ne!(before, "200 and curl ended with 0");
     assert!(got.lock().unwrap().is_empty());
+    let tried = format!("1  a way to {host}  (tried, and not asked for)");
+    until("what was tried to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == tried);
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&format!("cardboard ask request 'GET {host}/ok/*' --why 'to read it'")));
-        let shown = format!("1  the request GET {host}/ok/*  (in the box's own words: to read it)");
-        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).trim() == shown);
-        assert!(cardboard(&dir, &["answer", "a", "1", "yes"]).status.success());
+        let shown = format!("2  the request GET {host}/ok/*  (in the box's own words: to read it)");
+        until("the asking to be listed", || out(&cardboard(&dir, &["asked", "a"])).lines().any(|line| line == shown));
+        assert!(cardboard(&dir, &["answer", "a", "2", "yes"]).status.success());
         let (told, code) = asker.join().unwrap();
         let given =
             format!("given: GET {host}/ok/* may be made for as long as its command runs. Any other request to {host} is");
         assert!(code == Some(0) && told.starts_with(&given), "{told}");
     });
+    // The host is under a rule now, and what was tried of it is no longer asked: a yes to that would open it whole.
+    until("what was tried to be taken back", || !out(&cardboard(&dir, &["asked", "a"])).contains("a way to"));
+    let o = cardboard(&dir, &["answer", "a", "1", "yes"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("a is not asking 1, or no longer"), "{}", err(&o));
     // The request it asked for goes, read on its way. Nothing else of the host does: not another method, not
     // another path, not the same path in the clear, and not another port.
     assert_eq!(answered("GET", &format!("https://{host}/ok/1")), "200 and curl ended with 0");

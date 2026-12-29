@@ -183,12 +183,17 @@ pub struct Desk {
     counted: Mutex<(u32, u32, BTreeMap<String, u32>)>,
     /// The hosts this command tried and was refused that were laid here by themselves, each once.
     tried: Mutex<BTreeSet<String>>,
+    /// Held while a yes is acted on. A host that was tried waits for its answer beside whatever a program asks
+    /// for, so what an asking was held against before it waited is looked at again when its answer has come.
+    giving: Mutex<()>,
 }
 
 /// How an asking ended.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Answer {
     Yes,
+    /// Yes, and for every command of the box from now on.
+    Always,
     No,
     /// Nobody answered while the program waited, or the program stopped waiting.
     Nobody,
@@ -206,7 +211,8 @@ impl Desk {
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let last = of_box.join("asked-last");
         let before = fs::read_to_string(&last).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
-        Ok(Desk { dir, last, counted: Mutex::new((0, before, BTreeMap::new())), tried: Mutex::default() })
+        let counted = Mutex::new((0, before, BTreeMap::new()));
+        Ok(Desk { dir, last, counted, tried: Mutex::default(), giving: Mutex::default() })
     }
 
     /// Lays an asking on the desk under its number and waits for its answer, for as long as `waits` says somebody
@@ -217,9 +223,10 @@ impl Desk {
         // Under another name first: an asking that is half written is not one that can be answered.
         fs::write(file("new"), line.to_string()).and_then(|()| fs::rename(file("new"), file("json"))).map_err(during)?;
         let until = Instant::now() + wait;
-        let answered = || match (file("yes").exists(), file("no").exists()) {
-            (true, _) => Some(Answer::Yes),
-            (_, true) => Some(Answer::No),
+        let answered = || match (file("always").exists(), file("yes").exists(), file("no").exists()) {
+            (true, ..) => Some(Answer::Always),
+            (_, true, _) => Some(Answer::Yes),
+            (.., true) => Some(Answer::No),
             _ => None,
         };
         let mut answer = None;
@@ -232,7 +239,7 @@ impl Desk {
         if answer.is_none() && fs::rename(file("json"), file("gone")).is_err() {
             answer = answered();
         }
-        for ending in ["yes", "no", "gone"] {
+        for ending in ["always", "yes", "no", "gone"] {
             let _ = fs::remove_file(file(ending));
         }
         Ok(answer.unwrap_or(Answer::Nobody))
@@ -280,16 +287,20 @@ pub fn told(asking: &Value) -> String {
 
 /// Answers the asking that has this number. Gives what it was for, as it was shown.
 ///
-/// With `always`, a yes is to hold for every command of the box from here on, and what gives it that is handed
-/// back as the options the box is then entered with. A value has none: it is given to one command at a time, by
-/// whoever holds it in their shell then. That is said before anything is answered.
-pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Option<Vec<String>>), String> {
-    let (asked, answered) =
-        (desk(of_box).join(format!("{n}.json")), desk(of_box).join(format!("{n}.{}", if yes { "yes" } else { "no" })));
+/// With `always`, a yes is to hold for every command of the box from here on. Whoever runs the box's command
+/// acts on that, and leaves word of how it went, which [`kept`] waits for. The use of a value is given to one
+/// command at a time, by whoever holds it in their shell then, and to no box for good: that is said before
+/// anything is answered.
+pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool, always: bool) -> Result<String, String> {
+    let ending = match (yes, always) {
+        (true, true) => "always",
+        (true, false) => "yes",
+        (false, _) => "no",
+    };
+    let (asked, answered) = (desk(of_box).join(format!("{n}.json")), desk(of_box).join(format!("{n}.{ending}")));
     let gone = format!("{name} is not asking {n}, or no longer; `cardboard asked {name}` lists what it asks for");
     let asking: Value = fs::read(&asked).ok().and_then(|text| serde_json::from_slice(&text).ok()).ok_or(gone.clone())?;
-    let kept = always.then(|| entered_with(&asking));
-    if kept == Some(None) {
+    if yes && always && entered_with(&asking).is_none() {
         return Err(format!(
             "{}: a value is given to one command, by whoever holds it then, and to no box for good. `cardboard answer \
              {name} {n} yes` gives it to this one, and --secret gives it to a command from its start",
@@ -298,7 +309,37 @@ pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool, always: bool) -> Res
     }
     // The asking's own file becomes the answer, so that it is answered once, and not at all once it is withdrawn.
     fs::rename(&asked, &answered).map_err(|_| gone)?;
-    Ok((shown(&asking), kept.flatten()))
+    Ok(shown(&asking))
+}
+
+/// Waits for word of whether what an asking was for is kept for the box, after an answer that was to hold for it.
+/// The word is left by whoever runs the box's command, once it has acted on the answer.
+pub fn kept(of_box: &Path, n: u32, within: Duration) -> Result<(), String> {
+    let word = desk(of_box).join(format!("{n}.kept"));
+    let until = Instant::now() + within;
+    loop {
+        if let Ok(why) = fs::read_to_string(&word) {
+            let _ = fs::remove_file(&word);
+            return if why.is_empty() { Ok(()) } else { Err(why) };
+        }
+        if Instant::now() >= until {
+            let seconds = crate::count::of(within.as_secs() as usize, "second");
+            return Err(format!("whoever runs its command did not say so within {seconds}"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// After an answer that is to hold for the box: once what was asked for was given to the command, it is kept
+/// among what the box is entered with, and word of how that went is left for whoever answered.
+fn for_good(held: &Held, n: u32, asking: &Value, given: Result<(), &str>) {
+    let kept = given.map_err(|why| format!("it could not be given: {why}")).and_then(|()| match entered_with(asking) {
+        Some(words) => (held.keep)(&words),
+        None => Err("a value is given to one command, and to no box for good".to_string()),
+    });
+    let file = |ending: &str| held.desk.dir.join(format!("{n}.{ending}"));
+    let word = kept.err().unwrap_or_default();
+    let _ = fs::write(file("kept.new"), word).and_then(|()| fs::rename(file("kept.new"), file("kept")));
 }
 
 /// The options of `cardboard in` by which a box is entered with what an asking was for. None for a value.
@@ -345,6 +386,8 @@ pub struct Held<'a> {
     pub give: &'a (dyn Fn(&str) -> Option<Allow> + Sync),
     /// Tells whoever started the box that something is asked. Without one, nothing is said.
     pub notice: &'a (dyn Fn(&str) + Sync),
+    /// Adds an option and its value to what the box is entered with by every command from now on.
+    pub keep: &'a (dyn Fn(&[String]) -> Result<(), String> + Sync),
 }
 
 /// No more hosts than this become askings by themselves while one command runs.
@@ -353,18 +396,20 @@ const TRIED_MOST: usize = 20;
 /// A host that a program in the box tried to reach and was refused, laid on the desk as an asking by itself: the
 /// program has its refusal and nobody in the box waits. Whoever answers is shown what a program that asks for
 /// that host would have shown them, and a yes opens the host from then on, for the program's next try. It lies
-/// there for as long as the command runs, or until the host is on the box's list some other way.
+/// there for as long as the command runs, or until the host is on the box's list some other way or under rules.
 ///
 /// What is fixed is not laid here, and nothing is said of it: a host whose requests are under rules, this
-/// machine itself, a host that was refused before, one that was tried before, and every host after the
-/// twentieth. A host that nobody answered for is in the record among those the command was refused, and
-/// not as an asking.
+/// machine itself, a host that a program asked for and was refused twice, one that was refused when it was
+/// tried, one that was tried before, and every host after the twentieth. A host that nobody answered for is
+/// in the record among those the command was refused, and not as an asking.
 pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
     let Ok(list) = Allow::read(&[place.to_string()]) else { return };
     let host = list.written().join(",");
-    let name = host.rsplit_once(':').map_or(host.as_str(), |(name, _)| name);
-    let on_the_list = || held.listed.now().covers(&list);
-    if !list.one_place() || (held.ruled)(name) || crate::sandbox::proxy::this_machine(&host) || on_the_list() {
+    let name = crate::sandbox::proxy::host_of(&host);
+    // Not, or no longer, something to ask about: the host is on the list, or under rules, which no yes to this
+    // would change, or the command is over.
+    let still = || waits() && !held.listed.now().covers(&list) && !(held.ruled)(&name);
+    if !list.one_place() || crate::sandbox::proxy::this_machine(&host) || !still() {
         return;
     }
     let n = {
@@ -388,10 +433,25 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
     )));
     let began = Instant::now();
     // As long as the command runs: a day is longer than that is waited for.
-    let Ok(answer) = held.desk.put(n, &line, Duration::from_secs(86_400), &|| waits() && !on_the_list()) else { return };
+    let Ok(answer) = held.desk.put(n, &line, Duration::from_secs(86_400), &still) else { return };
     let answer = match answer {
-        Answer::Yes => {
-            held.listed.add(&list);
+        Answer::Yes | Answer::Always => {
+            let given = {
+                let _giving = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
+                // A rule that was given in this very moment: the host is under it, and is not opened as a whole.
+                let open = !(held.ruled)(&name);
+                if open {
+                    held.listed.add(&list);
+                }
+                open
+            };
+            if answer == Answer::Always {
+                let under = "its requests have come under rules meanwhile, and it is not opened as a whole";
+                for_good(held, n, &line, if given { Ok(()) } else { Err(under) });
+            }
+            if !given {
+                return;
+            }
             "yes"
         }
         Answer::No => {
@@ -439,7 +499,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
     let has = match wanted {
         // A host under rules is on the list too, for the requests its rules name: it is not what was asked for.
         Wanted::Host(host, list)
-            if held.listed.now().covers(list) && !(held.ruled)(host.rsplit_once(':').map_or(host, |(name, _)| name)) =>
+            if held.listed.now().covers(list) && !(held.ruled)(&crate::sandbox::proxy::host_of(host)) =>
         {
             return (0, format!("{host} is on this box's list already"));
         }
@@ -486,7 +546,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         }
     };
     // What is fixed outranks any answer, and is not asked about.
-    let name_alone = host.map(|host| host.rsplit_once(':').map_or(host, |(name, _)| name));
+    let name_alone = host.map(crate::sandbox::proxy::host_of);
     if let Some(under) = name_alone.filter(|name| (held.ruled)(name)) {
         kept(None, "no", "rule", None, None);
         let why = "requests to it are held against --request, and asking does not change which may be made";
@@ -578,7 +638,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         (Wanted::Request(written, _), _) => format!("{written} is answered with 403 as before"),
     };
     match answer {
-        Answer::Yes => {
+        Answer::Yes | Answer::Always => {
             let done = match wanted {
                 Wanted::Host(host, list) => {
                     held.listed.add(list);
@@ -608,16 +668,25 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
                     None => Err(format!("{name} is no longer offered")),
                 },
                 Wanted::Request(written, rule) => {
-                    // The rule first and the host after it: the host is never reached for anything else.
-                    held.rules.add(rule);
-                    held.listed.add(&rule.hosts());
+                    let _giving = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
                     let host = rule.hosts().written().join(", ");
-                    Ok(format!(
-                        "given: {written} may be made for as long as its command runs. Any other request to {host} is \
-                         answered with 403"
-                    ))
+                    if open(rule) {
+                        // Opened while this waited, by a yes to a host that was tried: a rule would close it.
+                        Err(format!("{} was opened to this box as a whole meanwhile", rule.names().join(", ")))
+                    } else {
+                        // The rule first and the host after it: the host is never reached for anything else.
+                        held.rules.add(rule);
+                        held.listed.add(&rule.hosts());
+                        Ok(format!(
+                            "given: {written} may be made for as long as its command runs. Any other request to {host} \
+                             is answered with 403"
+                        ))
+                    }
                 }
             };
+            if answer == Answer::Always {
+                for_good(held, n, &line, done.as_ref().map(|_| ()).map_err(|why| why.as_str()));
+            }
             match done {
                 Ok(told) => {
                     kept(Some(n), "yes", "answer", seconds, None);
@@ -703,6 +772,114 @@ mod tests {
     }
 
     #[test]
+    fn a_host_that_was_tried_is_laid_on_the_desk_once_and_not_where_it_is_fixed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = scratch("tried");
+        let desk = Desk::open(&dir).unwrap();
+        let listed = Listed::asking(Allow::read(&words(&["known.example"])).unwrap());
+        let said = Mutex::new(vec![]);
+        let notice = |text: &str| said.lock().unwrap().push(text.to_string());
+        let rules = Rules::read(&words(&["GET ruled.example/v1/*"])).unwrap();
+        let ruled = |host: &str| rules.names().iter().any(|under| under == host);
+        let for_good = Mutex::new(vec![]);
+        let keep = |words: &[String]| {
+            for_good.lock().unwrap().push(words.join(" "));
+            Ok(())
+        };
+        let held = Held {
+            desk: &desk,
+            of_box: &dir,
+            name: "a",
+            command: "c0ffee00",
+            listed: &listed,
+            ruled: &ruled,
+            rules: &rules,
+            reads: true,
+            has: &|_: Bound| None,
+            raise: &|_: Bound, _: u64| Ok(()),
+            offer: &|_: &str| None,
+            give: &|_: &str| None,
+            notice: &notice,
+            keep: &keep,
+        };
+        let lies_there = |n: u32| {
+            let began = Instant::now();
+            while waiting(&dir).iter().all(|asking| asking["n"] != n) {
+                assert!(began.elapsed() < Duration::from_secs(10), "asking {n} never came");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // Nothing is laid for what is fixed, and nothing is said: a host that is on the list, one under rules on
+        // whatever port, this machine, what is no host, and anything once the command is over.
+        for place in ["known.example", "ruled.example", "ruled.example:8443", "127.0.0.1:6379", "localhost", "-x.example"] {
+            tried(&held, place, &|| true);
+        }
+        tried(&held, "late.example", &|| false);
+        assert!(waiting(&dir).is_empty() && said.lock().unwrap().is_empty());
+
+        // A host that is tried lies there once, however often it is tried, and nobody waits for it but this side.
+        // Answered for good, it is on the list, and kept as the option a box is entered with.
+        std::thread::scope(|all| {
+            let first = all.spawn(|| tried(&held, "New.example:443", &|| true));
+            lies_there(1);
+            tried(&held, "new.example:443", &|| true);
+            let there = waiting(&dir);
+            assert_eq!(there.len(), 1);
+            assert_eq!(told(&there[0]), "1  a way to new.example:443  (tried, and not asked for)");
+            assert_eq!(answer(&dir, "a", 1, true, true), Ok("a way to new.example:443".to_string()));
+            first.join().unwrap();
+            assert_eq!(kept(&dir, 1, Duration::from_secs(5)), Ok(()));
+        });
+        assert!(listed.now().covers(&Allow::read(&words(&["new.example:443"])).unwrap()));
+        assert_eq!(*for_good.lock().unwrap(), ["--allow new.example:443"]);
+        let notice = "a: a command tried to reach new.example:443, which this box may not. `cardboard answer a 1 yes` opens";
+        assert!(said.lock().unwrap()[0].starts_with(notice), "{:?}", said.lock().unwrap());
+
+        // A host that comes under rules while it lies there is taken back: no yes opens it as a whole.
+        std::thread::scope(|all| {
+            let one = all.spawn(|| tried(&held, "later.example", &|| true));
+            lies_there(2);
+            rules.add(&Rules::read(&words(&["GET later.example/v1/*"])).unwrap());
+            one.join().unwrap();
+        });
+        assert!(waiting(&dir).is_empty() && !listed.now().names("later.example"));
+        assert!(answer(&dir, "a", 2, true, false).unwrap_err().contains("a is not asking 2, or no longer"));
+
+        // A no leaves it closed, to a program that asks for it too, and it is not laid there again.
+        std::thread::scope(|all| {
+            let one = all.spawn(|| tried(&held, "no.example", &|| true));
+            lies_there(3);
+            assert_eq!(answer(&dir, "a", 3, false, false), Ok("a way to no.example".to_string()));
+            one.join().unwrap();
+        });
+        let (code, text) = serve(&held, &words(&["host", "no.example"]), &|| true);
+        assert!(code == 1 && text.contains("it was refused before"), "{text}");
+        tried(&held, "no.example", &|| true);
+        assert!(waiting(&dir).is_empty());
+
+        // Twenty of them while one command runs, and no more: three were laid, so seventeen more lie there and the
+        // next is not laid. When the command is over they are gone, and nobody answered.
+        let over = AtomicBool::new(false);
+        std::thread::scope(|all| {
+            for n in 4..=20u32 {
+                let (held, over) = (&held, &over);
+                all.spawn(move || tried(held, &format!("h{n}.example"), &|| !over.load(Ordering::Relaxed)));
+                lies_there(n);
+            }
+            tried(&held, "h21.example", &|| !over.load(Ordering::Relaxed));
+            assert_eq!(waiting(&dir).len(), 17);
+            over.store(true, Ordering::Relaxed);
+        });
+        assert!(waiting(&dir).is_empty());
+        // The record has the two that were answered, as tried, and none of the others.
+        let lines: Vec<Value> = record::kept(&dir).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let short: Vec<String> =
+            lines.iter().map(|line| format!("{} {} {}", line["host"], line["answer"], line["tried"])).collect();
+        assert_eq!(short, [r#""new.example:443" "yes" true"#, r#""no.example" "no" true"#, r#""no.example" "no" null"#]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn an_asking_waits_on_the_desk_for_a_yes_a_no_or_nobody() {
         let dir = scratch("desk");
         let desk = Desk::open(&dir).unwrap();
@@ -759,6 +936,7 @@ mod tests {
             offer: &offer,
             give: &give,
             notice: &notice,
+            keep: &|_: &[String]| Ok(()),
         };
         let ask = |text: &[&str]| serve(&held, &words(text), &|| true);
         // What it has already, what is under rules, and what is not understood: nobody is asked.
@@ -783,7 +961,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 let asking = waiting(&dir).into_iter().find(|asking| asking["n"] == n).unwrap();
-                (told(&asking), answer(&dir, "a", n, yes, false).map(|(shown, _)| shown))
+                (told(&asking), answer(&dir, "a", n, yes, false))
             })
         };
         let answerer = answers(1, true);

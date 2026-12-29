@@ -45,7 +45,11 @@ has been a repository of its own since 2026-12-28.
 - `cardboard answer NAME N always`: a yes that holds for the box. What was asked for, a host, a request or a
   higher limit, is added to what the box is entered with by every command from then on, as `cardboard with NAME`
   says. The use of a value is given to one command alone, and `always` is refused for it. `box_answer` of the MCP
-  server takes `always`.
+  server takes `always`. What is kept is written down by the program that runs the box's command and held
+  against what a command takes first, and `cardboard answer` says how that went.
+- `cardboard answer` refuses an asking that a command left which is over: nobody is there to be given anything.
+- A list of hosts takes no name that begins with a dash, and nothing with a colon in it that is no address.
+  `cardboard with` and `cardboard list` print what a box is entered with as it would be typed again in a shell.
 - `cardboard changed NAME [FROM [TO]]` lists the files a box added, changed and deleted, since it was put up or
   between two marks, and `cardboard diff NAME [FROM [TO]]` writes the same for its work as a patch that
   `git apply` and `patch -p1` take in your folder.

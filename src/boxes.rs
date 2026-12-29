@@ -1086,6 +1086,9 @@ pub struct Room {
     pub shaping: Vec<String>,
     /// A command in the box may ask for a host it was not given, and whoever started the box answers.
     pub ask: bool,
+    /// What an answer that is to hold for the box is held against before it is kept: whether a command can be
+    /// entered with the options the box would then have.
+    pub fits: Option<Fits>,
 }
 
 /// The list of hosts a command may reach, with the hosts of its values and of its rules on it: a value is put in,
@@ -1578,50 +1581,58 @@ pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>,
 
 /// Answers the asking of a box that has this number. Gives the host it was for.
 /// With `always`, a yes holds for every command of the box from here on: what was asked for becomes part of what
-/// the box is entered with. Says what was asked for, and whether the box is now entered with it.
-pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, bool), String> {
+/// the box is entered with. That is done by whoever runs the box's command, which holds the box and is the one
+/// program that may write it down meanwhile. Says what was asked for, and for `always`, how the keeping went.
+pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Option<Result<(), String>>), String> {
     let dir = found(name)?.dir;
-    let (asked, kept) = asking::answer(&dir, name, n, yes, always)?;
-    let Some(words) = kept else { return Ok((asked, false)) };
-    // The command has its answer. What follows is for the commands after it, and says so where it fails.
-    let later = |why: String| {
-        format!(
-            "{name} has {asked} for as long as its command runs, and is not entered with it from now on: {why}. \
-             `cardboard with {name}` says what it is entered with"
-        )
-    };
-    entered_with_more(&dir, name, &words).map_err(later)?;
-    Ok((asked, true))
+    // Whoever runs a command in the box holds its lock for as long as that takes. An asking that a command left
+    // which is over is answered by nobody: no program is there to be given anything.
+    if let Ok(lock) = fs::File::open(dir.join("lock")) {
+        // SAFETY: an open file of this function's own, let go of at once.
+        let free = unsafe {
+            let free = libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0;
+            libc::flock(lock.as_raw_fd(), libc::LOCK_UN);
+            free
+        };
+        if free {
+            return Err(format!(
+                "{name} runs no command now, so asking {n} is nobody's any more; `cardboard asked {name}` lists what \
+                 it asks for while a command runs"
+            ));
+        }
+    }
+    let asked = asking::answer(&dir, name, n, yes, always)?;
+    let kept = (yes && always).then(|| asking::kept(&dir, n, std::time::Duration::from_secs(5)));
+    Ok((asked, kept))
 }
 
-/// Adds an option and its value to what a box is entered with, while a command may be running in it.
-fn entered_with_more(dir: &Path, name: &str, words: &[String]) -> Result<(), String> {
-    let [option, value] = words else { return Ok(()) };
-    let held = |file: &str, how: libc::c_int| {
-        let at = dir.join(file);
-        let lock = fs::File::create(&at).map_err(|e| format!("{}: {e}", at.display()))?;
-        // SAFETY: an open file, which is kept for as long as the lock is to hold.
-        Ok::<_, String>((unsafe { libc::flock(lock.as_raw_fd(), how) } == 0).then_some(lock))
-    };
-    // One answer writes the box down at a time. Whoever runs a command in the box holds the box and does not
-    // write it down while the command runs. Where no command runs, and the asking was left by one that is over,
-    // the box is held here as by anyone who writes it down, or a mark made at this moment would be lost.
-    let _one = held("entered.lock", libc::LOCK_EX)?;
-    let _idle = held("lock", libc::LOCK_EX | libc::LOCK_NB)?;
+/// Adds an option and its value to what a box is entered with, by whoever runs the box's command and so holds
+/// the box: nobody else writes it down meanwhile. `fits` holds the options against what a command takes before
+/// they are kept, so that the box can still be entered with them.
+fn entered_with_more(dir: &Path, name: &str, words: &[String], fits: Option<Fits>) -> Result<(), String> {
+    let [option, value] = words else { return Err("it is nothing a box is entered with".into()) };
     let mut made = found(name)?.made;
-    let has = made.enters.windows(2).any(|pair| &pair[0] == option && &pair[1] == value);
+    // What is on a list already stays as it is.
+    if made.enters.windows(2).any(|pair| &pair[0] == option && &pair[1] == value) {
+        return Ok(());
+    }
+    // Of a limit the one given last holds. Where the last thing the box is entered with is that limit, it is
+    // put in its place.
     let limit = matches!(option.as_str(), "--memory" | "--processes" | "--disk" | "--cpus");
-    match made.enters.iter().rposition(|word| word == option) {
-        // What is on a list already stays as it is.
-        _ if has => return Ok(()),
-        // Of a limit there is one, and the one given last holds.
-        Some(at) if limit && at + 1 < made.enters.len() => made.enters[at + 1] = value.clone(),
-        _ => made.enters.extend(words.iter().cloned()),
+    match made.enters.len().checked_sub(2).filter(|at| limit && made.enters[*at] == *option) {
+        Some(at) => made.enters[at + 1] = value.clone(),
+        None => made.enters.extend(words.iter().cloned()),
+    }
+    if let Some(fits) = fits {
+        fits(&made.enters).map_err(|why| format!("no command could be entered with it then: {why}"))?;
     }
     save(dir, &made)?;
     keep(dir, name, "with", json!({"enters": made.enters}));
     Ok(())
 }
+
+/// Holds options against what a command takes: whether a box can be entered with them and nothing besides.
+pub type Fits = fn(&[String]) -> Result<(), String>;
 
 /// The lines of a box's record as they are kept, the oldest first.
 pub fn record(name: &str) -> Result<Vec<String>, String> {
@@ -1841,7 +1852,17 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     // On a terminal that passes every key on, a line ends where it is told to.
     // SAFETY: asks about an open file.
     let end = if unsafe { libc::isatty(2) } == 1 { "\r\n" } else { "\n" };
-    let notice = |text: &str| eprint!("{text}{end}");
+    // Said to whoever is there. A standard error that is closed is nobody, and no reason to end.
+    let notice = |text: &str| {
+        use std::io::Write as _;
+        let _ = write!(std::io::stderr(), "{text}{end}");
+    };
+    // What an answer gives the box for good is written down here, by the one program that holds the box.
+    let keeping = std::sync::Mutex::new(());
+    let keep_more = |words: &[String]| {
+        let _one = keeping.lock().unwrap_or_else(|e| e.into_inner());
+        entered_with_more(&dir, name, words, room.fits)
+    };
     let held = desk.as_ref().zip(listed.as_ref()).map(|(desk, listed)| asking::Held {
         desk,
         of_box: &dir,
@@ -1856,6 +1877,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         offer: &offer,
         give: &give,
         notice: &notice,
+        keep: &keep_more,
     });
     let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
         Some(held) => asking::serve(held, words, waits),

@@ -190,10 +190,13 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   for)`. The program has its refusal and nobody waits. A yes opens the host from then on, for the program's next
   try or for the command the agent runs again; `always` opens it for every command of the box; a no leaves it
   closed, also to a program that then asks. It lies there for as long as the command runs, and is taken back
-  when the host gets onto the list another way. This holds for a program that asks the proxy and for one that
-  asks for a name's address and is told there is none: an address that is tried by its number, with no name, is
-  seen by nobody, since the box has no route to it. Each host once, twenty of them while one command runs, and
-  never this machine, a host whose requests are under rules, or one that was refused before.
+  when the host gets onto the list another way, or comes under rules by a request that was asked for. This
+  holds for a program that asks the proxy and for one that asks for a name's address and is told there is none:
+  an address that is tried by its number, with no name, is seen by nobody, since the box has no route to it.
+  Each host once, twenty of them while one command runs, and never this machine, a host whose requests are
+  under rules, one that a program asked for and was refused twice, or one that was refused when it was tried.
+  It lies beside whatever a program asks for meanwhile, so `cardboard asked NAME --wait` comes back at once for
+  as long as one is there: a program that answers for you answers it, with a no if with nothing else.
 - **One host is asked for at a time:** a name or an address, on ports 80 and 443, or `HOST:PORT` for one other
   port. Not a pattern such as `*.example.com`, and not every port.
 - **A request is asked for as a rule is written:** `cardboard ask request 'POST api.github.com/repos/me/app/pulls'`,
@@ -241,6 +244,11 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   work needs as the work goes, and the second run asks for nothing the first was given for good. A fork made
   after that is entered with it too. The use of a value is given to one command and never to a box: it is put in
   by whoever holds it in their surroundings then, and `always` is refused for it before anything is answered.
+  What is kept is written down by the program that runs the box's command, which alone holds the box then, and
+  `cardboard answer` waits five seconds to say how that went. It is held against what a command takes first: a
+  box is never left with options it can't be entered with.
+- **An asking is answered while its command runs.** One that a command left which is over is nobody's, and
+  `cardboard answer` says so.
 - **What is fixed is not asked about.** A host whose requests are under rules is not opened as a whole, and is
   refused at once: more of it is asked for as a request. So is a host that was refused twice while this command
   ran, a limit or a request that was, and every asking after the fiftieth.
@@ -250,10 +258,11 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   own `--request` names, a box may ask for one more request.
 - **An asking has a number of its own for as long as the box stands,** so an answer that was meant for one is
   never taken for another's, also not after the next command has begun.
-- **One at a time.** A second asking waits until the first has its answer.
+- **One at a time, of what programs ask.** A second program that asks waits until the first has its answer. The
+  hosts that were tried lie beside that, each by itself.
 - **A program answers as a person does.** `cardboard asked NAME --json` prints each asking as one JSON object
   with `n`, `at`, `command`, `for`, `why`, and `host`, or `request`, or `amount` and `has`, or `value` and
-  `hosts`, and `cardboard answer NAME N yes|always|no` answers it. With `--wait SECONDS` the same command comes back
+  `hosts`, and `tried` where a host was tried and not asked for, and `cardboard answer NAME N yes|always|no` answers it. With `--wait SECONDS` the same command comes back
   as soon as something is asked, or after that long, or when the box's command is over, so a program that
   started a box is told of an asking without looking again and again.
 - **Every asking that was understood is in [the record](record.md),** with how it ended and who decided. A host
@@ -266,7 +275,6 @@ WSL 2, with a build that is not optimised). It has not been held against the ask
 
 ## What is not there yet
 
-Asking for a value that was not offered beforehand. A yes that holds for
-the box and not for one command, an answer given by a rule, and a refused connection that becomes an asking by
-itself. All of it is stage 4 of [the design](design.md). Every request to a host that is read has a line in
+Asking for a value that was not offered beforehand, and an answer given by a rule. Both are stage 4 of
+[the design](design.md). Every request to a host that is read has a line in
 [the record of what a box did](record.md).

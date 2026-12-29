@@ -341,7 +341,8 @@ pub struct Means<'a> {
     /// a program that asks is told that nobody is there.
     pub asked: Option<&'a Asked<'a>>,
     /// Who is told of a host that a program in the sandbox tried to reach and was refused, where it can ask for
-    /// more. It is told in a thread of its own, and may wait there for as long as the sandbox runs.
+    /// more. It is told in a thread of its own, and may wait there for as long as the sandbox runs, and no
+    /// longer.
     pub tried: Option<&'a Tried<'a>>,
     /// A stop that is sent to this program (Ctrl-C, `kill`, a terminal that goes) is passed on to the command, which
     /// then has ten seconds to end by itself. After that, or at a second stop, everything in the sandbox is ended.
@@ -366,9 +367,8 @@ pub const ASK: &str = "/run/ask/s";
 
 /// Waits for questions from the sandbox on a socket in the folder `ask`, and answers each with `asked`, one at a
 /// time, until `over` is set. A question is its words with a zero byte between them. The answer is the exit code on
-/// a line of its own and then the text. `between` is called each time it looks up, which is five times a second
-/// while no question is being answered.
-fn answer(ask: &Path, asked: &Asked, over: &AtomicBool, between: &dyn Fn()) -> Result<(), String> {
+/// a line of its own and then the text.
+fn answer(ask: &Path, asked: &Asked, over: &AtomicBool) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::net::UnixListener;
     // A socket's path may be 107 bytes long and a copy's folder is often longer. Named through the open folder, it
@@ -377,7 +377,6 @@ fn answer(ask: &Path, asked: &Asked, over: &AtomicBool, between: &dyn Fn()) -> R
     let listener = UnixListener::bind(format!("/proc/self/fd/{}/s", folder.as_raw_fd())).map_err(during("a socket"))?;
     listener.set_nonblocking(true).map_err(during("a socket"))?;
     while !over.load(Ordering::Relaxed) {
-        between();
         let mut wait = [libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
         // SAFETY: one entry, as said. It looks up again five times a second to see whether the sandbox has ended.
         if unsafe { libc::poll(wait.as_mut_ptr(), 1, 200) } <= 0 {
@@ -731,21 +730,38 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let over = calls::Over { set: &ended, woken: woken.as_ref().map(|woken| woken.as_raw_fd()) };
     // The process of the command itself, where that is the one that is started here.
     let started = std::sync::atomic::AtomicU32::new(0);
+    // How many hosts that were tried are being told to whoever answers, each in a thread of its own.
+    let handed = std::sync::atomic::AtomicUsize::new(0);
     let status = std::thread::scope(|scope| {
         let (done, wait) = std::sync::mpsc::channel::<()>();
         if let Some(asked) = means.asked {
             let (ask, ended) = (&ask, &ended);
             scope.spawn(move || {
-                // What was tried and refused meanwhile is handed on, each in a thread of its own: whoever is told
-                // may wait for a person, and a question from the sandbox is answered beside that.
-                let between = || {
-                    let (Some(tried), Some(allow)) = (means.tried, means.allow) else { return };
-                    for place in allow.tried() {
-                        scope.spawn(move || tried(&place, &|| !ended.load(Ordering::Relaxed)));
-                    }
-                };
-                if let Err(e) = answer(ask, asked, ended, &between) {
+                if let Err(e) = answer(ask, asked, ended) {
                     eprintln!("nothing in the sandbox can ask this side a question: {e}");
+                }
+            });
+        }
+        // What was tried and refused is handed on, each in a thread of its own: whoever is told may wait there
+        // for a person, for as long as the sandbox runs. No more of them at once than a command has such
+        // askings and a few: a place that finds no room is in what the command was refused all the same.
+        if let (Some(tried), Some(allow)) = (means.tried, means.allow) {
+            let (ended, handed) = (&ended, &handed);
+            scope.spawn(move || {
+                while let Some(places) = allow.tried(Duration::from_secs(1)) {
+                    for place in places {
+                        if ended.load(Ordering::Relaxed) || handed.fetch_add(1, Ordering::Relaxed) >= 32 {
+                            handed.fetch_sub(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        let one = move || {
+                            tried(&place, &|| !ended.load(Ordering::Relaxed));
+                            handed.fetch_sub(1, Ordering::Relaxed);
+                        };
+                        if std::thread::Builder::new().spawn_scoped(scope, one).is_err() {
+                            handed.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    }
                 }
             });
         }
@@ -872,6 +888,9 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         drop(terminal);
         let _ = done.send(());
         ended.store(true, Ordering::Relaxed);
+        if let Some(allow) = means.allow {
+            allow.over();
+        }
         drop(wake.take());
         if let Some((_, tell)) = &told {
             use std::io::Write;

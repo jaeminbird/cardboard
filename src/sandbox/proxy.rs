@@ -15,7 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Child;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -55,7 +55,10 @@ impl Allow {
             };
             let name = host.strip_prefix("*.").unwrap_or(&host);
             let plain = |c: char| c.is_ascii_alphanumeric() || "-._:".contains(c) || c == '_';
-            if name.is_empty() || !name.chars().all(plain) {
+            // No name begins as an option does, and only an address has colons in it: written out again, anything
+            // else with a colon would read as a host and its port.
+            let odd = name.starts_with('-') || (name.contains(':') && name.parse::<std::net::Ipv6Addr>().is_err());
+            if name.is_empty() || odd || !name.chars().all(plain) {
                 let all = if host == "*" { "; --network opens every host" } else { "" };
                 return Err(format!("`{word}` is not a host; {how}{all}"));
             }
@@ -149,8 +152,17 @@ pub struct Listed {
     /// A program in the sandbox can ask for more, so a refusal tells it how.
     asking: bool,
     /// What a program in the sandbox tried to reach and was refused, where it can ask for more, until whoever
-    /// holds the list takes these up: a name, or a host and its port.
-    tried: Arc<Mutex<Vec<String>>>,
+    /// holds the list takes these up: a name, or a host and its port. And whether the sandbox is over, when
+    /// nobody takes anything up any more.
+    tried: Arc<Tried>,
+}
+
+/// The places that were refused and that nobody has taken up yet, whether the sandbox is over, and what wakes
+/// whoever waits for either.
+#[derive(Debug, Default)]
+struct Tried {
+    kept: Mutex<(Vec<String>, bool)>,
+    more: Condvar,
 }
 
 impl Listed {
@@ -172,15 +184,29 @@ impl Listed {
     /// Keeps a place that was refused for whoever takes these up, in a sandbox that can ask for more. No more
     /// than a few wait at once: a program that tries one made-up host after the other fills nothing up.
     fn refused(&self, place: &str) {
-        let mut tried = self.tried.lock().unwrap_or_else(|e| e.into_inner());
-        if self.asking && tried.len() < 64 && !tried.iter().any(|kept| kept == place) {
-            tried.push(place.to_string());
+        let more = &self.tried.more;
+        let mut kept = self.tried.kept.lock().unwrap_or_else(|e| e.into_inner());
+        if self.asking && kept.0.len() < 64 && !kept.0.iter().any(|one| one == place) {
+            kept.0.push(place.to_string());
+            more.notify_all();
         }
     }
 
-    /// The places that were refused since this was last asked, each once.
-    pub fn tried(&self) -> Vec<String> {
-        std::mem::take(&mut *self.tried.lock().unwrap_or_else(|e| e.into_inner()))
+    /// The places that were refused since this was last asked, each once: waited for no longer than this, and
+    /// none at all once the sandbox is over.
+    pub fn tried(&self, wait: Duration) -> Option<Vec<String>> {
+        let more = &self.tried.more;
+        let mut kept = self.tried.kept.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.0.is_empty() && !kept.1 {
+            kept = more.wait_timeout(kept, wait).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        (!kept.1).then(|| std::mem::take(&mut kept.0))
+    }
+
+    /// The sandbox is over: whoever waits for what was tried is told so at once.
+    pub fn over(&self) {
+        self.tried.kept.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+        self.tried.more.notify_all();
     }
 
     /// Adds hosts to it. Connections that are asked for from now on are held against the longer list.
@@ -489,6 +515,11 @@ fn reply(client: &mut TcpStream, status: &str, text: &str) -> io::Result<()> {
     client.write_all(body.as_bytes())
 }
 
+/// The host of a place as it is written on a list, without its port: `[::1]:80` is `::1`.
+pub fn host_of(place: &str) -> String {
+    split(place).map_or_else(|| place.to_string(), |(host, _)| host)
+}
+
 /// Whether a host as it is written on a list is this machine itself or a neighbour on its wire: `localhost`, or
 /// such an address written out. Whoever starts a sandbox may put that on its list. A sandbox does not ask for it.
 pub fn this_machine(place: &str) -> bool {
@@ -747,9 +778,23 @@ mod tests {
             ("example.com:0", "is not a port"),
             ("example.com:http", "is not a port"),
             ("*.", "is not a host"),
+            // What would read as an option, or as another host and port, once it is written out and read again.
+            ("--memory", "is not a host"),
+            ("-x.example.com", "is not a host"),
+            ("[registry.example.com:65536]", "is not a host"),
+            ("[example.com:8443]:443", "is not a host"),
         ] {
             let e = list(&[word]).unwrap_err();
             assert!(e.contains(why), "{word:?}: {e}");
+        }
+        // An address with colons is one, with a port and without, and is written out as it is read again.
+        for (word, written) in
+            [("[2001:db8::1]:8443", "[2001:db8::1]:8443"), ("2001:db8::1", "2001:db8::1"), ("[::1]", "::1")]
+        {
+            let read = list(&[word]).unwrap();
+            assert_eq!(read.written(), [written]);
+            assert!(list(&[written]).unwrap().covers(&read) && read.covers(&list(&[written]).unwrap()), "{word}");
+            assert_eq!(host_of(written), word.trim_start_matches('[').split(']').next().unwrap());
         }
     }
 }

@@ -450,16 +450,28 @@ fn enter(words: &[String]) -> Result<i32, String> {
     entered(&mut all, &boxes::enters(&name)?)?;
     all.room.shaping.clear();
     entered(&mut all, before)?;
-    boxes::run(&name, &room(all)?, command)
+    let room = boxes::Room { fits: Some(fits), ..room(all)? };
+    boxes::run(&name, &room, command)
 }
 
-/// Words as they would be typed again: one with a space in it, or none in it, between quotes.
+/// Words as they would be typed again in a shell, and as they can be printed: anything but letters, digits and
+/// a few signs between quotes, and nothing in them that moves a terminal. Some of them a box wrote.
 fn as_typed(words: &[String]) -> String {
-    let typed = |word: &String| match word.is_empty() || word.contains(char::is_whitespace) {
-        true => format!("'{word}'"),
-        false => word.clone(),
+    let plain =
+        |word: &String| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    let typed = |word: &String| match plain(word) {
+        true => word.clone(),
+        false => format!("'{}'", word.replace('\'', "'\\''")),
     };
-    words.iter().map(typed).collect::<Vec<_>>().join(" ")
+    cardboard::record::safe(&words.iter().map(typed).collect::<Vec<_>>().join(" "))
+}
+
+/// Whether a box can be entered with these options and nothing besides: what an answer gives a box for good is
+/// held against this before it is kept.
+fn fits(enters: &[String]) -> Result<(), String> {
+    let mut read = Entered::default();
+    entered(&mut read, enters)?;
+    boxes::way_out(&room(read)?).map(|_| ())
 }
 
 /// `cardboard with NAME [OPTIONS]`: says what a box is entered with, or sets it.
@@ -938,13 +950,19 @@ fn run(words: &[String]) -> Result<i32, String> {
             // What was asked for is the box's own text in places, and is said so that it can't move a terminal.
             let (asked, kept) = boxes::answer(name, n, yes, always)?;
             let asked = cardboard::record::safe(&asked);
-            say(&match (yes, kept) {
-                (true, true) => {
-                    format!("{name} has {asked} for as long as its command runs, and is entered with it from now on")
+            match (yes, kept) {
+                (true, Some(Ok(()))) => {
+                    say(&format!("{name} has {asked} for as long as its command runs, and is entered with it from now on"))
                 }
-                (true, false) => format!("{name} has {asked} for as long as its command runs"),
-                (false, _) => format!("{name} was refused {asked}"),
-            });
+                (true, Some(Err(why))) => {
+                    return Err(cardboard::record::safe(&format!(
+                        "{name} was answered yes, and is not entered with {asked} from now on: {why}. `cardboard with \
+                         {name}` says what it is entered with"
+                    )));
+                }
+                (true, None) => say(&format!("{name} has {asked} for as long as its command runs")),
+                (false, _) => say(&format!("{name} was refused {asked}")),
+            }
             Ok(0)
         }
         "log" if !rest.is_empty() => {
