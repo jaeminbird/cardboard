@@ -1276,6 +1276,7 @@ fn main() {
     {
         std::process::exit(sandbox::inside::dispatch(rest));
     }
+    sandbox::keep_files_back();
     std::process::exit(run(&words).unwrap_or_else(|e| {
         eprintln!("cardboard: {e}");
         if boxes::lacked() { 3 } else { 4 }

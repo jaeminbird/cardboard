@@ -268,6 +268,7 @@ pub fn join(
     command: &[String],
     seconds: Option<u64>,
 ) -> Result<Joined, String> {
+    super::keep_files_back();
     let (program, args) = command.split_first().ok_or("no command")?;
     let terminal = super::tty::Terminal::open();
     let pid = command_process(cgroup)?;
