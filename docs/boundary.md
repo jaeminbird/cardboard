@@ -233,6 +233,9 @@ box of either kind runs there all the same, and `cardboard machine` says so.
   whatever loses its own in there, and it ends all of it once the command is over, when told, and when cardboard is gone.
   What is not below it is not the box's, and is neither counted nor ended. A box held by Landlock has its warden for that.
 - **One program holds one such box at a time.** That is of interest only to a program built on cardboard's own library.
+- **Looking costs a little,** by what there is of the box and not of the machine. Two hundred boxes that did nothing used a
+  quarter of one processor, where with cgroups they used 2 to 6 hundredths of one (the development machine, 20
+  processors, WSL 2, 2026-12-29, one round of ten seconds without cgroups and two with).
 - **Nothing counts it afterwards:** the record has no memory and no processor time for its commands, and says `watched`.
 
 `CARDBOARD_CGROUP=none` asks for a box without a cgroup on any machine.
