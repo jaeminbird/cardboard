@@ -971,6 +971,7 @@ fn begins(
     allow: Option<&Allow>,
     command: &[String],
     joined: bool,
+    unlimited: bool,
 ) -> Result<Begun, String> {
     let id = crate::kept::hash((name, std::process::id(), store::moment()))[..8].to_string();
     let names: Vec<&str> = room.env.iter().map(|(name, _)| name.as_str()).collect();
@@ -993,6 +994,12 @@ fn begins(
         line["limits"] = json!({
             "memory_mb": room.limits.memory_mb, "processes": room.limits.processes, "cpus": room.cpus, "disk_mb": room.disk_mb
         });
+        // Where no cgroup could be had, nothing holds the command to an amount of memory or a number of
+        // processes, and the record does not say that something did.
+        if unlimited {
+            line["limits"] = json!({"disk_mb": room.disk_mb});
+            line["unlimited"] = json!(true);
+        }
     }
     let kept = record::Record::open(dir).and_then(|mut record| record.note("command", line).map(|()| record));
     let record =
@@ -1447,7 +1454,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             if std::env::var_os(STARTED).is_some() {
                 return Err(running_already(name));
             }
-            let begun = begins(&dir, name, room, None, command, true)?;
+            let begun = begins(&dir, name, room, None, command, true, false)?;
             let start = made.start();
             let joined = match alone {
                 false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command),
@@ -1543,7 +1550,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     let listed =
         allow.as_ref().map(|allow| if room.ask { Listed::asking(allow.clone()) } else { Listed::fixed(allow.clone()) });
     let desk = if room.ask { Some(asking::Desk::open(&dir)?) } else { None };
-    let begun = begins(&dir, name, room, allow.as_ref(), command, false)?;
+    let begun = begins(&dir, name, room, allow.as_ref(), command, false, !cg.real())?;
     // Each request to a host whose requests are read gets a line in the record as it is read. No more of them than
     // a record should hold of one command: how many were not passed on is counted at its end either way.
     let (of_box, id, lines) = (dir.clone(), begun.id.clone(), std::sync::atomic::AtomicUsize::new(0));
