@@ -1,11 +1,5 @@
 //! A box: a system of its own at `/`, from an image, and a folder of yours at `/work`, each with a top that takes
-//! what the box's commands write and belongs to the box alone. Putting one up writes down what it stands on and
-//! copies nothing. Taking it apart deletes its tops.
-//!
-//! A mark seals the tops: what the box wrote since the mark before becomes a layer that is never written to again,
-//! and a new, empty top is laid over it. That is a rename. A fork is a second box over the same layers, and going
-//! back to a mark is saying which mark the top lies over. No layer is ever changed, so a box can stand on any of
-//! them while another does.
+//! what the box's commands write and belongs to the box alone.
 
 use crate::sandbox::secret::{Rules, Secrets};
 use crate::sandbox::{self, Allow, Cgroups, Limits, Listed, Means, Place, System};
@@ -17,19 +11,13 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 /// Copies what a folder holds into another that is there: files with their modes and the times they were written,
-/// links as the links they are, folders, and pipes. What it makes is the maker's own, whoever the folder's files
-/// belong to: root in a container gives up the right to write to another's files before its command starts. Where
-/// the file system can share what two files hold, the kernel does. Done here and not by `cp`, whose options for
-/// this are not the same everywhere.
-///
-/// Not carried: that two names were one file, extended attributes, and sockets and devices.
+/// links as the links they are, folders, and pipes.
 fn copied(from: &Path, to: &Path) -> Result<(), String> {
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
     let entries = fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
         let (was, at) = (entry.path(), to.join(entry.file_name()));
-        // A file that its owner may not read is the commonest reason, and a command in a box can make one.
         let said = |e: std::io::Error| match e.kind() {
             std::io::ErrorKind::PermissionDenied => {
                 format!("{} can't be read ({e}): `chmod -R u+rwX {}` and ask again", was.display(), from.display())
@@ -41,7 +29,6 @@ fn copied(from: &Path, to: &Path) -> Result<(), String> {
         let mode = fs::Permissions::from_mode(is.permissions().mode() & 0o7777);
         match is.file_type() {
             kind if kind.is_dir() => {
-                // Its own mode comes last: a folder that may not be written to still has to be filled.
                 fs::create_dir(&at).map_err(said)?;
                 copied(&was, &at)?;
                 fs::set_permissions(&at, mode).map_err(said)?;
@@ -51,15 +38,11 @@ fn copied(from: &Path, to: &Path) -> Result<(), String> {
                 std::os::unix::fs::symlink(fs::read_link(&was).map_err(said)?, &at).map_err(said)?
             }
             kind if kind.is_file() => {
-                // Opened as the file it was a moment ago: no link is followed and no pipe waited on, should
-                // something have been put in its place meanwhile. Then it is looked at again, open.
                 let how = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
                 let mut read = fs::OpenOptions::new().read(true).custom_flags(how).open(&was).map_err(said)?;
                 if !read.metadata().map_err(said)?.is_file() {
                     return Err(format!("{} was a file and is none any more; ask again", was.display()));
                 }
-                // Made for its owner alone, written, given its time, and given its mode last: a file that may only
-                // be read could not be written to.
                 let mut made = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&at).map_err(said)?;
                 std::io::copy(&mut read, &mut made).map_err(said)?;
                 made.set_times(written).map_err(said)?;
@@ -72,7 +55,6 @@ fn copied(from: &Path, to: &Path) -> Result<(), String> {
                 if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
                     return Err(said(std::io::Error::last_os_error()));
                 }
-                // Its mode as it was, whatever this program's own way with new files is.
                 fs::set_permissions(&at, mode).map_err(said)?;
             }
             _ => {}
@@ -113,10 +95,8 @@ pub fn enters(name: &str) -> Result<Vec<String>, String> {
     Ok(found(name)?.made.enters)
 }
 
-/// `cardboard with NAME OPTIONS`: sets what a box is entered with from here on. A command that runs in it was
-/// started with what it was started with.
+/// `cardboard with NAME OPTIONS`: sets what a box is entered with from here on.
 pub fn enter_with(name: &str, enters: &[String]) -> Result<(), String> {
-    // The box is held while it is written down, as for a mark: whoever runs a command in it writes it down too.
     let (found, _held) = idle(name, "say what it is entered with")?;
     if found.made.alone() {
         not_for_a_box_alone(name, enters)?;
@@ -131,19 +111,18 @@ pub fn enter_with(name: &str, enters: &[String]) -> Result<(), String> {
 /// What a box stands on.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Made {
-    /// The image its system is from. Without one it sees this machine's programs, read-only.
+    /// The image its system is from.
     pub image: Option<String>,
-    /// The folder the box works on, shown under the box's own writes. Without one the box starts with an empty one.
+    /// The folder the box works on, shown under the box's own writes.
     pub of: Option<PathBuf>,
     /// Where that folder is shown in the box, when it is not `/work`: the path it has on this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<PathBuf>,
-    /// The layer that holds that folder as it was when the box was put up, for a box that stands on such a copy
-    /// and not on the folder itself.
+    /// The layer that holds that folder as it was when the box was put up, for a box that stands on such a copy and
+    /// not on the folder itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frozen: Option<String>,
-    /// What holds the box, when it is not namespaces: `landlock`, for a machine that forbids them. Such a box has
-    /// no layers. Its work is a whole copy of the folder, in the box's own folder, and is shown there.
+    /// What holds the box, when it is not namespaces: `landlock`, for a machine that forbids them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
     /// The options of `cardboard in` that the box is entered with by every command, as they were given.
@@ -153,7 +132,7 @@ pub struct Made {
     /// Every mark this box has made or was forked with, in the order they were made.
     #[serde(default)]
     pub marks: Vec<Mark>,
-    /// The mark the box's tops lie over now. None: nothing but the image and the folder.
+    /// The mark the box's tops lie over now.
     #[serde(default)]
     pub at: Option<u32>,
 }
@@ -168,23 +147,20 @@ pub struct Mark {
     pub layer: String,
     pub when: String,
     pub label: Option<String>,
-    /// A layer that holds this mark and every mark that leads up to it, laid together. A box whose tops lie over
-    /// this mark stands on that one layer in place of all of theirs.
+    /// A layer that holds this mark and every mark that leads up to it, laid together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<String>,
 }
 
-/// When a box's marks are laid together to keep its stack short, its latest ones stay apart, so many of them: a
-/// box goes back to those most often, and laying together is done again the sooner the fewer stay.
+/// When a box's marks are laid together to keep its stack short, its latest ones stay apart, so many of them: a box
+/// goes back to those most often, and laying together is done again the sooner the fewer stay.
 const APART: usize = 8;
 
 /// No more requests of one command than this get a line of their own in the box's record.
 const REQUESTS_KEPT: usize = 10_000;
 
 /// An overlay is handed its layers as one line of text, with the folders it writes to, and the line has to fit into
-/// one page of memory: 4096 bytes on the machines this runs on. So how many layers lie under one top is a matter of
-/// how long their paths are, not of how many they are: about fifty in a store under a home folder. In the
-/// experiments 100 were mounted and 400 were not, with shorter paths. No more of the page than this is used.
+/// one page of memory: 4096 bytes on the machines this runs on.
 const LINE: usize = 3900;
 
 /// A path as long as bubblewrap writes it into that line: from where bubblewrap sees this machine's files, and with
@@ -248,7 +224,7 @@ fn fits(found: &Found, more: usize) -> Result<bool, String> {
 }
 
 /// Makes a box stand on few enough layers for one top to lie over them and so many more: its older marks are laid
-/// together, first but for the latest few, and then all of them. Where that is not enough, it is the image.
+/// together, first but for the latest few, and then all of them.
 fn make_room(found: &mut Found, more: usize) -> Result<(), String> {
     let mut why = String::new();
     for apart in [APART, 0] {
@@ -272,7 +248,7 @@ fn make_room(found: &mut Found, more: usize) -> Result<(), String> {
 }
 
 impl Made {
-    /// The marks that lead up to a mark, the oldest first, with the mark itself last. None for no mark at all.
+    /// The marks that lead up to a mark, the oldest first, with the mark itself last.
     fn up_to(&self, at: Option<u32>) -> Vec<&Mark> {
         let (mut chain, mut next) = (vec![], at);
         while let Some(mark) = next.and_then(|n| self.marks.iter().find(|m| m.n == n)) {
@@ -311,8 +287,8 @@ impl Made {
         self.up_to(self.at)
     }
 
-    /// The layers of marks that the tops lie over, the lowest first: from the latest mark that has everything up
-    /// to it in one layer, that layer and the layers of the marks after it.
+    /// The layers of marks that the tops lie over, the lowest first: from the latest mark that has everything up to
+    /// it in one layer, that layer and the layers of the marks after it.
     fn stands_on(&self) -> Vec<&str> {
         let chain = self.under();
         let whole = chain.iter().rposition(|mark| mark.whole.is_some());
@@ -326,9 +302,8 @@ fn layer(id: &str) -> Result<PathBuf, String> {
     Ok(store::home()?.join("layers").join(id))
 }
 
-/// Held from the moment a layer gets the name it is known by until a box has written down that it stands on it,
-/// by everyone who does that at once, and alone by whoever clears the layers no box knows. Without it, a layer
-/// that was just made, and that no box has written down yet, is one that no box knows.
+/// Held from the moment a layer gets the name it is known by until a box has written down that it stands on it, by
+/// everyone who does that at once, and alone by whoever clears the layers no box knows.
 fn layers_held(alone: bool) -> Result<fs::File, String> {
     let at = store::home()?.join("layers.lock");
     let during = |e: std::io::Error| format!("{}: {e}", at.display());
@@ -373,14 +348,11 @@ const BEING_MADE: &str = ".making-";
 
 /// A folder for a layer that is being made, under a name that no clearing of layers takes for a layer, and held for
 /// as long as what is handed back lives: whoever clears layers takes a folder of that name that nobody holds for
-/// one whose maker is gone. The hold is the kernel's and ends with the program, wherever that program ran.
+/// one whose maker is gone.
 fn being_made(id: &str) -> Result<(PathBuf, fs::File), String> {
     use std::os::unix::fs::MetadataExt;
     let new = store::home()?.join("layers").join(format!("{BEING_MADE}{id}"));
     let during = |e: std::io::Error| format!("{}: {e}", new.display());
-    // Made, opened and then held: in between, whoever clears layers may have found it held by nobody and removed
-    // it. So it is looked at again once it is held, and made again when the folder that is held is not the one
-    // that lies there.
     for _ in 0..8 {
         fs::create_dir_all(&new).map_err(during)?;
         let Ok(held) = fs::File::open(&new) else { continue };
@@ -395,13 +367,10 @@ fn being_made(id: &str) -> Result<(PathBuf, fs::File), String> {
 }
 
 /// The file in a box's folder that names the layer a mark is moving the box's tops into, from before the first of
-/// them is moved until the box has written the mark down. A mark that is cut short in between, by an error or by
-/// a stop, leaves what the box wrote in a layer that no box names: with this file there, the layer is not cleared
-/// away, and what was moved is put back by whoever holds the box next.
+/// them is moved until the box has written the mark down.
 const SEALING: &str = "sealing";
 
-/// Puts back what a mark moved and did not get to write down, for a box that is held. Nothing to do for a box
-/// whose last mark went through.
+/// Puts back what a mark moved and did not get to write down, for a box that is held.
 fn put_back(dir: &Path, made: &Made) -> Result<(), String> {
     let noted = dir.join(SEALING);
     let Ok(id) = fs::read_to_string(&noted) else { return Ok(()) };
@@ -412,7 +381,6 @@ fn put_back(dir: &Path, made: &Made) -> Result<(), String> {
         for (top, part) in [("system/top", "system"), ("files", "work"), ("home", "home")] {
             let (top, moved) = (dir.join(top), kept.join(part));
             if moved.is_dir() {
-                // The top that was made in its place holds nothing: no command has run in the box since.
                 let _ = fs::remove_dir(&top);
                 fs::rename(&moved, &top).map_err(|e| {
                     format!(
@@ -436,9 +404,7 @@ fn put_back(dir: &Path, made: &Made) -> Result<(), String> {
     fs::remove_file(&noted).map_err(|e| format!("{}: {e}", noted.display()))
 }
 
-/// Puts a box up. With `same_path` the folder is shown at the path it has on this machine, in place of `/work`.
-/// With `frozen` the box stands on a copy of the folder as it is now, and not on the folder. `boundary` is what
-/// holds the box: namespaces unless Landlock is named, for a machine that forbids them.
+/// Puts a box up.
 pub fn make(
     name: &str,
     image: Option<&str>,
@@ -457,7 +423,6 @@ pub fn make(
         Some(other) => return Err(format!("--boundary {other}: a box is held by `namespaces` or by `landlock`")),
     };
     if alone {
-        // Nothing is mounted for such a box, so it has no system of its own and shows nothing at another path.
         let cant = match (image.is_some(), same_path, frozen) {
             (true, _, _) => Some("--image: an image is a system of the box's own at /, which takes namespaces to show"),
             (_, true, _) => Some("--same-path: such a box works on a copy of the folder, which lies where the box is kept"),
@@ -470,8 +435,6 @@ pub fn make(
         not_for_a_box_alone(name, enters)?;
         sandbox::landlock::there()?;
     }
-    // An image that is not here yet is fetched by its name, and kept under that name or, where the name has a
-    // host or a path in it, under its last part.
     let image = match image {
         Some(named) if image::layers(named).is_ok() => Some(named.to_string()),
         Some(named) => {
@@ -506,14 +469,10 @@ pub fn make(
             return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
         }
     };
-    // An overlay does not say what is seen of a folder that changes under it. A box that is to see the folder as it
-    // is now stands on a copy, which is a layer as a mark's is: a fork stands on the same one, and it goes when the
-    // last box that knows it does. Where the file system can share what two files hold, nothing is copied but names.
     let frozen = match (frozen, &of) {
         (false, _) => None,
         (true, None) => return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into()),
         (true, Some(folder)) => {
-            // A folder that holds the store would be copied into itself.
             let store = store::home()?;
             if fs::canonicalize(&store).unwrap_or(store).starts_with(folder) {
                 return Err(format!(
@@ -523,11 +482,9 @@ pub fn make(
                 ));
             }
             let id = crate::kept::hash((name, "frozen", store::now(), std::process::id()));
-            // Copied under a name that no clearing of layers takes for a layer, and held while it is.
             let (new, making) = being_made(&id)?;
             let into = new.join("work");
             fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
-            // By this program and not by `cp`, whose options for it are GNU's and not everybody's.
             if let Err(why) = copied(folder, &into) {
                 store::remove(&new);
                 return Err(format!("--frozen: {} could not be copied: {why}", folder.display()));
@@ -535,7 +492,6 @@ pub fn make(
             Some((id, new, making))
         }
     };
-    // The copy gets the name it is known by, and the box writes it down, with nobody clearing layers in between.
     let _known = layers_held(false)?;
     let frozen = match frozen {
         Some((id, new, _making)) => {
@@ -552,9 +508,6 @@ pub fn make(
     for part in ["files", "work", "home", "system/top", "system/work"] {
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    // A box that is held by Landlock stands on no layers: its work is a whole copy of the folder, which the box
-    // writes to, and which is shown where it lies. Where the file system can share what two files hold, nothing is
-    // copied but names.
     let shown = match alone {
         false => shown,
         true => {
@@ -574,8 +527,6 @@ pub fn make(
                     return Err(format!("--boundary landlock: {} could not be copied: {why}", folder.display()));
                 }
             }
-            // The copy as it is now is written down, beside it and out of the box's reach: what the box changed
-            // is told by it, whatever becomes of the folder meanwhile.
             let kept = crate::changed::began(&work).and_then(|began| crate::changed::keep(&began, &dir.join(BEGAN)));
             if let Err(why) = kept {
                 store::remove(&dir);
@@ -585,7 +536,6 @@ pub fn make(
         }
     };
     let boundary = alone.then(|| LANDLOCK.to_string());
-    // Written last: a box without it was never put up.
     let enters = enters.to_vec();
     let made = Made { image, of, shown, frozen, boundary, enters, made: store::now(), marks: vec![], at: None };
     save(&dir, &made)?;
@@ -601,7 +551,7 @@ fn put_up(made: &Made) -> serde_json::Value {
         "boundary": made.boundary, "enters": enters})
 }
 
-/// Adds a line to a box's record. A line that can't be written is said, and what was done stays done.
+/// Adds a line to a box's record.
 fn keep(dir: &Path, name: &str, what: &str, line: serde_json::Value) {
     if let Err(e) = record::note(dir, what, line) {
         eprintln!("{name}: this could not be written into its record: {e}");
@@ -616,7 +566,6 @@ fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(format!("{name} is running a command; {to} once it has ended"));
     }
-    // Read again now that it is held: it may have been marked meanwhile, or taken apart, by whoever held it before.
     let found = self::found(name)?;
     ends_what_was_left(&found.dir);
     put_back(&found.dir, &found.made)?;
@@ -635,7 +584,7 @@ pub(crate) fn made_anew(folder: &Path) -> bool {
 
 /// Takes out of a system's top what the sandbox put there for itself: the empty files it lays its own over, and the
 /// folders it mounts in or starts commands in, the one the work is shown at among them, where nothing else is in
-/// them. What is left is what the box's commands wrote.
+/// them.
 fn without_the_sandboxes_own(top: &Path, made: &Made) {
     use crate::sandbox::places;
     let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
@@ -645,11 +594,8 @@ fn without_the_sandboxes_own(top: &Path, made: &Made) {
             let _ = fs::remove_file(&at);
         }
     }
-    // Deepest first. A folder that still holds something is not removed, and neither is one that was made anew
-    // over the layers below: taking that away would bring back what it hid.
     let (work, start) = (made.work(), made.start());
     let own = [Some(work), start.as_deref()].into_iter().flatten().map(|folder| folder.strip_prefix("/").unwrap_or(folder));
-    // And the folders that were made for the lists of authorities, where a system keeps one.
     let of_lists = sandbox::secret::LISTS.iter().filter_map(|list| Path::new(list.trim_start_matches('/')).parent());
     let mounted = places::FOLDERS.iter().map(Path::new).chain(own).chain(of_lists);
     let mut folders: Vec<PathBuf> = mounted.flat_map(|f| f.ancestors().map(PathBuf::from)).collect();
@@ -665,13 +611,11 @@ fn without_the_sandboxes_own(top: &Path, made: &Made) {
 }
 
 /// Takes out of a home folder's top the folders the sandbox made there to show the work at, or to start commands
-/// in, where the box put nothing in them. They are made before every command, and a mark is of what the box wrote:
-/// with them left in, a box whose work is shown in its home folder would seal a mark of one empty folder each time.
+/// in, where the box put nothing in them.
 fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 2]) {
     let own = shown.into_iter().flatten().filter_map(|folder| folder.strip_prefix("/home/user").ok());
     let mut folders: Vec<PathBuf> = own.flat_map(|folder| folder.ancestors().map(PathBuf::from)).collect();
     folders.retain(|folder| !folder.as_os_str().is_empty());
-    // Deepest first. A folder that holds something is not removed, and neither is one that was made anew.
     folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
     folders.dedup();
     for folder in folders {
@@ -682,10 +626,8 @@ fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 2]) {
     }
 }
 
-/// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it. None when it has
-/// written nothing.
+/// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it.
 fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
-    // A box that is held by Landlock stands on no layers, and its mark is all that it holds.
     if found.made.alone() {
         return seal_whole(found, label);
     }
@@ -698,19 +640,14 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     if !has_system && !has_work && !has_home {
         return Ok(None);
     }
-    // Room for the layer this mark adds, before anything is moved.
     make_room(found, 1)?;
     let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
     let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
     let kept = layer(&id)?;
     let during = |e: std::io::Error| format!("{}: {e}", kept.display());
-    // From the layer's making until the box has written it down, nobody clears layers.
     let _known = layers_held(false)?;
     let tops = [(&system, "system", has_system), (&work, "work", has_work), (&home, "home", has_home)];
     let (label_kept, over) = (label.map(String::from), found.made.at);
-    // Which layer the tops are moved into is written down in the box's folder first. Cut short from here on, by an
-    // error or by a stop, the mark leaves the box's work in a layer that no box names: the note keeps that layer
-    // from being cleared away, and has the work put back.
     fs::write(dir.join(SEALING), &id).map_err(|e| format!("{}: {e}", dir.join(SEALING).display()))?;
     let sealed = (|| -> Result<(), String> {
         fs::create_dir_all(&kept).map_err(during)?;
@@ -720,12 +657,10 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
                 fs::create_dir(top).map_err(during)?;
             }
         }
-        // What an overlay kept beside each top is of the mount that is over, and the next one starts clean.
         for beside in [dir.join("system/work"), dir.join("work"), dir.join("home-work")] {
             store::remove(&beside);
             fs::create_dir_all(&beside).map_err(during)?;
         }
-        // A file that runs as its owner would run as this user out here. In a layer nobody is to find one.
         let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&kept).output();
         let mark = Mark { n, parent: over, layer: id.clone(), when: store::now(), label: label_kept, whole: None };
         found.made.marks.push(mark);
@@ -737,7 +672,6 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
         found.made.at = over;
         return Err(match put_back(dir, &found.made) {
             Ok(()) => format!("{why}. Nothing was sealed: what {} wrote lies where it lay", found.name),
-            // The note stays, and with it the layer: the work is put back the next time the box is held.
             Err(e) => format!(
                 "{why}. Nothing was sealed, and what {} wrote could not be put back yet ({e}): it is kept, and is put \
                  back before the box's next command or mark",
@@ -746,7 +680,6 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
         });
     }
     let _ = fs::remove_file(dir.join(SEALING));
-    // What the layer holds is what the box wrote and deleted since the mark before.
     let record::Changed { written, deleted, paths } = record::changed(&kept, found.made.work());
     let line =
         json!({"n": n, "over": over, "label": label, "layer": id, "written": written, "deleted": deleted, "paths": paths});
@@ -758,8 +691,8 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
 /// folder in the mark's layer, and the file in which the folder is written down as it was at the mark.
 const HELD: [(&str, &str, &str); 2] = [("files", "work", BEGAN), ("home", "home", "began-home")];
 
-/// What such a box's folders were written down as when it was last marked, or when it was put up where it has
-/// no mark: its work as the copy that was made of the folder, and its home folder empty.
+/// What such a box's folders were written down as when it was last marked, or when it was put up where it has no
+/// mark: its work as the copy that was made of the folder, and its home folder empty.
 fn written_down(dir: &Path, made: &Made) -> Result<[Vec<crate::changed::Was>; 2], String> {
     let last = made.at.and_then(|at| made.marks.iter().find(|mark| mark.n == at));
     let read = |record: &str| match last {
@@ -770,10 +703,7 @@ fn written_down(dir: &Path, made: &Made) -> Result<[Vec<crate::changed::Was>; 2]
     Ok([read(HELD[0].2)?, read(HELD[1].2)?])
 }
 
-/// A mark of a box that is held by Landlock. Such a box stands on no layers, so nothing can be sealed by a rename:
-/// the mark is a whole copy of its work and of its home folder, each with what it holds written down, so that
-/// what the box changes afterwards is told without reading what it did not touch. Where the file system can share
-/// what two files hold, the copy is names alone. Nothing is moved, so a mark that is cut short loses nothing.
+/// A mark of a box that is held by Landlock.
 fn seal_whole(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
     use crate::changed;
     let dir = found.dir.clone();
@@ -788,22 +718,15 @@ fn seal_whole(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, Str
         written.extend(new.iter().map(named));
         deleted.extend(gone.iter().map(named));
     }
-    // A box with no mark yet is marked as it is, also when it has written nothing: that mark is how it began,
-    // which nothing else keeps.
     if written.is_empty() && deleted.is_empty() && !found.made.marks.is_empty() {
         return Ok(None);
     }
     let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
     let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
-    // Copied under a name that no clearing of layers takes for a layer, and held while it is.
     let (new, _making) = being_made(&id)?;
     let copy = HELD.iter().try_for_each(|(folder, part, record)| {
         let (from, into) = (dir.join(folder), new.join(part));
         fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
-        // The folder as the box has it is written down first, and not the copy: what the box changes from here
-        // on is held against this. Then it is copied, and then looked at again: nothing runs in the box now, and
-        // should something have outlived its command and written meanwhile, the copy is not what was written
-        // down, and is no mark.
         let down = changed::began(&from)?;
         copied(&from, &into)?;
         let (written, gone) = changed::since(&down, &from)?;
@@ -812,7 +735,6 @@ fn seal_whole(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, Str
         }
         changed::keep(&down, &new.join(record))
     });
-    // The copy gets the name it is known by, and the box writes it down, with nobody clearing layers in between.
     let known = copy.and_then(|()| layers_held(false));
     let _known = match known {
         Ok(known) => known,
@@ -836,7 +758,6 @@ fn seal_whole(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, Str
         store::remove(&kept);
         return Err(format!("{why}. Nothing was marked, and {} holds what it held", found.name));
     }
-    // Files and links are counted as written, and whatever is gone as deleted, a folder among it.
     let first = |paths: &[(String, bool)]| paths.iter().take(200).map(|(path, _)| path.clone()).collect::<Vec<_>>();
     let files = written.iter().filter(|(_, folder)| !folder).count();
     let paths = json!({"written": first(&written), "deleted": first(&deleted)});
@@ -845,10 +766,8 @@ fn seal_whole(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, Str
     Ok(Some(n))
 }
 
-/// Gives a box that is held by Landlock what a mark of it holds: its work and its home folder become copies of
-/// the mark's. Both are copied first, beside what the box holds, which is all that can take long or fail for
-/// want of room. Then each is put in the place of what was there in one step. Should the second step fail, the
-/// first is taken back, so that the box holds the one mark or the other and not half of each.
+/// Gives a box that is held by Landlock what a mark of it holds: its work and its home folder become copies of the
+/// mark's.
 fn hold_again(dir: &Path, mark: &Mark) -> Result<(), String> {
     let kept = layer(&mark.layer)?;
     let coming = |folder: &str| dir.join(format!("{folder}.coming"));
@@ -871,28 +790,22 @@ fn hold_again(dir: &Path, mark: &Mark) -> Result<(), String> {
         fs::create_dir_all(coming(folder)).map_err(|e| format!("{}: {e}", coming(folder).display()))?;
         copied(&kept.join(part), &coming(folder))
     });
-    let put = copies.and_then(|()| exchanged(HELD[0].0)).and_then(|()| {
-        // The work is in place. The home folder follows, or the work is put back as it was.
-        exchanged(HELD[1].0).inspect_err(|_| _ = exchanged(HELD[0].0))
-    });
-    // Under the other names lies what the box held until now, which its last mark keeps, or the copies that were
-    // not put in place.
+    let put = copies
+        .and_then(|()| exchanged(HELD[0].0))
+        .and_then(|()| exchanged(HELD[1].0).inspect_err(|_| _ = exchanged(HELD[0].0)));
     clear();
     put.map_err(|why| format!("{why}. The box holds what it held before"))
 }
 
 /// Lays the marks a box stands on together as one layer, but for the latest `apart`, and notes that layer on the
-/// last mark it holds. The marks and their own layers stay, so that the box can go back to each of them. The files are
-/// copied, which is what a mark otherwise never does: where the file system can, the copies share what they hold.
+/// last mark it holds.
 fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
     let chain: Vec<Mark> = found.made.under().into_iter().cloned().collect();
     let Some(last) = chain.len().checked_sub(apart + 1).filter(|last| chain[*last].whole.is_none()) else { return Ok(()) };
-    // From the layer that holds everything up to an earlier mark, where there is one.
     let whole = chain[..last].iter().rposition(|mark| mark.whole.is_some());
     let apart = chain[whole.map_or(0, |at| at + 1)..=last].iter().map(|mark| mark.layer.clone());
     let ids: Vec<String> = whole.and_then(|at| chain[at].whole.clone()).into_iter().chain(apart).collect();
     let id = crate::kept::hash((&found.name, "whole", chain[last].n, store::now(), std::process::id()));
-    // Under a name no box knows until all of it is there, and held while it is made.
     let ((new, _making), kept) = (being_made(&id)?, layer(&id)?);
     let laid = (|| {
         for part in ["system", "work", "home"] {
@@ -912,7 +825,6 @@ fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
         store::remove(&new);
         return Err(e);
     }
-    // It gets the name it is known by, and the box writes it down, with nobody clearing layers in between.
     let _known = layers_held(false)?;
     if let Err(e) = fs::rename(&new, &kept) {
         store::remove(&new);
@@ -924,7 +836,6 @@ fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
         before = mark.whole.replace(id.clone());
     }
     if let Err(e) = save(&found.dir, &found.made) {
-        // Not written down, so not stood on: the box goes on as it was, and the layer goes.
         if let Some(mark) = found.made.marks.iter_mut().find(|mark| mark.n == n) {
             mark.whole = before;
         }
@@ -950,8 +861,7 @@ pub fn mark(name: &str, label: Option<&str>) -> Result<String, String> {
     })
 }
 
-/// `cardboard fork NAME NEW`: a second box over the same layers. What the first has written since its last mark is
-/// sealed first, so that both stand on it. Nothing is copied.
+/// `cardboard fork NAME NEW`: a second box over the same layers.
 pub fn fork(name: &str, new: &str) -> Result<(), String> {
     let dir = at(new)?;
     if dir.join("box.json").exists() {
@@ -963,9 +873,6 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     for part in ["files", "work", "home", "system/top", "system/work"] {
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    // A box that is held by Landlock stands on no layers that a second box could stand on too: the fork begins
-    // with a copy of what the box holds, which is what its last mark holds, and with the same folder written down
-    // as what both began with.
     if found.made.alone() {
         let begun = HELD.iter().try_for_each(|(folder, ..)| copied(&found.dir.join(folder), &dir.join(folder)));
         let begun =
@@ -975,11 +882,9 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
             return Err(format!("{new} could not be given what {name} holds: {why}"));
         }
     }
-    // The fork knows the marks it stands on, and none of the first box's other ones.
     let marks = found.made.under().into_iter().cloned().collect();
     let Made { image, of, shown, frozen, boundary, enters, at, .. } = &found.made;
     let (image, of, frozen, enters) = (image.clone(), of.clone(), frozen.clone(), enters.clone());
-    // Shown where it lies, which for a box that is held by Landlock is in its own folder.
     let shown = if found.made.alone() { Some(dir.join("files")) } else { shown.clone() };
     let made = Made { image, of, shown, frozen, boundary: boundary.clone(), enters, made: store::now(), marks, at: *at };
     save(&dir, &made)?;
@@ -991,7 +896,7 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
 }
 
 /// `cardboard back NAME N`: the box's tops lie over mark N again, or over nothing but the image and the folder for
-/// 0. What it wrote since its last mark is sealed first, as a mark of its own, so nothing is lost.
+/// 0.
 pub fn back(name: &str, n: u32) -> Result<String, String> {
     let (mut found, _held) = idle(name, "go back")?;
     if n != 0 && !found.made.marks.iter().any(|m| m.n == n) {
@@ -1082,7 +987,7 @@ pub struct Room {
     pub env: Vec<(String, String)>,
     /// Folders of this machine that the command sees at the same path, read-only.
     pub tools: Vec<PathBuf>,
-    /// The options that were given and that shape the sandbox. A command that joins a running one has none.
+    /// The options that were given and that shape the sandbox.
     pub shaping: Vec<String>,
     /// A command in the box may ask for a host it was not given, and whoever started the box answers.
     pub ask: bool,
@@ -1102,7 +1007,6 @@ pub fn way_out(room: &Room) -> Result<Option<Allow>, String> {
             .into());
     }
     if room.secrets.is_empty() && room.requests.is_empty() {
-        // A box that may ask has a list from the start, if an empty one: what it is given is added to it.
         return Ok(room.allow.clone().or(room.ask.then(Allow::default)));
     }
     if room.network {
@@ -1134,9 +1038,7 @@ struct Begun {
     since: std::time::Instant,
 }
 
-/// Writes into a box's record that a command is about to run. A command that can't be written down is not run. One
-/// that joins a running command is that command's in who it is, what it may reach and what it may use, so none of
-/// that is said of it.
+/// Writes into a box's record that a command is about to run.
 fn begins(
     dir: &Path,
     name: &str,
@@ -1167,8 +1069,6 @@ fn begins(
         line["limits"] = json!({
             "memory_mb": room.limits.memory_mb, "processes": room.limits.processes, "cpus": room.cpus, "disk_mb": room.disk_mb
         });
-        // Where no cgroup could be had, nothing holds the command to an amount of memory or a number of
-        // processes, and the record does not say that something did.
         if unlimited {
             line["limits"] = json!({"disk_mb": room.disk_mb});
             line["unlimited"] = json!(true);
@@ -1183,7 +1083,6 @@ fn begins(
 /// Writes into a box's record how a command ended.
 fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
     let seconds = (begun.since.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
-    // Which command and how long first, as a reader looks for them.
     let mut line = json!({"id": begun.id, "seconds": seconds});
     if let (Some(line), serde_json::Value::Object(how)) = (line.as_object_mut(), how) {
         line.extend(how);
@@ -1205,8 +1104,8 @@ pub struct Changes {
     record: Option<CopyOf>,
 }
 
-/// What the changes of a box that is held by Landlock were told by: the copy that holds the later moment, and
-/// what it was written down as at the earlier one.
+/// What the changes of a box that is held by Landlock were told by: the copy that holds the later moment, and what
+/// it was written down as at the earlier one.
 struct CopyOf {
     record: PathBuf,
     copy: PathBuf,
@@ -1237,7 +1136,7 @@ impl Changes {
     }
 
     /// Called once the work was written into the box's own folder: the copy as it is now is what the folder was
-    /// given, so it is written down anew. What is done to the folder from here on is not undone by taking again.
+    /// given, so it is written down anew.
     pub fn taken(&self) -> Result<(), String> {
         match &self.record {
             Some(told) if told.whole => crate::changed::keep(&crate::changed::began(&told.copy)?, &told.record),
@@ -1247,9 +1146,7 @@ impl Changes {
 }
 
 /// What a box changed from mark `from`, or from what it stood on at first for 0, to mark `to`, or to what it holds
-/// now when none is named: what it wrote since its last mark is part of that. With `still`, the box is held idle
-/// while `then` reads the files the changes name, so that none of them is written to meanwhile, and a box that is
-/// running a command is told to do this, in these words, once the command has ended.
+/// now when none is named: what it wrote since its last mark is part of that.
 pub fn changes<T>(
     name: &str,
     from: u32,
@@ -1260,10 +1157,6 @@ pub fn changes<T>(
     let (found, _held) = match still {
         Some(to) => idle(name, to).map(|(found, held)| (found, Some(held)))?,
         None => {
-            // Read without holding the box, so that it can be asked while a command runs. But a mark that was
-            // stopped midway has left the box's work in a layer that no mark names, and the list would say that
-            // nothing was written: the box is held for a moment to have that put back. A box that is running a
-            // command can't be held, and has had it put back by that command.
             let found = self::found(name)?;
             match found.dir.join(SEALING).exists() {
                 true => idle(name, "ask again").map_or((found, None), |(found, _held)| (found, None)),
@@ -1272,14 +1165,10 @@ pub fn changes<T>(
         }
     };
     let made = &found.made;
-    // A box that is held by Landlock has no layers to read: its work is a whole copy of the folder, and what it
-    // changed is what the copy no longer holds as it did when it was made.
     let how = format!("`cardboard history {name}` lists its marks");
     if let Some(n) = [Some(from), to].into_iter().flatten().find(|n| *n != 0 && !made.marks.iter().any(|m| m.n == *n)) {
         return Err(format!("{name} has no mark {n}; {how}"));
     }
-    // The marks that lead up to the later moment. The earlier one has to be among them, or the two are on
-    // different branches of what the box did and neither came from the other.
     let chain = made.up_to(to.map_or(made.at, |n| (n != 0).then_some(n)));
     let Some(after) = (match from {
         0 => Some(0),
@@ -1290,16 +1179,12 @@ pub fn changes<T>(
             "mark {from} of {name} does not lead up to {later}, so nothing changed from the one to the other; {how}"
         ));
     };
-    // A box that is held by Landlock has no layers to read: its work is a whole copy of the folder, and what it
-    // changed is what the copy no longer holds as it did when it was made, or as it was written down at a mark.
     if made.alone() {
         let _ = after;
         let marked = |n: u32| {
             let mark = made.marks.iter().find(|mark| mark.n == n);
             mark.ok_or(format!("{name} has no mark {n}; {how}")).and_then(|mark| layer(&mark.layer))
         };
-        // From how it began, or from a mark: the work as it was written down then. To what it holds now, or to
-        // what a mark holds, which is a copy of its own.
         let record = match from {
             0 => found.dir.join(BEGAN),
             n => marked(n)?.join(BEGAN),
@@ -1309,8 +1194,6 @@ pub fn changes<T>(
             Some(0) => return Err(not_alone(name, "no copy of how it began, so nothing is told up to that")),
             Some(n) => marked(n)?.join("work"),
         };
-        // What a change was before: from how the box began, the folder it goes into, as that is now. From a
-        // mark, what the mark holds.
         let (before, into) = match from {
             0 => (made.of.clone(), true),
             n => (Some(marked(n)?.join("work")), false),
@@ -1323,7 +1206,6 @@ pub fn changes<T>(
     let mut layers: [(Vec<PathBuf>, Vec<PathBuf>); 2] = Default::default();
     let [of_system, of_work] = &mut layers;
     for (part, top, (upper, lower)) in [("system", "system/top", of_system), ("work", "files", of_work)] {
-        // The highest first: what is not sealed yet, then the marks from the latest down.
         if to.is_none() {
             upper.push(found.dir.join(top));
         }
@@ -1339,9 +1221,7 @@ pub fn changes<T>(
         system_lower.extend(image::layers(image)?.into_iter().rev());
     }
     work_lower.extend(folder(made)?);
-    // A box on this machine's programs has no system of its own to change.
     let mut system = if made.image.is_some() { crate::changed::between(&system_upper, &system_lower) } else { vec![] };
-    // In a top that is not sealed yet lie the empty files the sandbox lays its own over. They are not the box's.
     let top = found.dir.join("system/top");
     let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
     let own: Vec<&str> = sandbox::places::FILES.iter().copied().chain(lists).collect();
@@ -1350,8 +1230,6 @@ pub fn changes<T>(
             |at: &PathBuf| at.starts_with(&top) && at.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0);
         !(own.iter().any(|file| Path::new(file) == change.path) && change.after.as_ref().is_some_and(empty_in_top))
     });
-    // The work's folders are named for themselves too: an empty one that was made, and one that is gone. The
-    // system's are not: the sandbox makes folders of its own there, for what it mounts.
     let mut work = crate::changed::between(&work_upper, &work_lower);
     work.extend(crate::changed::folders(&work_upper, &work_lower));
     let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
@@ -1360,7 +1238,7 @@ pub fn changes<T>(
 }
 
 /// Listens on a port of this machine, at its own address alone, and passes every connection on to a port in the
-/// box, for as long as the box's command runs. `ready` is told the port once it listens: any free one for 0.
+/// box, for as long as the box's command runs.
 pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> Result<(), String> {
     let found = found(name)?;
     if found.made.alone() {
@@ -1385,10 +1263,6 @@ fn noted(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Where a box's sandbox is, while a command runs in it.
-///
-/// A sandbox that is written down while nobody holds the box was left by a program that was ended before its
-/// command: nothing told the command to end. In namespaces a sandbox ends with whoever made it. One that is held
-/// by Landlock does not, past its first process, so what is left of it is ended here, and the box is idle.
 fn runs(dir: &Path) -> Option<PathBuf> {
     let cgroup = noted(dir)?;
     let Ok(lock) = fs::File::open(dir.join("lock")) else { return Some(cgroup) };
@@ -1400,14 +1274,10 @@ fn runs(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Ends what runs in the cgroup that is written down for a box, and lets go of the cgroup. For whoever holds the
-/// box and knows that no command of its own is in it.
+/// Ends what runs in the cgroup that is written down for a box, and lets go of the cgroup.
 fn ends_what_was_left(dir: &Path) {
     use std::os::unix::fs::MetadataExt;
     let Some(cgroup) = noted(dir) else { return };
-    // The cgroup is the box's when it is the one that was written down, and not a later one of the same name: a
-    // note can be left by a command that never started. Neither note is left for a command that is waiting to
-    // get into the box at this moment, or it would take the box for running.
     let which = fs::read_to_string(dir.join("cgroup.is")).ok().and_then(|which| which.trim().parse::<u64>().ok());
     let the_same = fs::metadata(&cgroup).is_ok_and(|is| Some(is.ino()) == which);
     let _ = fs::remove_file(dir.join("cgroup"));
@@ -1415,8 +1285,6 @@ fn ends_what_was_left(dir: &Path) {
     if !the_same {
         return;
     }
-    // A folder that stands in for a cgroup has nobody to read its word to end everything, now that nobody
-    // holds the box.
     if !cgroup.starts_with("/sys/fs/cgroup") {
         sandbox::Stand::end_what_is_left(&cgroup, &dir.join("home"));
         return;
@@ -1441,10 +1309,7 @@ fn running_already(name: &str) -> String {
     )
 }
 
-/// `cardboard start NAME ...`: a command in the box that goes on when this program has ended. It is `cardboard in`
-/// with the same words, in a session of its own, with nothing to read, and with what it says kept in a file of the
-/// box. Comes back once the box runs the command, with nothing, or with the command's exit code when it has ended
-/// before that.
+/// `cardboard start NAME ...`: a command in the box that goes on when this program has ended.
 pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -1453,15 +1318,12 @@ pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
         return Err(running_already(name));
     }
     let said = found.dir.join("said");
-    // A file of its own, and not the last one made empty: whoever is following what the last command said sees that
-    // this is another file, and follows it from its start.
     let _ = fs::remove_file(&said);
     let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
     let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
     let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
     let mut c = Command::new(me);
     c.arg("in").arg(name).args(words).env(STARTED, "1").stdin(Stdio::null()).stdout(out).stderr(err);
-    // A session of its own: a terminal that closes, or a stop that is meant for whoever started it, is not its.
     // SAFETY: one call that is allowed between fork and exec.
     unsafe {
         c.pre_exec(|| {
@@ -1499,13 +1361,10 @@ pub fn said(name: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// `cardboard stop NAME`: ends the command a box is running, however it was started. The program that holds the box
-/// is told to end, and passes that on: the command is told first and has ten seconds, as with a stop from a
-/// terminal. Says whether a command was running.
+/// `cardboard stop NAME`: ends the command a box is running, however it was started.
 pub fn stop(name: &str) -> Result<bool, String> {
     let found = found(name)?;
     let lock = fs::File::open(found.dir.join("lock")).ok();
-    // Whoever runs a command in the box holds its lock for as long as that takes. It is tried here and let go.
     let idle = || match &lock {
         // SAFETY: an open file of this function's own.
         Some(lock) => unsafe {
@@ -1516,13 +1375,9 @@ pub fn stop(name: &str) -> Result<bool, String> {
         None => true,
     };
     if idle() {
-        // Nobody holds it. What a command left running when its program was ended first is ended by the asking.
         let _ = runs(&found.dir);
         return Ok(false);
     }
-    // The program that holds it wrote down who it is. A number is believed only of a program that has this box's
-    // lock open: a number that was left behind may be anyone's by now. (What it was started with says nothing: a
-    // command with limits is started again by systemd, with its words in variables.)
     let holder = || -> Option<i32> {
         let pid: i32 = fs::read_to_string(found.dir.join("pid")).ok()?.trim().parse().ok()?;
         let lock = fs::canonicalize(found.dir.join("lock")).ok()?;
@@ -1539,12 +1394,9 @@ pub fn stop(name: &str) -> Result<bool, String> {
         }
         false
     };
-    // Told once, it tells its command and waits ten seconds. Told again, it ends the sandbox.
     let mut told = false;
     for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
         let Some(pid) = holder() else {
-            // Held by no command: by a mark, a fork or a taking out, which is over in a moment, or by a command
-            // that was told to end and is ending.
             return match waited(3) {
                 true => Ok(told),
                 false => Err(format!(
@@ -1568,7 +1420,7 @@ pub fn asked(name: &str) -> Result<Vec<serde_json::Value>, String> {
 }
 
 /// The same, waited for: comes back as soon as something is asked, and with nothing when so many seconds have gone
-/// by or the box runs no command that could ask. The second part says whether a command was running at the end.
+/// by or the box runs no command that could ask.
 pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>, bool), String> {
     let found = found(name)?;
     let began = std::time::Instant::now();
@@ -1581,14 +1433,9 @@ pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>,
     }
 }
 
-/// Answers the asking of a box that has this number. Gives the host it was for.
-/// With `always`, a yes holds for every command of the box from here on: what was asked for becomes part of what
-/// the box is entered with. That is done by whoever runs the box's command, which holds the box and is the one
-/// program that may write it down meanwhile. Says what was asked for, and for `always`, how the keeping went.
+/// Answers the asking of a box that has this number.
 pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Option<Result<(), String>>), String> {
     let dir = found(name)?.dir;
-    // Whoever runs a command in the box holds its lock for as long as that takes. An asking that a command left
-    // which is over is answered by nobody: no program is there to be given anything.
     if let Ok(lock) = fs::File::open(dir.join("lock")) {
         // SAFETY: an open file of this function's own, let go of at once.
         let free = unsafe {
@@ -1608,18 +1455,14 @@ pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Op
     Ok((asked, kept))
 }
 
-/// Adds an option and its value to what a box is entered with, by whoever runs the box's command and so holds
-/// the box: nobody else writes it down meanwhile. `fits` holds the options against what a command takes before
-/// they are kept, so that the box can still be entered with them.
+/// Adds an option and its value to what a box is entered with, by whoever runs the box's command and so holds the
+/// box: nobody else writes it down meanwhile.
 fn entered_with_more(dir: &Path, name: &str, words: &[String], fits: Option<Fits>) -> Result<(), String> {
     let [option, value] = words else { return Err("it is nothing a box is entered with".into()) };
     let mut made = found(name)?.made;
-    // What is on a list already stays as it is.
     if made.enters.windows(2).any(|pair| &pair[0] == option && &pair[1] == value) {
         return Ok(());
     }
-    // Of a limit the one given last holds. Where the last thing the box is entered with is that limit, it is
-    // put in its place.
     let limit = matches!(option.as_str(), "--memory" | "--processes" | "--disk" | "--cpus");
     match made.enters.len().checked_sub(2).filter(|at| limit && made.enters[*at] == *option) {
         Some(at) => made.enters[at + 1] = value.clone(),
@@ -1641,7 +1484,7 @@ pub fn record(name: &str) -> Result<Vec<String>, String> {
     Ok(record::kept(&found(name)?.dir))
 }
 
-/// Runs a command in a box and waits for it. Gives its exit code.
+/// Runs a command in a box and waits for it.
 pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     let Found { dir, made, .. } = found(name)?;
     if room.as_root && made.image.is_none() {
@@ -1651,8 +1494,6 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     }
     let allow = way_out(room)?;
     let alone = made.alone();
-    // What takes a network of the box's own, a gate, or a system of its own is not there yet for a box that is
-    // held by Landlock.
     if let Some(option) = room.shaping.iter().find(|option| alone && NOT_ALONE.contains(&option.as_str())) {
         return Err(format!(
             "{name} is held by Landlock, and such a box has no network and nothing is asked from inside it yet, and its \
@@ -1668,8 +1509,6 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             work.display()
         ));
     }
-    // A box that is held by Landlock runs where no cgroup can be had, which is the inside of most containers: a
-    // folder then stands in for one, and nothing limits the box's memory, its processes or its processor time.
     let cg = match alone {
         true => {
             sandbox::landlock::there()?;
@@ -1690,8 +1529,6 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
              what the box is entered with by itself"
         ));
     }
-    // One sandbox for a box: two would both mount its tops. While a command runs in it, another one joins that
-    // command's sandbox, with its files, its network and its limits.
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
     let began = std::time::Instant::now();
     // SAFETY: an open file of this function's own, which is closed when it returns.
@@ -1704,8 +1541,6 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
                      network are the first one's, so leave out {option}"
                 ));
             }
-            // A command that was started and is not waited for is the box's own, and joins nothing: whoever started
-            // it was told that the box runs it.
             if std::env::var_os(STARTED).is_some() {
                 return Err(running_already(name));
             }
@@ -1713,8 +1548,6 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             let start = made.start();
             let joined = match alone {
                 false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command),
-                // Nothing to enter: the command is started under the same boundary, in the same cgroup, with the
-                // folders the first command was given to run from.
                 true => {
                     let tools: Vec<PathBuf> = fs::read_to_string(dir.join("tools"))
                         .ok()
@@ -1741,32 +1574,24 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             }
             return Ok(joined.code);
         }
-        // Neither idle nor running: its command is only just starting or ending.
         if began.elapsed() > std::time::Duration::from_secs(3) {
             return Err(format!("{name} is in use by something that is not a command in it; try again in a moment"));
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    // What a command before this one left running, when the program that held the box was ended first.
     ends_what_was_left(&dir);
-    // Who holds the box is written down, for `cardboard stop`, which tells this program to end its command.
     let _ = fs::write(dir.join("pid"), std::process::id().to_string());
-    // The box is this command's from here on, and is read again: a mark or a going back may have come in between.
-    // Gone back to a mark from long ago, it may stand on more layers than one top lies over, and room is made.
     let mut held = found(name)?;
     put_back(&dir, &held.made)?;
     if !alone {
         make_room(&mut held, 0)?;
     }
     let made = held.made;
-    // What the tops lie over: the image and the folder, and above them the layers of the marks, the oldest lowest.
-    // A box that is held by Landlock lies over nothing: its work is the copy itself.
     let Stands { system: of_system, work: of_work, home: of_home } = match alone {
         true => Stands { system: vec![], work: vec![], home: vec![] },
         false => stood_on(&made)?,
     };
     if alone {
-        // Which folders its commands run from, for a command that joins.
         let kept = serde_json::to_string(&room.tools).unwrap_or_default();
         fs::write(dir.join("tools"), kept).map_err(|e| format!("{}: {e}", dir.join("tools").display()))?;
     }
@@ -1779,13 +1604,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         None => None,
     };
     let layers: Vec<&PathBuf> = of_work.iter().collect();
-    // What the image says of itself: its variables, under the ones given here, and the command that is run when
-    // none is given. Without either, a shell.
     let settings = made.image.as_deref().map(image::settings).unwrap_or_default();
     let named = |pair: &String| pair.split_once('=').map(|(name, value)| (name.to_string(), value.to_string()));
-    // But for where its home is. An image means the home of its own user, who is not followed: a command is you, or
-    // root, and the home folder of either is the box's own, which is the one that marks and forks carry and the one
-    // a command that is not root can write to. A home that is given here is followed.
     let of_the_image = settings.env.iter().filter_map(named).filter(|(name, _)| name != "HOME");
     let env: Vec<(String, String)> = of_the_image.chain(room.env.iter().cloned()).collect();
     let shell = ["sh".to_string()];
@@ -1798,16 +1618,12 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     let (tools, start) = (&room.tools[..], start.as_deref());
     let place =
         Place { layers: &layers, tools, env: &env, root: None, system: system.as_ref(), work, start, home: &of_home, alone };
-    // Each value's stand-in is the box's own and the same for every command in it.
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;
-    // The list the command's connections are held against. In a box that may ask, a yes adds to it meanwhile.
     let listed =
         allow.as_ref().map(|allow| if room.ask { Listed::asking(allow.clone()) } else { Listed::fixed(allow.clone()) });
     let desk = if room.ask { Some(asking::Desk::open(&dir)?) } else { None };
     let begun = begins(&dir, name, room, allow.as_ref(), command, false, !cg.real())?;
-    // Each request to a host whose requests are read gets a line in the record as it is read. No more of them than
-    // a record should hold of one command: how many were not passed on is counted at its end either way.
     let (of_box, id, lines) = (dir.clone(), begun.id.clone(), std::sync::atomic::AtomicUsize::new(0));
     let each: std::sync::Arc<sandbox::secret::Each> = std::sync::Arc::new(move |seen: &sandbox::secret::Seen| {
         if lines.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < REQUESTS_KEPT {
@@ -1817,22 +1633,14 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         }
     });
     let ruled = |host: &str| room.requests.names().iter().any(|under| under == host);
-    // Whether a request that is asked for can be read on its way, which is where it is held against its rule.
     let reads = room.ask && sandbox::secret::readable();
-    // The values of this command, of which the ones that were only offered are given when they are asked for.
     let (offer, give) = (|name: &str| secrets.offer(name), |name: &str| secrets.give(name));
-    // The box's limits are its cgroup's, which is found through the file that says where it is while it runs. What
-    // a limit was raised to is kept, to be said should the box go over it.
     let note = dir.join("cgroup");
     let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
-    // A command that was started and is not waited for says what it says into a file of the box out here, which is
-    // counted with what the box holds on disk.
     let said = std::env::var_os(STARTED).map(|_| dir.join("said"));
-    // What the box may hold on disk is counted out here, by what watches it, which reads this as it goes.
     let more_disk = std::sync::atomic::AtomicU64::new(0);
     let disk_now = || room.disk_mb.map(|mb| mb.max(more_disk.load(std::sync::atomic::Ordering::Relaxed)));
     let has = |of: sandbox::Bound| match of {
-        // No limit on it was asked for when the command was started, so there is none to raise.
         sandbox::Bound::Disk => Some(disk_now().unwrap_or(sandbox::NO_LIMIT)),
         sandbox::Bound::Cpus if room.cpus.is_none() => Some(sandbox::NO_LIMIT),
         _ => sandbox::bound(&note, of),
@@ -1851,15 +1659,12 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         }
         Ok(())
     };
-    // On a terminal that passes every key on, a line ends where it is told to.
     // SAFETY: asks about an open file.
     let end = if unsafe { libc::isatty(2) } == 1 { "\r\n" } else { "\n" };
-    // Said to whoever is there. A standard error that is closed is nobody, and no reason to end.
     let notice = |text: &str| {
         use std::io::Write as _;
         let _ = write!(std::io::stderr(), "{text}{end}");
     };
-    // What an answer gives the box for good is written down here, by the one program that holds the box.
     let keeping = std::sync::Mutex::new(());
     let keep_more = |words: &[String]| {
         let _one = keeping.lock().unwrap_or_else(|e| e.into_inner());
@@ -1965,22 +1770,15 @@ pub fn drop(names: &[String]) -> Result<(), String> {
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(format!("{name} is running a command, so nothing was taken apart"));
         }
-        // What a command left running, when the program that held the box was ended first, ends with the box.
         ends_what_was_left(&dir);
         held.push((dir, lock));
     }
     for (dir, _) in &held {
-        // The mark of a box that is whole goes first: what is left if this is cut short is no box.
         let _ = fs::remove_file(dir.join("box.json"));
         store::remove(dir);
     }
-    // The layers that no box knows any more go with them. A layer is taken out of the store by a rename first, so
-    // that a box that is put up meanwhile finds it whole or not at all. Nobody makes a layer known meanwhile: the
-    // boxes are read only once that is so.
     let layers = store::home()?.join("layers");
     {
-        // Held for the reading and the renaming, which take no time, and let go before anything is deleted, which
-        // may take long: a mark or a box that is made meanwhile waits for this and for no more.
         let _alone = layers_held(true)?;
         let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
         let sealing = |b: &Found| fs::read_to_string(b.dir.join(SEALING)).ok().map(|id| id.trim().to_string());
@@ -1992,8 +1790,6 @@ pub fn drop(names: &[String]) -> Result<(), String> {
             let _ = fs::rename(layers.join(&id), layers.join(format!(".gone-{id}")));
         }
     }
-    // What was renamed goes, with what an earlier clearing could not remove or was stopped at, and with a layer that
-    // was being made by a program that is gone: one that nobody holds.
     for left in fs::read_dir(&layers).into_iter().flatten().flatten() {
         let name = left.file_name().to_string_lossy().into_owned();
         if name.starts_with(".gone-") {
@@ -2003,8 +1799,6 @@ pub fn drop(names: &[String]) -> Result<(), String> {
             // SAFETY: an open folder, which is held until it is removed.
             && unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0
         {
-            // Held while it is removed: a maker that opened it a moment ago and has not held it yet finds it held, or
-            // finds, once it holds it, that it is no longer the folder that lies there, and makes it again.
             store::remove(&left.path());
             std::mem::drop(folder);
         }
@@ -2025,10 +1819,8 @@ mod tests {
         fs::write(home.join("srv/kept"), "the box's").unwrap();
         let shown = [Some(Path::new("/home/user/code/app")), Some(Path::new("/home/user/srv/start"))];
         without_the_place_of_the_work(&home, shown);
-        // What the sandbox made is gone, with the way to it. A folder on the way that the box wrote in stays.
         assert!(!home.join("code").exists() && !home.join("srv/start").exists());
         assert_eq!(fs::read_to_string(home.join("srv/kept")).unwrap(), "the box's");
-        // Work that is shown elsewhere has nothing in a home folder's top, whatever lies there by that name.
         fs::create_dir_all(home.join("work")).unwrap();
         without_the_place_of_the_work(&home, [Some(Path::new("/work")), None]);
         assert!(home.join("work").is_dir());

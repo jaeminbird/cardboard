@@ -1,5 +1,4 @@
 //! A number with its noun, which stands in the singular when there is one of it: `1 file`, `2 files`, `0 files`.
-//! The last line of a report is the exception. It has one shape, whatever the numbers in it.
 
 pub fn of(n: usize, one: &str) -> String {
     let noun = match (n, one.strip_suffix('y')) {

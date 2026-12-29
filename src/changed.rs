@@ -1,7 +1,5 @@
 //! What a box changed between two moments: the files that were added, changed and deleted, and for its work the
-//! same as a patch. Nothing is mounted for it. The layers are read as an overlay reads them: the highest layer that
-//! has something at a path decides, a device numbered 0, 0 says that what lay below is deleted, and a folder with
-//! `user.overlay.opaque` set starts anew over what lay below it.
+//! same as a patch.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -14,8 +12,8 @@ use std::path::{Path, PathBuf};
 enum Says {
     /// Nothing: the layers below decide.
     Nothing,
-    /// That there is nothing there, whatever the layers below hold: it was deleted, a file lies where a folder would
-    /// have to be, or a folder on the way starts anew and does not have it.
+    /// That there is nothing there, whatever the layers below hold: it was deleted, a file lies where a folder
+    /// would have to be, or a folder on the way starts anew and does not have it.
     Gone,
     /// What is there, and whether it is a folder that starts anew, so that it holds nothing of the layers below.
     Has(Box<(PathBuf, fs::Metadata)>, bool),
@@ -39,7 +37,6 @@ fn says(layer: &Path, path: &Path) -> Says {
         }
         let starts_anew = is.is_dir() && crate::boxes::made_anew(&at);
         if parts.peek().is_none() {
-            // A folder below one that starts anew holds nothing of the layers below either.
             return Says::Has(Box::new((at, is)), anew || starts_anew);
         }
         if !is.is_dir() {
@@ -55,7 +52,7 @@ pub struct Stack<'a>(pub &'a [PathBuf]);
 
 impl Stack<'_> {
     /// What lies at a path: the file, link or folder of the highest layer that has one there, unless a layer above
-    /// says it is gone. The path is from the top of the tree, without a `/` in front.
+    /// says it is gone.
     pub fn find(&self, path: &Path) -> Option<(PathBuf, fs::Metadata)> {
         for layer in self.0 {
             match says(layer, path) {
@@ -130,8 +127,7 @@ pub struct Change {
     pub after: Option<PathBuf>,
 }
 
-/// Whether two files or links hold the same: the same kind, and the same bytes or the same place they lead to. A
-/// file that an overlay copied up because its times were touched is the same file.
+/// Whether two files or links hold the same: the same kind, and the same bytes or the same place they lead to.
 fn same(before: &(PathBuf, fs::Metadata), after: &(PathBuf, fs::Metadata)) -> bool {
     let ((old, was), (new, is)) = (before, after);
     if was.file_type().is_symlink() || is.file_type().is_symlink() {
@@ -141,7 +137,6 @@ fn same(before: &(PathBuf, fs::Metadata), after: &(PathBuf, fs::Metadata)) -> bo
     if !was.is_file() || !is.is_file() || was.len() != is.len() || was.permissions().mode() != is.permissions().mode() {
         return false;
     }
-    // Neither is waited for: a box that runs may have put a pipe where a file was since it was looked at.
     let open = |file: &PathBuf| {
         use std::os::unix::fs::OpenOptionsExt;
         fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY).open(file)
@@ -151,7 +146,6 @@ fn same(before: &(PathBuf, fs::Metadata), after: &(PathBuf, fs::Metadata)) -> bo
     loop {
         match (old.read(&mut one), new.read(&mut other)) {
             (Ok(0), Ok(0)) => return true,
-            // Two files of one length are read in the same steps.
             (Ok(n), Ok(m)) if n == m && one[..n] == other[..m] => {}
             _ => return false,
         }
@@ -172,7 +166,6 @@ fn written(layer: &Path, at: &Path, lower: &Stack, all: &mut BTreeSet<PathBuf>) 
             }
             written(layer, &path, lower, all);
         } else {
-            // Deleted, or a file where a folder may have been: what lay below is gone with it.
             lower.files(&path, all);
             if !deleted(&is) {
                 all.insert(path);
@@ -181,8 +174,7 @@ fn written(layer: &Path, at: &Path, lower: &Stack, all: &mut BTreeSet<PathBuf>) 
     }
 }
 
-/// The files and links that differ between two moments of one tree. `upper` are the layers written in between, the
-/// highest first, and `lower` what they lie over, the highest first. Folders are not named for themselves.
+/// The files and links that differ between two moments of one tree.
 pub fn between(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
     let both: Vec<PathBuf> = upper.iter().chain(lower).cloned().collect();
     let (was, now) = (Stack(lower), Stack(&both));
@@ -207,8 +199,7 @@ pub fn between(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
 }
 
 /// One file, link or folder of a copy, as it was when the copy was made: for a box whose work is a whole copy of
-/// its folder and no layer over it. What such a box changed is what no longer is as it was then. The folder the
-/// copy was made of may have gone on changing meanwhile, and that is not the box's doing.
+/// its folder and no layer over it.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Was {
     /// Its path from the top of the copy.
@@ -220,7 +211,8 @@ pub struct Was {
     kind: Kind,
     mode: u32,
     size: u64,
-    /// Which file it is on its disk, and when the kernel last saw it change in any way: a time that no program sets.
+    /// Which file it is on its disk, and when the kernel last saw it change in any way: a time that no program
+    /// sets.
     file: u64,
     changed: (i64, i64),
     /// When it was last written, as a program may set it: part of what a file is, and of what a mark keeps.
@@ -286,8 +278,7 @@ impl Was {
     }
 }
 
-/// The checksum of what a file holds. Nothing for what is no file by the time it is opened, or can't be read: a
-/// box may put a pipe where a file was, and whoever opens a pipe to read it waits for a writer.
+/// The checksum of what a file holds.
 fn sum(file: &Path) -> Option<String> {
     use std::os::unix::fs::OpenOptionsExt;
     let how = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
@@ -306,10 +297,6 @@ fn sum(file: &Path) -> Option<String> {
 }
 
 /// Every path below a folder with what lies there, a folder before what it holds, in the order of their names.
-/// No link is followed.
-///
-/// A folder that can't be read is an error, and not a folder that holds nothing: what it holds would otherwise be
-/// taken for deleted. A command in a box can make one so.
 fn below(root: &Path, path: &Path, all: &mut Vec<(PathBuf, fs::Metadata)>) -> Result<(), String> {
     let folder = root.join(path);
     let cant = |at: &Path, e: std::io::Error| {
@@ -319,8 +306,6 @@ fn below(root: &Path, path: &Path, all: &mut Vec<(PathBuf, fs::Metadata)>) -> Re
     let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let which = |at: &Path| at.symlink_metadata().map(|is| (is.is_dir(), is.ino()));
     let (before, listed) = (which(&folder), fs::read_dir(&folder));
-    // What was listed is this folder's when it is still the folder it was: a box that runs may put a link to
-    // another folder in its place, and take it away again.
     let listed = match (before, listed, which(&folder)) {
         (Ok(before), Ok(listed), Ok(after)) if before == after && before.0 => listed,
         (_, Err(e), _) if !gone(&e) => return Err(cant(&folder, e)),
@@ -361,11 +346,8 @@ pub fn kept(at: &Path) -> Result<Vec<Was>, String> {
     lines.lines().map(|line| serde_json::from_str(line).map_err(|e| format!("{}: {e}", at.display()))).collect()
 }
 
-/// What a copy holds that it did not when it was written down, and what it held then and no longer does: paths
-/// from its top, each with whether it is a folder. Nothing in either list says that the copy is as it was, to
-/// what a mark keeps of it: a file's bytes, its mode and when it was written, where a link leads, a folder's
-/// mode, a pipe's. Sockets and devices are in no copy, and are passed over. A file that the kernel has not seen
-/// change since is not read.
+/// What a copy holds that it did not when it was written down, and what it held then and no longer does: paths from
+/// its top, each with whether it is a folder.
 pub type Since = (Vec<(PathBuf, bool)>, Vec<(PathBuf, bool)>);
 
 pub fn since(was: &[Was], copy: &Path) -> Result<Since, String> {
@@ -410,25 +392,11 @@ pub fn since(was: &[Was], copy: &Path) -> Result<Since, String> {
 }
 
 /// What a box changed in its copy since the copy was made, as [`between`] and [`folders`] give it for layers.
-/// `was` is the copy as it was written down then, `copy` where it lies, and `folder` the folder it was made of, or
-/// none for a box that began with an empty one.
-///
-/// A file that the kernel has not seen change since is not read. One that it has is read, and is listed when it
-/// holds something else than it did or has another mode: so a file that was only touched is not listed, and one
-/// that was rewritten and given its old times back is. What is listed is held against the folder as the folder is
-/// now, for a patch that the folder takes: a file that is no longer there is listed as added, and one that the
-/// box deleted and that is gone from the folder too is not listed. Neither is what the folder holds already as the
-/// box has it, which is so once the box's work was taken into it.
-///
-/// A file whose mode alone the box changed is listed where the folder still holds what the copy holds. Where the
-/// folder's file was written again meanwhile, writing the copy over it would undo that for the sake of a mode.
 pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Change>, String> {
     use std::collections::BTreeMap;
     let then: BTreeMap<PathBuf, &Was> = was.iter().map(|was| (was.path(), was)).collect();
     let mut now = vec![];
     below(copy, Path::new(""), &mut now)?;
-    // What lies at a path in the folder out here, when it lies behind real folders: through a link of the folder's
-    // it would be another file than the one that was copied.
     let there = |path: &Path| -> Option<(PathBuf, fs::Metadata)> {
         let folder = folder?;
         let linked = |above: &Path| folder.join(above).symlink_metadata().is_ok_and(|is| is.file_type().is_symlink());
@@ -441,7 +409,6 @@ pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Chan
     for (path, is) in &now {
         let (at, old) = (copy.join(path), then.get(path).copied());
         if is.is_dir() {
-            // A folder is named for itself where it was made and holds nothing.
             let made = !old.is_some_and(|old| old.kind == Kind::Folder) && !there(path).is_some_and(|(_, is)| is.is_dir());
             if made && fs::read_dir(&at).is_ok_and(|mut entries| entries.next().is_none()) {
                 changes.push(Change { how: How::Added, folder: true, path: path.clone(), before: None, after: Some(at) });
@@ -451,7 +418,6 @@ pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Chan
         if let Some(old) = old.filter(|old| old.kind != Kind::Folder) {
             let untouched = (old.file, old.changed, old.size) == (is.ino(), (is.ctime(), is.ctime_nsec()), is.len());
             let Some(new) = (!untouched).then(|| Was::of(path, &at, is)) else { continue };
-            // A pipe holds nothing, and is the same pipe wherever it was made anew.
             let holds_the_same =
                 (new.kind, &new.sum) == (old.kind, &old.sum) && (new.sum.is_some() || new.kind == Kind::Pipe);
             if holds_the_same && new.mode == old.mode {
@@ -462,7 +428,6 @@ pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Chan
                 continue;
             }
         }
-        // What the folder holds already, as it does once the box's work was taken into it, is no change to it.
         let before = there(path).filter(|(_, is)| !is.is_dir());
         if before.as_ref().is_some_and(|before| same(before, &(at.clone(), is.clone()))) {
             continue;
@@ -474,14 +439,11 @@ pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Chan
     for old in was {
         let path = old.path();
         let folder = old.kind == Kind::Folder;
-        // Gone is what is not there. What can't be looked at is not known to be gone.
         match copy.join(&path).symlink_metadata() {
             Ok(is) if is.is_dir() == folder => continue,
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => continue,
             _ => {}
         }
-        // Of folders that are gone one inside the other, the highest stands for all it held. And what is gone from
-        // the folder out here too is nobody's to delete.
         let within =
             folder && changes.iter().any(|gone| gone.folder && gone.how == How::Deleted && path.starts_with(&gone.path));
         let Some((before, _)) = there(&path).filter(|(_, is)| is.is_dir() == folder) else { continue };
@@ -493,16 +455,13 @@ pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Chan
 }
 
 /// The folders that differ between two moments of one tree, for themselves: a folder that was made and holds
-/// nothing, which no file names, and a folder that is gone. Of folders that are gone one inside the other, the
-/// highest stands for all it held. `upper` and `lower` as for [`between`].
+/// nothing, which no file names, and a folder that is gone.
 pub fn folders(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
-    // Every path at which a layer that was written has something: a folder, or what hides one.
     fn walk(layer: &Path, at: &Path, was: &Stack, all: &mut BTreeSet<PathBuf>) {
         for entry in fs::read_dir(layer.join(at)).into_iter().flatten().flatten() {
             let path = at.join(entry.file_name());
             let Ok(is) = entry.path().symlink_metadata() else { continue };
             if is.is_dir() {
-                // One that starts anew hides the folders it held below.
                 if crate::boxes::made_anew(&entry.path()) {
                     all.extend(was.names(&path).into_iter().map(|name| path.join(name)));
                 }
@@ -519,7 +478,6 @@ pub fn folders(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
     }
     let folder = |found: Option<(PathBuf, fs::Metadata)>| found.filter(|(_, is)| is.is_dir());
     let mut changes: Vec<Change> = vec![];
-    // A folder comes before what lies in it.
     for path in paths {
         match (folder(was.find(&path)), folder(now.find(&path))) {
             (None, Some((at, _))) if now.names(&path).is_empty() => {
@@ -538,10 +496,8 @@ pub fn folders(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
 }
 
 /// A patch of one change, as `diff -u` writes it, with the names a patch is applied by: `a/PATH` and `b/PATH`.
-/// What a patch can't carry is told to `aside`: a link, a file that is not text, and that a new file is a program.
 pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMut(String)) -> Result<(), String> {
     let shown = change.path.display().to_string();
-    // A name with a space in it ends at a tab, for the programs that read patches.
     let label = |side: &str| {
         if shown.contains(char::is_whitespace) { format!("{side}/{shown}\t") } else { format!("{side}/{shown}") }
     };
@@ -554,8 +510,6 @@ pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMu
     let (was, now) = (is(&change.before), is(&change.after));
     let link = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| is.file_type().is_symlink());
     let other = |is: &Option<fs::Metadata>| is.as_ref().is_some_and(|is| !is.is_file() && !is.file_type().is_symlink());
-    // A name with a line break in it would write lines of its own into the patch, where they would be read as the
-    // patch's: what a program in a box calls a file is not to say what happens to another one.
     if shown.chars().any(char::is_control) {
         aside(format!(
             "{} has a line break or the like in its name, which a patch does not carry",
@@ -593,7 +547,6 @@ pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMu
         .map_err(|e| format!("diff: {e}; a patch is written by the program `diff`, which diffutils brings"))?;
     match done.status.code() {
         Some(0) | Some(1) => {}
-        // Not text: `diff` says so in one line, which is no patch.
         Some(2) if done.stderr.is_empty() => {
             aside(format!("{shown} is not text, which a patch does not carry"));
             return Ok(());
@@ -608,7 +561,7 @@ pub fn patch(change: &Change, out: &mut dyn std::io::Write, aside: &mut dyn FnMu
 }
 
 /// Where a change is written to in a folder: the path in it, once every folder on the way is there and is a real
-/// folder. Nothing is written through a link: a link in the folder could lead anywhere on this machine.
+/// folder.
 fn place_in(folder: &Path, path: &Path) -> Result<PathBuf, String> {
     let mut at = folder.to_path_buf();
     let parts: Vec<_> = path.components().collect();
@@ -625,8 +578,7 @@ fn place_in(folder: &Path, path: &Path) -> Result<PathBuf, String> {
     Ok(folder.join(path))
 }
 
-/// Whether a folder holds anything but folders, at any depth. One that can't be read is taken to, and so is one
-/// with an entry in it that can't be.
+/// Whether a folder holds anything but folders, at any depth.
 fn holds_files(folder: &Path) -> bool {
     let Ok(mut entries) = fs::read_dir(folder) else { return true };
     entries.any(|entry| match entry.and_then(|entry| Ok((entry.path(), entry.path().symlink_metadata()?))) {
@@ -635,9 +587,7 @@ fn holds_files(folder: &Path) -> bool {
     })
 }
 
-/// Removes a folder that holds nothing but folders, from the deepest up, each only when it is empty. A file that
-/// was written into it since it was looked at is therefore not removed, and neither is any folder above that file:
-/// nothing is deleted here that was not seen to be an empty folder at the moment it went.
+/// Removes a folder that holds nothing but folders, from the deepest up, each only when it is empty.
 fn remove_folders(folder: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let at = entry?.path();
@@ -649,14 +599,10 @@ fn remove_folders(folder: &Path) -> std::io::Result<()> {
 }
 
 /// Writes changes into a folder: what was deleted is deleted there, and what was added or changed is written there
-/// as it is now, a file with its mode and a link as the link it is. The deletions come first, so that a file can
-/// lie where a folder was. A folder that was removed is removed there when it holds no file by then, and one that
-/// was made and holds nothing is made there. Gives how many files were written and how many deleted.
+/// as it is now, a file with its mode and a link as the link it is.
 pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
     let (mut written, mut deleted) = (0, 0);
     let gone = |at: &Path| match at.symlink_metadata() {
-        // A folder in the way holds nothing but folders once what was deleted is deleted, or the box does not
-        // hold what the folder holds, and nothing of the folder is thrown away.
         Ok(is) if is.is_dir() => match holds_files(at) {
             true => Err(format!("{}: a folder lies there that still holds files, where the box has a file", at.display())),
             false => remove_folders(at).map_err(|e| format!("{}: {e}", at.display())),
@@ -664,7 +610,6 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
         Ok(_) => fs::remove_file(at).map_err(|e| format!("{}: {e}", at.display())),
         Err(_) => Ok(()),
     };
-    // What is deleted lies behind real folders too, or it is not the file that was meant.
     let behind_a_link = |path: &Path| {
         path.ancestors().skip(1).any(|above| into.join(above).symlink_metadata().is_ok_and(|is| is.file_type().is_symlink()))
     };
@@ -675,9 +620,6 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
             deleted += 1;
         }
     }
-    // A folder that was removed goes once the files that are listed as deleted are gone. One that still holds a
-    // file then stays, with all it holds: nothing is thrown away that is not on the list. It may stay in part, where
-    // a file is written into it at this very moment.
     for change in changes.iter().filter(|change| change.how == How::Deleted && change.folder) {
         let at = into.join(&change.path);
         if !behind_a_link(&change.path) && at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !holds_files(&at) {
@@ -698,7 +640,6 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
             }
             continue;
         }
-        // A pipe, a socket or a device is written nowhere, and so nothing is taken away for it either.
         if !is.file_type().is_symlink() && !is.is_file() {
             continue;
         }
@@ -761,13 +702,10 @@ mod tests {
         fs::create_dir_all(folder.join("emptied")).unwrap();
         write(folder.join("emptied/file"), "d");
         write(folder.join("was-a-file"), "e");
-        // The first layer makes folders, one of them with a file, deletes a folder inside one that goes later, and
-        // empties a folder without removing it.
         fs::create_dir_all(one.join("made/empty")).unwrap();
         write(one.join("with/file"), "f");
         delete(one.join("gone/deep"));
         delete(one.join("emptied/file"));
-        // The second removes the folder around that, starts one anew, and lays an empty folder where a file was.
         delete(two.join("gone"));
         anew(two.join("anew"));
         anew(two.join("was-a-file"));
@@ -775,8 +713,6 @@ mod tests {
         let short = |upper: &[PathBuf], lower: &[PathBuf]| -> Vec<String> {
             folders(upper, lower).iter().map(|change| format!("{:?} {}/", change.how, change.path.display())).collect()
         };
-        // From the folder to now: the deepest folder that was made stands for the way to it, the highest that is
-        // gone for all it held, a folder that only lost its files is still there, and one with a file is named by it.
         assert_eq!(
             short(&layers[..2], &layers[2..]),
             ["Deleted anew/old/", "Deleted gone/", "Added made/empty/", "Added was-a-file/"]
@@ -785,8 +721,6 @@ mod tests {
         assert_eq!(short(&layers[..1], &layers[1..]), ["Deleted anew/old/", "Deleted gone/", "Added was-a-file/"]);
         assert!(folders(&layers[..2], &layers[2..]).iter().all(|change| change.folder));
 
-        // Taken into a copy of the folder: it is made what the box holds. A folder that got a file out here since is
-        // not removed, and nothing in it is.
         let into = dir.join("into");
         assert!(std::process::Command::new("cp").arg("-r").arg(&folder).arg(&into).status().unwrap().success());
         write(into.join("anew/old/mine"), "written out here since");
@@ -796,8 +730,6 @@ mod tests {
         assert!(into.join("made/empty").is_dir() && into.join("was-a-file").is_dir() && into.join("emptied").is_dir());
         assert!(!into.join("gone").exists() && into.join("kept/in/file").exists() && into.join("with/file").exists());
         assert!(into.join("anew/old/mine").exists() && !into.join("anew/old/file").exists());
-        // A folder is removed from the deepest up and only while it is empty: with a file in it, written since it
-        // was looked at, it stays, and so does every folder above the file. A link is no folder to go into.
         let (tree, elsewhere) = (dir.join("tree"), dir.join("elsewhere"));
         fs::create_dir_all(tree.join("a/b/c")).unwrap();
         fs::create_dir_all(tree.join("a/d")).unwrap();
@@ -810,7 +742,6 @@ mod tests {
         fs::remove_file(tree.join("a/b/late")).unwrap();
         fs::remove_file(tree.join("a/d/link")).unwrap();
         assert!(remove_folders(&tree).is_ok() && !tree.exists() && elsewhere.join("kept").exists());
-        // A patch carries no folder, and says so.
         let mut beside = vec![];
         for change in folders(&layers[..2], &layers[2..]) {
             patch(&change, &mut std::io::sink(), &mut |aside| beside.push(aside)).unwrap();
@@ -842,7 +773,6 @@ mod tests {
         std::os::unix::fs::symlink("same", folder.join("link")).unwrap();
         assert!(std::process::Command::new("cp").arg("-a").arg(&folder).arg(&copy).status().unwrap().success());
         let was = began(&copy).unwrap();
-        // Written down and read again, it says the same.
         keep(&was, &dir.join("began")).unwrap();
         let was = kept(&dir.join("began")).unwrap();
         assert_eq!(was.len(), 13);
@@ -856,15 +786,11 @@ mod tests {
             all
         };
         let apart = |was: &[Was], folder: Option<&Path>| apart(was, folder, &copy).unwrap();
-        // A copy that nothing was done to differs in nothing.
         assert!(apart(&was, Some(&folder)).is_empty());
-        // What became of the folder meanwhile is not the box's doing: a file written again, one made, one deleted.
         write(folder.join("yours"), "written again out here");
         write(folder.join("made-out-here"), "new");
         fs::remove_file(folder.join("src/both")).unwrap();
         assert!(apart(&was, Some(&folder)).is_empty(), "{:?}", short(&apart(&was, Some(&folder))));
-        // The box: a file written again, one added, one deleted, a folder made empty, a folder removed, a link led
-        // elsewhere, and a file deleted that is gone out here too.
         write(copy.join("src/changed"), "after, and longer");
         write(copy.join("src/added"), "new");
         fs::remove_file(copy.join("src/deleted")).unwrap();
@@ -873,19 +799,16 @@ mod tests {
         fs::remove_dir_all(copy.join("gone")).unwrap();
         fs::remove_file(copy.join("link")).unwrap();
         std::os::unix::fs::symlink("src/added", copy.join("link")).unwrap();
-        // A file written again at its old length and given its old times back: the kernel saw it change.
         let times = fs::metadata(copy.join("src/hidden")).unwrap();
         fs::write(copy.join("src/hidden"), "hidden").unwrap();
         let old = fs::File::options().write(true).open(copy.join("src/hidden")).unwrap();
         old.set_times(fs::FileTimes::new().set_modified(times.modified().unwrap()).set_accessed(times.accessed().unwrap()))
             .unwrap();
         assert_eq!(fs::metadata(copy.join("src/hidden")).unwrap().modified().unwrap(), times.modified().unwrap());
-        // A file that was only touched, and that was written again out here meanwhile: the box did not change it.
         fs::set_permissions(copy.join("touched"), fs::Permissions::from_mode(0o600)).unwrap();
         fs::set_permissions(copy.join("touched"), fs::Permissions::from_mode(0o644)).unwrap();
         fs::set_permissions(folder.join("touched"), fs::Permissions::from_mode(0o644)).unwrap();
         write(folder.join("touched"), "written again out here");
-        // And a pipe where a file was is not waited on.
         fs::remove_file(copy.join("same")).unwrap();
         assert!(std::process::Command::new("mkfifo").arg(copy.join("same")).status().unwrap().success());
         let changes = apart(&was, Some(&folder));
@@ -901,7 +824,6 @@ mod tests {
             "Deleted src/deleted",
         ];
         assert_eq!(short(&changes), want);
-        // Written into the folder, the box's work is there and what was done out here meanwhile is still there.
         take(&changes, &folder).unwrap();
         let read = |file: &str| fs::read_to_string(folder.join(file)).unwrap();
         assert_eq!(
@@ -916,15 +838,10 @@ mod tests {
         assert_eq!(read("same"), "as it was", "a file was taken away for a pipe");
         assert!(folder.join("made/empty").is_dir() && folder.join("was-empty").is_dir());
         assert_eq!(fs::read_link(folder.join("link")).unwrap(), Path::new("src/added"));
-        // And then nothing of it is left to take, but for the pipe, which is not taken anywhere.
         assert_eq!(short(&apart(&was, Some(&folder))), ["Changed same"]);
-        // The record is brought forward once the work was taken: what was done to the folder after that is not
-        // undone by taking a second time.
         let was = began(&copy).unwrap();
         write(folder.join("src/changed"), "set right out here, after it was taken");
         fs::write(copy.join("src/added"), "newer").unwrap();
-        // A file whose mode alone the box changed, and that was written again out here meanwhile, is left alone.
-        // One that the folder still holds as the copy does is listed, and gets its mode.
         fs::set_permissions(copy.join("yours"), fs::Permissions::from_mode(0o600)).unwrap();
         fs::set_permissions(copy.join("src/hidden"), fs::Permissions::from_mode(0o755)).unwrap();
         let changes = apart(&was, Some(&folder));
@@ -933,14 +850,12 @@ mod tests {
         assert_eq!(read("src/changed"), "set right out here, after it was taken");
         assert_eq!(read("yours"), "written again out here");
         assert_eq!(fs::metadata(folder.join("src/hidden")).unwrap().mode() & 0o777, 0o755);
-        // A folder of the copy that can't be read is said, and nothing under it is taken for deleted.
         if !fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0) {
             fs::set_permissions(copy.join("src"), fs::Permissions::from_mode(0o000)).unwrap();
             let said = super::apart(&was, Some(&folder), &copy).unwrap_err();
             assert!(said.contains("can't be read") && said.contains("chmod -R u+rwX"), "{said}");
             fs::set_permissions(copy.join("src"), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        // A box that began with an empty folder added everything it holds.
         assert_eq!(short(&apart(&[], None)).len(), 9);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -959,12 +874,10 @@ mod tests {
         ] {
             write(folder.join(file), text);
         }
-        // The first layer changes a file, deletes one, and starts a folder anew with a file of its own.
         write(one.join("src/main.rs"), "fn main() { run() }");
         delete(one.join("src/old.rs"));
         anew(one.join("docs"));
         write(one.join("docs/c"), "c");
-        // The second deletes a folder, lays a file where a folder was, and brings back a file the first deleted.
         delete(two.join("docs"));
         write(two.join("lib"), "a file now");
         write(two.join("src/old.rs"), "back");
@@ -973,7 +886,6 @@ mod tests {
         let layers = [two.clone(), one.clone(), folder.clone()];
         let (lower, upper) = (Stack(&layers[1..]), Stack(&layers));
         let text = |stack: &Stack, path: &str| stack.find(Path::new(path)).and_then(|(at, _)| fs::read_to_string(at).ok());
-        // Over the folder and the first layer.
         assert_eq!(text(&lower, "src/main.rs").as_deref(), Some("fn main() { run() }"));
         assert_eq!(
             (text(&lower, "src/old.rs"), text(&lower, "docs/a"), text(&lower, "docs/c").as_deref()),
@@ -986,7 +898,6 @@ mod tests {
         assert_eq!(names(&lower, "docs"), ["c"]);
         assert_eq!(names(&lower, "src"), ["main.rs"]);
         assert_eq!(names(&lower, ""), ["docs", "lib", "said", "src"]);
-        // And over all three.
         assert_eq!(
             (text(&upper, "docs/c"), text(&upper, "lib/x/y"), text(&upper, "lib").as_deref()),
             (None, None, Some("a file now"))
@@ -996,7 +907,6 @@ mod tests {
         assert_eq!(names(&upper, "src"), ["main.rs", "old.rs"]);
         assert!(names(&upper, "docs").is_empty() && names(&upper, "lib").is_empty());
 
-        // What changed from the folder to now, from the folder to the first layer, and from the first to the second.
         let short = |upper: &[PathBuf], lower: &[PathBuf]| -> Vec<String> {
             between(upper, lower).iter().map(|change| format!("{:?} {}", change.how, change.path.display())).collect()
         };
@@ -1020,7 +930,6 @@ mod tests {
             short(&layers[..1], &layers[1..]),
             ["Deleted docs/c", "Added lib", "Deleted lib/x/y", "Added new/deep/file", "Added src/old.rs"]
         );
-        // A file that was written again with what it held is no change, and one whose mode changed is.
         let three = dir.join("three");
         write(three.join("said"), "from the folder");
         write(three.join("src/main.rs"), "fn main() {}");
@@ -1029,9 +938,7 @@ mod tests {
         fs::set_permissions(folder.join("src/main.rs"), fs::Permissions::from_mode(0o644)).unwrap();
         fs::set_permissions(three.join("said"), fs::metadata(folder.join("said")).unwrap().permissions()).unwrap();
         assert_eq!(short(&all[..1], &all[1..]), ["Changed src/main.rs"]);
-        // Nothing under it: everything is new.
         assert_eq!(short(&all[..1], &[]), ["Added said", "Added src/main.rs"]);
-        // A folder that starts anew hides what the layers below hold in the folders it has, at any depth.
         let (upper, lower) = (dir.join("upper"), dir.join("lower"));
         write(lower.join("a/b/below"), "below");
         anew(upper.join("a"));
@@ -1050,8 +957,6 @@ mod tests {
             write(folder.join(file), text);
         }
         fs::create_dir_all(&outside).unwrap();
-        // The box changed a file, deleted one, laid a file where a folder was, and made a program, a file that is
-        // not text, a link, and a file in a new folder.
         write(top.join("said"), "two");
         delete(top.join("gone"));
         write(top.join("lib"), "a file now");
@@ -1061,7 +966,6 @@ mod tests {
         std::os::unix::fs::symlink("said", top.join("link")).unwrap();
         write(top.join("new/deep/file"), "new");
         let changes = between(std::slice::from_ref(&top), std::slice::from_ref(&folder));
-        // Into a copy of the folder first, as `--to` does.
         let copy = dir.join("copy");
         assert!(std::process::Command::new("cp").arg("-r").arg(&folder).arg(&copy).status().unwrap().success());
         for into in [&copy, &folder] {
@@ -1076,9 +980,7 @@ mod tests {
             assert_eq!(fs::read_link(into.join("link")).unwrap(), Path::new("said"));
             assert!(!into.join("gone").exists());
         }
-        // The folder holds what the box holds now, so nothing is left that differs.
         assert!(between(std::slice::from_ref(&top), std::slice::from_ref(&folder)).is_empty());
-        // A folder on the way that is a link by now is not written through, and nothing behind it is deleted.
         let (linked, top) = (dir.join("linked"), dir.join("top2"));
         fs::create_dir_all(&linked).unwrap();
         write(outside.join("old"), "outside");
@@ -1121,7 +1023,6 @@ mod tests {
         fs::write(top.join("blob"), [0u8, 159, 146, 150, 0, 1]).unwrap();
         std::os::unix::fs::symlink("/etc/passwd", top.join("link")).unwrap();
         delete(top.join("gone"));
-        // A name that would write lines of its own into a patch, and a pipe where a link was.
         write(top.join("sly\n--- a/said\n+++ b/said"), "x\n");
         std::os::unix::fs::symlink("said", folder.join("pipe")).unwrap();
         let pipe = std::ffi::CString::new(top.join("pipe").as_os_str().as_bytes()).unwrap();
@@ -1138,7 +1039,6 @@ mod tests {
                     --- /dev/null\n+++ b/tool\n@@ -0,0 +1 @@\n+#!/bin/sh\n\
                     --- a/with space\t\n+++ b/with space\t\n@@ -1 +1 @@\n-a\n+b\n";
         assert_eq!(out, want);
-        // A link is said and not followed: nothing of the file it leads to is in the patch.
         assert_eq!(
             aside,
             [

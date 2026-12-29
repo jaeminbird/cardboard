@@ -1,5 +1,5 @@
-//! The bubblewrap command line: the host's programs and libraries, or those of a root that was handed over, and none
-//! of the host's settings or homes.
+//! The bubblewrap command line: the host's programs and libraries, or those of a root that was handed over, and
+//! none of the host's settings or homes.
 
 use super::Place;
 use std::fs::{self, File};
@@ -7,7 +7,7 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The bubblewrap that the released program carries, as it was built for it. Empty in a program that carries none.
+/// The bubblewrap that the released program carries, as it was built for it.
 #[cfg(carried)]
 static CARRIED: &[u8] = include_bytes!(env!("CARDBOARD_BWRAP_FILE"));
 #[cfg(not(carried))]
@@ -42,7 +42,6 @@ fn unpacked() -> Result<PathBuf, String> {
     }
     let during = |e: std::io::Error| format!("{}: {e}", file.display());
     fs::create_dir_all(&dir).map_err(during)?;
-    // Under another name first: a file that is half written is never the one that is started.
     let new = dir.join(format!("bwrap-{}.{}", crate::kept::hash(CARRIED), std::process::id()));
     fs::write(&new, CARRIED).map_err(during)?;
     fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).map_err(during)?;
@@ -50,9 +49,7 @@ fn unpacked() -> Result<PathBuf, String> {
     Ok(file)
 }
 
-/// The system's bubblewrap when it is new enough, and else the one this program carries. A system's own is the one
-/// its settings know: on Ubuntu it is the one that may make a sandbox without anything being switched off first.
-/// `CARDBOARD_BWRAP_USE=carried` takes the carried one whatever the system has.
+/// The system's bubblewrap when it is new enough, and else the one this program carries.
 pub fn maker() -> Result<&'static Maker, String> {
     static MAKER: std::sync::OnceLock<Result<Maker, String>> = std::sync::OnceLock::new();
     let found = MAKER.get_or_init(|| {
@@ -87,13 +84,10 @@ pub fn check() -> Result<(), String> {
     maker().map(|_| ())
 }
 
-/// Whether this program starts where this machine's libraries are not. The sandbox's first program is this one, and
-/// under another Linux there is no loader and no libc but that Linux's.
+/// Whether this program starts where this machine's libraries are not.
 pub fn starts_anywhere() -> Result<(), String> {
     let build = format!("`cargo build --release --target {}-unknown-linux-musl`", std::env::consts::ARCH);
-    // By the name it was started under: a program that is built on this library says this of itself.
     let this = std::env::current_exe().ok().and_then(|exe| Some(exe.file_name()?.to_string_lossy().into_owned()));
-    // Without what a test's own program has after its name.
     let this = this.map_or("program".into(), |name| name.split('-').next().unwrap_or_default().to_string());
     match needs_loader(Path::new("/proc/self/exe")) {
         Some(false) => Ok(()),
@@ -108,15 +102,11 @@ pub fn starts_anywhere() -> Result<(), String> {
     }
 }
 
-/// A folder that holds another Linux than the host's: an unpacked distribution, or what `docker export` wrote. A
-/// sandbox that is given one shows its programs, libraries and system files where it would show the host's. It is
-/// only read, and never copied.
+/// A folder that holds another Linux than the host's: an unpacked distribution, or what `docker export` wrote.
 #[derive(Debug, Clone)]
 pub struct Root(PathBuf);
 
-/// What a sandbox with a root does not take from the root. The first few are a running system's and not a folder's,
-/// `/work` and the home folder are the copy's, the files in `/etc` are written for the sandbox by its first program,
-/// and the time zone is the host's, so that a clock in a sandbox says what the clock beside it says.
+/// What a sandbox with a root does not take from the root.
 const OWN: [&str; 12] = [
     "/proc",
     "/dev",
@@ -133,8 +123,7 @@ const OWN: [&str; 12] = [
 ];
 
 impl Root {
-    /// The folder, once it is found to be the top of a Linux that this program can start in. What is wrong with it is
-    /// said as the end of a sentence that begins with the folder as it was given.
+    /// The folder, once it is found to be the top of a Linux that this program can start in.
     pub fn at(dir: &Path) -> Result<Root, String> {
         let root = Root(top(dir)?);
         starts_anywhere().map(|()| root)
@@ -154,17 +143,11 @@ impl Root {
         let own: Vec<PathBuf> =
             OWN.iter().map(PathBuf::from).chain(tools.iter().cloned()).chain([work.to_path_buf()]).collect();
         under(c, &self.0, Path::new("/"), &own);
-        // The sandbox's first program writes there, also under a root that has no such folder.
         c.args(["--dir", "/etc"]);
     }
 }
 
-/// Shows what one folder of a root holds, at this place in the sandbox. A folder is bound read-only as it is, and a
-/// link is made again as the link it is, so that it leads to where it says inside the sandbox and never to a file of
-/// the host. Where something of the sandbox's own lies below a folder, that folder is made new and holds the root's
-/// entries one by one, without the one that is the sandbox's: nothing can be mounted in a folder that is read-only.
-/// A link or a file that is in the way of something of the sandbox's own is left out, and so is what is neither a
-/// folder, a file nor a link.
+/// Shows what one folder of a root holds, at this place in the sandbox.
 fn under(c: &mut Command, folder: &Path, at: &Path, own: &[PathBuf]) {
     let mut entries: Vec<fs::DirEntry> = fs::read_dir(folder).into_iter().flatten().flatten().collect();
     entries.sort_by_key(fs::DirEntry::file_name);
@@ -173,7 +156,6 @@ fn under(c: &mut Command, folder: &Path, at: &Path, own: &[PathBuf]) {
         if own.contains(&to) {
             continue;
         }
-        // `file_type` does not follow a link.
         let Ok(kind) = entry.file_type() else { continue };
         if own.iter().any(|path| path.starts_with(&to)) {
             c.arg("--dir").arg(&to);
@@ -190,9 +172,7 @@ fn under(c: &mut Command, folder: &Path, at: &Path, own: &[PathBuf]) {
     }
 }
 
-/// Where a path of a sandbox lies in the folder that is shown as its root, when something is there. Links are followed
-/// as they would be inside: one that begins with `/` leads to the top of the folder, and none leads out of it. So
-/// `/bin/sh` is found whether it is a file, a link to `busybox`, or a file behind a `bin` that is a link to `usr/bin`.
+/// Where a path of a sandbox lies in the folder that is shown as its root, when something is there.
 pub fn find(root: &Path, path: &str) -> Option<PathBuf> {
     use std::path::Component;
     let mut left: Vec<std::ffi::OsString> = Path::new(path).components().rev().map(|c| c.as_os_str().into()).collect();
@@ -211,7 +191,6 @@ pub fn find(root: &Path, path: &str) -> Option<PathBuf> {
             at.push(part);
             continue;
         }
-        // A link that leads to itself in the end leads nowhere.
         links += 1;
         if links > 40 {
             return None;
@@ -247,7 +226,6 @@ fn top(dir: &Path) -> Result<PathBuf, String> {
                     those with `docker export $(docker create IMAGE) | tar -x -C DIR`"
             .to_string());
     }
-    // Unpacked one folder too deep, as an archive with a folder at its top is.
     let mut inner: Vec<PathBuf> = fs::read_dir(&real).into_iter().flatten().flatten().map(|e| e.path()).collect();
     inner.sort();
     Err(match inner.iter().find(|folder| folder.is_dir() && a_linux(folder)) {
@@ -260,8 +238,7 @@ fn top(dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Whether the kernel needs a loader from the file system to start this program, which is what its header says: a
-/// program that is linked statically names none, and so starts under any root. `None` when the file can't be read as
-/// a 64-bit program with the least significant byte first, which is what both machines this runs on have.
+/// program that is linked statically names none, and so starts under any root.
 fn needs_loader(program: &Path) -> Option<bool> {
     /// The kind of a part of the program that names its loader.
     const LOADER: [u8; 4] = 3u32.to_le_bytes();
@@ -271,7 +248,6 @@ fn needs_loader(program: &Path) -> Option<bool> {
     if head[..6] != [0x7f, b'E', b'L', b'F', 2, 1] {
         return None;
     }
-    // Where the list of its parts begins, how long each entry is, and how many there are.
     let begins = u64::from_le_bytes(head[32..40].try_into().ok()?);
     let (each, count) = (u16::from_le_bytes([head[54], head[55]]), u16::from_le_bytes([head[56], head[57]]));
     if each < 4 {
@@ -289,13 +265,9 @@ impl Place<'_> {
     }
 }
 
-/// The host's programs and libraries, or a root's, and none of the host's settings or homes. No network unless asked
-/// for.
+/// The host's programs and libraries, or a root's, and none of the host's settings or homes.
 pub(super) fn bwrap(place: &Place, network: bool) -> Command {
-    // Whether there is one was looked at before anything was asked of a sandbox. Should there be none, the system's
-    // name is tried, and what the system says about that is what the user is told.
     let mut c = Command::new(maker().map_or(Path::new("bwrap"), |maker| maker.program.as_path()));
-    // bwrap stays in the sandbox as process 1, where /proc shows the environment it was started with.
     c.env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into()));
     c.args([
         "--unshare-all",
@@ -324,22 +296,17 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
         }
     }
     c.args(["--proc", "/proc", "--dev", "/dev"]);
-    // What says where libraries, programs and certificates are is the root's own under a root. The time zone is a
-    // file that every libc reads alike, and stays the host's.
     for &f in place.of_the_host(&["/etc/ld.so.cache", "/etc/alternatives", "/etc/ssl"]).iter().chain(&["/etc/localtime"]) {
         c.args(["--ro-bind-try", f, f]);
     }
     if network {
         c.arg("--share-net");
-        // The network is the host's, and with it where names are looked up.
         let settings = place.of_the_host(&["/etc/nsswitch.conf", "/etc/pki", "/etc/ca-certificates"]);
         for &f in ["/etc/resolv.conf", "/etc/hosts"].iter().chain(settings) {
             c.args(["--ro-bind-try", f, f]);
         }
     }
     c.args(["--tmpfs", "/tmp", "--dir", "/home/user"]);
-    // The programs a project keeps for itself come first. A folder with a colon in its path can't be named in a list
-    // that colons divide, and is left out.
     let work = place.work.to_string_lossy();
     let mut path: Vec<String> = match work.contains(':') {
         true => vec![],
@@ -353,21 +320,16 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
             c.arg("--setenv").arg("RUSTUP_HOME").arg(t);
         }
     }
-    // A root keeps programs in more folders than a host whose /bin and /sbin are its /usr/bin: Alpine's `apk` is in
-    // /sbin. These six are what a container is given when its image names none.
     path.push(match place.root.is_some() || place.system.is_some() {
         true => "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
         false => "/usr/local/bin:/usr/bin:/bin".into(),
     });
-    // Last, so that nothing of the copy's or the system's is hidden by it: where a copy finds `verdict`.
     path.push("/run/bin".into());
     let path = path.join(":");
     for (k, v) in [("PATH", path.as_str()), ("HOME", "/home/user"), ("LANG", "C.UTF-8"), ("TMPDIR", "/tmp")] {
         c.args(["--setenv", k, v]);
     }
     for (k, v) in place.env {
-        // What an image or the caller says of where programs are stands, with the place behind it where a command
-        // in a sandbox finds this program: an image that names its folders names none of the sandbox's own.
         match k == "PATH" && !v.split(':').any(|folder| folder == "/run/bin") {
             true => c.args(["--setenv", k, &format!("{v}:/run/bin")]),
             false => c.args(["--setenv", k, v]),
@@ -427,7 +389,6 @@ mod tests {
         assert_eq!(mounts(&bwrap(&place, true)), want);
         let path = "/work/bin:/work/.venv/bin:/work/node_modules/.bin:/opt/tool/bin:/usr/local/bin:/usr/bin:/bin:/run/bin";
         assert!(words(&bwrap(&place, false)).windows(2).any(|w| w[0] == "PATH" && w[1] == path));
-        // With the folder at a path of its own, the programs a project keeps for itself are looked for there.
         let place = Place { work: Path::new("/home/me/app"), ..place };
         let path = "/home/me/app/bin:/home/me/app/.venv/bin:/home/me/app/node_modules/.bin:/opt/tool/bin:\
                     /usr/local/bin:/usr/bin:/bin:/run/bin";
@@ -435,7 +396,6 @@ mod tests {
         let place = Place { work: Path::new("/home/me/a:b"), ..place };
         let path = "/opt/tool/bin:/usr/local/bin:/usr/bin:/bin:/run/bin";
         assert!(words(&bwrap(&place, false)).windows(2).any(|w| w[0] == "PATH" && w[1] == path));
-        // Where an image says of itself where its programs are, the place this program is found at comes last.
         let env = [("PATH".to_string(), "/usr/local/bin:/bin".to_string()), ("LANG".to_string(), "C".to_string())];
         let place = Place { env: &env, ..place };
         let last = |name: &str| {
@@ -453,7 +413,6 @@ mod tests {
         for file in ["etc/os-release", "etc/passwd", "etc/hosts", "etc/group", "etc/resolv.conf", ".dockerenv"] {
             fs::write(dir.join(file), "the root's\n").unwrap();
         }
-        // Links as distributions have them: one beside its target, one from the top, and one that leads to nothing.
         symlink("usr/bin", dir.join("bin")).unwrap();
         symlink("/usr/share/zoneinfo/Etc/UTC", dir.join("etc/localtime")).unwrap();
         symlink("/proc/mounts", dir.join("etc/mtab")).unwrap();
@@ -480,7 +439,6 @@ mod tests {
              --tmpfs /tmp\n--dir /home/user\n--ro-bind /opt/tool /opt/tool"
         );
         assert_eq!(mounts(&bwrap(&place, false)), want);
-        // With the host's network come the two files that say where its names are looked up, and no other.
         let shared = mounts(&bwrap(&place, true));
         assert!(
             shared.contains(
@@ -492,7 +450,6 @@ mod tests {
         let path = "/work/bin:/work/.venv/bin:/work/node_modules/.bin:/opt/tool/bin:\
                     /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/bin";
         assert!(words(&bwrap(&place, false)).windows(2).any(|w| w[0] == "PATH" && w[1] == path));
-        // A link of the root that lies in the way of a tool gives way to it.
         symlink("var", dir.join("srv")).unwrap();
         let tools = [PathBuf::from("/srv/tool")];
         let place = Place {
@@ -520,13 +477,11 @@ mod tests {
         let file = said(&dir.join("alpine.tar"));
         assert!(file.starts_with("a file, and a root is a folder") && file.contains("alpine.tar -C root"), "{file}");
         assert!(said(&dir).ends_with("not the top of a Linux; give the folder a Linux was unpacked into"));
-        // One folder too deep, and an image where its files belong.
         fs::create_dir_all(dir.join("rootfs/bin")).unwrap();
         let deep = said(&dir);
         assert!(deep.ends_with(&format!("give {}, which holds them", dir.join("rootfs").display())), "{deep}");
         fs::write(dir.join("manifest.json"), "[]").unwrap();
         assert!(said(&dir).contains("`docker save`") && said(&dir).contains("docker export $(docker create IMAGE)"));
-        // `bin` alone makes one, as a link too, and the folder is known by its real path from then on.
         symlink("rootfs", dir.join("link")).unwrap();
         assert_eq!(top(&dir.join("link")).unwrap(), dir.join("rootfs"));
         symlink("usr/bin", dir.join("bin")).unwrap();
@@ -551,8 +506,6 @@ mod tests {
         assert_eq!(find(&dir, "/etc/os-release"), Some(dir.join("usr/lib/os-release")));
         assert_eq!(find(&dir, "/usr/bin/../lib/./os-release"), Some(dir.join("usr/lib/os-release")));
         assert_eq!(find(&dir, "/"), Some(dir.clone()));
-        // Nothing there, a link in a circle, and a link that would leave the folder: it stays inside, where this
-        // root has no such file.
         assert_eq!(find(&dir, "/bin/bash"), None);
         assert_eq!(find(&dir, "/loop"), None);
         assert_eq!(find(&dir, "/etc/out"), None);
@@ -569,7 +522,6 @@ mod tests {
         fs::write(dir.join("text"), "#!/bin/sh\necho not a program of that kind\n".repeat(4)).unwrap();
         assert_eq!(needs_loader(&dir.join("text")), None);
         assert_eq!(needs_loader(&dir.join("missing")), None);
-        // Cut off before the list of its parts ends.
         let whole = fs::read("/proc/self/exe").unwrap();
         fs::write(dir.join("short"), &whole[..80]).unwrap();
         assert_eq!(needs_loader(&dir.join("short")), None);

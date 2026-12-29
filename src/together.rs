@@ -1,10 +1,5 @@
 //! Laying layers together: several layers that lie one over the other, written out as the one layer that reads the
-//! same over whatever lies below them. One overlay takes about a hundred layers, and a box that makes a mark after
-//! every step would have more: its oldest marks are then laid together, and the box stands on the one layer in
-//! their place. The marks themselves stay as they are, so the box can still go back to any of them.
-//!
-//! What a layer deletes is carried along: a device numbered 0, 0 where a file or a folder was deleted, and
-//! `user.overlay.opaque` on a folder that starts anew. An ordinary user may make both.
+//! same over whatever lies below them.
 
 use crate::store;
 use std::fs;
@@ -66,8 +61,6 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
         let (is, there) = (from.symlink_metadata()?, to.symlink_metadata().ok());
         if is.is_dir() {
             let anew = crate::boxes::made_anew(&from);
-            // A folder where the layers below deleted something, or had a file, holds nothing of what lies under
-            // all of them: it starts anew, as it does where its own layer says so.
             let over_other = there.as_ref().is_some_and(|there| !there.is_dir());
             if let Some(there) = there.as_ref().filter(|_| anew || over_other) {
                 clear(&to, there)?;
@@ -75,7 +68,6 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
             if to.symlink_metadata().is_err() {
                 fs::create_dir(&to)?;
             }
-            // Written to while it is filled, whatever its layer lets its owner do, and as its layer has it after.
             fs::set_permissions(&to, fs::Permissions::from_mode(0o700))?;
             if anew || over_other {
                 starts_anew(&to)?;
@@ -99,7 +91,6 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
             std::os::unix::fs::symlink(fs::read_link(&from)?, &to)?;
             changed_at(&to, &is)?;
         } else if kind.is_file() {
-            // Where the file system can, the two share what they hold and nothing is copied.
             opened(&from, &is, || fs::copy(&from, &to))?;
             fs::set_permissions(&to, fs::Permissions::from_mode(is.permissions().mode() & 0o7777))?;
             changed_at(&to, &is)?;
@@ -110,8 +101,6 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
                 return Err(io::Error::last_os_error());
             }
         } else {
-            // A socket or a device of another number is of the program that made it and can't be laid anywhere.
-            // It hid what lay below it, and that stays hidden: in its place, something is deleted.
             let to = named(&to)?;
             // SAFETY: a string that ends in a zero.
             if unsafe { libc::mknod(to.as_ptr(), libc::S_IFCHR, 0) } != 0 {
@@ -123,7 +112,7 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
 }
 
 /// Reads a file or a folder of a layer that its owner closed to reading: a program in a box may take every bit off
-/// what it wrote, and out here the owner is this user, who is not root. The bits are given back when it is read.
+/// what it wrote, and out here the owner is this user, who is not root.
 fn opened<T>(at: &Path, is: &fs::Metadata, read: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     let mode = is.permissions().mode() & 0o7777;
     let needs = if is.is_dir() { 0o500 } else { 0o400 };
@@ -187,7 +176,6 @@ mod tests {
                     let mode = is.permissions().mode() & 0o777;
                     all.insert(format!("{} = {} ({mode:o})", path.display(), fs::read_to_string(found).unwrap()));
                 }
-                // A socket shows nothing that could be laid anywhere, and neither does what it hides.
             }
         }
         let mut all = BTreeSet::new();
@@ -199,14 +187,12 @@ mod tests {
     fn layers_laid_together_read_as_they_did_one_over_the_other() {
         let dir = scratch("lay");
         let (under, one, two, three) = (dir.join("under"), dir.join("one"), dir.join("two"), dir.join("three"));
-        // What lies below all of them, and is in none: a folder, as a box has under its marks.
         for (file, text) in [("said", "under"), ("src/main.rs", "fn main() {}"), ("src/old.rs", "old"), ("docs/a", "a")] {
             write(under.join(file), text);
         }
         for (file, text) in [("lib/x/y", "y"), ("gone/deep/file", "f"), ("again/was", "w"), ("kept/k", "k")] {
             write(under.join(file), text);
         }
-        // The first changes a file, deletes one, deletes a folder, and starts a folder anew.
         write(one.join("src/main.rs"), "fn main() { run() }");
         delete(one.join("src/old.rs"));
         delete(one.join("gone"));
@@ -217,20 +203,15 @@ mod tests {
         write(one.join("tool"), "#!/bin/sh");
         fs::set_permissions(one.join("tool"), fs::Permissions::from_mode(0o755)).unwrap();
         std::os::unix::fs::symlink("src/main.rs", one.join("link")).unwrap();
-        // The second lays a file where a folder was, makes a folder again that the first deleted, brings a file
-        // back, adds to the folder that started anew, and deletes what the first made.
         write(two.join("lib"), "a file now");
         write(two.join("again/new"), "n");
         write(two.join("src/old.rs"), "back");
         write(two.join("docs/d"), "d");
         delete(two.join("tool"));
         delete(two.join("link"));
-        // The third deletes the file that came back, makes a folder that it lets nobody write to, and changes
-        // nothing else.
         delete(three.join("src/old.rs"));
         write(three.join("closed/inside"), "i");
         fs::set_permissions(three.join("closed"), fs::Permissions::from_mode(0o555)).unwrap();
-        // And it lays a socket where a file of the folder was, which hides the file and can't be laid anywhere.
         fs::remove_file(under.join("kept/k")).unwrap();
         write(under.join("kept/k"), "k");
         write(under.join("kept/hidden"), "under a socket");
@@ -244,7 +225,6 @@ mod tests {
         let together = [into.clone(), under.clone()];
         let want = shown(&apart);
         assert_eq!(shown(&together), want);
-        // What is expected of both, said once in so many words.
         let has = |line: &str| want.iter().any(|shown| shown.starts_with(line));
         for line in ["again/", "again/new = n", "closed/", "closed/inside = i", "docs/c = c", "docs/d = d", "kept/k = k"] {
             assert!(has(line), "{line}: {want:?}");
@@ -253,9 +233,7 @@ mod tests {
             assert!(has(line), "{line}: {want:?}");
         }
         assert_eq!(want.len(), 13, "{want:?}");
-        // Where a socket lay, the file below it is hidden when the layers are laid together, as it was before.
         assert!(!has("kept/hidden") && into.join("kept/hidden").symlink_metadata().unwrap().file_type().is_char_device());
-        // A file and a folder that their owner closed to reading are laid together all the same, and stay closed.
         let (shut, laid) = (dir.join("shut"), dir.join("laid"));
         write(shut.join("folder/file"), "not to be read");
         fs::set_permissions(shut.join("folder/file"), fs::Permissions::from_mode(0o000)).unwrap();
@@ -269,18 +247,15 @@ mod tests {
         assert_eq!((mode(laid.join("folder/file")), mode(shut.join("folder/file"))), (0o000, 0o000));
         fs::set_permissions(laid.join("folder/file"), fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(fs::read_to_string(laid.join("folder/file")).unwrap(), "not to be read");
-        // The folder that nobody may write to is as its layer had it, and a file has the time its layer had.
         assert_eq!(into.join("closed").metadata().unwrap().permissions().mode() & 0o777, 0o555);
         let (was, is) = (one.join("src/main.rs").metadata().unwrap(), into.join("src/main.rs").metadata().unwrap());
         assert_eq!((was.mtime(), was.mtime_nsec()), (is.mtime(), is.mtime_nsec()));
-        // Laid together in two steps, the first two and then the third over them, it is the same again.
         let (first, second) = (dir.join("first"), dir.join("second"));
         fs::create_dir(&first).unwrap();
         fs::create_dir(&second).unwrap();
         lay(&[one.clone(), two.clone()], &first).unwrap();
         lay(&[first.clone(), three.clone()], &second).unwrap();
         assert_eq!(shown(&[second.clone(), under.clone()]), want);
-        // And over nothing at all, where what was deleted has nothing to hide.
         assert_eq!(shown(std::slice::from_ref(&into)), shown(&[three, two, one]));
         store::remove(&dir);
     }

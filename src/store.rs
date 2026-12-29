@@ -10,8 +10,6 @@ pub fn home() -> Result<PathBuf, String> {
     let dir =
         dir.or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share"))).ok_or("HOME isn't set")?;
     let home = dir.join("cardboard");
-    // The user's alone: a box's root can give a file of its own the bit that runs it as its owner, and out here
-    // its owner is this user. Nobody else is to reach such a file.
     if !home.exists() {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| format!("{}: {e}", home.display()))?;
@@ -66,8 +64,8 @@ pub fn moment() -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", now.subsec_millis())
 }
 
-/// The date of a day counted from the first of January 1970, by the calendar's own rule: 146097 days make 400 years,
-/// and a year is counted from the first of March, so that the day a leap year adds comes last.
+/// The date of a day counted from the first of January 1970, by the calendar's own rule: 146097 days make 400
+/// years, and a year is counted from the first of March, so that the day a leap year adds comes last.
 pub fn date(days: i64) -> (i32, u8, u8) {
     let days = days + 719_468;
     let (era, of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
@@ -95,7 +93,6 @@ mod tests {
     fn a_day_has_its_date() {
         assert_eq!(date(0), (1970, 1, 1));
         assert_eq!(date(59), (1970, 3, 1));
-        // The last day of a leap February, the day after, and the turn of a year.
         assert_eq!((date(19_782), date(19_783)), ((2024, 2, 29), (2024, 3, 1)));
         assert_eq!((date(20_818), date(20_819)), ((2026, 12, 31), (2027, 1, 1)));
         assert_eq!(date(11_016), (2000, 2, 29));

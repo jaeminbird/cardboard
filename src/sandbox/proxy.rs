@@ -1,7 +1,4 @@
-//! The way out for a copy that may reach only the hosts it was given. The copy has no route out at all. Its programs are
-//! told of a proxy at 127.0.0.1:3128, and the socket that listens there is handed out of the sandbox to this side, where
-//! each request is held against the list and passed on or refused. Nothing of it runs in the sandbox or counts against
-//! the copy's limits.
+//! The way out for a copy that may reach only the hosts it was given.
 
 use super::direct::Direct;
 use super::during;
@@ -55,8 +52,6 @@ impl Allow {
             };
             let name = host.strip_prefix("*.").unwrap_or(&host);
             let plain = |c: char| c.is_ascii_alphanumeric() || "-._:".contains(c) || c == '_';
-            // No name begins as an option does, and only an address has colons in it: written out again, anything
-            // else with a colon would read as a host and its port.
             let odd = name.starts_with('-') || (name.contains(':') && name.parse::<std::net::Ipv6Addr>().is_err());
             if name.is_empty() || odd || !name.chars().all(plain) {
                 let all = if host == "*" { "; --network opens every host" } else { "" };
@@ -67,8 +62,8 @@ impl Allow {
         Ok(Allow(rules))
     }
 
-    /// The ports a host by this name has for a program that knows of no proxy, which can only be waited for on ports
-    /// that are known: those the list names for the host, and 80 and 443 where it names none or every one.
+    /// The ports a host by this name has for a program that knows of no proxy, which can only be waited for on
+    /// ports that are known: those the list names for the host, and 80 and 443 where it names none or every one.
     pub(super) fn ports(&self, host: &str) -> Option<Vec<u16>> {
         let mut ports = vec![];
         for (_, given) in self.0.iter().filter(|(rule, _)| named(rule, host)) {
@@ -117,8 +112,7 @@ impl Allow {
         self.0.iter().map(one).collect()
     }
 
-    /// Every host, by whatever name: on the two ports of the web, on one port, or with `*` on every port. This is
-    /// for what is said of hosts beforehand, in an answer. A list that a box is given takes no such thing.
+    /// Every host, by whatever name: on the two ports of the web, on one port, or with `*` on every port.
     pub fn every(port: Option<&str>) -> Result<Allow, String> {
         let ports = match port {
             None => Ports::Web,
@@ -165,15 +159,14 @@ impl Allow {
 }
 
 /// The list of hosts of one command, which whoever holds it out here may add to while the command runs: what a
-/// program in the sandbox asked for and was given. Nothing in the sandbox holds it or can change it.
+/// program in the sandbox asked for and was given.
 #[derive(Clone, Debug, Default)]
 pub struct Listed {
     list: Arc<RwLock<Allow>>,
     /// A program in the sandbox can ask for more, so a refusal tells it how.
     asking: bool,
-    /// What a program in the sandbox tried to reach and was refused, where it can ask for more, until whoever
-    /// holds the list takes these up: a name, or a host and its port. And whether the sandbox is over, when
-    /// nobody takes anything up any more.
+    /// What a program in the sandbox tried to reach and was refused, where it can ask for more, until whoever holds
+    /// the list takes these up: a name, or a host and its port.
     tried: Arc<Tried>,
 }
 
@@ -201,8 +194,7 @@ impl Listed {
         self.list.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Keeps a place that was refused for whoever takes these up, in a sandbox that can ask for more. No more
-    /// than a few wait at once: a program that tries one made-up host after the other fills nothing up.
+    /// Keeps a place that was refused for whoever takes these up, in a sandbox that can ask for more.
     fn refused(&self, place: &str) {
         let more = &self.tried.more;
         let mut kept = self.tried.kept.lock().unwrap_or_else(|e| e.into_inner());
@@ -212,8 +204,8 @@ impl Listed {
         }
     }
 
-    /// The places that were refused since this was last asked, each once: waited for no longer than this, and
-    /// none at all once the sandbox is over.
+    /// The places that were refused since this was last asked, each once: waited for no longer than this, and none
+    /// at all once the sandbox is over.
     pub fn tried(&self, wait: Duration) -> Option<Vec<String>> {
         let more = &self.tried.more;
         let mut kept = self.tried.kept.lock().unwrap_or_else(|e| e.into_inner());
@@ -229,7 +221,7 @@ impl Listed {
         self.tried.more.notify_all();
     }
 
-    /// Adds hosts to it. Connections that are asked for from now on are held against the longer list.
+    /// Adds hosts to it.
     pub fn add(&self, more: &Allow) {
         let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
         *list = list.and(more);
@@ -244,8 +236,7 @@ fn named(rule: &str, host: &str) -> bool {
     }
 }
 
-/// A host and what follows its last colon, in small letters and without a closing dot. `[::1]:80` is an address with
-/// colons of its own.
+/// A host and what follows its last colon, in small letters and without a closing dot.
 pub(super) fn split(word: &str) -> Option<(String, Option<&str>)> {
     let (host, port) = match word.strip_prefix('[') {
         Some(rest) => {
@@ -258,13 +249,9 @@ pub(super) fn split(word: &str) -> Option<(String, Option<&str>)> {
         },
     };
     let mut host = host.trim_end_matches('.').to_ascii_lowercase();
-    // An address with colons is kept as it is written out, however it was written: one address, one text.
     if let Ok(address) = host.parse::<std::net::Ipv6Addr>() {
         host = address.to_string();
     }
-    // What ends in a number is an address, and is one only as four numbers with dots between them. A resolver
-    // reads other spellings of an address too, one number or eight or sixteen to the digit, and nothing here
-    // would know two of them for the same host.
     let last = host.rsplit('.').next().unwrap_or_default();
     let digits =
         |text: &str, sixteen: bool| text.bytes().all(|b| if sixteen { b.is_ascii_hexdigit() } else { b.is_ascii_digit() });
@@ -275,11 +262,10 @@ pub(super) fn split(word: &str) -> Option<(String, Option<&str>)> {
     (!host.is_empty()).then_some((host, (!port.is_empty()).then_some(port)))
 }
 
-/// Hands an open file to whoever holds the other end of a socket. Used in the sandbox, for the socket that listens.
+/// Hands an open file to whoever holds the other end of a socket.
 pub fn hand(over: RawFd, file: RawFd) -> io::Result<()> {
     let mut byte = [0u8; 1];
     let mut data = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: 1 };
-    // Room for the header and one file's number, laid out as the kernel wants it.
     let mut room = [0u64; 4];
     // SAFETY: the message points at `data` and `room`, which outlive the call, and `room` holds one header and one
     // number with space to spare.
@@ -301,7 +287,7 @@ pub fn hand(over: RawFd, file: RawFd) -> io::Result<()> {
     Ok(())
 }
 
-/// Takes the file that `hand` sent. Fails when the other end closed, or sent word without a file.
+/// Takes the file that `hand` sent.
 pub(super) fn take(from: &UnixStream) -> io::Result<OwnedFd> {
     let mut byte = [0u8; 1];
     let mut data = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: 1 };
@@ -349,12 +335,7 @@ impl Proxy {
     }
 }
 
-/// Starts the proxy for one command. `ours` is this side of a socket whose other side the sandbox was given: the
-/// socket that listens in the sandbox comes over it. Every host and port asked for is added to the file `log` once,
-/// with `allowed` or `refused` in front.
-///
-/// `agent` is the process that makes sockets in the copy's network, for the programs that know of no proxy, and
-/// `cgroup` the sandbox's, by which its network is found. The sandbox's command starts once both ways are open.
+/// Starts the proxy for one command.
 pub fn serve(
     ours: UnixStream,
     allow: &Listed,
@@ -367,10 +348,7 @@ pub fn serve(
     let (theirs, cgroup) = (asked.clone(), cgroup.to_path_buf());
     let (stop, stopped) = UnixStream::pair().map_err(during("the proxy"))?;
     let work = move || {
-        // Nothing comes when the sandbox never started: every holder of the other end is gone then, and this ends.
         let Ok(listener) = take(&ours).map(TcpListener::from) else { return };
-        // The sandbox is there now, and waits for word before it starts its command. A program that knows of no
-        // proxy needs names to be answered from the first moment on.
         let mut direct = agent.and_then(|(agent, link)| match Direct::enter(agent, link, &cgroup, &allow.now()) {
             Ok(direct) => Some(direct),
             Err(e) => {
@@ -380,10 +358,8 @@ pub fn serve(
         });
         let _ = (&ours).write_all(&[1]);
         drop(ours);
-        // So that a connection that is gone again by the time it is taken does not hold this up.
         let _ = listener.set_nonblocking(true);
         let busy = Arc::new(AtomicUsize::new(0));
-        // One connection, in a thread of its own. No more of them at once than there are places.
         let start = |task: Box<dyn FnOnce() + Send>| {
             let done = busy.clone();
             busy.fetch_add(1, Ordering::Relaxed);
@@ -395,11 +371,9 @@ pub fn serve(
                 busy.fetch_sub(1, Ordering::Relaxed);
             }
         };
-        // A connection that is waiting at a socket, if one still is.
         let taken = |listener: &TcpListener| match listener.accept() {
             Ok((client, _)) => client.set_nonblocking(false).ok().map(|()| client),
             Err(e) => {
-                // Out of open files, say: wait for some to be closed, and don't ask again at once.
                 if e.kind() != io::ErrorKind::WouldBlock {
                     thread::sleep(Duration::from_millis(50));
                 }
@@ -407,8 +381,6 @@ pub fn serve(
             }
         };
         loop {
-            // What was asked for from inside and given meanwhile is listened on from here on: an address, and
-            // another port of a name that has its address already. A new name gets its address when it is asked for.
             if let (true, Some(direct)) = (allow.asking, &mut direct) {
                 direct.written_out(&allow.now());
             }
@@ -420,7 +392,6 @@ pub fn serve(
                 wait.push(asks(direct.names.as_raw_fd(), libc::POLLIN));
                 wait.extend(direct.open.iter().map(|(socket, _, _)| asks(socket.as_raw_fd(), connections)));
             }
-            // With every place taken it looks again a little later, and so it does where the list may have grown.
             let patience = match (full, allow.asking) {
                 (true, _) => 20,
                 (false, true) => 250,
@@ -434,7 +405,6 @@ pub fn serve(
             if ready <= 0 {
                 continue;
             }
-            // A program that was told of the proxy.
             if wait[1].revents != 0
                 && let Some(client) = taken(&listener)
             {
@@ -442,7 +412,6 @@ pub fn serve(
                 start(Box::new(move || drop(answer(client, &allow, &log, &asked, secure.as_deref()))));
             }
             let Some(direct) = &mut direct else { continue };
-            // One that was not: its connection came to an address that stands for a host on the list.
             for (at, (socket, host, port)) in direct.open.iter().enumerate() {
                 if wait[3 + at].revents != 0
                     && let Some(client) = taken(socket)
@@ -457,7 +426,6 @@ pub fn serve(
                     }));
                 }
             }
-            // And its questions about names. A name that is not on the list is kept, to be said at the end.
             if wait[2].revents != 0 {
                 direct.answer(&allow.now(), &mut |name: &str| {
                     note(&log, &theirs, name, false);
@@ -480,9 +448,7 @@ fn address(host: &str, port: u16) -> String {
     format!("{}:{port}", address_of(host))
 }
 
-/// Connects to a host by its name or address. A name on the list that leads back to this machine itself, or to its
-/// neighbours on the same wire, is not followed: whoever answers for the name could point it there. Written out as an
-/// address, or as `localhost`, it is what the list says.
+/// Connects to a host by its name or address.
 fn reach(host: &str, port: u16) -> io::Result<TcpStream> {
     let written_out = host == "localhost" || host.parse::<IpAddr>().is_ok();
     let mut last = io::Error::other("no address");
@@ -499,8 +465,7 @@ fn reach(host: &str, port: u16) -> io::Result<TcpStream> {
     Err(last)
 }
 
-/// Passes a connection on to the host it is for. One to a host that a value is for is read on the way, and the value
-/// put in. Any other goes as it comes. `early` is what the copy's program has sent already.
+/// Passes a connection on to the host it is for.
 fn onward(client: TcpStream, mut there: TcpStream, early: &[u8], host: &str, port: u16, secure: Option<&Secure>) {
     use super::secret::Reads;
     match secure.map_or(Reads::No, |secure| secure.reads(host, port, &client, early)) {
@@ -510,7 +475,6 @@ fn onward(client: TcpStream, mut there: TcpStream, early: &[u8], host: &str, por
                 both_ways(&client, &there);
             }
         }
-        // Closed, with nothing passed on.
         Reads::Refuses => {}
     }
 }
@@ -528,7 +492,6 @@ fn both_ways(client: &TcpStream, there: &TcpStream) {
 fn note(log: &Path, asked: &Asked, what: &str, allowed: bool) {
     let what = what.to_string();
     let mut asked = asked.lock().unwrap_or_else(|e| e.into_inner());
-    // No more than this many are kept: a program that asks for one made-up host after the other fills nothing up.
     if asked.len() >= 1000 && !asked.contains_key(&what) {
         return;
     }
@@ -555,7 +518,7 @@ pub fn host_of(place: &str) -> String {
 }
 
 /// Whether a host as it is written on a list is this machine itself or a neighbour on its wire: `localhost`, or
-/// such an address written out. Whoever starts a sandbox may put that on its list. A sandbox does not ask for it.
+/// such an address written out.
 pub fn this_machine(place: &str) -> bool {
     split(place).is_some_and(|(host, _)| host == "localhost" || host.parse::<IpAddr>().is_ok_and(near))
 }
@@ -590,7 +553,6 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
     let mut first = lines.next().unwrap_or_default().split(' ');
     let (method, target, version) = (first.next().unwrap_or(""), first.next().unwrap_or(""), first.next().unwrap_or(""));
     let tunnel = method == "CONNECT";
-    // A tunnel names a host and a port. Anything else names a whole address, and only plain http can be passed on.
     let (place, path) = if tunnel {
         (target, "")
     } else if let Some(after) = target.strip_prefix("http://") {
@@ -598,8 +560,6 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
     } else {
         return reply(&mut client, "400 Bad Request", "this is a proxy: ask it for a whole address, or to CONNECT");
     };
-    // Only what a host's name or address is made of, and no longer than a name can be: what is asked for is kept and
-    // shown, and it comes from the sandbox.
     let plain = |host: &str| host.len() <= 253 && host.chars().all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c));
     let Some((host, port)) = split(place).filter(|(host, _)| plain(host)) else {
         return reply(&mut client, "400 Bad Request", "that is not a host");
@@ -610,10 +570,8 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
     let allowed = allow.now().allows(&host, port);
     note(log, asked, &address(&host, port), allowed);
     if !allowed {
-        // Kept as it would be asked for: a name on the ports a name is given, and anything else with its port.
         let usual = [80, 443].contains(&port) && host.parse::<IpAddr>().is_err();
         allow.refused(&if usual { host.clone() } else { address(&host, port) });
-        // What to do about it, for whoever reads this: in a box that takes askings, the program itself.
         let next = match allow.asking {
             true => format!("Ask for it with `cardboard ask host {} --why WORDS`", address(&host, port)),
             false => format!("Whoever started it can add --allow {host}"),
@@ -621,7 +579,6 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
         let why = format!("{host}:{port} is not among the hosts this box may reach. {next}");
         return reply(&mut client, "403 Forbidden", &why);
     }
-    // A request in the clear to a host whose requests are under rules: nothing of it could be held against them.
     if !tunnel && secure.is_some_and(|secure| secure.ruled(&host)) {
         secure.expect("there is one").closes(format!("a request to {host}:{port} that was not encrypted"));
         let why =
@@ -637,8 +594,6 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
         onward(client, there, &rest, &host, port, secure);
         return Ok(());
     } else {
-        // The server is asked for the path alone and told to close after its answer: what came next on this connection
-        // could name another host, and nobody would be here to hold that against the list.
         let mut ask =
             format!("{method} {} {version}\r\n", if path.starts_with('/') { path.into() } else { format!("/{path}") });
         for line in lines.filter(|l| !l.is_empty()) {
@@ -763,11 +718,9 @@ mod tests {
         assert_eq!(allow.ports("api.example.com"), Some(vec![80, 443]));
         assert_eq!(allow.ports("registry.npmjs.org"), Some(vec![8080]));
         assert_eq!(allow.ports("db.example.net"), Some(vec![80, 443, 5432]));
-        // Every port can't be waited on: such a host has the two for the web, and the proxy for the rest.
         assert_eq!(allow.ports("any.test"), Some(vec![80, 443]));
         assert_eq!((allow.ports("npmjs.org"), allow.ports("other.example.com")), (None, None));
         assert_eq!(allow.addresses(), [(Ipv4Addr::new(10, 0, 0, 7), vec![22])]);
-        // Written again as it was given, for a record.
         let again =
             ["api.example.com", "*.npmjs.org:8080", "db.example.net:5432", "db.example.net", "any.test:*", "10.0.0.7:22"];
         assert_eq!(allow.written(), again);
@@ -781,12 +734,10 @@ mod tests {
         assert!(covers(&["api.example.com"]) && covers(&["api.example.com:443"]) && covers(&["registry.npmjs.org"]));
         assert!(covers(&["any.test:*"]) && covers(&["any.test:22"]) && covers(&["*.npmjs.org"]));
         assert!(!covers(&["api.example.com:22"]) && !covers(&["api.example.com:*"]) && !covers(&["pypi.org"]));
-        // A second holder of the same list sees what the first adds.
         let other = listed.clone();
         listed.add(&list(&["pypi.org", "api.example.com:22"]).unwrap());
         assert!(other.now().allows("pypi.org", 443) && other.now().allows("api.example.com", 22));
         assert!(!other.now().allows("pypi.org", 22));
-        // One host on the web's ports or on one port is one place. A pattern, every port, or two hosts are not.
         for (words, want) in [
             (&["pypi.org"][..], true),
             (&["pypi.org:8080"][..], true),
@@ -812,7 +763,6 @@ mod tests {
             ("example.com:0", "is not a port"),
             ("example.com:http", "is not a port"),
             ("*.", "is not a host"),
-            // What would read as an option, or as another host and port, once it is written out and read again.
             ("--memory", "is not a host"),
             ("-x.example.com", "is not a host"),
             ("[registry.example.com:65536]", "is not a host"),
@@ -821,7 +771,6 @@ mod tests {
             let e = list(&[word]).unwrap_err();
             assert!(e.contains(why), "{word:?}: {e}");
         }
-        // An address with colons is one, with a port and without, and is written out as it is read again.
         for (word, written) in
             [("[2001:db8::1]:8443", "[2001:db8::1]:8443"), ("2001:db8::1", "2001:db8::1"), ("[::1]", "::1")]
         {

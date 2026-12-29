@@ -17,7 +17,7 @@ pub struct Service {
     pub name: String,
     pub command: Vec<String>,
     pub port: u16,
-    /// Takes the place of something real, such as a hosted API. The report says so.
+    /// Takes the place of something real, such as a hosted API.
     #[serde(default)]
     pub stand_in: bool,
 }
@@ -73,10 +73,8 @@ fn start(s: &Service) -> Result<Child, String> {
     Ok(child)
 }
 
-/// Counts instructions of this process and all it starts from here on. Unlike time, the count hardly moves when the
-/// machine is busy. It can't see waiting.
+/// Counts instructions of this process and all it starts from here on.
 fn counter() -> Option<File> {
-    // The first version of perf_event_attr: type, size, config, period, sample type, read format, flags, wakeup, breakpoint.
     #[repr(C)]
     struct Attr(u32, u32, [u64; 5], [u32; 2], u64);
     const INSTRUCTIONS: u64 = 1;
@@ -95,7 +93,6 @@ fn act(plan: &Plan, told: &mut Told) -> Result<(), String> {
         unsafe { libc::personality(libc::ADDR_NO_RANDOMIZE as libc::c_ulong) };
     }
     let count = counter();
-    // From here on: the counter above is one of the things no program in a sandbox may ask for.
     super::filter::put_on(&super::filter::here(false)).map_err(during("the filter on what may be asked of the kernel"))?;
     let t = Instant::now();
     let services = plan.services.iter().map(start).collect::<Result<Vec<_>, _>>();
@@ -103,7 +100,6 @@ fn act(plan: &Plan, told: &mut Told) -> Result<(), String> {
     let _services = services?;
     let t = Instant::now();
     let (program, args) = plan.drive.split_first().ok_or("no drive command")?;
-    // Files, not pipes: something the driver leaves running would hold a pipe open.
     let file = |p: &str| File::create(p).map_err(|e| format!("{p}: {e}"));
     let mut child = Command::new(program)
         .args(args)
@@ -114,7 +110,6 @@ fn act(plan: &Plan, told: &mut Told) -> Result<(), String> {
         .map_err(|e| format!("drive: {program}: {e}"))?;
     let input = serde_json::to_vec(&plan.case).map_err(during("the input"))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
-    // A driver that ignores its input may be gone already.
     let _ = stdin.write_all(&input);
     drop(stdin);
     let status = child.wait().map_err(during("the driver"))?;
@@ -140,23 +135,20 @@ pub enum Who {
 }
 
 /// The words after `inside` on this program's command line, which a sandbox starts it with: what to make ready, and
-/// then the command. Gives the exit code.
+/// then the command.
 pub fn dispatch(words: &[String]) -> i32 {
     let (who, words) = match words {
         [flag, who, rest @ ..] if flag == "--as" => (if who == "root" { Who::Root } else { Who::InSystem }, rest),
         _ => (Who::User, words),
     };
     match words {
-        // Whether a process on this machine may have a listener for its calls.
         [flag] if flag == "--listens" => super::landlock::listens(),
         [plan] => main(plan),
         [dashes, command @ ..] if dashes == "--" => enter(command, &Way::None, who),
         [flag, resolver, dashes, command @ ..] if flag == "--resolver" && dashes == "--" => {
             enter(command, &Way::Resolver(resolver), who)
         }
-        // A command that is held by Landlock and the filter alone, with no sandbox around it to be the first program of.
         [flag, held @ ..] if flag == "--held" => super::landlock::enter(held),
-        // The process that makes sockets in a sandbox's network, for its list of hosts.
         [flag, file] if flag == "--agent" => file.parse().map_or(4, super::direct::agent),
         [flag, file, dashes, command @ ..] if flag == "--proxy" && dashes == "--" => match file.parse() {
             Ok(file) => enter(command, &Way::Proxy(file), who),
@@ -166,8 +158,7 @@ pub fn dispatch(words: &[String]) -> i32 {
     }
 }
 
-/// Programs look up `localhost` and the name of their user here. Nothing in it is the host's. A system of the
-/// sandbox's own keeps its list of users.
+/// Programs look up `localhost` and the name of their user here.
 fn etc(who: Who) -> std::io::Result<()> {
     // SAFETY: these only read numbers and can't fail.
     let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
@@ -176,7 +167,6 @@ fn etc(who: Who) -> std::io::Result<()> {
     }
     fs::write("/etc/hosts", "127.0.0.1 localhost\n::1 localhost ip6-localhost\n")?;
     fs::write("/etc/passwd", format!("user:x:{user}:{group}::/home/user:/bin/sh\n"))?;
-    // The groups this user is in outside all show as 65534 in here. Without a name for it, `id` and `ls -l` complain.
     fs::write("/etc/group", format!("user:x:{group}:\nnogroup:x:65534:\n"))
 }
 
@@ -185,18 +175,16 @@ pub enum Way<'a> {
     None,
     /// Anywhere: programs are told where to ask for addresses.
     Resolver(&'a str),
-    /// To the hosts on a list: the socket that the proxy listens on is made here, where the copy's programs can reach
-    /// it, and handed out through this file to the side that holds the list.
+    /// To the hosts on a list: the socket that the proxy listens on is made here, where the copy's programs can
+    /// reach it, and handed out through this file to the side that holds the list.
     Proxy(RawFd),
 }
 
-/// Opens the proxy's port in the sandbox and hands the socket out. Nothing of the proxy stays in here.
+/// Opens the proxy's port in the sandbox and hands the socket out.
 fn listen(out: RawFd) -> std::io::Result<()> {
-    // Names are asked for in the copy itself, where the other side answers for the hosts on the list.
     fs::write("/etc/resolv.conf", "nameserver 127.0.0.1\n")?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, proxy::PORT))?;
     proxy::hand(out, listener.as_raw_fd())?;
-    // The command starts when the other side has said that every way out is open, or has gone.
     let mut word = 0u8;
     // SAFETY: reads one byte into a variable of this function's own.
     unsafe { libc::read(out, (&raw mut word).cast(), 1) };
@@ -227,9 +215,8 @@ fn put(words: &[String]) -> Result<(i32, String), Unanswered> {
     Ok((code.parse().unwrap_or(2), text.to_string()))
 }
 
-/// `verdict`, as a command in a copy finds this program: asks the side that holds the copy what it makes of what the
-/// copy holds now, says what it is told, and ends with the code it is given. The inputs and whatever judges them are
-/// out there, where nothing in the copy can change them.
+/// `verdict`, as a command in a copy finds this program: asks the side that holds the copy what it makes of what
+/// the copy holds now, says what it is told, and ends with the code it is given.
 pub fn ask(words: &[String]) -> i32 {
     use std::io::Write;
     let (code, text) = match put(words) {
@@ -246,7 +233,6 @@ pub fn ask(words: &[String]) -> i32 {
             return 2;
         }
     };
-    // A verdict is the answer that was asked for. Why there is none is said where problems are said.
     let _ =
         if code <= 2 { std::io::stdout().write_all(text.as_bytes()) } else { std::io::stderr().write_all(text.as_bytes()) };
     code
@@ -254,8 +240,7 @@ pub fn ask(words: &[String]) -> i32 {
 
 /// `cardboard ask`, as a command in a box finds this program: asks whoever started the box for something the box
 /// was not given, waits for the answer, says it, and ends with 0 for yes, 1 for no, 2 when no answer came and 4
-/// when the words were not understood. What is asked for is given out there or not at all: nothing in the box
-/// decides it.
+/// when the words were not understood.
 pub fn asks(words: &[String]) -> i32 {
     use std::io::Write;
     let (code, text) = match put(words) {
@@ -285,7 +270,6 @@ pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
         Way::Resolver(r) => fs::write("/etc/resolv.conf", format!("nameserver {r}\n")),
         Way::Proxy(out) => listen(*out),
     });
-    // Last, so that the command and all it starts are under it, and nothing of the getting ready is.
     let ready = ready.and_then(|()| super::filter::put_on(&super::filter::here(who == Who::Root)));
     if let Err(e) = ready {
         eprintln!("getting the sandbox ready: {e}");

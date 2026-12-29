@@ -9,21 +9,22 @@ repository = "https://github.com/JaeMinBird/cardboard"
 readme = "README.md"
 keywords = ["containers", "sandbox", "agents", "overlay", "rootless"]
 categories = ["command-line-utilities", "development-tools", "virtualization"]
-# Not on crates.io until the owner says so.
 publish = false
-# What a published crate should not carry.
 exclude = ["/.github"]
 
 [dependencies]
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-# For the values a box is to use and never to hold: the box's side of a connection is ended outside it, the value is
-# put in, and the connection goes on to the host it is for.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-# For the checksum of each part of an image that is fetched. It is what the two above stand on already.
 ring = "0.17"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
 
 [profile.release]
 lto = true

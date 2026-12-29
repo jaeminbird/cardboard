@@ -1,19 +1,4 @@
 //! The calls of a sandbox in no namespace of its own that are answered out here.
-//!
-//! Landlock holds what a program opens. It does not hold what is done to a file without opening it: its mode, its
-//! owner, its times, a watch on it. And a sandbox with no namespace for processes can name every process of this
-//! user by its number, to change its limits or how it is scheduled. All of that was tried in such a sandbox, on a
-//! kernel with Landlock in its seventh version, against a file and a process outside, and all of it worked.
-//!
-//! So the filter hands those calls here (`filter::alone`). For a call about a file, this program opens what the call
-//! names, as the kernel would have for the caller, and looks at where that led. Where it led into a folder the
-//! sandbox may write to, the change is made here, to the file that was opened: the caller has no second chance to
-//! name another. A call about a process goes on when the process is one of the sandbox's.
-//!
-//! A process is told apart by its number, and the kernel then acts on the number: between the two, the process
-//! could end and its number be given to another. The numbers of a machine are handed out in turn, so that takes
-//! going through all of them in the moment between, and what would then be changed is the limits or the priority
-//! of a process that the sandbox did not choose.
 
 use super::filter::{self, Asked, Change, Clock, File};
 #[cfg(test)]
@@ -81,9 +66,8 @@ fn failed() -> i32 {
 /// How many sandboxes of this process have their calls answered at this moment.
 static ANSWERING: AtomicUsize = AtomicUsize::new(0);
 
-/// From here on, what ends without its parent in a sandbox is this process's to wait for, and stays its
-/// descendant: only of a descendant may this process read the memory, where the path of a call is. Called before
-/// a sandbox's command is started, and taken back with `releases` when its calls are answered no more.
+/// From here on, what ends without its parent in a sandbox is this process's to wait for, and stays its descendant:
+/// only of a descendant may this process read the memory, where the path of a call is.
 pub fn adopts() {
     if ANSWERING.fetch_add(1, Ordering::SeqCst) == 0 {
         // SAFETY: changes a flag of this process.
@@ -99,36 +83,30 @@ pub fn releases() {
 }
 
 /// Whoever waits here for a sandbox's calls or for its end is woken when the sandbox is over: by `over` being set,
-/// which is looked at now and then, and at once by the other end of `woken` being closed, where there is one. A
-/// command's end waits for whoever waits here, so it must not be a wait for the clock.
+/// which is looked at now and then, and at once by the other end of `woken` being closed, where there is one.
 pub struct Over<'a> {
     pub set: &'a AtomicBool,
     pub woken: Option<RawFd>,
 }
 
 impl Over<'_> {
-    /// Waits for something to read on `listener`, where there is one, for the end, or for a while. Says whether
-    /// there is something to read, and whether it is over.
+    /// Waits for something to read on `listener`, where there is one, for the end, or for a while.
     fn waits(&self, listener: Option<RawFd>) -> (bool, bool) {
         let nothing = libc::pollfd { fd: -1, events: libc::POLLIN, revents: 0 };
         let mut waiting = [
             libc::pollfd { fd: listener.unwrap_or(-1), ..nothing },
             libc::pollfd { fd: self.woken.unwrap_or(-1), ..nothing },
         ];
-        // Without a way to be woken, the flag is looked at often.
         let most = if self.woken.is_some() { 250 } else { 10 };
         // SAFETY: two entries, which live for the call. An entry with no file is passed over by the kernel.
         let ready = unsafe { libc::poll(waiting.as_mut_ptr(), 2, most) };
         let over = self.set.load(Ordering::Relaxed) || (ready > 0 && waiting[1].revents != 0);
-        // Nothing left that could call is the end too.
         let gone = ready > 0 && waiting[0].revents != 0 && waiting[0].revents & libc::POLLIN == 0;
         (ready > 0 && waiting[0].revents & libc::POLLIN != 0, over || gone)
     }
 }
 
-/// Answers the calls of one sandbox until it is over or nothing with its filter is left. `first` is the command
-/// itself: what else of the sandbox's ended and is this process's to wait for is let go of here, between calls,
-/// and the command is left for whoever waits for it.
+/// Answers the calls of one sandbox until it is over or nothing with its filter is left.
 pub fn answer(listener: &OwnedFd, held: &Held, over: &Over, first: u32) {
     let fd = listener.as_raw_fd();
     let mut looked = Instant::now();
@@ -149,7 +127,6 @@ pub fn answer(listener: &OwnedFd, held: &Held, over: &Over, first: u32) {
         // SAFETY: a file of this process's and room for one call.
         if unsafe { libc::ioctl(fd, RECEIVE as _, &raw mut call) } != 0 {
             match failed() {
-                // Whoever called is gone, or a signal came.
                 libc::ENOENT | libc::EINTR => continue,
                 _ => return,
             }
@@ -178,8 +155,7 @@ pub fn minds(held: &Held, over: &Over, first: u32) {
 }
 
 /// Lets go of the sandbox's processes that ended and became this process's to wait for: those in the sandbox's
-/// cgroup, other than `first`. Whatever else this process started is somebody else's to wait for. Where the kernel
-/// does not list a process's children, nothing is let go of, and what ended stays until this process does.
+/// cgroup, other than `first`.
 fn let_go(first: u32, held: &Held) {
     let Ok(threads) = fs::read_dir("/proc/self/task") else { return };
     for thread in threads.flatten() {
@@ -195,8 +171,8 @@ fn let_go(first: u32, held: &Held) {
     }
 }
 
-/// A path that begins at a process's own entry in `/proc`, as it reads for the process that named it: out here
-/// the same words mean this process.
+/// A path that begins at a process's own entry in `/proc`, as it reads for the process that named it: out here the
+/// same words mean this process.
 fn theirs(pid: u32, path: &[u8]) -> Vec<u8> {
     for own in [&b"/proc/self"[..], b"/proc/thread-self"] {
         match path.strip_prefix(own) {
@@ -215,32 +191,24 @@ fn answered(waits: Waits, pid: u32, number: i32, args: &[u64; 6], held: &Held) -
     match filter::asked(number).ok_or(libc::ENOSYS)? {
         Asked::File(file) => changed(waits, pid, args, &file, held),
         Asked::Process(number) => ours(args[number], held),
-        // Of a group of processes or of everything of a user, which may be more than the sandbox's, nothing is changed.
         Asked::Priority(process) if args[0] as u32 != process => Err(libc::EPERM),
         Asked::Priority(_) => ours(args[1], held),
     }
 }
 
-/// Whether a process is one of the sandbox's: then the kernel may do what was asked of it. Any other is answered
-/// as a process that is not there, which is what a sandbox with a namespace for processes would be told.
+/// Whether a process is one of the sandbox's: then the kernel may do what was asked of it.
 fn ours(pid: u64, held: &Held) -> Result<Outcome, i32> {
     let pid = pid as u32 as i32;
-    // Never this program itself, in whatever role: a warden over another command of the box is this program, and
-    // so is whoever holds the box. A command with no warden of its own is not told apart from them otherwise.
     let this = std::env::current_exe().ok();
     if this.is_some() && fs::read_link(format!("/proc/{pid}/exe")).ok() == this {
         return Err(libc::ESRCH);
     }
-    // With a warden over the command, the command's processes are those below the warden, and nothing else is:
-    // not the warden, whose limits would otherwise be the command's to lower until the kernel ends it, and not
-    // what another command of the box started, which this one can't signal either.
     if held.warden > 0 {
         return match pid > 0 && super::Stand::below(&[held.warden], pid as u32) {
             true => Ok(Outcome::GoesOn),
             false => Err(libc::ESRCH),
         };
     }
-    // Where a folder stands in for the cgroup, the sandbox's processes are told by who started whom.
     if !super::cgroup::real(&held.cgroup) {
         return match pid > 0 && super::Stand::has(&held.cgroup, pid as u32) {
             true => Ok(Outcome::GoesOn),
@@ -256,8 +224,7 @@ fn ours(pid: u64, held: &Held) -> Result<Outcome, i32> {
     }
 }
 
-/// Whether the call is still waiting for its answer. What was read of its caller's memory is the caller's only
-/// when it is: a number may be another process's by now.
+/// Whether the call is still waiting for its answer.
 fn still(listener: RawFd, call: &Call) -> Result<(), i32> {
     // SAFETY: a file of this process's and a number the kernel reads.
     match unsafe { libc::ioctl(listener, STILL as _, &raw const call.id) } {
@@ -266,10 +233,9 @@ fn still(listener: RawFd, call: &Call) -> Result<(), i32> {
     }
 }
 
-/// Bytes of a process's memory, from an address on. Fewer than asked for when the memory ends before.
+/// Bytes of a process's memory, from an address on.
 fn memory(pid: u32, address: u64, length: usize) -> Result<Vec<u8>, i32> {
     use std::os::unix::fs::FileExt;
-    // Read as a file: the call that reads another process's memory is one that a container is often refused.
     let theirs = fs::File::open(format!("/proc/{pid}/mem")).map_err(|_| libc::EFAULT)?;
     let mut read = vec![0u8; length];
     let mut have = 0;
@@ -317,7 +283,6 @@ fn times(pid: u32, address: u64, clock: Clock) -> Result<[libc::timespec; 2], i3
 fn changed(waits: Waits, pid: u32, args: &[u64; 6], file: &File, held: &Held) -> Result<Outcome, i32> {
     let arg = |at: usize| args[at];
     let flags = file.flags.map_or(0, |at| arg(at) as u32 as i32);
-    // With a flag that is not known here, the call would mean something that is not looked at here.
     if flags & !(libc::AT_SYMLINK_NOFOLLOW | libc::AT_EMPTY_PATH) != 0 {
         return Err(libc::EINVAL);
     }
@@ -328,7 +293,6 @@ fn changed(waits: Waits, pid: u32, args: &[u64; 6], file: &File, held: &Held) ->
     };
     let path = match file.path {
         Some(at) if arg(at) != 0 => Some(text(pid, arg(at))?),
-        // Only a call that sets times means the open file itself when it is given no path.
         Some(_) if !matches!(file.change, Change::Times(..)) => return Err(libc::EFAULT),
         _ => None,
     };
@@ -337,7 +301,6 @@ fn changed(waits: Waits, pid: u32, args: &[u64; 6], file: &File, held: &Held) ->
         _ => None,
     };
     waits()?;
-    // Where the path starts from: the folder the caller is in, or a file it has open.
     let folder = file.folder.map_or(libc::AT_FDCWD, |at| arg(at) as u32 as i32);
     let from = match folder {
         libc::AT_FDCWD => format!("/proc/{pid}/cwd"),
@@ -366,14 +329,10 @@ fn changed(waits: Waits, pid: u32, args: &[u64; 6], file: &File, held: &Held) ->
     let opened = unsafe { OwnedFd::from_raw_fd(opened) };
     let this = format!("/proc/self/fd/{}", opened.as_raw_fd());
     let lies = fs::read_link(&this).map_err(|_| libc::EACCES)?;
-    // A watch too is put on the sandbox's own folders alone: on this machine's programs it would tell which of
-    // them the rest of the machine opens.
     if !held.write.iter().any(|folder| lies.starts_with(folder)) {
         return Err(libc::EACCES);
     }
-    // The caller's folder and its open files were found by its number, which is its own for as long as it waits.
     waits()?;
-    // The file that is held, by a name that leads to it and to nothing else.
     let this = CString::new(this).map_err(|_| libc::EINVAL)?;
     // SAFETY: strings that end in a zero, a file of this process's, and times that live for the call.
     let done = unsafe {
@@ -395,9 +354,8 @@ fn changed(waits: Waits, pid: u32, args: &[u64; 6], file: &File, held: &Held) ->
 }
 
 /// Puts a watch on a file for a watcher that the caller has open: the watcher is taken from the caller for as long
-/// as that takes, and is given the file that was looked at. Gives the watch's number.
+/// as that takes, and is given the file that was looked at.
 fn watch(waits: Waits, pid: u32, watcher: i32, file: &CString, events: u32) -> Result<i64, i32> {
-    // The number that came with the call is a thread's, and a process is held by its first thread's.
     let status = fs::read_to_string(format!("/proc/{pid}/status")).map_err(|_| libc::EBADF)?;
     let process = status.lines().find_map(|line| line.strip_prefix("Tgid:")).and_then(|pid| pid.trim().parse::<i32>().ok());
     let process = process.ok_or(libc::EBADF)?;
@@ -408,9 +366,9 @@ fn watch(waits: Waits, pid: u32, watcher: i32, file: &CString, events: u32) -> R
     };
     // SAFETY: numbers alone. What comes back is a file of this process's or an error.
     let holds = taken(unsafe { libc::syscall(libc::SYS_pidfd_open, process, 0) })?;
+    // SAFETY: numbers alone. What comes back is a file of this process's or an error.
     let watcher = taken(unsafe { libc::syscall(libc::SYS_pidfd_getfd, holds.as_raw_fd(), watcher, 0) })?;
     waits()?;
-    // The name leads to the file itself, so nothing is left to follow.
     // SAFETY: a file of this process's and a string that ends in a zero.
     match unsafe { libc::inotify_add_watch(watcher.as_raw_fd(), file.as_ptr(), events & !WATCH_THE_LINK) } {
         number @ 0.. => Ok(number.into()),
@@ -418,7 +376,7 @@ fn watch(waits: Waits, pid: u32, watcher: i32, file: &CString, events: u32) -> R
     }
 }
 
-/// The folders as the kernel names them, for holding a path against. One that is not there is left out.
+/// The folders as the kernel names them, for holding a path against.
 pub fn named(folders: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     folders.into_iter().filter_map(|folder| fs::canonicalize(folder).ok()).collect()
 }
@@ -429,7 +387,7 @@ mod tests {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
     /// A folder that a sandbox may write in and a file beside it that it may not touch, and what the sandbox is
-    /// held to. The cgroup is this process's own, so that this process and what it starts count as the sandbox's.
+    /// held to.
     fn stage(name: &str) -> (PathBuf, Held) {
         let dir = std::env::temp_dir().join(format!("cardboard-calls-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -476,17 +434,14 @@ mod tests {
         };
         assert_eq!(chmod(&dir.join("in/mine"), 0o640), Ok(0));
         assert_eq!(mode(&dir.join("in/mine")), 0o640);
-        // Outside, by its own name, by a way up and out, and through a link the sandbox made: refused, and as it was.
         for path in ["out", "in/../out", "in/deep/../../out", "in/to-out", "read/tool"] {
             assert_eq!(chmod(&dir.join(path), 0o666), Err(libc::EACCES), "{path}");
         }
         assert_eq!((mode(&dir.join("out")), mode(&dir.join("read/tool"))), (0o600, 0o600));
-        // A link to a file of its own is followed, and a way up that stays inside is taken.
         assert_eq!(chmod(&dir.join("in/to-mine"), 0o604), Ok(0));
         assert_eq!(chmod(&dir.join("in/deep/../mine"), 0o644), Ok(0));
         assert_eq!(mode(&dir.join("in/mine")), 0o644);
         assert_eq!(chmod(&dir.join("in/none"), 0o644), Err(libc::ENOENT));
-        // From a folder that is open, and of an open file itself.
         let folder = fs::File::open(dir.join("in/deep")).unwrap();
         let from = |path: &CStr, mode: u32| {
             call(libc::SYS_fchmodat, [folder.as_raw_fd() as u64, path.as_ptr() as u64, mode.into(), 0, 0, 0], &held)
@@ -498,7 +453,6 @@ mod tests {
         assert_eq!(call(libc::SYS_fchmod, [mine.as_raw_fd() as u64, 0o700, 0, 0, 0, 0], &held), Ok(0));
         assert_eq!(call(libc::SYS_fchmod, [out.as_raw_fd() as u64, 0o700, 0, 0, 0, 0], &held), Err(libc::EACCES));
         assert_eq!((mode(&dir.join("in/mine")), mode(&dir.join("out"))), (0o700, 0o600));
-        // A path that is no address, and a call that stopped waiting while it was read.
         assert_eq!(call(libc::SYS_fchmodat, [HERE, 8, 0o600, 0, 0, 0], &held), Err(libc::EFAULT));
         let path = text_of(&dir.join("in/mine"));
         // SAFETY: asks for this thread's number.
@@ -529,13 +483,10 @@ mod tests {
         assert_eq!(set(&dir.join("out"), 0), Err(libc::EACCES));
         assert_eq!(set(&dir.join("in/to-out"), 0), Err(libc::EACCES));
         assert_ne!(written(&dir.join("out")), (7, 8));
-        // The link itself is the sandbox's, wherever it leads.
         assert_eq!(set(&dir.join("in/to-out"), libc::AT_SYMLINK_NOFOLLOW), Ok(0));
         assert_eq!(written(&dir.join("in/to-out")), (7, 8));
         assert_ne!(written(&dir.join("out")), (7, 8));
-        // A flag that is not known here is not guessed at.
         assert_eq!(set(&dir.join("in/mine"), 0x800), Err(libc::EINVAL));
-        // Of an open file, with no path, and with no times, which means now.
         let (mine, out) = (fs::File::open(dir.join("in/deep/file")).unwrap(), fs::File::open(dir.join("out")).unwrap());
         assert_eq!(call(libc::SYS_utimensat, [mine.as_raw_fd() as u64, 0, times.as_ptr() as u64, 0, 0, 0], &held), Ok(0));
         assert_eq!(written(&dir.join("in/deep/file")), (7, 8));
@@ -543,7 +494,6 @@ mod tests {
         assert!(written(&dir.join("in/deep/file")).0 > 1_000_000_000);
         assert_eq!(call(libc::SYS_utimensat, [out.as_raw_fd() as u64, 0, 0, 0, 0, 0], &held), Err(libc::EACCES));
         assert_eq!(call(libc::SYS_utimensat, [HERE, 0, 0, 0, 0, 0], &held), Err(libc::EBADF));
-        // The older ways of writing two times down.
         let seconds = [11i64, 12];
         let micro = [21i64, 500_000, 22, 250_000];
         assert_eq!(
@@ -556,7 +506,6 @@ mod tests {
         );
         let wrong = [21i64, 1_000_000, 22, 0];
         assert!(matches!(super::times(std::process::id(), wrong.as_ptr() as u64, Clock::Micro), Err(libc::EINVAL)));
-        // An owner: to the group this process is in already, which the kernel allows anybody.
         // SAFETY: asks for two numbers.
         let (nobody, group) = (u32::MAX as u64, unsafe { libc::getgid() } as u64);
         let own = |path: &Path, flags: i32| {
@@ -567,7 +516,6 @@ mod tests {
         assert_eq!(own(&dir.join("out"), 0), Err(libc::EACCES));
         assert_eq!(own(&dir.join("in/to-out"), 0), Err(libc::EACCES));
         assert_eq!(own(&dir.join("in/to-out"), libc::AT_SYMLINK_NOFOLLOW), Ok(0));
-        // An open file by an empty path, where the flag for that is given, and not without it.
         let empty = |file: &fs::File, flags: i32| {
             call(libc::SYS_fchownat, [file.as_raw_fd() as u64, c"".as_ptr() as u64, nobody, group, flags as u64, 0], &held)
         };
@@ -595,9 +543,7 @@ mod tests {
         for path in ["", "out", "in/to-out", "in/..", "read"] {
             assert_eq!(watch(&dir.join(path), libc::IN_CREATE | libc::IN_OPEN), Err(libc::EACCES), "{path}");
         }
-        // The link itself, when that is asked for.
         assert!(matches!(watch(&dir.join("in/to-out"), libc::IN_ATTRIB | libc::IN_DONT_FOLLOW), Ok(1..)));
-        // What is made in the folder is told to the watcher the caller holds, by the number that was given.
         fs::write(dir.join("in/fresh"), "").unwrap();
         let mut event = [0u8; 64];
         // SAFETY: reads into room of this function's own.
@@ -605,7 +551,6 @@ mod tests {
         assert!(read >= 16, "nothing was told");
         assert_eq!(i64::from(i32::from_ne_bytes(event[..4].try_into().unwrap())), made.unwrap());
         assert_eq!(&event[16..21], b"fresh");
-        // A file that is no watcher.
         let file = fs::File::open(dir.join("in/mine")).unwrap();
         let path = text_of(&dir.join("in"));
         let asked =
@@ -618,21 +563,15 @@ mod tests {
     fn a_process_of_the_sandbox_is_the_kernels_to_answer_for_and_any_other_is_not_there() {
         let (dir, held) = stage("process");
         let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-        // Until it has become the program it was started as, it is this program still, which is never the
-        // sandbox's own.
         let this = std::env::current_exe().unwrap();
         while fs::read_link(format!("/proc/{}/exe", child.id())).is_ok_and(|exe| exe == this) {
             std::thread::sleep(Duration::from_millis(1));
         }
         let limit = |pid: u64, held: &Held| call(libc::SYS_prlimit64, [pid, 7, 0, 0, 0, 0], held);
-        // -1 stands for a call that goes on to the kernel.
         assert_eq!(limit(child.id().into(), &held), Ok(-1));
         assert_eq!(limit(u64::from(u32::MAX), &held), Err(libc::ESRCH));
         assert_eq!(limit(0x7fff_fff0, &held), Err(libc::ESRCH));
-        // The same process, seen from a sandbox whose cgroup is another.
         let other = Held { write: vec![], cgroup: held.cgroup.join("not-this-one"), warden: 0 };
-        // With a warden, the sandbox's processes are those below it: here this process stands for the warden. It
-        // is not one of them itself, and neither is anything that is not below it.
         let warded = Held { write: vec![], cgroup: other.cgroup.clone(), warden: std::process::id() };
         assert_eq!(limit(child.id().into(), &warded), Ok(-1));
         assert_eq!(limit(std::process::id().into(), &warded), Err(libc::ESRCH));
@@ -641,16 +580,13 @@ mod tests {
         assert_eq!(limit(child.id().into(), &elsewhere), Err(libc::ESRCH));
         assert_eq!(limit(child.id().into(), &other), Err(libc::ESRCH));
         assert_eq!(limit(1, &other), Err(libc::ESRCH));
-        // How a process is scheduled: of one process that is the sandbox's, and of no group and no user.
         let priority = |kind: u64, who: u64| call(libc::SYS_setpriority, [kind, who, 5, 0, 0, 0], &held);
         assert_eq!(priority(libc::PRIO_PROCESS as u64, child.id().into()), Ok(-1));
         let elsewhere = call(libc::SYS_setpriority, [libc::PRIO_PROCESS as u64, child.id().into(), 5, 0, 0, 0], &other);
         assert_eq!(elsewhere, Err(libc::ESRCH));
         assert_eq!(priority(libc::PRIO_PGRP as u64, 0), Err(libc::EPERM));
         assert_eq!(priority(libc::PRIO_USER as u64, 0), Err(libc::EPERM));
-        // A call that is not among those that are handed here.
         assert_eq!(call(libc::SYS_getpid, [0; 6], &held), Err(libc::ENOSYS));
-        // What ended is let go of when it is the sandbox's, and is not the command itself or anybody else's.
         child.kill().unwrap();
         let ended = || fs::read_to_string(format!("/proc/{}/stat", child.id())).is_ok_and(|stat| stat.contains(") Z"));
         let began = Instant::now();
@@ -662,7 +598,6 @@ mod tests {
         assert!(ended(), "the command was let go of, or another sandbox's process was");
         let_go(0, &held);
         assert!(!Path::new(&format!("/proc/{}", child.id())).exists(), "what ended was not let go of");
-        // Nothing is left to wait for, which is the point.
         assert!(child.wait().is_err());
         fs::remove_dir_all(dir).unwrap();
     }
