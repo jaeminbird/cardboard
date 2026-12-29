@@ -38,6 +38,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
       an image of what a box's system holds, for other boxes to stand on: what was installed in one is then
       in all of them. The box's work is not in it, and neither is its home folder, where
       programs keep their logins, unless --with-home puts it there
+  cardboard image push NAME HOST/PATH:TAG
+      send an image to a registry, as one part with all that `image save` writes and what the image says of
+      itself, for others to fetch by that name. What `docker login` keeps for the registry is shown to it.
+      Look first at what the image holds: whoever may fetch it has all of it
   cardboard image save NAME --to FILE|-
       write an image out as an archive of a whole Linux, also one that was made of a box: `image add NAME
       --from FILE` takes it in on another machine, and `docker import FILE NAME`. A box's home folder is not
@@ -325,6 +329,14 @@ fn images(words: &[String]) -> Result<i32, String> {
             image::pull(&name, &reference, image)?;
             say(&format!("image: {name}"));
         }
+        [verb, name, to] if verb == "push" => {
+            let reference = cardboard::fetch::Reference::read(to)?;
+            if !to.split_once('/').is_some_and(|(host, _)| host.contains(['.', ':']) || host == "localhost") {
+                return Err(format!("`{to}` names no registry: write its host first, as ghcr.io/me/tools:1"));
+            }
+            let sum = image::push(name, &reference)?;
+            say(&format!("pushed: {to}@{sum}"));
+        }
         [verb, rest @ ..] if verb == "list" && (rest.is_empty() || rest == ["--json"]) => {
             for i in image::all()? {
                 say(&match rest.is_empty() {
@@ -339,7 +351,7 @@ fn images(words: &[String]) -> Result<i32, String> {
         }
         [verb, name] if verb == "drop" => image::drop(name)?,
         _ => {
-            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image add NAME --from-box BOX [--with-home], image save NAME --to FILE|-, image list [--json], or image drop NAME";
+            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image add NAME --from-box BOX [--with-home], image save NAME --to FILE|-, image push NAME HOST/PATH:TAG, image list [--json], or image drop NAME";
             return Err(how.into());
         }
     }
@@ -1467,7 +1479,7 @@ mod tests {
     fn one_command_is_told_by_itself_and_all_of_it() {
         let run = usage_of("run").unwrap();
         assert!(run.starts_with("  cardboard run ") && run.contains("--take") && !run.contains("cardboard with"), "{run}");
-        assert_eq!(usage_of("image").unwrap().matches("  cardboard image ").count(), 6);
+        assert_eq!(usage_of("image").unwrap().matches("  cardboard image ").count(), 7);
         assert!(usage_of("in").unwrap().contains("--seconds N"));
         assert!(usage_of("nothing").is_none() && usage_of("").is_none());
         let commands: Vec<&str> =

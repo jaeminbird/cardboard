@@ -289,6 +289,83 @@ pub fn save(name: &str, to: &str) -> Result<(), String> {
     written.and_then(|()| fs::rename(&new, &place).map_err(during)).inspect_err(|_| drop_file(&new))
 }
 
+/// Sends an image to a registry, as one part that holds all of it and with what it says of itself. Gives its checksum
+/// there.
+pub fn push(name: &str, to: &crate::fetch::Reference) -> Result<String, String> {
+    if to.version.starts_with("sha256:") {
+        return Err("an image is sent under a tag, and its checksum is what comes of it: write HOST/PATH:TAG".into());
+    }
+    let settings = found(name)?.settings;
+    clear_rooms()?;
+    let room = Room(store::home()?.join(format!("{SENDING}{}", std::process::id())));
+    fs::create_dir_all(&room.0).map_err(|e| format!("{}: {e}", room.0.display()))?;
+    let during = |e: std::io::Error| format!("{}: {e}", room.0.display());
+    let (whole, packed) = (room.0.join("whole"), room.0.join("packed"));
+    save(name, &whole.display().to_string())?;
+    let unpacked = crate::fetch::checksum(&whole)?;
+    let gzip = Command::new("gzip")
+        .args(["-n", "-1", "-c"])
+        .stdin(fs::File::open(&whole).map_err(during)?)
+        .stdout(fs::File::create(&packed).map_err(during)?)
+        .stderr(Stdio::null())
+        .status();
+    let (part, ending) = if gzip.is_ok_and(|ended| ended.success()) { (packed, "+gzip") } else { (whole, "") };
+    let machine = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let config = serde_json::json!({
+        "architecture": machine, "os": "linux",
+        "config": {"Env": settings.env, "Cmd": settings.command, "WorkingDir": settings.workdir.unwrap_or_default(),
+            "User": settings.user.unwrap_or_default()},
+        "rootfs": {"type": "layers", "diff_ids": [unpacked]},
+        "history": [{"created_by": "cardboard image push"}],
+    });
+    let said = room.0.join("config");
+    fs::write(&said, config.to_string()).map_err(during)?;
+    let one = |file: &Path, kind: String| -> Result<serde_json::Value, String> {
+        let size = file.metadata().map_err(during)?.len();
+        Ok(serde_json::json!({"mediaType": kind, "digest": crate::fetch::checksum(file)?, "size": size}))
+    };
+    let part_is = one(&part, format!("application/vnd.oci.image.layer.v1.tar{ending}"))?;
+    let config_is = one(&said, "application/vnd.oci.image.config.v1+json".into())?;
+    const KIND: &str = "application/vnd.oci.image.manifest.v1+json";
+    let list = serde_json::json!({"schemaVersion": 2, "mediaType": KIND, "config": config_is, "layers": [part_is]});
+    let listed = room.0.join("list");
+    fs::write(&listed, list.to_string()).map_err(during)?;
+    let mut sending = crate::fetch::Sending::to(to, &room.0);
+    for (file, is) in [(&part, &part_is), (&said, &config_is)] {
+        sending.part(file, is["digest"].as_str().unwrap_or_default())?;
+    }
+    sending.list(&listed, KIND)?;
+    crate::fetch::checksum(&listed)
+}
+
+/// How the folder is called in which an image is made ready to be sent, before the number of the process whose it is.
+const SENDING: &str = ".sending-";
+
+/// Clears away such folders of processes that are gone.
+fn clear_rooms() -> Result<(), String> {
+    for left in fs::read_dir(store::home()?).into_iter().flatten().flatten() {
+        let name = left.file_name().to_string_lossy().into_owned();
+        let whose = name.strip_prefix(SENDING).and_then(|pid| pid.parse::<u32>().ok());
+        if whose.is_some_and(|pid| !Path::new("/proc").join(pid.to_string()).exists()) {
+            store::remove(&left.path());
+        }
+    }
+    Ok(())
+}
+
+/// A folder that is gone when this is.
+struct Room(PathBuf);
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        store::remove(&self.0);
+    }
+}
+
 /// Fetches an image by its name from its registry.
 pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> Result<(), String> {
     let claimed = claimed(name)?;
@@ -365,6 +442,7 @@ fn locked(of: &str, alone: bool) -> Result<Option<fs::File>, String> {
 
 /// Clears away the parts that no image is made of, and what a fetching that did not end left behind.
 fn sweep() -> Result<(), String> {
+    clear_rooms()?;
     let Some(_alone) = locked("parts", true)? else { return Ok(()) };
     let known: Vec<String> = all()?.into_iter().flat_map(|image| image.parts).collect();
     let parts = store::home()?.join("parts");

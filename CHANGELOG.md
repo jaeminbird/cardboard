@@ -26,6 +26,8 @@ has been a repository of its own since 2026-12-28.
   it comes, so that a program that drives a box need not ask again and again.
 - `cardboard usage` says what each running box uses: memory and processes beside what it may have, processor time and disk.
   `box_usage` is the same for an agent.
+- `cardboard image push NAME HOST/PATH:TAG` sends an image to a registry, also one that was made of a box, for others to
+  fetch by its name.
 - What went wrong is said with nothing in it that a terminal acts on, also where a box chose the name of a file.
 - `docs/risks.md` says which kind of box is for which risk, what comes out of a box, and what nobody has looked at.
 - What makes a sandbox is started with a plain `PATH`. A program in a box could read yours, and with it which programs
