@@ -407,3 +407,33 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
     let left: Vec<_> = fs::read_dir(&layers).unwrap().flatten().map(|entry| entry.file_name()).collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn a_file_has_the_mode_its_image_gives_it_and_runs_as_nobody_else() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = base("modes");
+    let linux = dir.join("linux");
+    let modes =
+        [("tmp", 0o1777), ("etc/shared", 0o664), ("usr/bin/su", 0o4755), ("usr/mail", 0o2775), ("etc/closed", 0o400)];
+    let _ = Command::new("chmod").args(["-R", "u+w", "--"]).arg(&linux).status();
+    for (place, mode) in modes {
+        match ["tmp", "usr/mail"].contains(&place) {
+            true => fs::create_dir(linux.join(place)).unwrap(),
+            false => fs::write(linux.join(place), "x").unwrap(),
+        }
+        fs::set_permissions(linux.join(place), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let archive = dir.join("linux.tar");
+    assert!(Command::new("tar").arg("-cf").arg(&archive).arg("-C").arg(&linux).arg(".").status().unwrap().success());
+    for (name, from) in [("of-a-folder", &linux), ("of-an-archive", &archive)] {
+        // Whatever this user takes off every file it makes is taken off nothing here.
+        let mut c = Command::new("sh");
+        c.args(["-c", "umask 077; exec \"$@\"", "sh"]).arg(&built().0).args(["image", "add", name, "--from"]).arg(from);
+        let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
+        assert!(o.status.success(), "{}", err(&o));
+        let files = dir.join("data/cardboard/images").join(name).join("files");
+        let has = modes.map(|(place, _)| files.join(place).symlink_metadata().unwrap().permissions().mode() & 0o7777);
+        assert_eq!(has.map(|mode| format!("{mode:o}")), ["1777", "664", "755", "775", "600"], "{name}");
+        assert!(cardboard(&dir, &["image", "drop", name]).status.success());
+    }
+}

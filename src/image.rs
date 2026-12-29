@@ -343,7 +343,7 @@ fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(
         let complaints = store.join(format!(".said-{hex}-{}", std::process::id()));
         let said = fs::File::create(&complaints).map_err(|e| format!("{}: {e}", complaints.display()))?;
         let mut tar = within(&new)?;
-        tar.args(["tar", "-x", "--no-same-owner", "--exclude=dev/*", "--exclude=./dev/*"]);
+        tar.args(UNPACK);
         match of.packed {
             crate::fetch::Packed::Gzip => tar.arg("-z"),
             crate::fetch::Packed::Zstd => tar.arg("--zstd"),
@@ -428,14 +428,15 @@ fn said(o: &std::process::Output, what: &str) -> Result<(), String> {
     }
 }
 
-/// The owner's write bit on everything, folders that are searched, and nothing taken from anybody.
+/// The owner's write bit on everything and folders that are searched. What would run as its owner or its group does
+/// not: out here that is this user, and not whoever the image means.
 fn writable(files: &Path) -> Result<(), String> {
-    let o = Command::new("chmod").args(["-R", "u+rwX", "--"]).arg(files).output().map_err(|e| format!("chmod: {e}"))?;
+    let o = Command::new("chmod").args(["-R", "u+rwX,ug-s", "--"]).arg(files).output().map_err(|e| format!("chmod: {e}"))?;
     said(&o, "giving the files their owner's write bit")
 }
 
 /// How an archive of a whole Linux is unpacked into the folder a command stands in.
-const UNPACK: [&str; 5] = ["tar", "-x", "--no-same-owner", "--exclude=dev/*", "--exclude=./dev/*"];
+const UNPACK: [&str; 6] = ["tar", "-x", "--no-same-owner", "-p", "--exclude=dev/*", "--exclude=./dev/*"];
 
 /// A command in a sandbox that can write to the one folder and to nothing else, with no network, standing in that
 /// folder: an archive from somewhere else can name paths that lead out of the folder it is unpacked into.
