@@ -7,6 +7,22 @@ use cardboard::{agents, boxes, image};
 use std::io::Write as _;
 use std::path::Path;
 
+/// What is said to somebody who names no command.
+const SHORT: &str = "\
+cardboard: boxes for coding agents, quick to put up and take apart
+
+  cardboard run --image python:3.13 --of . -- pytest     one command in a box of its own, and nothing left
+  cardboard make NAME --image ubuntu:26.04 --of DIR      a box that stays, over a folder that is not written to
+  cardboard make NAME --agent claude --of DIR            the same with Claude Code in it
+  cardboard in NAME -- COMMAND                           a command in it
+  cardboard changed NAME, diff NAME, take NAME           what it changed, as a patch, written into the folder
+  cardboard mark NAME, fork NAME NEW, back NAME N        a snapshot, a second box from it, going back to one
+  cardboard list, log NAME, drop NAME                    the boxes, what one did, taking it apart
+  cardboard machine                                      what this machine has for boxes and what it lacks
+
+`cardboard help COMMAND` says all that a command takes, and `cardboard help` says it of every command.
+";
+
 const USAGE: &str = "\
 cardboard: boxes for coding agents, quick to put up and take apart
 
@@ -39,8 +55,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --boundary landlock  for a machine that forbids namespaces, such as the inside of most containers: the
                       box is held by Landlock and a filter on calls, and nothing is mounted. It runs this
                       machine's programs, works on a whole copy of DIR at the path where the box is kept,
-                      and has no network and no asking yet. A mark of it is a whole copy too. `cardboard machine` says whether
-                      this machine can hold such a box
+                      and has no network and no asking yet. A mark of it is a whole copy too. `cardboard
+                      machine` says whether this machine can hold such a box
     OPTIONS           any option of `cardboard in`, such as --allow HOST or --memory MB: the box is entered
                       with them by every command, so that `cardboard in NAME -- COMMAND` is all it takes
     --git-author      commits made in the box carry your name and address: the two that git has for you in
@@ -161,11 +177,31 @@ cardboard: boxes for coding agents, quick to put up and take apart
       input and output, until its input ends: an editor or a harness starts it as it starts any such server
 
 With --json, what a command lists is written for a program to read: one JSON object in a line, with what has
-nothing in it left out. `log` and `asked` take it too. --help prints this, and --version the version.
+nothing in it left out. `log` and `asked` take it too. --help prints this, `cardboard help COMMAND` what is said
+of one command, and --version the version.
 
-exit codes: the command's own from `in` and `run`; 124 it went over its --seconds; 0 done; 3 this machine lacks something a box needs;
+exit codes: the command's own from `in` and `run`, and 124 when it went over its --seconds; 0 done;
+            3 this machine lacks something a box needs;
             4 the words were not understood or the thing is not there
 ";
+
+/// What the usage text says of one command: each place where it stands at the beginning of a line, with all that is
+/// said below.
+fn usage_of(verb: &str) -> Option<String> {
+    let begins = |line: &str| line.strip_prefix("  cardboard ").map(|rest| rest.split(' ').next() == Some(verb));
+    let (mut said, mut within) = (String::new(), false);
+    for line in USAGE.lines() {
+        within = match begins(line) {
+            Some(its) => its,
+            None => within && !line.is_empty(),
+        };
+        if within {
+            said.push_str(line);
+            said.push('\n');
+        }
+    }
+    (!said.is_empty()).then_some(said)
+}
 
 /// `cardboard port NAME PORT --stay`: the same command without `--stay`, in a session of its own.
 fn staying(name: &str, inside: u16, outside: u16) -> Result<i32, String> {
@@ -812,9 +848,16 @@ fn machine(json: bool) -> i32 {
 
 fn run(words: &[String]) -> Result<i32, String> {
     let Some((verb, rest)) = words.split_first() else {
-        eprint!("{USAGE}");
+        eprint!("{SHORT}");
         return Ok(4);
     };
+    let of_the_program = rest.iter().take_while(|word| *word != "--");
+    if of_the_program.into_iter().any(|word| word == "--help" || word == "-h")
+        && let Some(said) = usage_of(verb)
+    {
+        say(said.trim_end());
+        return Ok(0);
+    }
     match verb.as_str() {
         "image" => images(rest),
         "make" => make(rest),
@@ -1147,6 +1190,13 @@ fn run(words: &[String]) -> Result<i32, String> {
         "drop" if !rest.is_empty() => boxes::drop(rest).map(|()| 0),
         "machine" if rest.is_empty() || rest == ["--json"] => Ok(machine(!rest.is_empty())),
         "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
+        "help" if rest.len() == 1 => {
+            let of = &rest[0];
+            say(usage_of(of)
+                .ok_or(format!("`{of}` is not something cardboard does; `cardboard help` says what is"))?
+                .trim_end());
+            Ok(0)
+        }
         "help" | "--help" | "-h" => {
             say(USAGE.trim_end());
             Ok(0)
@@ -1170,4 +1220,28 @@ fn main() {
         eprintln!("cardboard: {e}");
         4
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_command_is_told_by_itself_and_all_of_it() {
+        let run = usage_of("run").unwrap();
+        assert!(run.starts_with("  cardboard run ") && run.contains("--take") && !run.contains("cardboard with"), "{run}");
+        assert_eq!(usage_of("image").unwrap().matches("  cardboard image ").count(), 5);
+        assert!(usage_of("in").unwrap().contains("--seconds N"));
+        assert!(usage_of("nothing").is_none() && usage_of("").is_none());
+        let commands: Vec<&str> =
+            USAGE.lines().filter_map(|line| line.strip_prefix("  cardboard ")?.split(' ').next()).collect();
+        for verb in &commands {
+            assert!(usage_of(verb).is_some_and(|said| said.lines().count() < 90), "{verb}");
+        }
+        for line in SHORT.lines().filter_map(|line| line.strip_prefix("  cardboard ")) {
+            assert!(commands.contains(&line.split([' ', ',']).next().unwrap()), "{line}");
+        }
+        let long = SHORT.lines().chain(USAGE.lines()).find(|line| line.chars().count() > 112);
+        assert!(SHORT.lines().count() < 20 && long.is_none(), "{long:?}");
+    }
 }

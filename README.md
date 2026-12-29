@@ -191,7 +191,8 @@ password, or from a folder or archive with `cardboard image add NAME --from DIR`
 
 ## Commands
 
-`cardboard --help` prints what every command takes, and `cardboard --version` the version.
+`cardboard --help` prints what every command takes, `cardboard help COMMAND` what one takes, and `cardboard --version`
+the version.
 
 | To | Use |
 |---|---|
