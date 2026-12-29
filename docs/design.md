@@ -113,14 +113,14 @@ Each one ships by itself and leaves shaketable working.
 | 4. The gate | Requests from inside, and the timeline | An agent asks for a host from inside, is given it, and the timeline shows it |
 | 5. A machine of its own | The third boundary | A box on KVM runs the twelve tasks, and its cost is in the table |
 
-## Where it stands, 2026-12-28
+## Where it stands, 2026-12-29
 
 | Stage | State |
 |---|---|
-| 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard machine`. A repository of its own since 2026-12-28 |
+| 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard machine`. Images are made of boxes, written out and sent to a registry. No systemd is needed: where a machine has no cgroup to give, cardboard [looks after the limits itself](boundary.md#where-no-cgroup-is-to-be-had). A repository of its own since 2026-12-28 |
 | 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Old marks are laid together when a box stands on more layers than one mount takes. Planned: shaketable's copies as boxes |
 | 3. The Landlock boundary | Begun: `cardboard make --boundary landlock` puts up a box in no namespace, on this machine's programs and a whole copy of the folder, held by Landlock, a longer filter, and this program answering the calls about a file that Landlock does not hold; see [`boundary.md`](boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock). It runs inside a Docker container, as root and with no cgroup. Marks, forks and going back are whole copies there. Planned: a network through the gate |
-| 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did, and asking from inside for a host, for a request, for a higher limit and for the use of a value that was offered |
+| 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did with what each host answered, which can be followed as it is written, and asking from inside for a host, for a request, for a higher limit and for the use of a value that was offered |
 | 5. A machine of its own | Planned |
 
 Measured against the table above, one round each on a hosted runner: from an image's name to a command in it with

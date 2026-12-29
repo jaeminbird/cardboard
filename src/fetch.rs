@@ -444,7 +444,13 @@ impl Sending<'_> {
         }
         let both = kept_for(registry);
         self.shown = match (&from, both) {
-            (Some(from), both) => handed_out(self.folder, from, both.as_deref())?.ok(),
+            (Some(from), both) => match handed_out(self.folder, from, both.as_deref())? {
+                Ok(pass) => Some(pass),
+                Err(code) if ![401, 403].contains(&code) => {
+                    return Err(format!("{registry} handed out no pass: it answered {code}"));
+                }
+                Err(_) => None,
+            },
             (None, both) => both.filter(|_| wants_a_password_each_time(&answer.headers)).map(|both| format!("Basic {both}")),
         };
         if self.shown.is_none() {
@@ -511,6 +517,9 @@ impl Sending<'_> {
 /// Whether an address that a registry named is one of its own, which is shown its pass, or another's, which is not: none
 /// for what is reached neither over TLS nor at a registry on this machine itself.
 fn goes_to(registry: &str, address: &str) -> Option<bool> {
+    if host_of(address).contains('@') {
+        return None;
+    }
     let usual = if address.starts_with("https://") { ":443" } else { ":80" };
     let plain = |host: &str| host.strip_suffix(usual).unwrap_or(host).to_string();
     let own = plain(host_of(address)) == plain(registry);
@@ -682,7 +691,8 @@ mod tests {
             ("ghcr.io", "https://ghcr.io:443/v2/x", Some(true)),
             ("harbor.example:443", "https://harbor.example/v2/x", Some(true)),
             ("ghcr.io", "https://ghcr.io:443.example/v2/x", Some(false)),
-            ("ghcr.io", "https://me@ghcr.io/v2/", Some(false)),
+            ("ghcr.io", "https://me@ghcr.io/v2/", None),
+            ("127.0.0.1:5000", "http://localhost:x@store.example/v2/", None),
             ("ghcr.io", "http://ghcr.io/v2/", None),
             ("ghcr.io", "file:///etc/passwd", None),
             ("ghcr.io", "-K/etc/passwd", None),
