@@ -77,7 +77,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
       Every option of `cardboard make` says what the box is, such as --image, --of, --agent and --allow
     --take            when the command ends with 0, write what it changed of DIR into DIR, as `cardboard take`
                       does. When it ends otherwise, was stopped or went over a limit, nothing of it reaches DIR
-    --git-settings    with --take, also what git runs or is set by, which is left out otherwise
+    --git-settings    with --take, also what git may run or be set by, as with `cardboard take`
   cardboard with NAME [OPTIONS]
       say what a box is entered with by every command, or with options, set it to those. What a command
       is given besides comes on top: a list grows, and of a limit the command's own holds. A fork is
@@ -158,8 +158,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard take NAME [FROM [TO]] [--to DIR] [--git-settings]
       write the box's work into your folder: what `changed` lists of the work is written or deleted
       there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
-      Nothing is written through a link, and what the box's system gained is not taken. What git would run
-      or be set by, such as hooks and .git/config, is left out and said, and taken with --git-settings
+      Nothing is written through a link, and what the box's system gained is not taken. What git may run
+      or be set by, such as hooks and .git/config, is left out and said, and nothing is written where the
+      repository would be in pieces without the rest, as in a rebase. --git-settings takes all of it
   cardboard port NAME PORT [--at PORT] [--stay]
       reach a port of the box from this machine: listens at 127.0.0.1, on a free port or the one named with
       --at, and passes every connection on to that port in the box, for as long as the box's command runs.
@@ -382,7 +383,7 @@ fn once(words: &[String]) -> Result<i32, String> {
             let (into, written, deleted) = match taken {
                 Ok(taken) => taken,
                 Err(why) => {
-                    eprintln!("cardboard: {why}");
+                    wrong(&why);
                     return Ok(NOT_TAKEN);
                 }
             };
@@ -564,18 +565,28 @@ fn taken_out(
             return Err(format!("{} is no folder; make it first, and the box's work is written into it", into.display()));
         }
         let elsewhere = changes.into_another(&into)?;
-        let all = elsewhere.as_ref().unwrap_or(&changes.work).iter().cloned();
-        let (left, work): (Vec<_>, Vec<_>) =
-            all.partition(|change| !git_settings && cardboard::changed::sets_git(&change.path));
+        let (mut left, mut work) = (vec![], vec![]);
+        for (change, of) in cardboard::changed::of_git(elsewhere.as_ref().unwrap_or(&changes.work), &into) {
+            match of {
+                cardboard::changed::OfGit::Torn(why) if !git_settings => {
+                    let path = cardboard::record::as_typed(&[change.path.display().to_string()]);
+                    return Err(format!(
+                        "nothing was written, since the repository would be left in pieces: {path} {why}. Finish or undo \
+                         that in the box, or look at it and take all of it with `cardboard take {name} --git-settings`"
+                    ));
+                }
+                cardboard::changed::OfGit::Left if !git_settings => left.push(change.path.clone()),
+                _ => work.push(change.clone()),
+            }
+        }
         let (written, deleted) = cardboard::changed::take(&work, &into)?;
-        let left: Vec<std::path::PathBuf> = left.into_iter().map(|change| change.path).collect();
         let told: Vec<_> = left.iter().filter(|path| path.extension().is_none_or(|kind| kind != "sample")).collect();
         if !told.is_empty() {
             let shown: Vec<String> =
                 told.iter().take(5).map(|path| cardboard::record::as_typed(&[path.display().to_string()])).collect();
             let more = if told.len() > 5 { format!(" and {} more", told.len() - 5) } else { String::new() };
             eprintln!(
-                "left out, since git runs it or is set by it: {}{more}. Look at it first, and then --git-settings takes it too",
+                "left out, since git may run it or be set by it: {}{more}. With --git-settings it is taken too",
                 shown.join(", ")
             );
         }
@@ -1346,6 +1357,12 @@ fn run(words: &[String]) -> Result<i32, String> {
     }
 }
 
+/// Says what went wrong, with nothing in it that a terminal acts on: a box chooses the names of its files.
+fn wrong(why: &str) {
+    let lines: Vec<String> = why.lines().map(cardboard::record::safe).collect();
+    eprintln!("cardboard: {}", lines.join("\n"));
+}
+
 fn main() {
     let words = sandbox::words();
     if let Some((inside, rest)) = words.split_first()
@@ -1355,7 +1372,7 @@ fn main() {
     }
     sandbox::keep_files_back();
     std::process::exit(run(&words).unwrap_or_else(|e| {
-        eprintln!("cardboard: {e}");
+        wrong(&e);
         if boxes::lacked() { 3 } else { 4 }
     }));
 }

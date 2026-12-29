@@ -342,7 +342,7 @@ fn what_git_would_run_is_not_taken_out_of_a_box_unasked() {
         let before = fs::read_to_string(repo.join(".git/config")).unwrap();
         let o = cardboard(&dir, &["take", name]);
         assert!(o.status.success(), "{}", err(&o));
-        assert!(err(&o).contains(".git/config, .git/hooks/post-checkout. Look at it first"), "{}", err(&o));
+        assert!(err(&o).contains(".git/config, .git/hooks/post-checkout. With --git-settings"), "{}", err(&o));
         assert_eq!(git(&["log", "--format=%s"]), "second\nfirst");
         assert_eq!((git(&["status", "--short"]), git(&["checkout", "-q", "other"])), (String::new(), String::new()));
         git(&["checkout", "-q", "main"]);
@@ -355,4 +355,90 @@ fn what_git_would_run_is_not_taken_out_of_a_box_unasked() {
         assert_ne!(fs::read_to_string(repo.join(".git/config")).unwrap(), before);
         assert!(cardboard(&dir, &["drop", name]).status.success());
     }
+}
+
+/// Whatever is done with git in a box, git says the same of the folder once it was taken, or nothing was taken.
+#[test]
+fn git_says_the_same_outside_as_in_the_box() {
+    let dir = base("git-same");
+    let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com GIT_EDITOR=true
+               export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com GIT_ALLOW_PROTOCOL=file\n";
+    let begin = "git init -q -b main . && for n in 1 2 3; do echo $n > f$n; git add .; git commit -qm c$n; done
+                 git branch side HEAD~1; git checkout -q side; echo s > f3; git add .; git commit -qm side; git checkout -q main
+                 git init -q -b main ../part 2> /dev/null; (cd ../part; echo p > p; git add .; git commit -qm part)
+                 git submodule --quiet add ../part config; git commit -qm submodule";
+    let look = "git log --all --format='%H %s %D' | sort; git status --porcelain=v2 --branch; git status | head -3
+                git stash list; git reflog | head -20; git fsck --strict 2>&1; git submodule status --recursive";
+    let taken = [
+        (
+            "true",
+            "git commit -qam x --allow-empty; git commit -q --amend -m y; git tag t; git branch b; git gc -q --prune=now",
+        ),
+        ("true", "echo z > f1; git stash -q; git merge side -m m || true"),
+        ("true", "git merge side || true; echo both > f3; git add f3; git commit -qm merged; git repack -adq"),
+        ("git rebase side || true", "echo both > f3; git add f3; git rebase --continue"),
+        ("git rebase side || true", "git rebase --abort"),
+        ("git bisect start HEAD HEAD~3", "git bisect reset"),
+        ("true", "git bisect start HEAD HEAD~3"),
+        ("true", "git update-index --split-index; echo q > q; git add q"),
+        ("git refs migrate --ref-format=reftable", "echo q > q; git add q; git commit -qm q"),
+        ("true", "cd config && echo q > q && git add q && git commit -qm q && git branch config && git gc -q --prune=now"),
+        ("true", "echo v > f1; git merge --autostash side || true"),
+        ("git worktree add -q ../tree side", "git worktree prune; git commit -q --allow-empty -m w"),
+    ];
+    let torn = [
+        ("git rebase side || true", "is of a rebase"),
+        ("git cherry-pick side HEAD~1 || true", "is of a rebase"),
+        ("git refs migrate --ref-format=reftable", "is kept in another format"),
+        ("git submodule --quiet add \"file://$PWD\" again", "submodule or a worktree"),
+        ("git worktree add -q tree side", "submodule or a worktree"),
+        ("mkdir evil; mv .git/refs evil/refs; ln -s ../evil/refs .git/refs", "is a link in what git keeps"),
+        ("ln -s ../evil .git/modules/objects", "is a link in what git keeps"),
+        ("mkdir sub; echo 'gitdir: ../evil' > sub/.git", "leads git to a repository elsewhere"),
+    ];
+    let cases = taken
+        .iter()
+        .map(|(before, does)| (*before, *does, None))
+        .chain(torn.iter().map(|(does, why)| ("true", *does, Some(*why))));
+    let cases: Vec<_> = cases.enumerate().collect();
+    let (dir, begin, look) = (&dir, &begin, &look);
+    std::thread::scope(|all| {
+        for some in cases.chunks(cases.len().div_ceil(4)) {
+            all.spawn(move || {
+                for (n, (before, does, torn)) in some {
+                    let (name, repo) = (format!("g{n}"), dir.join(format!("g{n}/repo")));
+                    fs::create_dir_all(&repo).unwrap();
+                    let here = |words: &str| {
+                        let o =
+                            Command::new("sh").args(["-c", &format!("{who}{words}")]).current_dir(&repo).output().unwrap();
+                        format!("{}{}", out(&o), err(&o)).trim().to_string()
+                    };
+                    here(&format!("{begin}\n{before}"));
+                    let was = here(look);
+                    assert!(
+                        cardboard(dir, &["make", &name, "--of", repo.to_str().unwrap(), "--same-path"]).status.success()
+                    );
+                    let both = |words: &str| {
+                        let o = cardboard(dir, &["in", &name, "--", "sh", "-c", &format!("{who}{words}")]);
+                        format!("{}{}", out(&o), err(&o)).trim().to_string()
+                    };
+                    let did = both(does);
+                    let inside = both(look);
+                    assert!(!was.is_empty() && inside != was || torn.is_some(), "{does}: did nothing: {did}");
+                    let o = cardboard(dir, &["take", &name]);
+                    match torn {
+                        None => {
+                            assert!(o.status.success(), "{does}: {}", err(&o));
+                            assert_eq!(here(look), inside, "{does}\n{did}\n{}", err(&o));
+                        }
+                        Some(why) => {
+                            assert!(o.status.code() == Some(4) && err(&o).contains(why), "{does}: {}\n{did}", err(&o));
+                            assert_eq!(here(look), was, "{does}: something was written");
+                        }
+                    }
+                    assert!(cardboard(dir, &["drop", &name]).status.success());
+                }
+            });
+        }
+    });
 }

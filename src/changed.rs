@@ -137,47 +137,119 @@ pub struct Change {
     pub after: Option<PathBuf>,
 }
 
-/// Whether a path is in a folder that git keeps, and is none of what holds commits and where the branches stand: git
-/// may run it or be set by it, as hooks and the configuration, and a clone brings none of it either.
-pub fn sets_git(path: &Path) -> bool {
-    const HOLD: [&str; 4] = ["objects", "refs", "logs", "lfs"];
-    const FILES: [&str; 15] = [
+/// What is done with a change when a box's work is taken out, by what git makes of it outside.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OfGit {
+    /// It is no file of git's own, or one that holds commits, branches or the index.
+    Taken,
+    /// Git may run it or be set by it, or it is not known, and a repository is whole without it.
+    Left,
+    /// It would lead git elsewhere, or the repository would be in two minds without the rest of it: this is why.
+    Torn(&'static str),
+}
+
+/// Sorts what a box changed, as it is about to be written into the folder `into`.
+pub fn of_git<'c>(changes: &'c [Change], into: &Path) -> Vec<(&'c Change, OfGit)> {
+    let heads = changes.iter().filter(|change| change.how == How::Deleted && change.path.ends_with("HEAD"));
+    let gone: BTreeSet<&Path> = heads.filter_map(|change| change.path.parent()).collect();
+    changes.iter().map(|change| (change, sorted(change, into, &gone))).collect()
+}
+
+fn sorted(change: &Change, into: &Path, gone: &BTreeSet<&Path>) -> OfGit {
+    const HOLD: [&str; 5] = ["objects", "refs", "logs", "reftable", "lfs"];
+    const FILES: [&str; 17] = [
         "HEAD",
         "ORIG_HEAD",
         "FETCH_HEAD",
         "MERGE_HEAD",
         "MERGE_MSG",
         "MERGE_MODE",
+        "MERGE_AUTOSTASH",
         "CHERRY_PICK_HEAD",
         "REVERT_HEAD",
+        "REBASE_HEAD",
         "AUTO_MERGE",
-        "COMMIT_EDITMSG",
         "SQUASH_MSG",
         "description",
         "index",
         "packed-refs",
         "shallow",
+        "gc.log",
     ];
-    const NEVER: [&str; 9] =
-        ["config", "config.worktree", "hooks", "info", "commondir", "gitdir", "rebase-merge", "rebase-apply", "sequencer"];
-    let parts: Vec<String> = path.iter().map(|part| part.to_string_lossy().to_ascii_lowercase()).collect();
-    let git = |part: &String| part == ".git" || part == "git~1";
-    let Some(at) = parts.iter().position(git) else { return false };
-    let within = &path.iter().collect::<Vec<_>>()[at + 1..];
-    let one_of = |all: &[&str], part: &std::ffi::OsStr| all.iter().any(|name| part == *name);
-    let holds = match within {
-        [] => false,
-        _ if parts[at + 1..].iter().any(git) => false,
-        [file] => one_of(&FILES, file) || one_of(&HOLD, file),
-        [folder, ..] if one_of(&HOLD, folder) => true,
-        [info, file] if *info == "info" => *file == "exclude" || *file == "sparse-checkout",
-        [of_another, .., file] if *of_another == "modules" || *of_another == "worktrees" => {
-            let never = parts[at + 2..].iter().any(|part| NEVER.contains(&part.as_str()));
-            !never && (one_of(&FILES, file) || within[1..].iter().any(|part| one_of(&HOLD, part)))
+    let git = |part: &std::ffi::OsStr| part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case("git~1");
+    let parts: Vec<&std::ffi::OsStr> = change.path.iter().collect();
+    let Some(at) = parts.iter().position(|part| git(part)) else { return OfGit::Taken };
+    let (mut top, mut within): (PathBuf, _) = (parts[..=at].iter().collect(), &parts[at + 1..]);
+    let deleted = change.how == How::Deleted;
+    let is_link = |at: &PathBuf| at.symlink_metadata().is_ok_and(|is| is.file_type().is_symlink());
+    if within.is_empty() && !deleted && !change.folder {
+        return OfGit::Torn("leads git to a repository elsewhere");
+    }
+    if !deleted && change.after.as_ref().is_some_and(is_link) {
+        return OfGit::Torn("is a link in what git keeps");
+    }
+    if within.iter().any(|part| git(part)) {
+        return OfGit::Left;
+    }
+    loop {
+        if deleted && gone.contains(top.as_path()) {
+            return OfGit::Taken;
         }
-        _ => false,
-    };
-    !holds
+        let first = within.first().and_then(|part| part.to_str()).unwrap_or_default();
+        let alone = within.len() < 2;
+        return match first {
+            _ if within.is_empty() => OfGit::Taken,
+            "modules" | "worktrees" if alone && change.folder => OfGit::Taken,
+            "modules" | "worktrees" if !alone => {
+                let real = |n: &usize| {
+                    let head = into.join(&top).join(within[..*n].iter().collect::<PathBuf>()).join("HEAD");
+                    head.symlink_metadata().is_ok_and(|is| is.is_file())
+                };
+                match (2..=within.len()).find(real) {
+                    Some(n) => {
+                        top.extend(&within[..n]);
+                        within = &within[n..];
+                        continue;
+                    }
+                    None if deleted => OfGit::Taken,
+                    None => OfGit::Torn("is of a submodule or a worktree that your folder does not have"),
+                }
+            }
+            name if HOLD.contains(&name) && (!alone || change.folder) => OfGit::Taken,
+            name if alone && (FILES.contains(&name) || name.ends_with("_EDITMSG")) => OfGit::Taken,
+            name if alone && (name.starts_with("BISECT_") || name.starts_with("sharedindex.")) => OfGit::Taken,
+            "info" if within[1..] == ["refs"] => OfGit::Taken,
+            "rebase-merge" | "rebase-apply" | "sequencer" if deleted => OfGit::Taken,
+            "rebase-merge" | "rebase-apply" | "sequencer" => {
+                OfGit::Torn("is of a rebase or another work of several steps that is not over")
+            }
+            "gitdir" | "commondir" if !deleted => OfGit::Torn("leads git to a repository elsewhere"),
+            "annex" if !deleted => OfGit::Torn("is git-annex's, which is settings and content in one"),
+            "config" if alone && !deleted => {
+                let of = |at: Option<PathBuf>| at.and_then(|at| fs::read_to_string(at).ok()).map(|text| format(&text));
+                let now = of(change.after.clone()).unwrap_or_default();
+                match now.is_empty() || of(Some(into.join(&top).join("config"))) == Some(now) {
+                    true => OfGit::Left,
+                    false => OfGit::Torn("says that the repository is kept in another format"),
+                }
+            }
+            _ => OfGit::Left,
+        };
+    }
+}
+
+/// What a configuration of git says of the format a repository is kept in, without which its files can't be read.
+fn format(config: &str) -> Vec<String> {
+    let mut section = String::new();
+    let mut said = vec![];
+    for line in config.lines().map(|line| line.trim().to_ascii_lowercase()) {
+        if line.starts_with('[') {
+            section = line;
+        } else if section == "[extensions]" && ["objectformat", "refstorage"].iter().any(|name| line.starts_with(name)) {
+            said.push(line.split_whitespace().collect());
+        }
+    }
+    said
 }
 
 /// Whether two files or links hold the same: the same kind, and the same bytes or the same place they lead to.
@@ -1324,43 +1396,71 @@ mod tests {
     /// git passes over a patch in its own form without a word.
     #[test]
     fn what_git_runs_or_is_set_by_is_told_from_what_holds_commits() {
-        for path in [
-            "src/hooks/config",
-            ".github/config",
-            ".git/HEAD",
-            ".git/index",
-            ".git/objects/ab/cdef",
-            ".git/refs/heads/hooks/config",
-            ".git/logs/HEAD",
-            ".git/info/exclude",
-            ".git/modules/sub/objects/ab/cdef",
-            ".git/modules/a/b/HEAD",
-            "below/.git/packed-refs",
-        ] {
-            assert!(!sets_git(Path::new(path)), "{path}");
+        let dir = scratch("of-git");
+        let (into, copy) = (dir.join("into"), dir.join("copy"));
+        for head in ["modules/sub", "modules/libs/info", "modules/config", "worktrees/one"] {
+            write(into.join(".git").join(head).join("HEAD"), "ref: refs/heads/main");
         }
-        for path in [
-            ".git",
-            ".git/config",
-            ".git/config.worktree",
-            ".git/hooks/pre-commit",
-            ".git/hooks",
-            ".git/commondir",
-            ".git/info/attributes",
-            ".git/rebase-merge/git-rebase-todo",
-            ".git/something of tomorrow",
-            ".git/modules/sub/config",
-            ".git/modules/objects/config",
-            ".git/modules/objects/hooks/post-checkout",
-            ".git/modules/refs/rebase-merge/git-rebase-todo",
-            ".git/worktrees/one/gitdir",
-            ".git/refs/.git/config",
-            ".GIT/config",
-            "below/.git/config",
-            "below/.git",
+        write(into.join(".git/config"), "[core]\n\tbare = false\n");
+        write(copy.join("sha256"), "[core]\n\tbare = false\n[extensions]\n\tobjectFormat = sha256\n");
+        write(copy.join("sparse"), "[extensions]\n\tworktreeConfig = true\n");
+        write(copy.join("plain"), "x");
+        std::os::unix::fs::symlink("plain", copy.join("link")).unwrap();
+        let sort = |path: &str, how: How, after: &str| {
+            let after = (how != How::Deleted).then(|| copy.join(after));
+            let change = Change { how, folder: false, path: path.into(), before: None, after };
+            match of_git(&[change], &into).remove(0).1 {
+                OfGit::Taken => "taken",
+                OfGit::Left => "left",
+                OfGit::Torn(_) => "torn",
+            }
+        };
+        for (sorted, paths) in [
+            (
+                "taken",
+                "src/hooks/config .github/config .git/HEAD .git/index .git/objects/ab/cd .git/refs/heads/hooks/config \
+                 .git/logs/HEAD .git/info/refs .git/reftable/tables.list .git/sharedindex.ab .git/BISECT_LOG \
+                 .git/modules/sub/objects/ab/cd .git/modules/sub/refs/heads/config .git/modules/libs/info/HEAD \
+                 .git/modules/config/refs/heads/main .git/worktrees/one/index below/.git/packed-refs",
+            ),
+            (
+                "left",
+                ".git/config .git/config.worktree .git/hooks/pre-commit .git/info/exclude .git/info/attributes .git/new \
+                 .git/objects .git/Objects/ab .git/modules/sub/config .git/modules/config/hooks/post-checkout \
+                 .git/refs/.git/config .GIT/config below/.git/hooks/x",
+            ),
+            (
+                "torn",
+                ".git below/.git .git/commondir .git/rebase-merge/git-rebase-todo .git/sequencer/todo .git/annex/x \
+                 .git/modules/objects/HEAD .git/modules/objects .git/modules/new/config .git/worktrees/one/gitdir \
+                 .git/worktrees/two/HEAD .git/modules/sub/rebase-apply/next",
+            ),
         ] {
-            assert!(sets_git(Path::new(path)), "{path}");
+            for path in paths.split_whitespace() {
+                assert_eq!(sort(path, How::Added, "plain"), sorted, "{path}");
+            }
         }
+        assert_eq!(sort(".git/config", How::Changed, "sha256"), "torn");
+        assert_eq!(sort(".git/config", How::Changed, "sparse"), "left");
+        for path in [".git/objects/ab", ".git/HEAD", ".git/hooks/x", ".git/modules/objects", ".git/modules/sub/refs"] {
+            assert_eq!(sort(path, How::Added, "link"), "torn", "{path} as a link");
+        }
+        assert_eq!(sort("src/link", How::Added, "link"), "taken");
+        for path in [".git/rebase-merge/done", ".git/BISECT_LOG", ".git/worktrees/two/gitdir", "sub/.git"] {
+            assert_eq!(sort(path, How::Deleted, ""), "taken", "{path}");
+        }
+        for path in [".git/hooks/pre-commit", ".git/config"] {
+            assert_eq!(sort(path, How::Deleted, ""), "left", "{path}");
+        }
+        let gone = ["HEAD", "config", "hooks/pre-commit"].map(|path| Change {
+            how: How::Deleted,
+            folder: false,
+            path: Path::new("old/.git").join(path),
+            before: None,
+            after: None,
+        });
+        assert!(of_git(&gone, &into).iter().all(|(_, of)| *of == OfGit::Taken), "all of a repository was deleted");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

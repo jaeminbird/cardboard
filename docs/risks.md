@@ -21,7 +21,8 @@ How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.m
 | A package's install script reads your keys, your browser's files or your other projects | Held: they are not there | Held: they can't be opened. That they exist, how large they are and when they changed can be asked |
 | An agent was talked into sending your code somewhere | Held to the hosts and requests you name. With `--network` nothing is held | Held: it has no network |
 | An agent was talked into using your credential for something else | Held with `--secret` to the hosts, and with `--request` to the requests. The credential itself is never in the box | It is given none |
-| A program takes all memory, processes or disk | Held by the limits | Held where a cgroup can be had. In most containers only the disk is |
+| A program takes all memory or processes | Held to 1,024 MB and 256 processes unless you say otherwise | The same where a cgroup can be had, and not held in most containers |
+| A program fills the disk | Held only with `--disk` | Held only with `--disk` |
 | Somebody wrote code to break out of just such a box | **Not what it is for.** It shares this machine's kernel, and one fault in it that the filter does not cover is a way out | **Not what it is for,** and it holds less apart |
 
 For the last line, use a machine of its own: a virtual machine, or a service that gives each task one. A boundary of
@@ -34,7 +35,7 @@ The work of a box is written by programs you do not trust, and taking it out is 
 - **What you run of it runs as you.** A test, a build file, a script in `package.json`, an editor's tasks: read what
   `cardboard diff` shows before you run it outside a box, or run it in one.
 - **What git would run by itself is left out** of `cardboard take`, unless you ask with `--git-settings`: hooks, the
-  configuration and the like in any `.git`. Other programs have such files too, `.envrc` and `.vscode` among them.
+  configuration and the like in any `.git`, and [links there](agents.md) stop it. Other programs have such files too, `.envrc` and `.vscode` among them.
   Those are taken, since they are part of a project, and `cardboard changed` lists them.
 - **A repository without a `.git`,** which git calls bare, can lie in any folder, and git takes its settings when it is
   started in that folder. cardboard does not look for one.
@@ -59,8 +60,10 @@ The work of a box is written by programs you do not trust, and taking it out is 
   were found and closed on 2026-12-29: files that whoever started cardboard had open, which were open in the box from
   the beginning, and what git runs of a repository, which `cardboard take` brought out from its first day. That is a
   reason to expect others.
-- **Tried by tests on every change:** each way named in `boundary.md` and `gate.md`, from inside real boxes, and what
-  git would run. Requests made at random are read as careless servers would read them, to find one that a rule would take
+- **Tried by tests on every change, from inside real boxes:** files, processes and folders outside, open files that were
+  handed on, hosts, requests and values that were not given, the table of what Landlock does not hold, and what git would
+  run. The filter on calls is tried as a filter: each call on its list is held against it, and is not made in a box.
+  Requests made at random are read as careless servers would read them, to find one that a rule would take
   for another.
 - **Tried by hand, once, on 2026-12-29:** some fifty calls to the kernel that ways out of containers have begun with,
   as a user and as root in a box, on Linux 6.18 in WSL 2. Those that mattered were refused.

@@ -262,10 +262,16 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   command that opens it is said. Of a mark that is so in every fork that shares it. It carries what a patch does not. Nothing is written through a link in the folder, and where
   the box has a file and the folder still has a folder with files in it, nothing is thrown away and it says so.
   A folder that is left empty stays. It needs a box in which no command is running.
-- **What git would run or be set by is left out, and said:** hooks, `.git/config`, and whatever else lies in a `.git` and
-  is not commits, branches or the index. A clone brings none of that either. The next `git` you type runs outside the
-  box, as you, and what a box wrote there would run with it. `cardboard take NAME --git-settings` takes it too: look
-  at it first, `cardboard changed NAME` lists it.
+- **Commits, branches, tags, stashes and the index are taken,** with a merge or a bisect that is going on, and also of a
+  submodule or a worktree that your folder has. What git may run or be set by is left out and named: hooks, the
+  configuration, `.git/info/exclude`, and any file in a `.git` that cardboard does not know. The next `git` you type runs
+  outside the box, as you, and what a box wrote there would run with it. So a branch that was pushed in the box has no
+  upstream outside.
+- **Nothing at all is written where half of it would leave the repository in pieces,** and it says which file that is: a
+  rebase or a cherry-pick of several that is not over, a submodule or a worktree that was made in the box, a repository
+  in another format than yours, git-annex, and any link or `.git` file that leads git elsewhere. Finish it in the box
+  and take again.
+- **`cardboard take NAME --git-settings` takes all of it as it is.** Look at it first: `cardboard changed NAME` lists it.
 - **What a patch does not carry is said on standard error:** a file that is not text, a folder that holds nothing, and
   what git keeps in `.git`: `take` brings a commit that was made in the box. Nothing a link leads to is ever read. What the box's system gained is no part of a
   patch for your folder; `changed` names it.
