@@ -77,7 +77,7 @@ names one, and so is the line that says how to start the agent. What each instal
 second project on Claude Code installs its own part alone.
 
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
-of yours: a file that says `--tool`, `--secret` or `--offer`, that opens this machine, by `localhost` or by an address it has, or that names an image of yours
+of yours: a file that says `--tool`, `--secret` or `--offer`, that opens this machine, by `localhost` or by an address it has, also with `--answer`, or that names an image of yours
 with a box's home folder in it, is refused, and you give those with `cardboard make`. What it goes on from lies beside
 it or below.
 A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
@@ -188,7 +188,7 @@ old file, the new one, or neither. You go on working in the folder while an agen
   stands on it is dropped.
 - **Taking the work out writes into the folder as it is by then.** `cardboard take` writes the files the box
   changed, and leaves alone what the box did not touch, your later changes among them. Where both of you changed
-  one file, the box's is written. `cardboard diff NAME | git apply` is the way that refuses instead.
+  one file, the box's is written. `cardboard diff NAME | git apply -p1` is the way that refuses instead.
 
 ## A program that speaks over standard input and output
 
@@ -237,7 +237,7 @@ $ cardboard changed fix
 added    /usr/bin/rg
 added    /home/me/code/app/tests/test_parse.py
 changed  /home/me/code/app/src/parse.py
-$ cd ~/code/app && cardboard diff fix | git apply      # as a patch, to read first
+$ cd ~/code/app && cardboard diff fix | git apply -p1  # as a patch, to read first
 $ cardboard take fix                                   # or all of it, written into the folder
 taken out of fix into /home/me/code/app: 2 files written, 0 deleted
 ```
@@ -250,7 +250,7 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   your folder has them, in the form git writes them: with files that hold nothing, with links, and with whether a file
   may be run as a program. `git apply` takes it, and `git apply --3way` where your folder has moved on and git knows of it. `patch -p1` takes
   most of it, and says what it does not. Where your folder lies in a repository and is not its top, git would pass
-  over such a patch without a word, so there it is the lines that differ and nothing else, and links, files that hold
+  over such a patch without a word, so there it is the lines that differ and nothing else, for `git apply -p1`, and links, files that hold
   nothing and who may run a file are said on standard error. It needs the program `diff`, and a box in which
   no command is running.
 - **`cardboard take NAME [FROM [TO]] [--to DIR]`** writes the box's work into its folder, or into `DIR`: every

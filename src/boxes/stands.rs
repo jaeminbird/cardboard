@@ -183,6 +183,9 @@ pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
     system.reverse();
     home.reverse();
     let work: Vec<PathBuf> = folder(&found.made)?.into_iter().collect();
+    if let Some(away) = work.iter().find(|folder| !folder.is_dir()) {
+        return Err(format!("{} is not there, and the box stands on it", away.display()));
+    }
     let laid = (|| {
         for (part, below) in [("system", &system), ("work", &work), ("home", &home)] {
             let mut parts = vec![];

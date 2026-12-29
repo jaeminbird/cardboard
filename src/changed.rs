@@ -705,31 +705,56 @@ fn entry(shown: &str, was: &Side, now: &Side, plain: bool) -> Result<Option<Entr
     Ok(Some(Entry { head: format!("diff --git {} {}\n{kinds}{index}", name("a"), name("b")), lines }))
 }
 
-/// A folder below one of these that can't be read, where there is one: what a box wrote there would be left out
-/// without a word.
-pub fn closed(layers: &[PathBuf]) -> Option<PathBuf> {
-    fn walk(top: &Path, path: &Path) -> Option<PathBuf> {
-        let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
-        let entries = match fs::read_dir(top.join(path)) {
-            Ok(entries) => entries,
-            Err(e) if gone(&e) => return None,
-            Err(_) => return Some(path.to_path_buf()),
-        };
-        for entry in entries.flatten() {
-            let below = path.join(entry.file_name());
-            match entry.path().symlink_metadata() {
-                Ok(is) if is.is_dir() => {
-                    if let Some(closed) = walk(top, &below) {
-                        return Some(closed);
-                    }
-                }
-                Err(e) if !gone(&e) => return Some(path.to_path_buf()),
-                _ => {}
-            }
+/// What a box closed to reading in its layers, opened for as long as this lives: every folder and file is this user's
+/// own, and has its mode again afterwards.
+pub struct Opened(Vec<(PathBuf, u32)>);
+
+impl Opened {
+    /// Whether anything below these is closed.
+    pub fn needed(layers: &[PathBuf]) -> bool {
+        fn walk(at: &Path) -> bool {
+            fs::read_dir(at).into_iter().flatten().flatten().any(|entry| {
+                let Ok(is) = entry.path().symlink_metadata() else { return false };
+                Opened::closed(&is) || (is.is_dir() && walk(&entry.path()))
+            })
         }
-        None
+        layers.iter().any(|layer| walk(layer))
     }
-    layers.iter().find_map(|layer| walk(layer, Path::new("")))
+
+    fn closed(is: &fs::Metadata) -> bool {
+        let needs = if is.is_dir() { 0o500 } else { 0o400 };
+        (is.is_dir() || is.is_file()) && is.permissions().mode() & needs != needs
+    }
+
+    pub fn all(layers: &[PathBuf]) -> Result<Opened, String> {
+        fn walk(at: &Path, opened: &mut Opened) -> Result<(), String> {
+            for entry in fs::read_dir(at).into_iter().flatten().flatten() {
+                let at = entry.path();
+                let Ok(is) = at.symlink_metadata() else { continue };
+                if Opened::closed(&is) {
+                    let (mode, needs) = (is.permissions().mode() & 0o7777, if is.is_dir() { 0o500 } else { 0o400 });
+                    fs::set_permissions(&at, fs::Permissions::from_mode(mode | needs))
+                        .map_err(|e| format!("{} can't be read, and could not be opened: {e}", at.display()))?;
+                    opened.0.push((at.clone(), mode));
+                }
+                if is.is_dir() {
+                    walk(&at, opened)?;
+                }
+            }
+            Ok(())
+        }
+        let mut opened = Opened(vec![]);
+        layers.iter().try_for_each(|layer| walk(layer, &mut opened))?;
+        Ok(opened)
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        for (at, mode) in self.0.iter().rev() {
+            let _ = fs::set_permissions(at, fs::Permissions::from_mode(*mode));
+        }
+    }
 }
 
 /// Where a change is written to in a folder: the path in it, once every folder on the way is there and is a real
@@ -807,14 +832,14 @@ fn writable(folder: &Path) -> Result<(), String> {
     }
 }
 
-/// Every folder at a place and below it.
+/// Every folder at a place and below it that holds something, which has to be written to before it can be removed.
 fn folders_below(at: &Path, all: &mut BTreeSet<PathBuf>) {
     for entry in fs::read_dir(at).into_iter().flatten().flatten() {
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             folders_below(&entry.path(), all);
         }
+        all.insert(at.to_path_buf());
     }
-    all.insert(at.to_path_buf());
 }
 
 /// The folder that is there already in which something is made for a path: the one it lies in, or the first on the
@@ -1296,7 +1321,7 @@ mod tests {
         let left = apart(&began(&dir.join("top")).unwrap(), Some(&dir.join("top")), &copy).unwrap();
         assert!(left.iter().all(|change| change.folder), "no more than the folder that holds nothing now: {left:?}");
         let sub = repo.join("sub");
-        git(&sub, &["apply", "../../plain"]);
+        git(&sub, &["apply", "-p1", "../../plain"]);
         for file in ["back\\slash", "said", "new \"one\""] {
             assert_eq!(fs::read_to_string(sub.join(file)).unwrap(), "two\n", "{file}");
         }

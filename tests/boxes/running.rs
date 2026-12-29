@@ -639,14 +639,19 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
     assert!(cardboard(&dir, &["drop", &kept]).status.success());
     assert_eq!(left(), (0, 0));
 
-    // What the box closed to reading is not left out without a word, and is not lost.
-    let o = run(&["--take", "--of", folder, "--", "sh", "-c", "mkdir out; echo x > out/f; chmod 000 out"]);
-    assert!(o.status.code() == Some(125) && err(&o).contains("/work/out can't be read"), "{:?} {}", o.status, err(&o));
-    let kept = err(&o).split("`cardboard take ").nth(1).unwrap().split('`').next().unwrap().to_string();
-    assert_eq!(inside(&dir, &kept, &[], &["chmod", "-R", "u+rwX", "/work/out"]).1, Some(0));
-    assert!(cardboard(&dir, &["take", &kept]).status.success());
+    // What the box closed to reading is taken as the rest is.
+    let o = run(&["--take", "--of", folder, "--", "sh", "-c", "mkdir out; echo x > out/f; chmod 000 out/f out"]);
+    assert!(o.status.code() == Some(0) && err(&o).contains(": 1 file, and 0 deleted"), "{:?} {}", o.status, err(&o));
     assert_eq!(fs::read_to_string(repo.join("out/f")).unwrap(), "x\n");
-    assert!(cardboard(&dir, &["drop", &kept]).status.success());
+    // Also out of a mark, and the box has it closed as before.
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "mkdir out; echo x > out/f; chmod 000 out"]).1, Some(0));
+    for _ in 0..2 {
+        assert_eq!(out(&cardboard(&dir, &["changed", "a"])), "added    /work/out/f\n");
+        assert_eq!(inside(&dir, "a", &[], &["stat", "-c", "%a", "out"]).0, "0");
+        cardboard(&dir, &["mark", "a"]);
+    }
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
 
     // A command that was stopped, or that went over a limit, did not end well, whatever it ended with itself.
     let o = run(&[

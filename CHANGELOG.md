@@ -202,8 +202,8 @@ has been a repository of its own since 2026-12-28.
   held. A box that lived for days kept everything it had ever sealed.
 - A box whose older marks were laid together could list a file that was not there: something that had been deleted, in
   a folder of which nothing lay below.
-- `cardboard changed`, `diff` and `take` say which folder of the box's work can't be read, where the box closed one. What
-  was in it was left out without a word.
+- `cardboard changed`, `diff` and `take` read what a box closed to reading. What was in such a folder was left out without
+  a word.
 - `cardboard diff` writes a patch as git does: with files that hold nothing, with links, and with whether a file may be
   run. A folder that had become a file could not be patched where an empty file was in it.
 - `cardboard take` from a box held by Landlock takes a folder out that the box replaced by a file or a link: it was

@@ -61,7 +61,7 @@ fn over(layer: &Path, into: &Path) -> io::Result<()> {
         let (from, to) = (entry.path(), into.join(entry.file_name()));
         let (is, there) = (from.symlink_metadata()?, to.symlink_metadata().ok());
         if is.is_dir() {
-            let anew = crate::boxes::made_anew(&from);
+            let anew = opened(&from, &is, || Ok(crate::boxes::made_anew(&from)))?;
             let over_other = there.as_ref().is_some_and(|there| !there.is_dir());
             if let Some(there) = there.as_ref().filter(|_| anew || over_other) {
                 clear(&to, there)?;
@@ -126,18 +126,20 @@ fn opened<T>(at: &Path, is: &fs::Metadata, read: impl FnOnce() -> io::Result<T>)
     done
 }
 
-/// Takes out of a layer each note of something deleted that hides nothing: in a folder that starts anew, and where
-/// `below` has nothing. The kernel lists such a note as a file, which is then not there.
+/// Takes out of a layer each note of something deleted in a folder that starts anew, or that `below` does not have: the
+/// kernel lists such a note as a file, which is then not there. Any other stays, also where nothing by its name lies
+/// below now: what a box stands on may be a folder of the user's, which gets files back.
 fn hides_nothing(into: &Path, path: &Path, below: Option<&Stack>) -> io::Result<()> {
     for entry in fs::read_dir(into.join(path))?.collect::<io::Result<Vec<_>>>()? {
         let (at, path, is) = (entry.path(), path.join(entry.file_name()), entry.path().symlink_metadata()?);
         if is.is_dir() {
-            let below = below.filter(|_| !crate::boxes::made_anew(&at));
             fs::set_permissions(&at, fs::Permissions::from_mode(0o700))?;
+            let there = |below: &&Stack| below.find(&path).is_some_and(|(_, is)| is.is_dir());
+            let below = below.filter(|_| !crate::boxes::made_anew(&at)).filter(there);
             hides_nothing(into, &path, below)?;
             fs::set_permissions(&at, fs::Permissions::from_mode(is.permissions().mode() & 0o7777))?;
             changed_at(&at, &is)?;
-        } else if deleted(&is) && below.is_none_or(|below| below.find(&path).is_none()) {
+        } else if deleted(&is) && below.is_none() {
             fs::remove_file(&at)?;
         }
     }
@@ -172,14 +174,23 @@ mod tests {
         for file in [folder.join("d/x"), folder.join("anew/x"), one.join("new/x"), one.join("anew/x")] {
             fs::write(file, "x").unwrap();
         }
-        for gone in ["new/x", "anew/x", "d/x"] {
+        for gone in ["new/x", "anew/x", "d/x", "d/of another day"] {
             let gone = named(&two.join(gone)).unwrap();
             // SAFETY: a string that ends in a zero.
             assert_eq!(unsafe { libc::mknod(gone.as_ptr(), libc::S_IFCHR, 0) }, 0);
         }
-        lay(&[one, two], &[folder], &whole).unwrap();
-        let there = ["new", "new/x", "anew", "anew/x", "d/x"].map(|path| whole.join(path).symlink_metadata().is_ok());
-        assert_eq!(there, [true, false, true, false, true]);
+        lay(&[one, two.clone()], &[folder], &whole).unwrap();
+        let places = ["new", "new/x", "anew", "anew/x", "d/x", "d/of another day"];
+        let there = places.map(|path| whole.join(path).symlink_metadata().is_ok());
+        assert_eq!(there, [true, false, true, false, true, true]);
+        fs::set_permissions(two.join("anew"), fs::Permissions::from_mode(0o000)).unwrap();
+        starts_anew(&two.join("new")).unwrap();
+        fs::set_permissions(two.join("new"), fs::Permissions::from_mode(0o300)).unwrap();
+        store::remove(&whole);
+        fs::create_dir(&whole).unwrap();
+        lay(&[two], &[], &whole).unwrap();
+        fs::set_permissions(whole.join("new"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(crate::boxes::made_anew(&whole.join("new")), "a folder that is closed starts anew all the same");
         store::remove(&dir);
     }
 

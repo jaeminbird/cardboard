@@ -117,6 +117,10 @@ fn described(named: &str) -> Result<(String, Described), String> {
             match two[0].as_str() {
                 "--allow" => hosts.push(&two[1]),
                 "--request" => hosts.extend(two[1].split_whitespace().nth(1).and_then(|place| place.split('/').next())),
+                "--answer" => {
+                    let place = two[1].split_whitespace().last().filter(|_| two[1].trim_start().starts_with("yes"));
+                    hosts.extend(place.and_then(|place| place.split('/').next()));
+                }
                 _ => {}
             }
         }
@@ -183,7 +187,12 @@ mod tests {
         std::fs::write(&file, r#"{"image": "small", "with": ["--env", "A=1"]}"#).unwrap();
         let agent = read(file.to_str().unwrap()).unwrap();
         assert_eq!((agent.lots[0].called.as_str(), agent.image.as_str(), agent.lots[0].steps.len()), ("mine", "small", 0));
-        for with in [r#"["--allow", "localhost:5432"]"#, r#"["--request", "GET 127.0.0.1:80/x"]"#] {
+        for with in [
+            r#"["--allow", "localhost:5432"]"#,
+            r#"["--request", "GET 127.0.0.1:80/x"]"#,
+            r#"["--ask", "--answer", "yes host 127.0.0.1:80"]"#,
+            r#"["--ask", "--answer", "yes request * localhost/x"]"#,
+        ] {
             std::fs::write(&file, format!(r#"{{"image": "small", "with": {with}}}"#)).unwrap();
             assert!(read(file.to_str().unwrap()).unwrap_err().contains("this machine itself"), "{with}");
         }

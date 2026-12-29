@@ -147,8 +147,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
       without TO to what the box holds now, and without both since it was put up. An empty folder that
       it made in its work, and a folder that it removed there, is named with a / at its end
   cardboard diff NAME [FROM [TO]]
-      the same for the box's work, as a patch: in your folder, `cardboard diff NAME | git apply` or
-      `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
+      the same for the box's work, as a patch: in your folder, `cardboard diff NAME | git apply -p1`
+      or `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
       error: files that are not text, and folders that hold nothing. Needs diff
   cardboard take NAME [FROM [TO]] [--to DIR]
       write the box's work into your folder: what `changed` lists of the work is written or deleted
@@ -1014,6 +1014,9 @@ fn run(words: &[String]) -> Result<i32, String> {
                     })?;
                 }
                 let _ = std::io::stdout().lock().write_all(&out);
+                if plain && !out.is_empty() {
+                    eprintln!("your folder is not the top of its repository: apply this in it with `git apply -p1`");
+                }
                 if of_git > 0 {
                     eprintln!(
                         "{} of git's own changed too, in .git, which no patch carries: `cardboard take` brings what was \

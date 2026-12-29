@@ -280,8 +280,11 @@ fn a_folder_that_a_box_made_or_removed_is_listed_and_taken_out_with_its_work() {
 fn a_patch_out_of_a_box_is_applied_by_git_at_the_top_of_a_repository_and_below_it() {
     let dir = base("patched");
     let repo = dir.join("project");
-    fs::create_dir_all(repo.join("sub")).unwrap();
-    fs::write(repo.join("sub/said"), "one\n").unwrap();
+    // The folder below the top holds one of its own name, whose files git takes for its own without `-p1`.
+    for file in ["sub/said", "sub/sub/said"] {
+        fs::create_dir_all(repo.join(file).parent().unwrap()).unwrap();
+        fs::write(repo.join(file), "one\n").unwrap();
+    }
     let git = |at: &Path, line: &str| {
         let whole = format!("export GIT_CONFIG_GLOBAL=/dev/null; {line}");
         let o = Command::new("sh").args(["-c", &whole]).current_dir(at).output().unwrap();
@@ -289,7 +292,7 @@ fn a_patch_out_of_a_box_is_applied_by_git_at_the_top_of_a_repository_and_below_i
         out(&o)
     };
     git(&repo, "git init -q . && git add -A && git -c user.name=x -c user.email=x commit -qm one");
-    for (name, at, file) in [("top", repo.clone(), "sub/said"), ("below", repo.join("sub"), "said")] {
+    for (name, at, file) in [("top", repo.clone(), "sub/said"), ("below", repo.join("sub"), "sub/said")] {
         assert!(cardboard(&dir, &["make", name, "--of", at.to_str().unwrap()]).status.success());
         let commits = "git -c user.name=x -c user.email=x commit -qam two";
         let line = format!("echo two >> {file}; echo new > new; test {name} = below || {commits}");
@@ -297,7 +300,8 @@ fn a_patch_out_of_a_box_is_applied_by_git_at_the_top_of_a_repository_and_below_i
         let o = cardboard(&dir, &["diff", name]);
         assert_eq!(err(&o).contains("of git's own changed too, in .git"), name == "top", "{}", err(&o));
         fs::write(dir.join("patch"), &o.stdout).unwrap();
-        git(&at, &format!("git apply '{}'", dir.join("patch").display()));
+        assert_eq!(err(&o).contains("apply this in it with `git apply -p1`"), name == "below", "{}", err(&o));
+        git(&at, &format!("git apply -p1 '{}'", dir.join("patch").display()));
         assert_eq!(fs::read_to_string(at.join(file)).unwrap(), "one\ntwo\n", "{name}");
         assert_eq!(fs::read_to_string(at.join("new")).unwrap(), "new\n", "{name}");
         git(&repo, "git checkout -q . && git clean -qfd");
