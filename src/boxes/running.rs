@@ -90,7 +90,8 @@ pub(super) fn begins(
 ) -> Result<Begun, String> {
     let id = crate::kept::hash((name, std::process::id(), store::moment()))[..8].to_string();
     let names: Vec<&str> = room.env.iter().map(|(name, _)| name.as_str()).collect();
-    let mut line = json!({"id": id, "words": command, "env": names, "ask": room.ask.then_some(true)});
+    let called = std::env::var(CALLED).ok();
+    let mut line = json!({"id": id, "called": called, "words": command, "env": names, "ask": room.ask.then_some(true)});
     if joined {
         line["joined"] = json!(true);
     } else {
@@ -202,21 +203,63 @@ pub(super) fn running_already(name: &str) -> String {
     )
 }
 
-/// `cardboard start NAME ...`: a command in the box that goes on when this program has ended.
-pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
+/// Set for the `cardboard in` of a command that was started under a name of its own: the name.
+const CALLED: &str = "CARDBOARD_CALLED";
+
+/// A file of a command that was started under a name of its own: what it `said`, the `pid` of the program that runs it,
+/// `up`, which holds something until it runs beside others, and `lock`, which whoever starts it holds meanwhile.
+fn of_called(dir: &Path, called: &str, file: &str) -> PathBuf {
+    dir.join("called").join(format!("{called}.{file}"))
+}
+
+/// The program that runs such a command, while it does.
+fn runs_called(dir: &Path, called: &str) -> Option<u32> {
+    sandbox::Stand::still(&dir.join("called"), &format!("{called}.pid")).first().copied()
+}
+
+/// The names of the commands that were started under one and still run.
+pub(super) fn called_now(dir: &Path) -> Vec<String> {
+    let files = fs::read_dir(dir.join("called")).into_iter().flatten().flatten();
+    let names = files.filter_map(|file| file.file_name().to_str()?.strip_suffix(".pid").map(String::from));
+    let mut now: Vec<String> = names.filter(|called| runs_called(dir, called).is_some()).collect();
+    now.sort();
+    now
+}
+
+/// `cardboard start NAME ...`: a command in the box that goes on when this program has ended. One that is `called`
+/// something joins what the box runs already, where it runs something.
+pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Option<i32>, String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let found = found(name)?;
-    if runs(&found.dir).is_some() {
+    let mut _starting = None;
+    if let Some(called) = called {
+        store::named("a command", called)?;
+        fs::create_dir_all(found.dir.join("called")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
+        let lock = fs::File::create(of_called(&found.dir, called, "lock")).map_err(|e| format!("{called}: {e}"))?;
+        if !taken(&lock) {
+            return Err(format!("a command called {called} is being started in {name} at this moment"));
+        }
+        _starting = Some(lock);
+        if runs_called(&found.dir, called).is_some() {
+            return Err(format!("{name} runs a command called {called} already: `cardboard stop {name} {called}` ends it"));
+        }
+        fs::write(of_called(&found.dir, called, "up"), "not yet").map_err(|e| format!("{called}: {e}"))?;
+    } else if runs(&found.dir).is_some() {
         return Err(running_already(name));
     }
-    let said = found.dir.join("said");
+    let said = called.map_or(found.dir.join("said"), |called| of_called(&found.dir, called, "said"));
     let _ = fs::remove_file(&said);
     let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
     let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
     let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
     let mut c = Command::new(me);
-    c.arg("in").arg(name).args(words).env(STARTED, "1").stdin(Stdio::null()).stdout(out).stderr(err);
+    c.arg("in").arg(name).args(words).stdin(Stdio::null()).stdout(out).stderr(err);
+    c.env_remove(STARTED).env_remove(CALLED);
+    match called {
+        Some(called) => c.env(CALLED, called),
+        None => c.env(STARTED, "1"),
+    };
     // SAFETY: one call that is allowed between fork and exec.
     unsafe {
         c.pre_exec(|| {
@@ -226,12 +269,25 @@ pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
     }
     let mut child = c.spawn().map_err(|e| format!("starting the command: {e}"))?;
     let its = child.id().to_string();
+    if let Some(called) = called
+        && let Err(e) = fs::write(of_called(&found.dir, called, "pid"), sandbox::Stand::known(child.id()))
+    {
+        // SAFETY: a signal to this process's own child, which it has not waited for.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        return Err(format!("{}: {e}", found.dir.display()));
+    }
+    let joins = || called.is_some_and(|called| fs::read(of_called(&found.dir, called, "up")).is_ok_and(|up| up.is_empty()));
     let held_by_it = || fs::read_to_string(found.dir.join("pid")).is_ok_and(|pid| pid.trim() == its);
     loop {
-        if runs(&found.dir).is_some() && held_by_it() {
+        let up = joins();
+        if up {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let over = child.try_wait().map_err(|e| format!("the command that was started: {e}"))?;
+        if over.is_none() && (up || runs(&found.dir).is_some() && held_by_it()) {
             return Ok(None);
         }
-        if let Some(ended) = child.try_wait().map_err(|e| format!("the command that was started: {e}"))? {
+        if let Some(ended) = over {
             return Ok(Some(ended.code().unwrap_or(1)));
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -243,15 +299,56 @@ pub fn running(name: &str) -> Result<bool, String> {
     Ok(runs(&found(name)?.dir).is_some())
 }
 
+/// Whether what `said` shows may still become more.
+pub fn goes_on(name: &str, called: Option<&str>) -> Result<bool, String> {
+    match called {
+        Some(called) => Ok(runs_called(&found(name)?.dir, called).is_some()),
+        None => running(name),
+    }
+}
+
 /// The file that keeps what a command that was started with `cardboard start` has said.
-pub fn said(name: &str) -> Result<PathBuf, String> {
-    let said = found(name)?.dir.join("said");
+pub fn said(name: &str, called: Option<&str>) -> Result<PathBuf, String> {
+    let dir = found(name)?.dir;
+    if let Some(called) = called {
+        store::named("a command", called)?;
+        let said = of_called(&dir, called, "said");
+        return said.exists().then_some(said).ok_or(format!(
+            "nothing called {called} was started in {name}: `cardboard start {name} --called {called} -- COMMAND` does that"
+        ));
+    }
+    let said = dir.join("said");
     match said.exists() {
         true => Ok(said),
         false => Err(format!(
             "nothing was started in {name}: `cardboard start {name} -- COMMAND` starts a command and keeps what it says"
         )),
     }
+}
+
+/// Ends one command that was started under a name of its own, and leaves what else the box runs: whether it ran.
+pub fn stop_called(name: &str, called: &str) -> Result<bool, String> {
+    store::named("a command", called)?;
+    let found = found(name)?;
+    let Some(pid) = runs_called(&found.dir, called) else { return said(name, Some(called)).map(|_| false) };
+    let first = fs::read_to_string(found.dir.join("pid")).is_ok_and(|first| first.trim() == pid.to_string());
+    if first && runs(&found.dir).is_some() {
+        return Err(format!(
+            "{called} was started first, and whatever {name} runs ends with it: `cardboard stop {name}` ends all of it"
+        ));
+    }
+    for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
+        // SAFETY: a signal to a process that was found a moment ago to be the one that is meant.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        let began = std::time::Instant::now();
+        while began.elapsed() < std::time::Duration::from_secs(seconds) {
+            if runs_called(&found.dir, called).is_none() {
+                return Ok(true);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    Err(format!("{called} in {name} was told to end twice and has not ended"))
 }
 
 /// `cardboard stop NAME`: ends the command a box is running, however it was started.
@@ -366,10 +463,14 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             if std::env::var_os(STARTED).is_some() {
                 return Err(running_already(name));
             }
+            let up = std::env::var(CALLED)
+                .ok()
+                .map(|called| fs::OpenOptions::new().write(true).open(of_called(&dir, &called, "up")));
+            let up = up.transpose().map_err(|e| format!("{name}: {e}"))?;
             let begun = begins(&dir, name, room, None, command, true, false)?;
             let start = made.start();
             let joined = match alone {
-                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command, room.seconds),
+                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command, room.seconds, up),
                 true => {
                     let tools: Vec<PathBuf> = fs::read_to_string(dir.join("tools"))
                         .ok()
@@ -380,7 +481,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                         Place { layers: &[], tools, env, root: None, system: None, work, start: None, home: &[], alone };
                     let shell = ["sh".to_string()];
                     let command = if command.is_empty() { &shell[..] } else { command };
-                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds)
+                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds, up)
                 }
             }
             .map_err(|e| format!("joining {name}: {e}"));

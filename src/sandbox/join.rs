@@ -179,7 +179,8 @@ fn plain(filter: &[super::filter::Step]) -> std::io::Result<()> {
     super::filter::put_on(filter)
 }
 
-/// The command this process started in a sandbox it joined, by its number, and how many stops have come.
+/// The command this process started in a sandbox it joined, by its number, or less than none for its whole group, and
+/// how many stops have come.
 static JOINED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static STOPS: AtomicUsize = AtomicUsize::new(0);
 
@@ -187,8 +188,8 @@ static STOPS: AtomicUsize = AtomicUsize::new(0);
 extern "C" fn pass_on(signal: libc::c_int) {
     let command = JOINED.load(Ordering::Relaxed);
     let again = STOPS.fetch_add(1, Ordering::Relaxed) > 0;
-    if command > 0 {
-        // SAFETY: kill is allowed in a signal handler, and the number is this process's own child's.
+    if command != 0 {
+        // SAFETY: kill is allowed in a signal handler, and the number is this process's own child's, or its group's.
         unsafe { libc::kill(command, if again { libc::SIGKILL } else { signal }) };
     }
 }
@@ -210,8 +211,9 @@ static OVER_TIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 extern "C" fn time_is_over(_: libc::c_int) {
     let command = JOINED.load(Ordering::Relaxed);
     let again = OVER_TIME.swap(true, Ordering::Relaxed);
-    if command > 0 {
-        // SAFETY: kill and alarm are allowed in a signal handler, and the number is this process's own child's.
+    if command != 0 {
+        // SAFETY: kill and alarm are allowed in a signal handler, and the number is this process's own child's, or its
+        // group's.
         unsafe {
             libc::kill(command, if again { libc::SIGKILL } else { libc::SIGTERM });
             libc::alarm(super::TO_END as libc::c_uint / 1000);
@@ -266,6 +268,7 @@ pub fn join(
     env: &[(String, String)],
     command: &[String],
     seconds: Option<u64>,
+    up: Option<File>,
 ) -> Result<Joined, String> {
     super::keep_files_back();
     let (program, args) = command.split_first().ok_or("no command")?;
@@ -330,6 +333,10 @@ pub fn join(
         }
     };
     time(child.id(), seconds);
+    if let Some(up) = &up {
+        JOINED.store(-(child.id() as i32), Ordering::Relaxed);
+        let _ = up.set_len(0);
+    }
     let handler = pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
     // SAFETY: the handler only sends a signal to a process by its number.
     unsafe {
@@ -346,7 +353,20 @@ pub fn join(
             status => break status,
         }
     };
+    if up.is_some() {
+        let told = || STOPS.load(Ordering::Relaxed) > 0 || OVER_TIME.load(Ordering::Relaxed);
+        let (began, most) = (Instant::now(), Duration::from_millis(super::TO_END as u64));
+        // SAFETY: asks whether anything is left in the group that this process's own child began.
+        let left = || unsafe { libc::kill(-(child.id() as libc::pid_t), 0) } == 0;
+        while told() && STOPS.load(Ordering::Relaxed) < 2 && left() && began.elapsed() < most {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     let over_time = timed();
+    if up.is_some() {
+        // SAFETY: a signal to the group that this process's own child began, which is its number until the last of it ends.
+        unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    }
     drop(terminal);
     let status = status.map_err(during("waiting for the command"))?;
     let over_memory = limit.filter(|_| stopped_for_memory(&events) > before).map(|bytes| bytes >> 20);

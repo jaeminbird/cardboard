@@ -127,16 +127,18 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       the box's. What none names is asked of you. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env and --seconds. It ends when the first command does
-  cardboard start NAME [OPTIONS] [-- COMMAND [ARG]...]
+  cardboard start NAME [--called WORD] [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and do not wait for it: a server, a long build, or `sleep infinity` to keep
       a box standing for the commands that join it. The options are those of `in`. It reads nothing, what
       it says is kept, and it goes on when this terminal is closed. What could not be started, or was
-      over at once, is said here with its exit code
-  cardboard said NAME [--last N] [--follow]
+      over at once, is said here with its exit code. With --called it has a name of its own and joins what
+      the box runs already: a database, a server and an agent in one box, which ends with the first of them
+  cardboard said NAME [WORD] [--last N] [--follow]
       what the command that was started has said so far, or the last N lines of it. With --follow, also
       what it says from then on, as it says it, until the box's command is over
-  cardboard stop NAME
-      end the command the box is running, however it was started: it is told to end and has ten seconds
+  cardboard stop NAME [WORD]
+      end the command the box is running, however it was started, and all beside it: it is told to end and
+      has ten seconds. With the WORD that a command was started under, that one alone
   cardboard mark NAME [WORDS]...
       seal what the box wrote since its last mark, as a layer that is never written to again. A rename:
       nothing is copied. Prints NAME@N
@@ -1216,13 +1218,21 @@ fn run(words: &[String]) -> Result<i32, String> {
         }
         "start" if rest.first().is_some_and(|name| !name.starts_with('-')) => {
             let name = &rest[0];
-            match boxes::start(name, &rest[1..])? {
+            let (mut called, mut words) = (None, rest[1..].to_vec());
+            let options = words.iter().position(|word| word == "--").unwrap_or(words.len());
+            if let Some(at) = words[..options].iter().position(|word| word == "--called") {
+                let word = words.get(at + 1).filter(|word| *word != "--").ok_or("--called needs a name for the command")?;
+                called = Some(word.clone());
+                words.drain(at..at + 2);
+            }
+            let called = called.as_deref();
+            match boxes::start(name, called, &words)? {
                 None => {
-                    say(&format!("started: {name}"));
+                    say(&format!("started: {name}{}", called.map_or(String::new(), |called| format!(" {called}"))));
                     Ok(0)
                 }
                 Some(code) => {
-                    let said = boxes::said(name).and_then(|said| std::fs::read(&said).map_err(|e| e.to_string()))?;
+                    let said = boxes::said(name, called).and_then(|said| std::fs::read(&said).map_err(|e| e.to_string()))?;
                     let _ = std::io::stderr().write_all(&said);
                     if code == 0 {
                         eprintln!("the command in {name} is over already");
@@ -1232,8 +1242,8 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
         }
         "said" if !rest.is_empty() => {
-            let how = "cardboard said NAME [--last N] [--follow]";
-            let (mut name, mut last, mut follow) = (None, None, false);
+            let how = "cardboard said NAME [WORD] [--last N] [--follow]";
+            let (mut name, mut called, mut last, mut follow) = (None, None, None, false);
             let mut words = rest.iter();
             while let Some(w) = words.next() {
                 match w.as_str() {
@@ -1243,11 +1253,12 @@ fn run(words: &[String]) -> Result<i32, String> {
                     }
                     "--follow" => follow = true,
                     _ if !w.starts_with('-') && name.is_none() => name = Some(w),
+                    _ if !w.starts_with('-') && called.is_none() => called = Some(w.as_str()),
                     _ => return Err(format!("don't know `{w}`: {how}")),
                 }
             }
             let name = name.ok_or(format!("name the box: {how}"))?;
-            let file = boxes::said(name)?;
+            let file = boxes::said(name, called)?;
             let mut more = std::fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let mut said = vec![];
             std::io::Read::read_to_end(&mut more, &mut said).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -1263,7 +1274,7 @@ fn run(words: &[String]) -> Result<i32, String> {
             let _ = out.write_all(&said[from..]).and_then(|()| out.flush());
             if follow {
                 loop {
-                    let running = boxes::running(name)?;
+                    let running = boxes::goes_on(name, called)?;
                     let mut some = vec![];
                     let _ = std::io::Read::read_to_end(&mut more, &mut some);
                     let another = |one: std::fs::Metadata, other: std::fs::Metadata| {
@@ -1292,6 +1303,14 @@ fn run(words: &[String]) -> Result<i32, String> {
             match boxes::stop(name)? {
                 true => say(&format!("stopped: {name}")),
                 false => eprintln!("{name} was running no command"),
+            }
+            Ok(0)
+        }
+        "stop" if rest.len() == 2 => {
+            let (name, called) = (&rest[0], &rest[1]);
+            match boxes::stop_called(name, called)? {
+                true => say(&format!("stopped: {name} {called}")),
+                false => eprintln!("{name} was running nothing called {called}"),
             }
             Ok(0)
         }

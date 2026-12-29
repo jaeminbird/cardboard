@@ -9,7 +9,7 @@ pub fn usage(found: &Found) -> Option<serde_json::Value> {
     let uses = sandbox::uses(&group).ok()?;
     let note = found.dir.join("cgroup");
     let most = |of| sandbox::bound(&note, of).filter(|most| *most != sandbox::NO_LIMIT);
-    let tops = ["files", "home", "tmp", "said", "system/top"].map(|part| found.dir.join(part));
+    let tops = ["files", "home", "tmp", "said", "called", "system/top"].map(|part| found.dir.join(part));
     Some(json!({
         "name": found.name,
         "memory_mb": uses.memory >> 20, "of_memory_mb": most(sandbox::Bound::Memory),

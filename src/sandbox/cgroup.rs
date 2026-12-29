@@ -384,13 +384,13 @@ impl Stand {
     }
 
     /// A process as it is known again: its number, and when it began.
-    fn known(pid: u32) -> String {
+    pub fn known(pid: u32) -> String {
         let began = One::of(pid).map_or(0, |one| one.began);
         format!("{pid} {began}")
     }
 
     /// Which of the processes that were written down in a file have not ended.
-    fn still(dir: &Path, file: &str) -> Vec<u32> {
+    pub fn still(dir: &Path, file: &str) -> Vec<u32> {
         let known = fs::read_to_string(dir.join(file)).unwrap_or_default();
         let ones = known.lines().filter_map(|line| line.split_once(' ')).filter_map(|(pid, began)| {
             let (one, began) = (One::of(pid.parse().ok()?)?, began.trim().parse::<u64>().ok()?);
