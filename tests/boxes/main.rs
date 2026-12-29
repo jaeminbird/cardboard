@@ -51,9 +51,13 @@ fn err(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
+fn dir_of(test: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test)
+}
+
 /// A folder of this test's own with a folder to work on and the files of an image: a Linux that holds one program.
 fn base(test: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
+    let dir = dir_of(test);
     let _ = Command::new("chmod").args(["-R", "u+rwX", "--"]).arg(&dir).output();
     let _ = fs::remove_dir_all(&dir);
     for folder in ["repo", "linux/bin", "linux/etc", "linux/usr/bin"] {

@@ -543,6 +543,22 @@ fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
     let (text, code) = said(&["make", "other", "--agent", file]);
     assert!(code == Some(0) && text.contains("other: the helper itself"), "{text}");
     assert_eq!(inside(&dir, "other", &[], &["/bin/probe", "read", "/usr/bin/helper"]).0, "changed");
+    // Two at once, neither of which finds it installed: both boxes have it, and one image of the two may go.
+    fs::write(&helper, fs::read_to_string(&helper).unwrap().replace("changed", "at once")).unwrap();
+    std::thread::scope(|both| {
+        let make = |name: &'static str| both.spawn(move || cardboard(&dir_of("agent"), &["make", name, "--agent", file]));
+        for made in [make("one"), make("two")].map(|made| made.join().unwrap()) {
+            assert!(made.status.success(), "{}", err(&made));
+        }
+    });
+    for name in ["one", "two"] {
+        assert_eq!(inside(&dir, name, &[], &["/bin/probe", "read", "/usr/bin/helper"]).0, "at once");
+    }
+    assert!(!said(&["list"]).0.contains("installing-"), "{}", said(&["list"]).0);
+    assert_eq!(said(&["drop", "one", "two"]).1, Some(0));
+    // What can't be is said before anything is installed.
+    let (text, code) = said(&["make", "c", "--agent", file, "--fresh", "--of", "/no/such/folder"]);
+    assert!(code == Some(4) && text.contains("--of /no/such/folder") && !text.contains("the helper itself"), "{text}");
     let (text, code) = said(&["make", "c", "--fresh"]);
     assert!(code == Some(4) && text.contains("--fresh installs an agent anew: name it with --agent"), "{text}");
     assert_eq!(said(&["drop", "anew", "other"]).1, Some(0));

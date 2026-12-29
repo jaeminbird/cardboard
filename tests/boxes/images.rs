@@ -349,6 +349,34 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
         ("one".into(), "three".into())
     );
 
+    // A login that a box deleted does not come back by an image that has no home folder in it.
+    fine(&["make", "e", "--image", "whole"]);
+    assert_eq!(probe("e", &["read", "/home/user/token"]), "a login");
+    let made = fine(&["image", "add", "clean", "--from-box", "e"]);
+    assert!(made.contains("is not in the image; --with-home puts it there"), "{made}");
+    fine(&["make", "f", "--image", "clean"]);
+    assert_eq!(
+        (probe("f", &["there", "/home/user/token"]), probe("f", &["read", "/usr/bin/second"])),
+        ("false".into(), "two".into())
+    );
+    // While a box is being put up on an image, none is removed; and a name is given to one image at a time.
+    let locked = |at: &str, words: &[&str]| {
+        let mut c = Command::new("flock");
+        c.args(["--shared", "--no-fork", at]).arg(&built().0).args(words);
+        let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
+        (err(&o), o.status.code())
+    };
+    let images = dir.join("data/cardboard/images");
+    let (text, code) = locked(images.join(".lock").to_str().unwrap(), &["image", "drop", "clean"]);
+    assert!(code == Some(4) && text.contains("a box is being put up on an image at this moment"), "{text}");
+    fs::create_dir(images.join("claimed")).unwrap();
+    let (text, code) = locked(images.join("claimed").to_str().unwrap(), &["image", "add", "claimed", "--from-box", "e"]);
+    assert!(code == Some(4) && text.contains("an image called claimed is being taken in at this moment"), "{text}");
+    fine(&["image", "add", "claimed", "--from-box", "e"]);
+    fine(&["drop", "e", "f"]);
+    fine(&["image", "drop", "clean"]);
+    fine(&["image", "drop", "claimed"]);
+
     // An image that another stands on stays, as one that a box stands on does. The last one to go takes the layers.
     for (words, why) in [
         (vec!["image", "drop", "small"], "2 images stand on the image small: ready, whole; drop them first"),

@@ -42,6 +42,8 @@ pub struct Installed {
     pub called: String,
     /// The image it was installed on and every step, as one text: the same text is the same installing.
     pub how: String,
+    /// When, in thousandths of a second since 1970, by which the latest is told.
+    pub when: u64,
 }
 
 /// Where a part is kept, by the letters and digits of its checksum.
@@ -78,12 +80,13 @@ pub fn layers(name: &str) -> Result<Vec<PathBuf>, String> {
 }
 
 /// What a box's home folder stands on with this image, the lowest first: nothing, but for one that was made of a
-/// box with what its home folder held.
+/// box with what its home folder held, which is what the image below has there too.
 pub fn home(name: &str) -> Result<Vec<PathBuf>, String> {
     let image = found(name)?;
-    let Some(over) = &image.over else { return Ok(vec![]) };
-    let own = if image.home { of_the_box(&image, "home")? } else { vec![] };
-    Ok([home(over)?, own].concat())
+    match &image.over {
+        Some(over) if image.home => Ok([home(over)?, of_the_box(&image, "home")?].concat()),
+        _ => Ok(vec![]),
+    }
 }
 
 /// What the layers of the box that an image was made of hold of one part of a box.
@@ -92,43 +95,70 @@ fn of_the_box(image: &Image, part: &str) -> Result<Vec<PathBuf>, String> {
     Ok(image.sealed.iter().map(|id| layers.join(id).join(part)).filter(|at| at.is_dir()).collect())
 }
 
-/// Takes in an image that lies over another and stands on layers that are in the store already.
-pub fn over(image: Image) -> Result<(), String> {
-    let dir = at(&image.name)?;
-    if dir.join("image.json").exists() {
-        return Err(there_already(&image.name));
-    }
-    store::remove(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let text = serde_json::to_vec(&image).map_err(|e| e.to_string())?;
-    let (new, file) = (dir.join("image.json.new"), dir.join("image.json"));
-    fs::write(&new, text).and_then(|()| fs::rename(&new, &file)).map_err(|e| format!("{}: {e}", file.display()))
+/// A name that an image is about to have, held by whoever makes that image: nobody else is given it meanwhile.
+pub struct Claimed {
+    pub name: String,
+    dir: PathBuf,
+    _held: fs::File,
 }
 
-fn there_already(name: &str) -> String {
-    format!("there is an image called {name} already; `cardboard image drop {name}` removes it")
+impl Claimed {
+    /// Writes down what the image is, whole or not at all. From then on it is there.
+    pub fn is(&self, image: &Image) -> Result<(), String> {
+        let text = serde_json::to_vec(image).map_err(|e| e.to_string())?;
+        let (new, file) = (self.dir.join("image.json.new"), self.dir.join("image.json"));
+        fs::write(&new, text).and_then(|()| fs::rename(&new, &file)).map_err(|e| format!("{}: {e}", file.display()))
+    }
 }
 
-/// Whether a name can be given to an image: it is one, and no image has it.
-pub fn free(name: &str) -> Result<(), String> {
-    match at(name)?.join("image.json").exists() {
-        true => Err(there_already(name)),
-        false => Ok(()),
+/// Claims a name for an image that no image has and nobody is making one under, with an empty folder for it.
+pub fn claimed(name: &str) -> Result<Claimed, String> {
+    let dir = at(name)?;
+    let there = || dir.join("image.json").exists();
+    let already = format!("there is an image called {name} already; `cardboard image drop {name}` removes it");
+    if there() {
+        return Err(already);
     }
+    let Some(held) = store::held(&dir)? else {
+        return Err(format!("an image called {name} is being taken in at this moment; try again once it is there"));
+    };
+    if there() {
+        return Err(already);
+    }
+    for left in fs::read_dir(&dir).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        if left.is_dir() { store::remove(&left) } else { drop_file(&left) }
+    }
+    Ok(Claimed { name: name.to_string(), dir, _held: held })
+}
+
+/// Held by whoever puts a box up on an image, from when it is known to be there until the box is written down: no
+/// image is removed meanwhile.
+pub fn standing() -> Result<fs::File, String> {
+    locked("images", false)?.ok_or("the images could not be held".to_string())
 }
 
 /// The image in which an agent was installed in just this way, the latest where there are several.
 pub fn installed(how: &str) -> Result<Option<Image>, String> {
     let same = |image: &Image| image.agent.as_ref().is_some_and(|agent| agent.how == how);
-    Ok(all()?.into_iter().filter(same).max_by(|one, other| one.made.cmp(&other.made)))
+    Ok(all()?.into_iter().filter(same).max_by_key(|image| image.agent.as_ref().map(|agent| agent.when)))
 }
 
-/// A name for an image with this agent that no image has.
-pub fn for_agent(called: &str) -> Result<String, String> {
+/// Removes the images in which an agent was installed in the same way before, but for those something stands on.
+pub fn supersedes(agent: &Installed) -> Result<(), String> {
+    for image in all()? {
+        if image.agent.is_some_and(|other| other.how == agent.how && other.when < agent.when) {
+            let _ = drop(&image.name);
+        }
+    }
+    Ok(())
+}
+
+/// Claims a name for an image with this agent.
+pub fn claimed_for_agent(called: &str) -> Result<Claimed, String> {
     let plain = |c: char| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' };
     let first: String = format!("agent-{called}").chars().map(plain).take(90).collect();
     let mut names = std::iter::once(first.clone()).chain((2..1000).map(|n| format!("{first}.{n}")));
-    names.find(|name| free(name).is_ok()).ok_or(format!("a thousand images are called {first}"))
+    names.find_map(|name| claimed(&name).ok()).ok_or(format!("no name could be had for an image: {first} is taken"))
 }
 
 /// What is known of an image besides its files: its checksum and what it says of itself, where it was fetched.
@@ -137,9 +167,8 @@ type Known = (Option<String>, crate::fetch::Settings);
 /// Takes an image in under a name: makes its folder, fills it with `fill`, gives the files their owner's write bit,
 /// and writes down what it is.
 fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Known, String>) -> Result<(), String> {
-    let dir = at(name)?;
-    free(name)?;
-    store::remove(&dir);
+    let claimed = claimed(name)?;
+    let dir = claimed.dir.clone();
     let files = dir.join("files");
     fs::create_dir_all(&files).map_err(|e| format!("{}: {e}", files.display()))?;
     let whole = fill(&files).and_then(|known| {
@@ -159,9 +188,7 @@ fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Known, String
     };
     let made = store::now();
     let (name, from) = (name.to_string(), from.to_string());
-    let image = Image { name, from, made, checksum, settings, ..Image::default() };
-    let text = serde_json::to_vec(&image).map_err(|e| e.to_string())?;
-    fs::write(dir.join("image.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
+    claimed.is(&Image { name, from, made, checksum, settings, ..Image::default() })
 }
 
 /// Takes an image in from a folder, or from an archive, or from an archive on standard input (`-`).
@@ -185,11 +212,9 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
 
 /// Fetches an image by its name from its registry.
 pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> Result<(), String> {
-    let dir = at(name)?;
-    free(name)?;
-    store::remove(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let fetching = parts_locked(false)?;
+    let claimed = claimed(name)?;
+    let dir = claimed.dir.clone();
+    let fetching = locked("parts", false)?;
     let taken = crate::fetch::listed(reference, &dir).and_then(|mut listed| {
         listed.parts = once(std::mem::take(&mut listed.parts));
         let next = std::sync::atomic::AtomicUsize::new(0);
@@ -234,8 +259,7 @@ pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> 
             return Err(format!("{as_given} was not taken in as {name}: {e}"));
         }
     };
-    let text = serde_json::to_vec(&image).map_err(|e| e.to_string())?;
-    fs::write(dir.join("image.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
+    claimed.is(&image)
 }
 
 /// Each part once.
@@ -244,10 +268,10 @@ fn once(parts: Vec<crate::fetch::Part>) -> Vec<crate::fetch::Part> {
     parts.iter().enumerate().filter(|(n, part)| last(*n, &part.named)).map(|(_, part)| part.clone()).collect()
 }
 
-/// The lock on the parts in the store.
-fn parts_locked(alone: bool) -> Result<Option<fs::File>, String> {
+/// The lock on the parts, or on the images, in the store: shared and waited for, or alone where nobody holds it.
+fn locked(of: &str, alone: bool) -> Result<Option<fs::File>, String> {
     use std::os::fd::AsRawFd;
-    let parts = store::home()?.join("parts");
+    let parts = store::home()?.join(of);
     fs::create_dir_all(&parts).map_err(|e| format!("{}: {e}", parts.display()))?;
     let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(parts.join(".lock"));
     let lock = lock.map_err(|e| format!("{}: {e}", parts.display()))?;
@@ -262,7 +286,7 @@ fn parts_locked(alone: bool) -> Result<Option<fs::File>, String> {
 
 /// Clears away the parts that no image is made of, and what a fetching that did not end left behind.
 fn sweep() -> Result<(), String> {
-    let Some(_alone) = parts_locked(true)? else { return Ok(()) };
+    let Some(_alone) = locked("parts", true)? else { return Ok(()) };
     let known: Vec<String> = all()?.into_iter().flat_map(|image| image.parts).collect();
     let parts = store::home()?.join("parts");
     for entry in fs::read_dir(&parts).into_iter().flatten().flatten() {
@@ -419,6 +443,9 @@ pub fn all() -> Result<Vec<Image>, String> {
 /// Removes an image that no box and no other image stands on, and the parts and layers that nothing else is made of.
 pub fn drop(name: &str) -> Result<(), String> {
     found(name)?;
+    let Some(_alone) = locked("images", true)? else {
+        return Err("a box is being put up on an image at this moment, so none was removed; try again once it is up".into());
+    };
     let boxes = crate::boxes::all()?.into_iter().filter(|b| b.made.image.as_deref() == Some(name)).map(|b| b.name);
     let images = all()?.into_iter().filter(|image| image.over.as_deref() == Some(name)).map(|image| image.name);
     for (one, on_it) in [("box", boxes.collect::<Vec<_>>()), ("image", images.collect())] {

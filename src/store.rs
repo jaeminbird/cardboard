@@ -77,6 +77,30 @@ pub fn date(days: i64) -> (i32, u8, u8) {
     ((year_of_era + era * 400 + i64::from(month <= 2)) as i32, month as u8, day as u8)
 }
 
+/// Takes the lock on an open file or folder where nobody holds it, for as long as that stays open.
+pub fn taken(lock: &fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: an open file of the caller's, which is asked for and not waited for.
+    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// A folder that is made where it is not there, and held for as long as what is handed back lives. Nothing where
+/// somebody else holds it.
+pub fn held(folder: &Path) -> Result<Option<fs::File>, String> {
+    use std::os::unix::fs::MetadataExt;
+    let during = |e: std::io::Error| format!("{}: {e}", folder.display());
+    for _ in 0..8 {
+        fs::create_dir_all(folder).map_err(during)?;
+        let Ok(held) = fs::File::open(folder) else { continue };
+        let ours = taken(&held);
+        let same = |one: fs::Metadata, other: fs::Metadata| (one.dev(), one.ino()) == (other.dev(), other.ino());
+        if ours && held.metadata().and_then(|one| Ok(same(one, fs::metadata(folder)?))).unwrap_or(false) {
+            return Ok(Some(held));
+        }
+    }
+    Ok(None)
+}
+
 /// Deletes a folder that may hold what its owner gave no write bit, and what an overlay left unreadable.
 pub fn remove(dir: &Path) {
     if fs::remove_dir_all(dir).is_err() {

@@ -82,9 +82,17 @@ pub(super) fn make_room(found: &mut Found, more: usize) -> Result<(), String> {
         if fits(found, more)? {
             return Ok(());
         }
-        if let Err(e) = lay_together(found, apart) {
-            why = format!(" Its older marks could not be laid together: {e}.");
-            break;
+        match lay_together(found, apart) {
+            Ok(Some(n)) => eprintln!(
+                "{}: its marks up to {n} were laid together as one layer to stand on, since one top lies over no more \
+                 layers than fit into one line. Each of them can still be gone back to",
+                found.name
+            ),
+            Ok(None) => {}
+            Err(e) => {
+                why = format!(" Its older marks could not be laid together: {e}.");
+                break;
+            }
         }
     }
     if fits(found, more)? {
@@ -105,19 +113,11 @@ pub(super) const BEING_MADE: &str = ".making-";
 /// as long as what is handed back lives: whoever clears layers takes a folder of that name that nobody holds for
 /// one whose maker is gone.
 pub(super) fn being_made(id: &str) -> Result<(PathBuf, fs::File), String> {
-    use std::os::unix::fs::MetadataExt;
     let new = store::home()?.join("layers").join(format!("{BEING_MADE}{id}"));
-    let during = |e: std::io::Error| format!("{}: {e}", new.display());
-    for _ in 0..8 {
-        fs::create_dir_all(&new).map_err(during)?;
-        let Ok(held) = fs::File::open(&new) else { continue };
-        let ours = taken(&held);
-        let same = |one: fs::Metadata, other: fs::Metadata| (one.dev(), one.ino()) == (other.dev(), other.ino());
-        if ours && held.metadata().and_then(|one| Ok(same(one, fs::metadata(&new)?))).unwrap_or(false) {
-            return Ok((new, held));
-        }
+    match store::held(&new)? {
+        Some(held) => Ok((new, held)),
+        None => Err(format!("{}: it could not be held while it is made", new.display())),
     }
-    Err(format!("{}: it could not be held while it is made", new.display()))
 }
 
 /// The file in a box's folder that names the layer a mark is moving the box's tops into, from before the first of
@@ -159,10 +159,12 @@ pub(super) fn put_back(dir: &Path, made: &Made) -> Result<(), String> {
 }
 
 /// Lays the marks a box stands on together as one layer, but for the latest `apart`, and notes that layer on the
-/// last mark it holds.
-pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<(), String> {
+/// last mark it holds, which it gives. Nothing where they are together already.
+pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<Option<u32>, String> {
     let chain: Vec<Mark> = found.made.under().into_iter().cloned().collect();
-    let Some(last) = chain.len().checked_sub(apart + 1).filter(|last| chain[*last].whole.is_none()) else { return Ok(()) };
+    let Some(last) = chain.len().checked_sub(apart + 1).filter(|last| chain[*last].whole.is_none()) else {
+        return Ok(None);
+    };
     let whole = chain[..last].iter().rposition(|mark| mark.whole.is_some());
     let apart = chain[whole.map_or(0, |at| at + 1)..=last].iter().map(|mark| mark.layer.clone());
     let ids: Vec<String> = whole.and_then(|at| chain[at].whole.clone()).into_iter().chain(apart).collect();
@@ -204,12 +206,22 @@ pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<(), String
         return Err(e);
     }
     keep(&found.dir, &found.name, "laid_together", json!({"up_to": n, "layers": ids.len(), "layer": id}));
-    eprintln!(
-        "{}: its marks up to {n} were laid together as one layer to stand on, since one top lies over no more layers \
-         than fit into one line. Each of them can still be gone back to",
-        found.name
-    );
-    Ok(())
+    Ok(Some(n))
+}
+
+/// A file in which a box or an image is written down and that can't be read, where there is one. What it stands on is
+/// not known then.
+fn unreadable() -> Result<Option<PathBuf>, String> {
+    let home = store::home()?;
+    for (all, file) in [("boxes", "box.json"), ("images", "image.json")] {
+        for name in store::folders(&home.join(all)) {
+            let at = home.join(all).join(name).join(file);
+            if at.exists() && !fs::read(&at).is_ok_and(|text| serde_json::from_slice::<serde_json::Value>(&text).is_ok()) {
+                return Ok(Some(at));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Clears away the layers that no box and no image stands on, what of a box's own is in those that an image alone
@@ -218,6 +230,10 @@ pub(crate) fn clear_layers() -> Result<(), String> {
     let layers = store::home()?.join("layers");
     {
         let _alone = layers_held(true)?;
+        if let Some(file) = unreadable()? {
+            eprintln!("no layer was cleared away: {} can't be read, so what it stands on is not known", file.display());
+            return Ok(());
+        }
         let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
         let sealing = |b: &Found| fs::read_to_string(b.dir.join(SEALING)).ok().map(|id| id.trim().to_string());
         let of_a_box = |b: &Found| {

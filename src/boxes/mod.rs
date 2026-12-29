@@ -17,6 +17,7 @@ pub(crate) use self::stands::clear_layers;
 use self::stands::*;
 use crate::sandbox::secret::{Rules, Secrets};
 use crate::sandbox::{self, Allow, Cgroups, Limits, Listed, Means, Place, System};
+use crate::store::taken;
 use crate::{asking, image, record, store};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -215,12 +216,6 @@ fn keep(dir: &Path, name: &str, what: &str, line: serde_json::Value) {
     if let Err(e) = record::note(dir, what, line) {
         eprintln!("{name}: this could not be written into its record: {e}");
     }
-}
-
-/// Takes the lock on an open file or folder where nobody holds it, for as long as that stays open.
-fn taken(lock: &fs::File) -> bool {
-    // SAFETY: an open file of the caller's, which is asked for and not waited for.
-    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
 }
 
 /// Whether nobody holds the lock on an open file: it is taken and let go of at once.

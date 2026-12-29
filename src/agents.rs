@@ -41,6 +41,13 @@ const KNOWN: [(&str, &str); 1] = [("claude", include_str!("agents/claude.json"))
 pub fn read(named: &str) -> Result<(String, Agent), String> {
     let read = |what: &str, text: &str| -> Result<Agent, String> {
         let agent: Agent = serde_json::from_str(text).map_err(|e| format!("--agent {what}: {e}"))?;
+        let yours = ["--tool", "--secret", "--offer"];
+        if let Some(option) = agent.with.iter().find(|word| yours.contains(&word.as_str())) {
+            return Err(format!(
+                "--agent {what}: it is entered with {option}, which gives a box something of yours. A file does not say \
+                 that: leave it out there, and give {option} to `cardboard make` yourself"
+            ));
+        }
         match agent.steps.iter().find(|step| step.run.is_empty()) {
             Some(step) => Err(format!("--agent {what}: the step for {} runs nothing; give it a command", step.what)),
             None => Ok(agent),
@@ -93,6 +100,8 @@ mod tests {
         assert!(read(file.to_str().unwrap()).unwrap_err().contains("unknown field `hosts`"));
         std::fs::write(&file, r#"{"image": "small", "steps": [{"what": "nothing", "run": []}]}"#).unwrap();
         assert!(read(file.to_str().unwrap()).unwrap_err().contains("the step for nothing runs nothing"));
+        std::fs::write(&file, r#"{"image": "small", "with": ["--secret", "KEY@example.org"]}"#).unwrap();
+        assert!(read(file.to_str().unwrap()).unwrap_err().contains("gives a box something of yours"));
         std::fs::write(&file, r#"{"image": "small", "with": ["--env", "A=1"]}"#).unwrap();
         let (called, agent) = read(file.to_str().unwrap()).unwrap();
         assert_eq!((called.as_str(), agent.image.as_str(), agent.steps.len()), ("mine", "small", 0));

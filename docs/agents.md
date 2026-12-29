@@ -29,9 +29,10 @@ which is Claude Code.
   besides comes on top, and `cardboard with NAME` says or sets all of it afterwards.
 - **What is installed** is fetched from the hosts it comes from and no other, each thing by a command of its own.
   Nothing of yours is there while that runs: no folder, no variable, no value.
-- **It is installed once.** What was installed is kept as an image, `agent-claude`, and the next box for the same
-  agent stands on it and is there at once. `--fresh` installs it anew, for a later version. `cardboard back NAME 0`
-  brings a box back to having the agent and nothing more.
+- **It is installed once.** What was installed is kept as an image, which `cardboard image list` names, and the next
+  box for the same agent stands on it and is there at once. `--fresh` installs it anew, for a later version, and
+  the image from before goes once no box stands on it. `cardboard back NAME 0` brings a box back to having the
+  agent and nothing more.
 - **You sign in yourself,** in the box, the first time you start the agent. What it is given lies in the box's
   home folder, which is the box's own and goes with its marks and forks.
 - **Who you are to git is not in the box unless you say so.** An agent that commits needs a name and an address,
@@ -53,7 +54,8 @@ Another agent is described by a file, and `--agent ./mine.json` takes it:
 }
 ```
 
-Everything in such a file is done in a box and to a box: it names no file of your machine and runs nothing on it.
+Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
+of yours: a file that says `--tool`, `--secret` or `--offer` is refused, and you give those with `cardboard make`.
 A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
 installing, and is done.
 
@@ -74,10 +76,11 @@ $ cardboard make fix --image with-gcc --of ~/code/app
 ```
 
 - **Nothing is copied.** The image stands on the layers the box had sealed, over the image that box stood on. That
-  one can't be removed while the new one is there.
+  one can't be removed while the new one is there. Only a box with more than eight marks has them laid together as
+  one layer first.
 - **What is in it** is the box's system. The box's work is not, and is deleted with the box. Neither is its home
-  folder, where programs keep their logins and what they remember: `--with-home` puts that in too, and every box
-  on the image then has it.
+  folder, where programs keep their logins and what they remember, nor what the image below has there:
+  `--with-home` puts both in, and every box on the image then has them.
 - **What a box may reach is no part of an image.** No host, limit or value goes with it: those are said with each
   box, and a fork of a box has them.
 - **It stays on this machine.** An image made this way is not written out as an archive and not sent to a registry.
