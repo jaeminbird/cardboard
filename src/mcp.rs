@@ -262,7 +262,8 @@ static TOOLS: [Tool; 22] = [
         name: "box_take",
         title: "Take a box's work out",
         says: "Writes the box's work into its folder, or into another: what was added or changed is written there and \
-               what was deleted is deleted there.",
+               what was deleted is deleted there. Commits come along. What git would run or be set by, such as hooks and \
+               .git/config, is left out and named.",
         takes: &[NAME, FROM, TO, Takes("into", "string", "A folder to write into, in place of the box's own.")],
         needs: &["name"],
     },

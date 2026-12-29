@@ -53,12 +53,14 @@ impl Changes {
     }
 
     /// Called once the work was written into the box's own folder: the copy as it is now is what the folder was
-    /// given, so it is written down anew.
-    pub fn taken(&self) -> Result<(), String> {
-        match &self.record {
-            Some(told) if told.whole => crate::changed::keep(&crate::changed::began(&told.copy)?, &told.record),
-            _ => Ok(()),
-        }
+    /// given, so it is written down anew, but for the paths in `left`, which were not written.
+    pub fn taken(&self, left: &[PathBuf]) -> Result<(), String> {
+        let Some(told) = self.record.as_ref().filter(|told| told.whole) else { return Ok(()) };
+        let stays = |was: &crate::changed::Was| left.contains(&was.path());
+        let mut now = crate::changed::began(&told.copy)?;
+        now.retain(|was| !stays(was));
+        now.extend(crate::changed::kept(&told.record)?.into_iter().filter(stays));
+        crate::changed::keep(&now, &told.record)
     }
 }
 

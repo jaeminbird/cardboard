@@ -816,3 +816,20 @@ fn what_the_starter_of_a_box_has_open_is_not_open_in_the_box() {
     assert_eq!(fs::read_to_string(private.join("file")).unwrap(), "outside\n");
     assert!(cardboard(&dir, &["stop", "a"]).status.success() && cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+/// What this machine has installed and what its user is called is not a box's to know, and the PATH says both.
+#[test]
+fn a_box_is_not_told_the_path_of_whoever_starts_it() {
+    let dir = base("told");
+    let path = format!("/home/somebody/.their-own-tool/bin:{}", std::env::var("PATH").unwrap());
+    let look = "cat /proc/*/environ | tr '\\0' '\\n' | grep -c their-own-tool; echo looked";
+    for options in [&[][..], &["--network"], &["--allow", "example.com"], &["--boundary", "landlock"]] {
+        let mut c = Command::new(&built().0);
+        c.arg("run").args(options).args(["--", "sh", "-c", look]).env("PATH", &path).env("CARDBOARD_CGROUP", "none");
+        let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
+        assert!(out(&o).contains("looked"), "{options:?}: {}", err(&o));
+        if options.first() != Some(&"--boundary") {
+            assert_eq!(out(&o).lines().next(), Some("0"), "{options:?}");
+        }
+    }
+}

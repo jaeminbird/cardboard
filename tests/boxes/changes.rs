@@ -308,3 +308,51 @@ fn a_patch_out_of_a_box_is_applied_by_git_at_the_top_of_a_repository_and_below_i
         assert!(cardboard(&dir, &["drop", name]).status.success());
     }
 }
+
+/// A hook or a setting that a box wrote would run outside it, with the next `git` that is typed there.
+#[test]
+fn what_git_would_run_is_not_taken_out_of_a_box_unasked() {
+    let dir = base("git-settings");
+    for (name, boundary) in [("spaces", &[][..]), ("landlock", &["--boundary", "landlock"])] {
+        let repo = dir.join(name);
+        fs::create_dir(&repo).unwrap();
+        let git = |words: &[&str]| {
+            let mut c = Command::new("git");
+            c.args(["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "init.defaultBranch=main"]).args(words);
+            let o = c.current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+            assert!(o.status.success(), "{words:?}: {}", err(&o));
+            out(&o).trim().to_string()
+        };
+        git(&["init", "-q", "."]);
+        fs::write(repo.join("said"), "one\n").unwrap();
+        git(&["add", "said"]);
+        git(&["commit", "-qm", "first"]);
+        let folder = repo.to_str().unwrap();
+        assert!(cardboard(&dir, &[&["make", name, "--of", folder][..], boundary].concat()).status.success());
+        let ran = dir.join(format!("{name}-ran"));
+        let work = format!(
+            "export GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com
+             echo two > said; git commit -qam second && git branch other && mkdir -p .git/hooks
+             printf '#!/bin/sh\\ntouch {0}\\n' > .git/hooks/post-checkout; chmod +x .git/hooks/post-checkout
+             printf '[core]\\n\\tfsmonitor = \"touch {0}; false\"\\n' >> .git/config",
+            ran.display()
+        );
+        let (said, code) = inside(&dir, name, &[], &["sh", "-c", &work]);
+        assert!(code == Some(0) || !boundary.is_empty(), "{said}");
+        let before = fs::read_to_string(repo.join(".git/config")).unwrap();
+        let o = cardboard(&dir, &["take", name]);
+        assert!(o.status.success(), "{}", err(&o));
+        assert!(err(&o).contains(".git/config, .git/hooks/post-checkout. Look at it first"), "{}", err(&o));
+        assert_eq!(git(&["log", "--format=%s"]), "second\nfirst");
+        assert_eq!((git(&["status", "--short"]), git(&["checkout", "-q", "other"])), (String::new(), String::new()));
+        git(&["checkout", "-q", "main"]);
+        git(&["fsck", "--strict"]);
+        assert!(!ran.exists() && !repo.join(".git/hooks/post-checkout").exists());
+        assert_eq!(fs::read_to_string(repo.join(".git/config")).unwrap(), before);
+        let o = cardboard(&dir, &["take", name, "--git-settings"]);
+        assert!(o.status.success() && !err(&o).contains("left out"), "{}", err(&o));
+        assert!(repo.join(".git/hooks/post-checkout").exists(), "{name}: what was left out is still there to be taken");
+        assert_ne!(fs::read_to_string(repo.join(".git/config")).unwrap(), before);
+        assert!(cardboard(&dir, &["drop", name]).status.success());
+    }
+}

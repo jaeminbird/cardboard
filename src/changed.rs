@@ -125,7 +125,7 @@ pub enum How {
 
 /// One file or link that is not what it was, or a folder for itself: one that was made and holds nothing, which no
 /// file would name, or one that is gone.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Change {
     pub how: How,
     /// That it is a folder.
@@ -135,6 +135,49 @@ pub struct Change {
     /// Where it lies out here as it was, and as it is now.
     pub before: Option<PathBuf>,
     pub after: Option<PathBuf>,
+}
+
+/// Whether a path is in a folder that git keeps, and is none of what holds commits and where the branches stand: git
+/// may run it or be set by it, as hooks and the configuration, and a clone brings none of it either.
+pub fn sets_git(path: &Path) -> bool {
+    const HOLD: [&str; 4] = ["objects", "refs", "logs", "lfs"];
+    const FILES: [&str; 15] = [
+        "HEAD",
+        "ORIG_HEAD",
+        "FETCH_HEAD",
+        "MERGE_HEAD",
+        "MERGE_MSG",
+        "MERGE_MODE",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "AUTO_MERGE",
+        "COMMIT_EDITMSG",
+        "SQUASH_MSG",
+        "description",
+        "index",
+        "packed-refs",
+        "shallow",
+    ];
+    const NEVER: [&str; 9] =
+        ["config", "config.worktree", "hooks", "info", "commondir", "gitdir", "rebase-merge", "rebase-apply", "sequencer"];
+    let parts: Vec<String> = path.iter().map(|part| part.to_string_lossy().to_ascii_lowercase()).collect();
+    let git = |part: &String| part == ".git" || part == "git~1";
+    let Some(at) = parts.iter().position(git) else { return false };
+    let within = &path.iter().collect::<Vec<_>>()[at + 1..];
+    let one_of = |all: &[&str], part: &std::ffi::OsStr| all.iter().any(|name| part == *name);
+    let holds = match within {
+        [] => false,
+        _ if parts[at + 1..].iter().any(git) => false,
+        [file] => one_of(&FILES, file) || one_of(&HOLD, file),
+        [folder, ..] if one_of(&HOLD, folder) => true,
+        [info, file] if *info == "info" => *file == "exclude" || *file == "sparse-checkout",
+        [of_another, .., file] if *of_another == "modules" || *of_another == "worktrees" => {
+            let never = parts[at + 2..].iter().any(|part| NEVER.contains(&part.as_str()));
+            !never && (one_of(&FILES, file) || within[1..].iter().any(|part| one_of(&HOLD, part)))
+        }
+        _ => false,
+    };
+    !holds
 }
 
 /// Whether two files or links hold the same: the same kind, and the same bytes or the same place they lead to.
@@ -249,7 +292,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 impl Was {
-    fn path(&self) -> PathBuf {
+    pub fn path(&self) -> PathBuf {
         use std::os::unix::ffi::OsStringExt;
         let Some(hex) = &self.bytes else { return PathBuf::from(&self.path) };
         let byte = |at: usize| u8::from_str_radix(hex.get(at * 2..at * 2 + 2)?, 16).ok();
@@ -1279,6 +1322,47 @@ mod tests {
 
     /// Names that git would read as others where they are not quoted, in a repository and in a folder below its top, where
     /// git passes over a patch in its own form without a word.
+    #[test]
+    fn what_git_runs_or_is_set_by_is_told_from_what_holds_commits() {
+        for path in [
+            "src/hooks/config",
+            ".github/config",
+            ".git/HEAD",
+            ".git/index",
+            ".git/objects/ab/cdef",
+            ".git/refs/heads/hooks/config",
+            ".git/logs/HEAD",
+            ".git/info/exclude",
+            ".git/modules/sub/objects/ab/cdef",
+            ".git/modules/a/b/HEAD",
+            "below/.git/packed-refs",
+        ] {
+            assert!(!sets_git(Path::new(path)), "{path}");
+        }
+        for path in [
+            ".git",
+            ".git/config",
+            ".git/config.worktree",
+            ".git/hooks/pre-commit",
+            ".git/hooks",
+            ".git/commondir",
+            ".git/info/attributes",
+            ".git/rebase-merge/git-rebase-todo",
+            ".git/something of tomorrow",
+            ".git/modules/sub/config",
+            ".git/modules/objects/config",
+            ".git/modules/objects/hooks/post-checkout",
+            ".git/modules/refs/rebase-merge/git-rebase-todo",
+            ".git/worktrees/one/gitdir",
+            ".git/refs/.git/config",
+            ".GIT/config",
+            "below/.git/config",
+            "below/.git",
+        ] {
+            assert!(sets_git(Path::new(path)), "{path}");
+        }
+    }
+
     #[test]
     fn a_patch_is_applied_by_git_to_the_file_it_names_and_also_below_the_top_of_a_repository() {
         let dir = scratch("named");

@@ -1,0 +1,69 @@
+# What a box is for, and what it is not for
+
+This page says which risk each kind of box holds, what comes out of a box all the same, and what nobody has looked at.
+How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.md).
+
+## Who is trusted with what
+
+| | Trusted | Not trusted |
+|---|---|---|
+| You, and every program that runs as you outside a box | With everything: they can read and write the boxes, their marks and their records | |
+| A program in a box, the agent among them | With what it was given: a copy or a view of the folder, the hosts and requests you named, the use of the values you named | With anything else of this machine |
+| An image, and whoever made it | With what runs in the box | With where a mount lands, or with a file outside the box |
+| A host on the list | With what a box sends it | With leading a box to this machine or its neighbours by its name |
+| The kernel of this machine, bubblewrap, and `pasta` with `--network` | With holding the box | |
+
+## Which box for which risk
+
+| What you fear | A box in namespaces | A box held by Landlock |
+|---|---|---|
+| An agent deletes or breaks files by mistake | Held: your folder is not written to until you say so | Held: it works on a copy |
+| A package's install script reads your keys, your browser's files or your other projects | Held: they are not there | Held: they can't be opened. That they exist, how large they are and when they changed can be asked |
+| An agent was talked into sending your code somewhere | Held to the hosts and requests you name. With `--network` nothing is held | Held: it has no network |
+| An agent was talked into using your credential for something else | Held with `--secret` to the hosts, and with `--request` to the requests. The credential itself is never in the box | It is given none |
+| A program takes all memory, processes or disk | Held by the limits | Held where a cgroup can be had. In most containers only the disk is |
+| Somebody wrote code to break out of just such a box | **Not what it is for.** It shares this machine's kernel, and one fault in it that the filter does not cover is a way out | **Not what it is for,** and it holds less apart |
+
+For the last line, use a machine of its own: a virtual machine, or a service that gives each task one. A boundary of
+that kind is planned here and not built.
+
+## What comes out of a box
+
+The work of a box is written by programs you do not trust, and taking it out is where it reaches you.
+
+- **What you run of it runs as you.** A test, a build file, a script in `package.json`, an editor's tasks: read what
+  `cardboard diff` shows before you run it outside a box, or run it in one.
+- **What git would run by itself is left out** of `cardboard take`, unless you ask with `--git-settings`: hooks, the
+  configuration and the like in any `.git`. Other programs have such files too, `.envrc` and `.vscode` among them.
+  Those are taken, since they are part of a project, and `cardboard changed` lists them.
+- **A repository without a `.git`,** which git calls bare, can lie in any folder, and git takes its settings when it is
+  started in that folder. cardboard does not look for one.
+- **What a box prints** goes to your terminal as it is when its command runs there. What cardboard itself says of a
+  box's names and words has nothing in it that a terminal acts on.
+- **The use of a value is still use.** A program that may make a request with your credential can make as many as it
+  likes, and what the host answers is the program's to read.
+- **A list of hosts does not say what is sent.** A box that may reach a host can send it whatever it holds. Name the
+  requests with `--request` where that matters.
+
+## What a box can learn of this machine
+
+- **In namespaces:** the kernel's version and how it was started, how many processors and how much memory there are,
+  how long the machine has been up, and the paths at which cardboard keeps the box and at which your folder lies, which
+  often have your user name in them. Without an image, the programs in `/usr`.
+- **Held by Landlock:** more, see
+  [`boundary.md`](boundary.md#what-such-a-box-sees-that-a-box-in-namespaces-does-not).
+
+## What was looked at, and what was not
+
+- **Nobody outside this project has reviewed it,** and there is no release. Two ways by which a box could reach outside
+  were found and closed on 2026-12-29: files that whoever started cardboard had open, which were open in the box from
+  the beginning, and what git runs of a repository, which `cardboard take` brought out from its first day. That is a
+  reason to expect others.
+- **Tried by tests on every change:** each way named in `boundary.md` and `gate.md`, from inside real boxes, and what
+  git would run. Requests made at random are read as careless servers would read them, to find one that a rule would take
+  for another.
+- **Tried by hand, once, on 2026-12-29:** some fifty calls to the kernel that ways out of containers have begun with,
+  as a user and as root in a box, on Linux 6.18 in WSL 2. Those that mattered were refused.
+- **Not done:** a search for ways out by somebody whose work that is, a proof or a fuzzing of the filter on calls, and
+  any trial of side channels: what a box can tell from how long something takes was not looked at, and nothing is
+  claimed of it.

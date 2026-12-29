@@ -262,6 +262,10 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   command that opens it is said. Of a mark that is so in every fork that shares it. It carries what a patch does not. Nothing is written through a link in the folder, and where
   the box has a file and the folder still has a folder with files in it, nothing is thrown away and it says so.
   A folder that is left empty stays. It needs a box in which no command is running.
+- **What git would run or be set by is left out, and said:** hooks, `.git/config`, and whatever else lies in a `.git` and
+  is not commits, branches or the index. A clone brings none of that either. The next `git` you type runs outside the
+  box, as you, and what a box wrote there would run with it. `cardboard take NAME --git-settings` takes it too: look
+  at it first, `cardboard changed NAME` lists it.
 - **What a patch does not carry is said on standard error:** a file that is not text, a folder that holds nothing, and
   what git keeps in `.git`: `take` brings a commit that was made in the box. Nothing a link leads to is ever read. What the box's system gained is no part of a
   patch for your folder; `changed` names it.

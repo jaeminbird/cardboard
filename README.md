@@ -156,7 +156,8 @@ Docker and Podman use and is built for the hour or the afternoon that an agent w
 ## Security model
 
 A box is held from outside, by things a command in it can't take off. [`docs/boundary.md`](docs/boundary.md)
-says what holds a box and what a box is not, and [`docs/gate.md`](docs/gate.md) covers the network.
+says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for and which not, and
+[`docs/gate.md`](docs/gate.md) covers the network.
 
 - **Isolation by the kernel.** Each box has namespaces of its own for processes, mounts, network, users and
   host name, no capabilities, and a filter that refuses the system calls that ways out of a sandbox begin with.
@@ -215,6 +216,7 @@ the version.
 
 - [`docs/design.md`](docs/design.md): why cardboard is built this way, and what is built of it.
 - [`docs/boundary.md`](docs/boundary.md): what holds a box, root in a box, and the box held by Landlock.
+- [`docs/risks.md`](docs/risks.md): which box for which risk, what comes out of a box, and what nobody has looked at.
 - [`docs/gate.md`](docs/gate.md): hosts, requests and values, and how a box asks and is answered.
 - [`docs/agents.md`](docs/agents.md): an agent in a box, a file that describes one, and the MCP server.
 - [`docs/record.md`](docs/record.md): every line a box's record can hold, for a person and for a program.
