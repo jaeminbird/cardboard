@@ -24,15 +24,37 @@ $ cardboard log fix
 - **No command runs that could not be written down.** The line that says a command began is written before the
   command starts, and if it can't be, the command is not started. If a later line can't be written, how a command
   ended or what a mark sealed, that is said on standard error and what was done stays done.
-- **It goes with the box.** `cardboard drop` deletes it with everything else of the box. Keep a copy first if you
-  want one: `cardboard log NAME --json > NAME.jsonl`.
+- **It goes with the box, unless you keep it.** `cardboard drop` deletes it with everything else of the box.
+  `cardboard drop NAME --records DIR` lays it into that folder first, as `NAME.jsonl`, over no file that is there, and
+  takes nothing apart when it can't. `cardboard log --file DIR/NAME.jsonl` reads it from then on.
 - **A fork has a record of its own,** which begins with the box and the mark it was forked from.
-- **It holds the box against the box, not against you.** Nothing in a box can alter it. Whoever can write your
-  files can, and no checksum says so afterwards.
+- **Nothing in a box can alter it. Whoever can write your files can,** and the next section says what shows it.
+
+## Whether it is as it was
+
+Each line has in it the checksum of what came before, so that the last one stands for them all.
+
+```console
+$ cardboard log fix --check
+9f2c5d0e7a41b8c36d1f0e95a7b24c8813f6ade0529b7c4417e08d3b6a5f1c72
+$ cardboard log fix --check 9f2c5d0e7a41b8c36d1f0e95a7b24c8813f6ade0529b7c4417e08d3b6a5f1c72      # later
+fix: as it was up to line 41
+```
+
+- **Keep the checksum where the record is not:** in a ticket, a commit, another machine. Then a line that was changed,
+  added or taken out up to it is found, and it ends with 4. It says where, unless it was that line itself or every later checksum was worked
+  out anew.
+- **Without a checksum that was kept it shows little.** Somebody who can write the file can also work every checksum
+  out anew. What it finds then is a file that was damaged, or changed by somebody who did not take that trouble.
+- **It says nothing of what came after** the line it was taken from. That the end of a record was cut off is not found.
+  Where a later line is not what the next one was written after, that is said beside the answer.
+- A line that an earlier build of cardboard wrote, or that was cut off, says nothing of what came before it. The next line
+  then has the checksum of the whole text before it, so that such lines are held too. How many there are is said.
 
 ## The lines
 
-Every line has `at`, the time in UTC to the thousandth of a second, as `2026-12-28T11:20:00.941Z`, and `what`,
+Every line has `after`: the SHA-256 of the line before it without its line break, or of all the text before it where that
+line has no `after`, and an empty text in the first line. Lines of an earlier build have none. Every line has `at`, the time in UTC to the thousandth of a second, as `2026-12-28T11:20:00.941Z`, and `what`,
 which is one of the kinds below. What has nothing in it is left out of a line: no empty list, no missing value.
 A reader takes a name that is not there as nothing, and passes over kinds and names it does not know, since more
 will come.
@@ -118,4 +140,6 @@ connections, requests and the use of values in one list for one sandbox.
 
 On the development machine (WSL 2, one round): a mark of 4,001 files and 200 MB took 0.029 s with its files read
 for the record, and the line that names the first 200 of them is 6.5 kB long. The same mark took 0.019 s before
-boxes kept a record, in another round on another day. [`measured.md`](measured.md) has the rest.
+boxes kept a record, in another round on another day. With the checksum of what came before in every line, twenty
+commands one after the other took 0.20 s there in each of five rounds, and 0.20 s in each without it. On a record of
+100,020 lines they took 0.21 to 0.23 s, and `--check` read it in 0.44 to 0.45 s (three rounds). [`measured.md`](measured.md) has the rest.

@@ -267,9 +267,9 @@ pub(crate) fn made_anew(folder: &Path) -> bool {
     n == 1 && value[0] == b'y'
 }
 
-/// The lines of a box's record as they are kept, the oldest first.
-pub fn record(name: &str) -> Result<Vec<String>, String> {
-    Ok(record::kept(&found(name)?.dir))
+/// The file in which a box's record is kept.
+pub fn record(name: &str) -> Result<PathBuf, String> {
+    Ok(record::file(&found(name)?.dir))
 }
 
 /// The number of the process a box was put up for that is gone with it, by its name: `run-` for one command and
@@ -313,7 +313,7 @@ pub fn clear_passing() {
             continue;
         }
         if whole {
-            let _ = drop(&[name]);
+            let _ = drop(&[name], None);
         } else if fs::File::open(dir.join("lock")).map_or(true, |lock| taken(&lock)) {
             store::remove(&dir);
         }
@@ -345,8 +345,37 @@ pub fn all() -> Result<Vec<Found>, String> {
     Ok(store::folders(&dir).iter().filter_map(|name| found(name).ok()).collect())
 }
 
-/// Takes boxes apart: all of them or none.
-pub fn drop(names: &[String]) -> Result<(), String> {
+/// Copies the record of each box into a folder, as a file by the box's name: all of them or none, and over no file.
+fn records(boxes: &[(PathBuf, fs::File)], into: &Path) -> Result<(), String> {
+    let during = |e: std::io::Error| format!("{}: {e}, so nothing was taken apart", into.display());
+    let real = fs::canonicalize(into).map_err(during)?;
+    if boxes.iter().any(|(dir, _)| fs::canonicalize(dir).is_ok_and(|dir| real.starts_with(dir))) {
+        return Err(format!("{} goes with the box, so nothing was taken apart: name another folder", into.display()));
+    }
+    let mut written: Vec<PathBuf> = vec![];
+    let done = boxes.iter().try_for_each(|(dir, _)| {
+        if !record::file(dir).exists() {
+            eprintln!("{} has no record to keep", dir.file_name().unwrap_or_default().display());
+            return Ok(());
+        }
+        let mut to = into.join(dir.file_name().unwrap_or_default()).into_os_string();
+        to.push(".jsonl");
+        let to = PathBuf::from(to);
+        let during = |e: std::io::Error| format!("{}: {e}, so nothing was taken apart", to.display());
+        let mut new = fs::OpenOptions::new().write(true).create_new(true).open(&to).map_err(during)?;
+        written.push(to.clone());
+        let text = record::text(&record::file(dir)).map_err(during)?;
+        std::io::Write::write_all(&mut new, &text).and_then(|()| new.sync_all()).map_err(during)
+    });
+    done.inspect_err(|_| {
+        for file in &written {
+            let _ = fs::remove_file(file);
+        }
+    })
+}
+
+/// Takes boxes apart: all of them or none, with a copy of their records laid into a folder first where one is named.
+pub fn drop(names: &[String], keep: Option<&Path>) -> Result<(), String> {
     let mut held = vec![];
     for name in names {
         let Found { dir, .. } = found(name)?;
@@ -356,6 +385,9 @@ pub fn drop(names: &[String]) -> Result<(), String> {
         }
         ends_what_was_left(&dir);
         held.push((dir, lock));
+    }
+    if let Some(into) = keep {
+        records(&held, into)?;
     }
     for (dir, _) in &held {
         let _ = fs::remove_file(dir.join("box.json"));

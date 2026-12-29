@@ -170,14 +170,18 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard answer NAME N yes|always|no
       answer the asking that has this number. A yes holds for as long as the command runs. With always,
       the box is entered with what was asked for by every command from now on, as `cardboard with` says
-  cardboard log NAME [--json]
+  cardboard log NAME|--file FILE [--json | --check [SUM]]
       what the box did, the oldest first: that it was put up, each command with how it ended, what it
       used, the hosts it asked for and the values that were put in, each mark with what it sealed, each
       fork and each going back. Times are UTC. It is kept outside the box, and no command runs that
-      could not be written into it. With --json, the lines as they are kept, each one JSON object
+      could not be written into it. With --json, the lines as they are kept, each one JSON object.
+      Each line has the checksum of what came before: --check holds them against each other and prints the
+      last one's, which stands for all. Keep that elsewhere, and --check SUM says later whether everything
+      up to it is as it was. --file reads a record that `cardboard drop --records` kept
   cardboard list [--json]
-  cardboard drop NAME...
-      take boxes apart: what they wrote is deleted, and what they stood on is not touched
+  cardboard drop NAME... [--records DIR]
+      take boxes apart: what they wrote is deleted, and what they stood on is not touched. With --records,
+      the record of each is kept in that folder, as NAME.jsonl
   cardboard machine [--json]
       what this machine has for boxes, and what to do about what is missing
   cardboard mcp
@@ -353,7 +357,7 @@ fn once(words: &[String]) -> Result<i32, String> {
     }
     let ended = enter(&entering, !take);
     let apart = |name: &String| {
-        if let Err(why) = boxes::drop(std::slice::from_ref(name)) {
+        if let Err(why) = boxes::drop(std::slice::from_ref(name), None) {
             eprintln!("{name} is still there: {why}. `cardboard drop {name}` takes it apart");
         }
     };
@@ -530,7 +534,7 @@ fn with_agent(
         Ok((image, standing))
     };
     let installed = install();
-    if let Err(why) = boxes::drop(std::slice::from_ref(installing)) {
+    if let Err(why) = boxes::drop(std::slice::from_ref(installing), None) {
         eprintln!("{name}: the box it was installed in is still there: {why}. `cardboard drop {installing}`");
     }
     installed
@@ -1230,16 +1234,52 @@ fn run(words: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "log" if !rest.is_empty() => {
-            let (mut name, mut json) = (None, false);
-            for w in rest {
+            let (mut name, mut json, mut file, mut check) = (None, false, None, None);
+            let how = "cardboard log NAME|--file FILE [--json | --check [SUM]]";
+            let is_sum = |w: &&String| w.len() == 64 && w.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
+            let mut words = rest.iter().peekable();
+            while let Some(w) = words.next() {
                 match w.as_str() {
                     "--json" => json = true,
+                    "--check" => {
+                        check = Some(words.next_if(is_sum));
+                        let other = words.peek().filter(|w| (name.is_some() || file.is_some()) && !w.starts_with('-'));
+                        if let (Some(None), Some(other)) = (check, other) {
+                            return Err(format!("`{other}` is not a checksum that --check printed: 64 of 0-9 and a-f"));
+                        }
+                    }
+                    "--file" => file = Some(words.next().ok_or(format!("--file needs a file: {how}"))?),
                     _ if !w.starts_with('-') && name.is_none() => name = Some(w),
-                    _ => return Err(format!("don't know `{w}`: cardboard log NAME [--json]")),
+                    _ => return Err(format!("don't know `{w}`: {how}")),
                 }
             }
-            let name = name.ok_or("name the box: cardboard log NAME [--json]")?;
-            let lines = boxes::record(name)?;
+            let (name, record) = match (name, file) {
+                (Some(name), None) => (name, boxes::record(name)?),
+                (None, Some(file)) if Path::new(file).is_file() => (file, Path::new(file).to_path_buf()),
+                (None, Some(file)) => return Err(format!("{file} is not a file")),
+                (Some(_), Some(_)) => return Err(format!("name a box or a file, not both: {how}")),
+                (None, None) => return Err(format!("name the box: {how}")),
+            };
+            if let Some(wanted) = check {
+                if json {
+                    return Err(format!("--check prints no lines, so it goes without --json: {how}"));
+                }
+                let is = cardboard::record::whole(&record, wanted.map(String::as_str))
+                    .map_err(|why| format!("the record of {name} is not whole: {why}"))?;
+                if is.loose > 0 {
+                    let lines = cardboard::count::of(is.loose, "line");
+                    eprintln!("{lines} without a checksum of what came before, from an earlier build or cut off");
+                }
+                if let Some(wrong) = &is.wrong {
+                    eprintln!("what came after is not whole: {wrong}");
+                }
+                match is.at {
+                    Some(at) => say(&format!("{name}: as it was up to line {at}")),
+                    None => say(&is.last),
+                }
+                return Ok(0);
+            }
+            let lines = cardboard::record::kept(&record)?;
             if lines.is_empty() {
                 eprintln!("{name} has no record: it was put up by a cardboard that kept none");
             }
@@ -1248,7 +1288,20 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
             Ok(0)
         }
-        "drop" if !rest.is_empty() => boxes::drop(rest).map(|()| 0),
+        "drop" if !rest.is_empty() => {
+            let (mut names, mut keep) = (vec![], None);
+            let mut words = rest.iter();
+            while let Some(w) = words.next() {
+                match w.as_str() {
+                    "--records" => keep = Some(words.next().ok_or("--records needs a folder to keep them in")?),
+                    _ => names.push(w.clone()),
+                }
+            }
+            if names.is_empty() {
+                return Err("name the boxes: cardboard drop NAME... [--records DIR]".into());
+            }
+            boxes::drop(&names, keep.map(Path::new)).map(|()| 0)
+        }
         "machine" if rest.is_empty() || rest == ["--json"] => Ok(machine(!rest.is_empty())),
         "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
         "help" if rest.len() == 1 => {

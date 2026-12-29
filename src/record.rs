@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// The file in a box's folder.
@@ -25,21 +25,170 @@ impl Record {
     /// The record of the box whose folder this is.
     pub fn open(dir: &Path) -> Result<Record, String> {
         let file = dir.join(FILE);
-        let kept = fs::OpenOptions::new().create(true).append(true).open(&file);
+        let kept = fs::OpenOptions::new().create(true).read(true).append(true).open(&file);
         Ok(Record { kept: kept.map_err(|e| format!("{}: {e}", file.display()))?, file })
     }
 
-    /// Adds one line: when it happened, what it was, and what there is to say of it.
+    /// Adds one line: when it happened, what it was, what there is to say of it, and the checksum of what came before.
     pub fn note(&mut self, what: &str, more: Value) -> Result<(), String> {
+        let during = |e: std::io::Error| format!("{}: {e}", self.file.display());
+        let _alone = Alone::on(&self.kept).map_err(during)?;
+        let long = self.kept.metadata().map_err(during)?.len();
+        let (before, whole) = before(&self.kept, long).map_err(during)?;
         let mut line = Map::new();
         line.insert("at".into(), store::moment().into());
         line.insert("what".into(), what.into());
         if let Some(Value::Object(more)) = lean(more) {
             line.extend(more);
         }
-        let mut text = serde_json::to_vec(&line).map_err(|e| e.to_string())?;
+        line.insert(AFTER.into(), before.into());
+        let mut text = if whole { vec![] } else { vec![b'\n'] };
+        text.extend(serde_json::to_vec(&line).map_err(|e| e.to_string())?);
         text.push(b'\n');
-        self.kept.write_all(&text).map_err(|e| format!("{}: {e}", self.file.display()))
+        (&self.kept).write_all(&text).map_err(|e| {
+            let _ = self.kept.set_len(long);
+            during(e)
+        })
+    }
+}
+
+/// The name in a line under which the checksum of what came before it is: of the line before, where that one has a
+/// checksum itself, or else of all the text before. The first line has an empty one.
+const AFTER: &str = "after";
+
+/// The checksum of a text, without the line break at its end.
+fn sum(text: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, text).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// What a line says came before it. A line of an earlier build says nothing, and one that was cut off says nothing.
+fn said_before(line: &[u8]) -> Option<String> {
+    let line = serde_json::from_slice::<Value>(line).ok()?;
+    line.get(AFTER)?.as_str().map(String::from)
+}
+
+/// Held while the last line is read and the next is written after it, by one program and one thread at a time.
+struct Alone<'a>(&'a fs::File);
+
+impl Alone<'_> {
+    fn on(file: &fs::File) -> std::io::Result<Alone<'_>> {
+        in_time(|| file.try_lock()).map(|()| Alone(file))
+    }
+}
+
+/// How long a lock on a record is waited for. cardboard holds one for as long as one line takes to write.
+const WAITS: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Takes a lock as soon as it can be had, and gives up after a while: whoever can read a file can hold a lock on it.
+fn in_time(lock: impl Fn() -> Result<(), fs::TryLockError>) -> std::io::Result<()> {
+    let began = std::time::Instant::now();
+    loop {
+        match lock() {
+            Ok(()) => return Ok(()),
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+            Err(fs::TryLockError::WouldBlock) if began.elapsed() > WAITS => {
+                return Err(std::io::Error::other("another program holds a lock on it; end that program, and try again"));
+            }
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_micros(200)),
+        }
+    }
+}
+
+impl Drop for Alone<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// What the next line says came before it, in a file that is so long, and whether the file ends with a line break or
+/// is empty.
+fn before(file: &fs::File, long: u64) -> std::io::Result<(String, bool)> {
+    let end = |some: u64| {
+        let mut end = vec![0; some as usize];
+        file.read_exact_at(&mut end, long - some).map(|()| end)
+    };
+    if long == 0 {
+        return Ok((String::new(), true));
+    }
+    let mut some = long.min(8 << 10);
+    loop {
+        let read = end(some)?;
+        let whole = read.ends_with(b"\n");
+        let text = read.strip_suffix(b"\n").unwrap_or(&read);
+        let from = text.iter().rposition(|byte| *byte == b'\n').map(|at| at + 1);
+        if from.is_none() && some < long {
+            some = long.min(some * 4);
+            continue;
+        }
+        let line = &text[from.unwrap_or(0)..];
+        if said_before(line).is_some() {
+            return Ok((sum(line), whole));
+        }
+        let all = end(long)?;
+        return Ok((sum(all.strip_suffix(b"\n").unwrap_or(&all)), whole));
+    }
+}
+
+/// The text of a record, with no line in it that is half written.
+pub fn text(record: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = fs::File::open(record)?;
+    in_time(|| file.try_lock_shared())?;
+    let mut text = vec![];
+    std::io::Read::read_to_end(&mut file, &mut text).map(|_| text)
+}
+
+/// What a record says of itself when its lines are held against each other.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Whole {
+    pub lines: usize,
+    /// How many lines have no checksum of what came before them.
+    pub loose: usize,
+    /// The checksum that stands for every line up to the last.
+    pub last: String,
+    /// Which line has the checksum that was asked for, counted from 1.
+    pub at: Option<usize>,
+    /// What is wrong after that line, where something is.
+    pub wrong: Option<String>,
+}
+
+/// Holds what each line of a record says came before it against what did, and looks for the line with the checksum
+/// `wanted`, up to which all is well then whatever came after.
+pub fn whole(record: &Path, wanted: Option<&str>) -> Result<Whole, String> {
+    let text = text(record).map_err(|e| format!("{}: {e}", record.display()))?;
+    let text = text.strip_suffix(b"\n").unwrap_or(&text);
+    if text.is_empty() {
+        return Err("it has no line in it".into());
+    }
+    let mut all = Whole { lines: 0, loose: 0, last: String::new(), at: None, wrong: None };
+    let mut end = 0;
+    for line in text.split(|byte| *byte == b'\n') {
+        let n = all.lines + 1;
+        end += line.len();
+        let said = said_before(line);
+        let wrong = match &said {
+            Some(said) if *said == all.last => None,
+            Some(said) if said.is_empty() => Some(format!("line {n} was the first, and something lies before it")),
+            Some(_) if n == 1 => Some("what came before its first line is gone".to_string()),
+            Some(_) => Some(format!("what line {n} was written after is not what lies before it")),
+            None => None,
+        };
+        if wrong.is_some() {
+            all.wrong = wrong;
+            break;
+        }
+        all.loose += usize::from(said.is_none());
+        (all.lines, all.last) = (n, sum(if said.is_some() { line } else { &text[..end] }));
+        if wanted.is_some_and(|wanted| wanted == all.last) {
+            all.at = Some(n);
+        }
+        end += 1;
+    }
+    match (wanted, all.at, &all.wrong) {
+        (Some(_), Some(_), _) | (None, _, None) => Ok(all),
+        (_, _, Some(wrong)) => Err(wrong.clone()),
+        (Some(_), None, None) => {
+            Err("no line of it has that checksum, so something up to that line is not as it was".into())
+        }
     }
 }
 
@@ -69,10 +218,18 @@ pub fn line(of: Value) -> String {
     lean(of).unwrap_or(Value::Object(Map::new())).to_string()
 }
 
-/// The lines of a record as they are kept, the oldest first.
-pub fn kept(dir: &Path) -> Vec<String> {
-    let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
-    text.lines().filter(|line| !line.trim().is_empty()).map(String::from).collect()
+/// Where the record of the box is whose folder this is.
+pub fn file(dir: &Path) -> PathBuf {
+    dir.join(FILE)
+}
+
+/// The lines of a record as they are kept, the oldest first. A record that is not there has none.
+pub fn kept(record: &Path) -> Result<Vec<String>, String> {
+    let text = match text(record) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        read => read.map_err(|e| format!("{}: {e}", record.display()))?,
+    };
+    Ok(String::from_utf8_lossy(&text).lines().filter(|line| !line.trim().is_empty()).map(String::from).collect())
 }
 
 /// What a sealed layer holds: what a box wrote and what it deleted between two marks.
@@ -350,21 +507,96 @@ mod tests {
             .unwrap();
         note(&dir, "command", json!({"id": "a1", "words": ["sh", "-c", "echo a b"], "as": "root", "network": "none"}))
             .unwrap();
-        let lines = kept(&dir);
+        let lines = kept(&file(&dir)).unwrap();
         assert_eq!(lines.len(), 2);
         let first: Value = serde_json::from_str(&lines[0]).unwrap();
         let at = first["at"].as_str().unwrap();
         assert!(at.len() == 24 && at.ends_with('Z') && at.as_bytes()[10] == b'T', "{at}");
-        assert_eq!(first.as_object().unwrap().keys().collect::<Vec<_>>(), ["at", "what", "image"]);
+        assert_eq!(first.as_object().unwrap().keys().collect::<Vec<_>>(), ["at", "what", "image", "after"]);
         assert!(
             told(&lines[0]).ends_with("  put up on the image small, with an empty folder at /work"),
             "{}",
             told(&lines[0])
         );
         assert!(told(&lines[1]).ends_with("  a1 began: sh -c 'echo a b'  (as root)"), "{}", told(&lines[1]));
-        assert!(kept(&dir.join("none")).is_empty());
+        assert!(kept(&dir.join("none")).unwrap().is_empty());
         assert!(note(&dir.join("none"), "made", json!({})).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_that_was_changed_added_or_taken_out_is_found_by_the_next() {
+        let dir = scratch("chain");
+        fs::create_dir_all(&dir).unwrap();
+        let at = file(&dir);
+        let write = |lines: &[&str]| fs::write(&at, lines.join("\n") + "\n").unwrap();
+        for n in 0..5 {
+            note(&dir, "mark", json!({"n": n, "label": "x".repeat(n * 5_000)})).unwrap();
+        }
+        let is = whole(&at, None).unwrap();
+        assert_eq!((is.lines, is.loose, is.at), (5, 0, None));
+        let kept = fs::read_to_string(&at).unwrap();
+        let lines: Vec<&str> = kept.lines().collect();
+        let third = sum(lines[2].as_bytes());
+        let held = |lines: &[&str]| {
+            write(lines);
+            whole(&at, Some(&third)).map(|is| (is.at, is.lines, is.wrong.is_some()))
+        };
+        let forged = r#"{"at":"2026-12-29T00:00:00.000Z","what":"back"}"#;
+        assert_eq!(held(&lines), Ok((Some(3), 5, false)));
+        assert_eq!(held(&lines[..3]), Ok((Some(3), 3, false)), "what came after it is not held by it");
+        assert_eq!(held(&[&lines[..4], &[lines[2]]].concat()), Ok((Some(3), 4, true)), "and is said to be wrong");
+        assert!(held(&[&[forged], &lines[..]].concat()).unwrap_err().contains("line 2 was the first"));
+        assert!(held(&[&lines[..1], &[forged], &lines[1..]].concat()).unwrap_err().contains("line 3 was written after"));
+        assert!(held(&[&lines[..1], &lines[2..]].concat()).unwrap_err().contains("line 2 was written after"));
+        assert!(held(&lines[1..]).unwrap_err().contains("what came before its first line is gone"));
+        assert!(held(&lines[..2]).unwrap_err().contains("no line of it has that checksum"));
+        fs::write(&at, kept.replacen("\"n\":1", "\"n\":7", 1)).unwrap();
+        assert!(whole(&at, None).unwrap_err().contains("line 3 was written after"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_of_an_earlier_build_or_one_cut_off_is_held_by_the_next() {
+        let dir = scratch("chain-old");
+        fs::create_dir_all(&dir).unwrap();
+        let at = file(&dir);
+        let old = [r#"{"n":1,"what":"made"}"#, r#"{"n":2,"what":"command"}"#, r#"{"at":"cut o"#];
+        fs::write(&at, old.join("\n")).unwrap();
+        note(&dir, "back", json!({})).unwrap();
+        fs::write(&at, fs::read_to_string(&at).unwrap() + old[1] + "\n").unwrap();
+        note(&dir, "back", json!({})).unwrap();
+        let is = whole(&at, None).unwrap();
+        assert_eq!((is.lines, is.loose), (6, 4));
+        let kept = fs::read_to_string(&at).unwrap();
+        for (was, now) in [("\"n\":1", "\"n\":7"), ("\"n\":2,", ""), ("cut o", "cut")] {
+            fs::write(&at, kept.replacen(was, now, 1)).unwrap();
+            assert!(whole(&at, Some(&is.last)).unwrap_err().contains("line 4 was written after"), "{was}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn many_at_once_each_write_after_the_line_that_is_there() {
+        let dir = scratch("chain-many");
+        fs::create_dir_all(&dir).unwrap();
+        let at = file(&dir);
+        std::thread::scope(|all| {
+            for _ in 0..8 {
+                all.spawn(|| (0..15).for_each(|n| note(&dir, "request", json!({"n": n, "p": "x".repeat(9_000)})).unwrap()));
+            }
+            all.spawn(|| {
+                for _ in 0..30 {
+                    assert!(!at.exists() || whole(&at, None).is_ok_and(|is| is.loose == 0) || kept_none(&at));
+                }
+            });
+        });
+        assert_eq!(whole(&at, None).unwrap().lines, 120);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn kept_none(at: &Path) -> bool {
+        whole(at, None).is_err_and(|why| why == "it has no line in it")
     }
 
     #[test]
