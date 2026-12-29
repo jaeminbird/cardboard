@@ -447,7 +447,7 @@ fn a_box_keeps_what_it_is_entered_with_and_a_command_brings_the_rest() {
     assert_eq!(said(&["fork", "a", "b"]).1, Some(0));
     assert_eq!(probe("b", &[], &["env", "KEPT"]), "later");
     let (record, _) = said(&["log", "a"]);
-    assert!(record.contains("entered from here on with: --env KEPT=later"), "{record}");
+    assert!(record.contains("entered from here on with: --env KEPT\n") && !record.contains("later"), "{record}");
     let (text, code) = said(&["with", "a", "--speed", "9"]);
     assert!(code == Some(4) && text.contains("don't know `--speed`: cardboard with NAME [OPTIONS]"), "{text}");
 
@@ -910,6 +910,10 @@ fn a_box_in_namespaces_needs_no_cgroup() {
     assert_eq!(code, Some(124));
     assert_eq!(asleep(second), 0);
     let (lines, _) = said(&["log", "a", "--json"]);
+    assert!(
+        lines.contains("\"watched\":true") && !lines.contains("cpu_seconds"),
+        "what nobody counted is not said: {lines}"
+    );
     for over in ["memory", "processes", "time"] {
         assert!(lines.contains(&format!("\"over\":[\"{over}\"]")), "{over}: {lines}");
     }

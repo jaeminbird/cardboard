@@ -289,7 +289,8 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
 - **Commits and worktrees are never deleted.** When the box ran `git gc` or `git worktree prune`, your folder keeps what
   it had, and git clears it at its next `gc`. A repository in a folder below the top goes when the box deleted it,
   unless you went on with it meanwhile: then nothing is written.
-- **`cardboard take NAME --git-settings` takes all of it as it is,** and moves your branches to where the box has them.
+- **`cardboard take NAME --git-settings` takes all of it as it is,** and moves your branches to where the box has them. It
+  still deletes no commits and no worktree, and leaves what you staged where the box committed nothing.
   Look at it first: `cardboard changed NAME` lists it.
 - **What a patch does not carry is said on standard error:** a file that is not text, a folder that holds nothing, and
   what git keeps in `.git`: `take` brings a commit that was made in the box. Nothing a link leads to is ever read. What the box's system gained is no part of a
@@ -331,16 +332,17 @@ stopped: fix
   right there, with its exit code.
 - **What it says is kept** in a file of the box, standard output and standard error as they came, and
   `cardboard said NAME` prints it, or with `--last N` its last lines, and with `--follow` goes on printing what
-  comes until the box's command is over. It is kept until the next `start` in that
+  comes until the box's command is over, or with a name until the one of that name is. It is kept until the next `start` in that
   box, or until the box is dropped. It counts as what the box holds on disk: with `--disk`, a command that says
   more than the box may hold is ended, as one that writes more is. Without `--disk` nothing bounds it but the
   disk, as nothing bounds what the box writes.
 - **Several at once have names.** `cardboard start fix --called db -- postgres -D data` and then
   `cardboard start fix --called web -- npm run dev` run beside each other in one box, on one `localhost`, and so does
   whatever `cardboard in fix` runs. `cardboard said fix db` and `cardboard stop fix db` are about that one. To stop
-  one ends what it had started too, all of it told and given ten seconds, but for what made itself a session of its own. The box ends with the command that was
-  started first, and the others with it, so start with the one that is to last, or with `sleep infinity`: that one is
-  ended by `cardboard stop fix`, with all beside it, and not by its name. Who it is, the limits and the network are the first one's. `cardboard list --json` has the names of
+  one ends what it had started too, all of it told and given ten seconds, but for what made itself a session of its own.
+  The box ends when the command that was started first ends, and the others end with it. So start the one that is to last
+  first, or `sleep infinity`. `cardboard stop fix` ends it and all the others, and `cardboard stop fix NAME` is refused
+  for it. Who the commands are, the limits and the network are the first one's. `cardboard list --json` has the names of
   those that run, as `called`.
 - **Commands join it** as they join any running box, and a box that runs something already is not started in without
   `--called`.
@@ -394,15 +396,15 @@ line, with what has nothing in it left out:
 
 | Command | One line for each |
 |---|---|
-| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `at` (the mark its tops lie over), `marks`, `running` while a command runs in it, and `called`, the names of the started ones that have one |
+| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `frozen`, `boundary`, `enters` (what it is entered with), `at` (the mark its tops lie over), `marks`, `running` while a command runs in it, and `called`, the names of the started ones that have one |
 | `cardboard history NAME --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
 | `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
 | `cardboard usage [NAME...] --json` | box that runs a command: `name`, `memory_mb` and `processes` with `of_memory_mb` and `of_processes`, what it may have, `cpu_seconds` since its command began, and `disk_mb`, what it holds that no mark has sealed, which for a box held by Landlock is its whole copy. Memory is without what the kernel keeps of files. [Without a cgroup](boundary.md#where-no-cgroup-is-to-be-had) `cpu_seconds` leaves out commands that joined and are over |
 | `cardboard disk --json` | box and each image: `box` or `image` with its name, `own_mb`, what goes with it when it is dropped, `shared_mb`, what others are made of too, and `closed` where a folder in it can't be read. The last line has `all_mb` and the folder they are `in` |
 | `cardboard log NAME --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is dropped or nobody reads any more |
 | `cardboard asked NAME --json [--wait SECONDS \| --follow]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one; with `--follow`, each once as it comes, until the box's command ends |
-| `cardboard image list --json` | image: `name`, `made`, `from`, `checksum` |
-| `cardboard machine --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `{"boxes": true}` or `false` |
+| `cardboard image list --json` | image: `name`, `made`, `from`, `checksum`, `over`, the image it stands on, and `home` where a box's home folder is in it |
+| `cardboard machine --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `boxes` and `by_landlock`, each true or false |
 
 A command in a box is `cardboard in`: its output is the command's, its exit code the command's, and what else there
 is to know of it is in the record under the command's `id`. What a command lists is no interface to build on
@@ -410,7 +412,8 @@ without `--json`: the words may change.
 
 ## As tools, for an agent that speaks the Model Context Protocol
 
-`cardboard mcp` serves the same commands as tools, over standard input and output. An editor or a harness is told
+`cardboard mcp` serves most of these commands as tools, over standard input and output. Images are added, sent and
+removed from a shell, and so are `with` and `disk` used. An editor or a harness is told
 of it as of any such server, and its agent then works in boxes of its own making:
 
 ```json
@@ -424,9 +427,9 @@ of it as of any such server, and its agent then works in boxes of its own making
 | `box_start`, `box_said`, `box_stop` | each with `called` for one of several; `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
-| `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names |
-| `box_list`, `box_usage`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking |
-| `box_diff`, `box_take` | the box's work as a patch, and written into its folder |
+| `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_drop` |
+| `box_list`, `box_usage`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking, `box_log` takes `last`, and `box_changed` takes `from` and `to` |
+| `box_diff`, `box_take` | the box's work as a patch, and written into its folder, or `into` another: both take `from` and `to` |
 | `box_answer` | `cardboard answer`: `name`, `asking`, `yes`, `always` |
 
 - **A tool is the command.** Each call starts cardboard again with the words you would type, so a tool does what
@@ -460,5 +463,5 @@ The tests run a program in a box that hands on what it reads, with every value a
 a pipe holds, as the first command of a box and as one that joins. The `box` job of CI runs Python in a real image
 at the folder's own path, beside Docker and Podman; [`measured.md`](measured.md) has its timings.
 
-No agent has been run in a box from start to end yet. What one needs that is missing is not known until that is
-done, and it is the next thing to do.
+One agent has been run in a box from start to end: Claude Code, which fixed failing tests and committed, and whose
+commit was in the folder once its work was taken out. No other has.

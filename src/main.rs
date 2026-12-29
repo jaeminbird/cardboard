@@ -103,7 +103,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --memory MB       what it may hold before it is stopped. 1024 unless given
     --processes N     how many processes it may have. 256 unless given
     --cpus N          how many processors' worth of time it may use, such as 2 or 0.5
-    --disk MB         what the box may hold on disk: its work, its home folder and /tmp
+    --disk MB         what the box may hold on disk: its work, its home folder, /tmp, what was installed in
+                      it since its last mark, and what started commands say
     --seconds N       how long the command may take. It is told to end then and has ten seconds to, and
                       cardboard ends with 124 whatever the command ended with
     --env KEY=VALUE   a variable for the command. It sees no other of this shell's
@@ -132,10 +133,11 @@ cardboard: boxes for coding agents, quick to put up and take apart
       a box standing for the commands that join it. The options are those of `in`. It reads nothing, what
       it says is kept, and it goes on when this terminal is closed. What could not be started, or was
       over at once, is said here with its exit code. With --called it has a name of its own and joins what
-      the box runs already: a database, a server and an agent in one box, which ends with the first of them
+      the box runs already: a database, a server and an agent in one box. The box ends when the command that
+      was started first ends
   cardboard said NAME [WORD] [--last N] [--follow]
       what the command that was started has said so far, or the last N lines of it. With --follow, also
-      what it says from then on, as it says it, until the box's command is over
+      what it says from then on, as it says it, until the box's command is over, or with WORD that one
   cardboard stop NAME [WORD]
       end the command the box is running, however it was started, and all beside it: it is told to end and
       has ten seconds. With the WORD that a command was started under, that one alone
@@ -166,7 +168,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
       there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
       Nothing is written through a link, and what the box's system gained is not taken. What git may run
       or be set by, such as hooks and .git/config, is left out and said, and nothing is written where the
-      repository would be in pieces without the rest, as in a rebase. --git-settings takes all of it
+      repository would be in pieces without the rest, as in a rebase. --git-settings takes all of it, and
+      still deletes no commits and no worktree
   cardboard port NAME PORT [--at PORT] [--stay]
       reach a port of the box from this machine: listens at 127.0.0.1, on a free port or the one named with
       --at, and passes every connection on to that port in the box, for as long as the box's command runs.
