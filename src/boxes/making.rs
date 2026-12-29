@@ -1,0 +1,203 @@
+//! Putting a box up: on an image, on a folder, on a copy of one, and with an agent in it.
+
+use super::*;
+
+/// Copies what a folder holds into another that is there: files with their modes and the times they were written,
+/// links as the links they are, folders, and pipes.
+pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
+    let entries = fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
+        let (was, at) = (entry.path(), to.join(entry.file_name()));
+        let said = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                format!("{} can't be read ({e}): `chmod -R u+rwX {}` and ask again", was.display(), from.display())
+            }
+            _ => format!("{}: {e}", was.display()),
+        };
+        let is = was.symlink_metadata().map_err(said)?;
+        let written = fs::FileTimes::new().set_modified(is.modified().map_err(said)?);
+        let mode = fs::Permissions::from_mode(is.permissions().mode() & 0o7777);
+        match is.file_type() {
+            kind if kind.is_dir() => {
+                fs::create_dir(&at).map_err(said)?;
+                copied(&was, &at)?;
+                fs::set_permissions(&at, mode).map_err(said)?;
+                fs::File::open(&at).and_then(|folder| folder.set_times(written)).map_err(said)?;
+            }
+            kind if kind.is_symlink() => {
+                std::os::unix::fs::symlink(fs::read_link(&was).map_err(said)?, &at).map_err(said)?
+            }
+            kind if kind.is_file() => {
+                let how = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+                let mut read = fs::OpenOptions::new().read(true).custom_flags(how).open(&was).map_err(said)?;
+                if !read.metadata().map_err(said)?.is_file() {
+                    return Err(format!("{} was a file and is none any more; ask again", was.display()));
+                }
+                let mut made = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&at).map_err(said)?;
+                std::io::copy(&mut read, &mut made).map_err(said)?;
+                made.set_times(written).map_err(said)?;
+                fs::set_permissions(&at, mode).map_err(said)?;
+            }
+            kind if kind.is_fifo() => {
+                let name = std::ffi::CString::new(at.as_os_str().as_encoded_bytes())
+                    .map_err(|e| format!("{}: {e}", at.display()))?;
+                // SAFETY: a string that ends in a zero.
+                if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
+                    return Err(said(std::io::Error::last_os_error()));
+                }
+                fs::set_permissions(&at, mode).map_err(said)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Puts a box up.
+pub fn make(
+    name: &str,
+    image: Option<&str>,
+    of: Option<&Path>,
+    (same_path, frozen): (bool, bool),
+    boundary: Option<&str>,
+    enters: &[String],
+) -> Result<(), String> {
+    let dir = at(name)?;
+    if dir.join("box.json").exists() {
+        return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
+    }
+    let alone = match boundary {
+        None | Some("namespaces") => false,
+        Some(LANDLOCK) => true,
+        Some(other) => return Err(format!("--boundary {other}: a box is held by `namespaces` or by `landlock`")),
+    };
+    if alone {
+        let cant = match (image.is_some(), same_path, frozen) {
+            (true, _, _) => Some("--image: an image is a system of the box's own at /, which takes namespaces to show"),
+            (_, true, _) => Some("--same-path: such a box works on a copy of the folder, which lies where the box is kept"),
+            (_, _, true) => Some("--frozen: such a box is always on a copy of the folder as it is now"),
+            _ => None,
+        };
+        if let Some(cant) = cant {
+            return Err(format!("--boundary landlock does not go with {cant}"));
+        }
+        not_for_a_box_alone(name, enters)?;
+        sandbox::landlock::there()?;
+    }
+    let image = match image {
+        Some(named) if image::layers(named).is_ok() => Some(named.to_string()),
+        Some(named) => {
+            let reference = crate::fetch::Reference::read(named)
+                .map_err(|e| format!("no image called {named} is here, and it can't be fetched: {e}"))?;
+            let name = if store::named("an image", named).is_ok() { named.to_string() } else { reference.short() };
+            if image::layers(&name).is_err() {
+                eprintln!("fetching {named}");
+                image::pull(&name, &reference, named)?;
+            }
+            Some(name)
+        }
+        None => None,
+    };
+    let of = match of {
+        Some(folder) => {
+            let real = fs::canonicalize(folder).map_err(|e| format!("--of {}: {e}", folder.display()))?;
+            if !real.is_dir() {
+                return Err(format!("--of {}: a box's work is a folder", folder.display()));
+            }
+            Some(real)
+        }
+        None => None,
+    };
+    let shown = match (same_path, &of) {
+        (false, _) => None,
+        (true, Some(folder)) => {
+            sandbox::places::shown(folder).map_err(|why| format!("--same-path: {why}"))?;
+            Some(folder.clone())
+        }
+        (true, None) => {
+            return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
+        }
+    };
+    let frozen = match (frozen, &of) {
+        (false, _) => None,
+        (true, None) => return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into()),
+        (true, Some(folder)) => {
+            let store = store::home()?;
+            if fs::canonicalize(&store).unwrap_or(store).starts_with(folder) {
+                return Err(format!(
+                    "--frozen: {} holds cardboard's own store, so a copy of it would hold itself; name a folder beside it or \
+                     in it",
+                    folder.display()
+                ));
+            }
+            let id = crate::kept::hash((name, "frozen", store::now(), std::process::id()));
+            let (new, making) = being_made(&id)?;
+            let into = new.join("work");
+            fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+            if let Err(why) = copied(folder, &into) {
+                store::remove(&new);
+                return Err(format!("--frozen: {} could not be copied: {why}", folder.display()));
+            }
+            Some((id, new, making))
+        }
+    };
+    let _known = layers_held(false)?;
+    let frozen = match frozen {
+        Some((id, new, _making)) => {
+            let kept = layer(&id)?;
+            if let Err(e) = fs::rename(&new, &kept) {
+                store::remove(&new);
+                return Err(format!("{}: {e}", kept.display()));
+            }
+            Some(id)
+        }
+        None => None,
+    };
+    store::remove(&dir);
+    for part in ["files", "work", "home", "system/top", "system/work"] {
+        fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let shown = match alone {
+        false => shown,
+        true => {
+            let work = dir.join("files");
+            if let Some(folder) = &of {
+                let store = store::home()?;
+                if fs::canonicalize(&store).unwrap_or(store).starts_with(folder) {
+                    store::remove(&dir);
+                    return Err(format!(
+                        "--boundary landlock: {} holds cardboard's own store, so a copy of it would hold itself; name a \
+                         folder beside it or in it",
+                        folder.display()
+                    ));
+                }
+                if let Err(why) = copied(folder, &work) {
+                    store::remove(&dir);
+                    return Err(format!("--boundary landlock: {} could not be copied: {why}", folder.display()));
+                }
+            }
+            let kept = crate::changed::began(&work).and_then(|began| crate::changed::keep(&began, &dir.join(BEGAN)));
+            if let Err(why) = kept {
+                store::remove(&dir);
+                return Err(why);
+            }
+            Some(work)
+        }
+    };
+    let boundary = alone.then(|| LANDLOCK.to_string());
+    let enters = enters.to_vec();
+    let made = Made { image, of, shown, frozen, boundary, enters, made: store::now(), marks: vec![], at: None };
+    save(&dir, &made)?;
+    keep(&dir, name, "made", put_up(&made));
+    Ok(())
+}
+
+/// What a record says of a box that was put up: what it stands on.
+pub(super) fn put_up(made: &Made) -> serde_json::Value {
+    let path = |path: &Option<PathBuf>| path.as_ref().map(|path| path.display().to_string());
+    let enters = (!made.enters.is_empty()).then_some(&made.enters);
+    json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown), "frozen": made.frozen.is_some().then_some(true),
+        "boundary": made.boundary, "enters": enters})
+}

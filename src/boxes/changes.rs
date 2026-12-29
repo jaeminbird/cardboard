@@ -1,0 +1,152 @@
+//! What a box changed, between any two of its moments.
+
+use super::*;
+
+/// What a box changed between two moments, in its system and in its work.
+pub struct Changes {
+    /// The folder the box works on, where it has one.
+    pub of: Option<PathBuf>,
+    /// Where the box shows its work, which the paths of the work's changes are below.
+    pub work_at: PathBuf,
+    pub system: Vec<crate::changed::Change>,
+    pub work: Vec<crate::changed::Change>,
+    /// For a box that is held by Landlock: what its changes were told by.
+    pub(super) record: Option<CopyOf>,
+}
+
+/// What the changes of a box that is held by Landlock were told by: the copy that holds the later moment, and what
+/// it was written down as at the earlier one.
+pub(super) struct CopyOf {
+    pub(super) record: PathBuf,
+    pub(super) copy: PathBuf,
+    /// Whether they are held against the folder they go into, which they are from how the box began.
+    pub(super) into: bool,
+    /// Whether they are all of the box's work, from how it began to what it holds now.
+    pub(super) whole: bool,
+}
+
+/// What a box that is held by Landlock changed in its copy, as it goes into a folder.
+pub(super) fn work_of_a_copy(
+    record: &Path,
+    folder: Option<&Path>,
+    copy: &Path,
+) -> Result<Vec<crate::changed::Change>, String> {
+    let mut work = crate::changed::apart(&crate::changed::kept(record)?, folder, copy)?;
+    let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
+    work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
+    Ok(work)
+}
+
+impl Changes {
+    /// The work's changes as they go into another folder than the box's own, where a box holds them against the
+    /// folder they go into: none of them for any other box, whose changes are the same wherever they go.
+    pub fn into_another(&self, folder: &Path) -> Result<Option<Vec<crate::changed::Change>>, String> {
+        match &self.record {
+            Some(told) if told.into && self.of.as_deref() != Some(folder) => {
+                work_of_a_copy(&told.record, Some(folder), &told.copy).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Called once the work was written into the box's own folder: the copy as it is now is what the folder was
+    /// given, so it is written down anew.
+    pub fn taken(&self) -> Result<(), String> {
+        match &self.record {
+            Some(told) if told.whole => crate::changed::keep(&crate::changed::began(&told.copy)?, &told.record),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// What a box changed from mark `from`, or from what it stood on at first for 0, to mark `to`, or to what it holds
+/// now when none is named: what it wrote since its last mark is part of that.
+pub fn changes<T>(
+    name: &str,
+    from: u32,
+    to: Option<u32>,
+    still: Option<&str>,
+    then: impl FnOnce(&Changes) -> Result<T, String>,
+) -> Result<T, String> {
+    let (found, _held) = match still {
+        Some(to) => idle(name, to).map(|(found, held)| (found, Some(held)))?,
+        None => {
+            let found = self::found(name)?;
+            match found.dir.join(SEALING).exists() {
+                true => idle(name, "ask again").map_or((found, None), |(found, _held)| (found, None)),
+                false => (found, None),
+            }
+        }
+    };
+    let made = &found.made;
+    let how = format!("`cardboard history {name}` lists its marks");
+    if let Some(n) = [Some(from), to].into_iter().flatten().find(|n| *n != 0 && !made.marks.iter().any(|m| m.n == *n)) {
+        return Err(format!("{name} has no mark {n}; {how}"));
+    }
+    let chain = made.up_to(to.map_or(made.at, |n| (n != 0).then_some(n)));
+    let Some(after) = (match from {
+        0 => Some(0),
+        n => chain.iter().position(|mark| mark.n == n).map(|at| at + 1),
+    }) else {
+        let later = to.map_or("what it holds now".to_string(), |n| format!("mark {n}"));
+        return Err(format!(
+            "mark {from} of {name} does not lead up to {later}, so nothing changed from the one to the other; {how}"
+        ));
+    };
+    if made.alone() {
+        let _ = after;
+        let marked = |n: u32| {
+            let mark = made.marks.iter().find(|mark| mark.n == n);
+            mark.ok_or(format!("{name} has no mark {n}; {how}")).and_then(|mark| layer(&mark.layer))
+        };
+        let record = match from {
+            0 => found.dir.join(BEGAN),
+            n => marked(n)?.join(BEGAN),
+        };
+        let copy = match to {
+            None => found.dir.join("files"),
+            Some(0) => return Err(not_alone(name, "no copy of how it began, so nothing is told up to that")),
+            Some(n) => marked(n)?.join("work"),
+        };
+        let (before, into) = match from {
+            0 => (made.of.clone(), true),
+            n => (Some(marked(n)?.join("work")), false),
+        };
+        let work = work_of_a_copy(&record, before.as_deref(), &copy)?;
+        let record = CopyOf { record, copy, into, whole: from == 0 && to.is_none() };
+        let (of, work_at) = (made.of.clone(), made.work().to_path_buf());
+        return then(&Changes { of, work_at, system: vec![], work, record: Some(record) });
+    }
+    let mut layers: [(Vec<PathBuf>, Vec<PathBuf>); 2] = Default::default();
+    let [of_system, of_work] = &mut layers;
+    for (part, top, (upper, lower)) in [("system", "system/top", of_system), ("work", "files", of_work)] {
+        if to.is_none() {
+            upper.push(found.dir.join(top));
+        }
+        for (at, mark) in chain.iter().enumerate().rev() {
+            let kept = layer(&mark.layer)?.join(part);
+            if kept.is_dir() {
+                if at >= after { &mut *upper } else { &mut *lower }.push(kept);
+            }
+        }
+    }
+    let [(system_upper, mut system_lower), (work_upper, mut work_lower)] = layers;
+    if let Some(image) = &made.image {
+        system_lower.extend(image::layers(image)?.into_iter().rev());
+    }
+    work_lower.extend(folder(made)?);
+    let mut system = if made.image.is_some() { crate::changed::between(&system_upper, &system_lower) } else { vec![] };
+    let top = found.dir.join("system/top");
+    let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
+    let own: Vec<&str> = sandbox::places::FILES.iter().copied().chain(lists).collect();
+    system.retain(|change| {
+        let empty_in_top =
+            |at: &PathBuf| at.starts_with(&top) && at.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0);
+        !(own.iter().any(|file| Path::new(file) == change.path) && change.after.as_ref().is_some_and(empty_in_top))
+    });
+    let mut work = crate::changed::between(&work_upper, &work_lower);
+    work.extend(crate::changed::folders(&work_upper, &work_lower));
+    let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
+    work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
+    then(&Changes { of: made.of.clone(), work_at: made.work().to_path_buf(), system, work, record: None })
+}

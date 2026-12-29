@@ -1,6 +1,5 @@
 //! The released program carries a bubblewrap of its own, for the systems whose own is older than the sandboxes need
-//! or is not there. `CARDBOARD_BWRAP` names it when the program is built: a bubblewrap that is linked statically, as
-//! the release workflow makes one. Built without it, the program uses the system's bubblewrap and has no other.
+//! or is not there.
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(carried)");

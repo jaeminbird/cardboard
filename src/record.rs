@@ -1,10 +1,5 @@
 //! One record of what a box did: a file of lines in the box's folder out here, where nothing that runs in the box
-//! can reach it. Each line is one thing that happened, as JSON: the box was put up, a command began or ended, a
-//! mark was made, the box went back or was forked. A line is added whole and is never changed afterwards.
-//!
-//! What is kept of a command: its words, who it was, what it could reach, how it ended and what it used, the hosts
-//! it asked for and whether each was on its list, and which value was put into how many requests. Never a value,
-//! and of the variables it was handed the names alone.
+//! can reach it.
 
 use crate::store;
 use serde::Serialize;
@@ -17,11 +12,10 @@ use std::path::{Path, PathBuf};
 /// The file in a box's folder.
 const FILE: &str = "record.jsonl";
 
-/// No more paths than this are named in one line. How many there were is said beside them.
+/// No more paths than this are named in one line.
 const NAMED: usize = 200;
 
-/// A box's record, open for more lines. A command that joins a running one holds it open from before it joins:
-/// afterwards it is in the box, where no path leads to the record.
+/// A box's record, open for more lines.
 pub struct Record {
     kept: fs::File,
     file: PathBuf,
@@ -35,8 +29,7 @@ impl Record {
         Ok(Record { kept: kept.map_err(|e| format!("{}: {e}", file.display()))?, file })
     }
 
-    /// Adds one line: when it happened, what it was, and what there is to say of it. What has nothing in it, an
-    /// empty list or a missing value, is left out of the line.
+    /// Adds one line: when it happened, what it was, and what there is to say of it.
     pub fn note(&mut self, what: &str, more: Value) -> Result<(), String> {
         let mut line = Map::new();
         line.insert("at".into(), store::moment().into());
@@ -46,8 +39,6 @@ impl Record {
         }
         let mut text = serde_json::to_vec(&line).map_err(|e| e.to_string())?;
         text.push(b'\n');
-        // The whole line in one go, at the end of the file: commands of one box run beside each other, and no line
-        // of one may lie in the middle of a line of another.
         self.kept.write_all(&text).map_err(|e| format!("{}: {e}", self.file.display()))
     }
 }
@@ -78,7 +69,7 @@ pub fn line(of: Value) -> String {
     lean(of).unwrap_or(Value::Object(Map::new())).to_string()
 }
 
-/// The lines of a record as they are kept, the oldest first. A box that was put up before boxes kept one has none.
+/// The lines of a record as they are kept, the oldest first.
 pub fn kept(dir: &Path) -> Vec<String> {
     let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
     text.lines().filter(|line| !line.trim().is_empty()).map(String::from).collect()
@@ -91,8 +82,7 @@ pub struct Changed {
     pub written: u64,
     /// How many files and folders were deleted that the layers below hold.
     pub deleted: u64,
-    /// The first of each by their paths in the box. A folder that was deleted and made again is among the deleted,
-    /// with a `/` at its end, and what it holds now is among the written.
+    /// The first of each by their paths in the box.
     pub paths: Paths,
 }
 
@@ -123,14 +113,12 @@ fn walk(folder: &Path, shown: &Path, all: &mut Changed) {
             }
         };
         if is.is_dir() {
-            // An overlay notes on a folder that it was made anew over what lay under it.
             if crate::boxes::made_anew(&at) {
                 all.deleted += 1;
                 name(&mut all.paths.deleted, format!("{}/", shown.display()));
             }
             walk(&at, &shown, all);
         } else if is.file_type().is_char_device() && is.rdev() == 0 {
-            // And a deleted file or folder as a device that is numbered 0, 0.
             all.deleted += 1;
             name(&mut all.paths.deleted, shown.display().to_string());
         } else {
@@ -152,9 +140,7 @@ fn listed(line: &Value, key: &str) -> Option<String> {
     (!all.is_empty()).then(|| all.join(", "))
 }
 
-/// One line of a record as a person reads it: the time, to the second, and a sentence. A line that is not known,
-/// from a newer cardboard say, is shown as it is kept. Nothing in it can move a terminal's cursor or colour it:
-/// some of what a record holds was written by a program in the box.
+/// One line of a record as a person reads it: the time, to the second, and a sentence.
 pub fn told(kept: &str) -> String {
     let Ok(line) = serde_json::from_str::<Value>(kept) else { return safe(kept) };
     let text = |key: &str| line.get(key).and_then(Value::as_str);
@@ -171,7 +157,6 @@ pub fn told(kept: &str) -> String {
             };
             let frozen = line.get("frozen").and_then(Value::as_bool).unwrap_or(false);
             let work = if frozen { format!("a copy of {work}, as it was then") } else { work };
-            // A box that is held by Landlock runs this machine's programs and works on a copy where the box is kept.
             if text("boundary") == Some("landlock") {
                 let of = text("of").map_or("an empty folder".to_string(), |of| format!("a copy of {of}"));
                 return format!(
@@ -320,7 +305,6 @@ pub fn told(kept: &str) -> String {
 
 /// A text with nothing in it that a terminal acts on.
 pub fn safe(text: &str) -> String {
-    // The characters that say which way text runs can make a line read as another line than it is.
     let turns =
         |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}');
     let shown = |c: char| if c.is_control() || turns(c) { c.escape_default().collect::<Vec<char>>() } else { vec![c] };
@@ -349,7 +333,6 @@ mod tests {
         let lines = kept(&dir);
         assert_eq!(lines.len(), 2);
         let first: Value = serde_json::from_str(&lines[0]).unwrap();
-        // The time is the same wherever it is read: 2026-12-28T13:03:22.123Z.
         let at = first["at"].as_str().unwrap();
         assert!(at.len() == 24 && at.ends_with('Z') && at.as_bytes()[10] == b'T', "{at}");
         assert_eq!(first.as_object().unwrap().keys().collect::<Vec<_>>(), ["at", "what", "image"]);
@@ -359,7 +342,6 @@ mod tests {
             told(&lines[0])
         );
         assert!(told(&lines[1]).ends_with("  a1 began: sh -c 'echo a b'  (as root)"), "{}", told(&lines[1]));
-        // A box without a record has no lines, and a folder that is gone takes none.
         assert!(kept(&dir.join("none")).is_empty());
         assert!(note(&dir.join("none"), "made", json!({})).is_err());
         fs::remove_dir_all(dir).unwrap();
@@ -433,10 +415,8 @@ mod tests {
         assert_eq!(line(json!({"what": "back", "to": 1})), "2026-12-28 13:03:22  back to mark 1");
         assert_eq!(line(json!({"what": "back"})), "2026-12-28 13:03:22  back to the start");
         assert_eq!(line(json!({"what": "forked", "to": "b", "mark": 4})), "2026-12-28 13:03:22  forked to b at mark 4");
-        // What a program in the box wrote into a word is shown and not obeyed.
         let sly = line(json!({"what": "command", "id": "c4", "words": ["printf", "\u{1b}[2J\u{7}"]}));
         assert!(!sly.contains('\u{1b}') && !sly.contains('\u{7}') && sly.contains("\\u{1b}[2J"), "{sly}");
-        // A line of a kind this program does not know, and one that is no JSON, are shown as they are kept.
         assert_eq!(told(r#"{"at":"x","what":"slept","for":"a"}"#), r#"{"at":"x","what":"slept","for":"a"}"#);
         assert_eq!(told("cut off\u{1b}"), "cut off\\u{1b}");
         assert_eq!(safe("read\u{202e}siht"), "read\\u{202e}siht");
@@ -454,15 +434,12 @@ mod tests {
         std::os::unix::fs::symlink("tool", dir.join("system/usr/bin/link")).unwrap();
         let all = changed(&dir, Path::new("/home/me/app"));
         assert_eq!((all.written, all.deleted), (4, 0));
-        // By their paths in the box, the system's first, and a folder is not counted for itself.
         assert_eq!(all.paths.written, ["/usr/bin/link", "/usr/bin/tool", "/home/me/app/notes", "/home/me/app/src/main.rs"]);
-        // More than are named are still counted.
         for n in 0..NAMED + 5 {
             fs::write(dir.join(format!("work/src/{n}")), "").unwrap();
         }
         let all = changed(&dir, Path::new("/work"));
         assert_eq!((all.written, all.paths.written.len()), (NAMED as u64 + 9, NAMED));
-        // A layer with one part, and a folder that is no layer.
         assert_eq!(changed(&dir.join("work"), Path::new("/work")), Changed::default());
         fs::remove_dir_all(dir).unwrap();
     }

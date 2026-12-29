@@ -1,13 +1,4 @@
-//! Values a copy is to use and never to hold. A token handed in with `--env` is in the copy, where everything the
-//! copy runs can read it and send it to any host the copy may reach. A value named with `--secret` stays on this
-//! side. The copy is given a stand-in of no worth, and on the way to the hosts the value is for, the stand-in in a
-//! request is changed for the value.
-//!
-//! The request is encrypted by the program that sends it, so the copy's end of such a connection is ended here, by
-//! an authority that is made for one command and that only this copy is told to trust. The request's first lines are
-//! read, the value is put in, and the request goes on over a connection of this side's own, on which the host has
-//! to show a certificate this machine trusts. Only the hosts of a value are read like this. Every other host on the
-//! list is passed on as it comes, unread.
+//! Values a copy is to use and never to hold.
 
 use super::during;
 use super::proxy::Allow;
@@ -29,7 +20,7 @@ pub struct Secret {
     value: String,
     hosts: Allow,
     /// Whether it is put in: from the start, or not until a command in the sandbox has asked for its use and was
-    /// given it. Every copy of these values tells the same.
+    /// given it.
     given: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -39,19 +30,19 @@ pub struct Secrets(Vec<Secret>);
 
 impl Secrets {
     /// Each word is `NAME@HOST[,HOST]...`: the variable NAME, whose value `value` gives, for these hosts, which are
-    /// written as on a list of hosts. The stand-ins are given later, by `stand`.
+    /// written as on a list of hosts.
     pub fn read(words: &[String], value: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
         Secrets::named("--secret", true, words, value)
     }
 
     /// The same for values that are offered and not given yet: a command in the sandbox holds a stand-in for each
-    /// from the start, and the value is put in for its hosts only once the command has asked for that and was
-    /// given it. Which hosts those are is said out here, and nothing in the sandbox has a say in it.
+    /// from the start, and the value is put in for its hosts only once the command has asked for that and was given
+    /// it.
     pub fn offered(words: &[String], value: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
         Secrets::named("--offer", false, words, value)
     }
 
-    /// These values and others as one. A name is one value.
+    /// These values and others as one.
     pub fn and(mut self, others: Secrets) -> Result<Secrets, String> {
         if let Some(twice) = others.0.iter().find(|other| self.0.iter().any(|own| own.name == other.name)) {
             return Err(format!(
@@ -110,7 +101,7 @@ impl Secrets {
     }
 
     /// A value that is offered, by its name: the hosts it is for as they were written, and whether it was given
-    /// already. None for a name that is no value of these.
+    /// already.
     pub fn offer(&self, name: &str) -> Option<(Vec<String>, bool)> {
         self.0.iter().find(|s| s.name == name).map(|s| (s.hosts.written(), Secrets::is_given(s)))
     }
@@ -145,13 +136,12 @@ impl Secrets {
         Ok(())
     }
 
-    /// The hosts of the values that are put in: the copy has to be able to reach them. The hosts of a value that
-    /// is only offered are reached once it is given.
+    /// The hosts of the values that are put in: the copy has to be able to reach them.
     pub fn hosts(&self) -> Allow {
         self.0.iter().filter(|s| Secrets::is_given(s)).fold(Allow::default(), |all, s| all.and(&s.hosts))
     }
 
-    /// Each value that is put in, as it was named, for a record: `NAME@HOST,HOST`. Never the value.
+    /// Each value that is put in, as it was named, for a record: `NAME@HOST,HOST`.
     pub fn written(&self) -> Vec<String> {
         let given = self.0.iter().filter(|s| Secrets::is_given(s));
         given.map(|s| format!("{}@{}", s.name, s.hosts.written().join(","))).collect()
@@ -168,7 +158,8 @@ impl Secrets {
     }
 }
 
-/// One kind of request a copy may make: these methods, or any when none is named, to this host and port, for a path.
+/// One kind of request a copy may make: these methods, or any when none is named, to this host and port, for a
+/// path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Rule {
     methods: Vec<String>,
@@ -178,9 +169,7 @@ struct Rule {
     path: String,
 }
 
-/// The requests a copy may make to the hosts that are named with them. To such a host nothing else is passed on.
-/// They are one list wherever they were handed on to, and it can grow while a command runs: a command that asks
-/// for a request and is given it has it from its next request on.
+/// The requests a copy may make to the hosts that are named with them.
 #[derive(Clone, Debug, Default)]
 pub struct Rules(Arc<RwLock<Vec<Rule>>>);
 
@@ -202,8 +191,8 @@ fn fits(pattern: &[u8], text: &[u8]) -> bool {
 }
 
 impl Rules {
-    /// Each word is `METHODS HOST[:PORT][/PATH]`: `GET api.example.com/v1/*`, `GET,POST example.com:8443/hook`,
-    /// `* example.com/public/*`. Without a path, every path. Without a port, 443.
+    /// Each word is `METHODS HOST[:PORT][/PATH]`: `GET api.example.com/v1/*`, `GET,POST example.com:8443/hook`, `*
+    /// example.com/public/*`.
     pub fn read(words: &[String]) -> Result<Rules, String> {
         let mut rules = vec![];
         for word in words {
@@ -238,7 +227,6 @@ impl Rules {
             if path.contains(char::is_whitespace) || path.contains('?') {
                 return Err(format!("--request {word}: a path has no space in it, and what follows a `?` is not looked at"));
             }
-            // A rule is shown to whoever answers for it, and written into records: it is letters a line holds.
             if path.chars().any(char::is_control) {
                 let shown = crate::record::safe(word);
                 return Err(format!("--request {shown}: a path has nothing in it that is not a letter or a sign"));
@@ -284,7 +272,8 @@ impl Rules {
         these.all().iter().all(|one| own.contains(one))
     }
 
-    /// Each rule as it is written, for a record: `GET,POST api.example.com/v1/*`, with the port where it is not 443.
+    /// Each rule as it is written, for a record: `GET,POST api.example.com/v1/*`, with the port where it is not
+    /// 443.
     pub fn written(&self) -> Vec<String> {
         let one = |rule: &Rule| {
             let methods = if rule.methods.is_empty() { "*".to_string() } else { rule.methods.join(",") };
@@ -298,13 +287,12 @@ impl Rules {
         self.all().iter().any(|rule| rule.host == host && rule.port == port)
     }
 
-    /// Holds a request against the rules of its host. `target` is what the request's first line asks for.
+    /// Holds a request against the rules of its host.
     fn hold(&self, host: &str, port: u16, method: &str, target: &str) -> Result<(), Refused> {
         if !self.cover(host, port) {
             return Ok(());
         }
         let path = target.split('?').next().unwrap_or_default();
-        // A server may read these as another path than the one that is written, and a rule is about what is written.
         let lower = path.to_ascii_lowercase();
         let two_ways = ["..", "\\", "%2e", "%2f", "%5c", "%25"].iter().any(|odd| lower.contains(odd));
         if !path.starts_with('/') || two_ways {
@@ -337,8 +325,7 @@ pub fn stand_in() -> Result<String, String> {
 }
 
 /// What a sandbox is given in place of the value of a variable: the one it was given before, or a new one, which is
-/// kept in `dir`, beside the sandbox's files, where nothing in the sandbox sees it. It is the same for every command
-/// of one sandbox, so that what one command wrote into a settings file still works for the next.
+/// kept in `dir`, beside the sandbox's files, where nothing in the sandbox sees it.
 pub fn stand_in_kept(dir: &Path, variable: &str) -> Result<String, String> {
     let file = dir.join("stand-ins");
     let known = std::fs::read_to_string(&file).unwrap_or_default();
@@ -367,8 +354,7 @@ fn bad(why: &str) -> Refused {
     refused("400 Bad Request", why.to_string())
 }
 
-/// A host as it is written in a rule: with its port, unless that is the usual one. An address with colons in it
-/// stands in brackets, so that what is shown reads back as the same host and port.
+/// A host as it is written in a rule: with its port, unless that is the usual one.
 fn place(host: &str, port: u16) -> String {
     let host = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
     if port == 443 { host } else { format!("{host}:{port}") }
@@ -416,7 +402,7 @@ fn in_an_address(value: &str) -> String {
     value.bytes().map(|b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// Every place where `from` stands, changed for `to`. Says whether there was one.
+/// Every place where `from` stands, changed for `to`.
 fn changed(text: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
     let mut at = text.windows(from.len()).position(|w| w == from)?;
     let (mut out, mut rest) = (vec![], text);
@@ -433,11 +419,8 @@ fn changed(text: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Reads the first lines of a request that is for `host`, puts the values in where their stand-ins are, and says what
-/// follows. `used` is told the name of each value that was put in.
-///
-/// It is strict about what it passes on. Where this side and the host could read one request in two ways, a second
-/// request could hide in the first and reach the host unread, so a request that can be read in two ways is refused.
+/// Reads the first lines of a request that is for `host`, puts the values in where their stand-ins are, and says
+/// what follows.
 fn first_lines(
     raw: &[u8],
     host: &str,
@@ -446,7 +429,6 @@ fn first_lines(
     rules: &Rules,
     used: &mut dyn FnMut(&str),
 ) -> Result<(Vec<u8>, Next), Refused> {
-    // Without the empty line at the end, and the line break of the last line: every line then ends in a return.
     let text = raw.strip_suffix(b"\r\n\r\n").map(|text| &raw[..=text.len()]).ok_or_else(|| bad("the request has no end"))?;
     let mut lines = text.split(|b| *b == b'\n').map(|l| l.strip_suffix(b"\r"));
     let first = lines.next().flatten().ok_or_else(|| bad("a line of the request does not end as lines of a request do"))?;
@@ -463,9 +445,7 @@ fn first_lines(
     if method == b"CONNECT" {
         return Err(bad("a connection through this host to another is not passed on"));
     }
-    // Held against the rules as the program wrote it, before anything is put into it.
     rules.hold(host, port, &String::from_utf8_lossy(method), &String::from_utf8_lossy(target))?;
-    // In an address a value is written as an address writes it.
     let mut out = keys.iter().fold(first.to_vec(), |line, key| {
         match changed(&line, key.stand_in.as_bytes(), in_an_address(&key.value).as_bytes()) {
             Some(with) => {
@@ -481,8 +461,6 @@ fn first_lines(
         let line = line.ok_or_else(|| bad("a line of the request does not end as lines of a request do"))?;
         let colon = line.iter().position(|b| *b == b':').ok_or_else(|| bad("a line of the request has no name"))?;
         let (name, value) = (&line[..colon], &line[colon + 1..]);
-        // A name with a space in it, and a line that goes on from the one before, are read differently by different
-        // servers.
         if name.is_empty() || line.contains(&b'\r') || !name.iter().all(|b| b.is_ascii_graphic()) {
             return Err(bad("a line of the request has a name no line of a request has"));
         }
@@ -503,7 +481,6 @@ fn first_lines(
         let mut line = line.to_vec();
         for key in keys {
             let stand_in = key.stand_in.as_bytes();
-            // A name and a password are sent as one word in another alphabet, in which the stand-in can't be seen.
             let basic =
                 said.split_once(' ').filter(|(kind, _)| name == "authorization" && kind.eq_ignore_ascii_case("basic"));
             let within = basic
@@ -521,8 +498,6 @@ fn first_lines(
         out.extend_from_slice(b"\r\n");
     }
     out.extend_from_slice(b"\r\n");
-    // The request has to be for the host the value is for: a server that answers for many names would pass it, with
-    // the value in it, to whichever of them the request names.
     let names = [host.to_string(), format!("{host}:{port}"), format!("[{host}]"), format!("[{host}]:{port}")];
     let for_this_host = match &hosts[..] {
         [] => version == b"HTTP/1.0",
@@ -533,8 +508,6 @@ fn first_lines(
         let why = format!("the request names another host than {host}, which is the one this connection is to");
         return Err(refused("421 Misdirected Request", why));
     }
-    // After a request that asks for another protocol, nothing on the connection is read here: where requests are
-    // held against rules, what followed it would be held against none.
     if another && rules.cover(host, port) {
         let why = "the request asks for another protocol on its connection, after which nothing is read: to a host whose \
                    requests are under rules it is not passed on";
@@ -589,8 +562,7 @@ impl Requests {
         matches!(self.at, At::FirstLines | At::Unread) && self.held.is_empty()
     }
 
-    /// Takes what came from the copy, and adds to `out` what is to go on to the host. `first` is given the first lines
-    /// of each request and gives them back as they are to be sent.
+    /// Takes what came from the copy, and adds to `out` what is to go on to the host.
     fn take(&mut self, more: &[u8], out: &mut Vec<u8>, first: &mut dyn FnMut(&[u8]) -> Sent) -> Result<(), Refused> {
         self.held.extend_from_slice(more);
         let mut at = 0;
@@ -654,7 +626,6 @@ impl Requests {
                         }
                         continue;
                     }
-                    // The length in sixteens, and after a semicolon what nobody reads.
                     let length = text.split(|b| *b == b';').next().unwrap_or_default();
                     let length = std::str::from_utf8(length).ok().filter(|l| !l.is_empty() && l.len() <= 15);
                     let length = length.and_then(|l| u64::from_str_radix(l, 16).ok());
@@ -670,8 +641,7 @@ impl Requests {
     }
 }
 
-/// Who signs for the hosts of the values, for one command in one copy. The copy is told to trust it, and nothing else
-/// is: its key is made here and is gone with this process.
+/// Who signs for the hosts of the values, for one command in one copy.
 pub struct Authority {
     issuer: rcgen::Issuer<'static, rcgen::KeyPair>,
     /// Its certificate, as text.
@@ -687,8 +657,8 @@ pub struct Authority {
 /// Where a copy finds the list of authorities it is to trust.
 pub const LIST: &str = "/run/authorities.pem";
 
-/// The variables in which programs ask for that list: OpenSSL and what is built on it, curl, git, Python's requests,
-/// Node, cargo, pip, the AWS tools and Deno.
+/// The variables in which programs ask for that list: OpenSSL and what is built on it, curl, git, Python's
+/// requests, Node, cargo, pip, the AWS tools and Deno.
 pub const ASKED_IN: [&str; 9] = [
     "SSL_CERT_FILE",
     "CURL_CA_BUNDLE",
@@ -711,9 +681,7 @@ pub const LISTS: [&str; 6] = [
     "/etc/ssl/cert.pem",
 ];
 
-/// The cryptography under every connection that is read here. It is the one this program can be built with by a C
-/// compiler alone, on every machine it is released for. rustls marks it as dated because it has no key exchange
-/// that holds against a quantum computer; what goes over these connections is a token that is changed long before.
+/// The cryptography under every connection that is read here.
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     #[allow(deprecated)]
     Arc::new(rustls::crypto::ring::default_provider())
@@ -729,7 +697,6 @@ fn day(from_now: i64) -> (i32, u8, u8) {
 fn params(names: Vec<String>, called: &str) -> Result<rcgen::CertificateParams, String> {
     let mut params = rcgen::CertificateParams::new(names).map_err(during("a certificate"))?;
     params.distinguished_name = rcgen::DistinguishedName::new();
-    // A name in a certificate holds 64 letters. The host is in it a second time, at any length, where it counts.
     if called.len() <= 64 {
         params.distinguished_name.push(rcgen::DnType::CommonName, called);
     }
@@ -754,7 +721,6 @@ impl Authority {
         let provider = provider();
         let onward = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions();
         let mut onward = onward.map_err(during("TLS"))?.with_root_certificates(roots).with_no_client_auth();
-        // The requests are read line by line, which only this version of the protocol allows.
         onward.alpn_protocols = vec![b"http/1.1".to_vec()];
         let key = rcgen::KeyPair::generate().map_err(during("a key"))?;
         let mut own = params(vec![], "cardboard, for one command in one box")?;
@@ -825,7 +791,7 @@ pub struct Put {
 }
 
 /// One request to a host whose requests are read, as whoever keeps a record is told of it: what was asked for and
-/// what was done with it here. Never what follows a `?`, never a header, never a body.
+/// what was done with it here.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Seen<'a> {
     /// The method and the path as the program wrote them, each cut at a length a record can hold.
@@ -833,17 +799,17 @@ pub struct Seen<'a> {
     pub path: &'a str,
     /// The host, with its port where that is not 443.
     pub host: &'a str,
-    /// The status it was refused with here. None when its first lines were sent on to the host.
+    /// The status it was refused with here.
     pub refused: Option<&'a str>,
     /// The names of the values that were put into it.
     pub values: &'a [String],
 }
 
-/// Who is told of each request. It is called from the thread that reads the connection.
+/// Who is told of each request.
 pub type Each = dyn Fn(&Seen) + Send + Sync;
 
 /// The method and the path in the first line of a request, for a record: without what follows a `?`, and no longer
-/// than a line of a record should be. Empty where the line is not a request's.
+/// than a line of a record should be.
 fn asked_for(raw: &[u8]) -> (String, String) {
     let first = raw.split(|b| *b == b'\r' || *b == b'\n').next().unwrap_or_default();
     let mut words = first.split(|b| *b == b' ');
@@ -873,8 +839,7 @@ pub struct Secure {
 }
 
 /// Whether requests can be read on this machine at all: whether it has a list of the authorities it trusts, to tell
-/// a host from a stranger by. A box that may ask for a request is set up to have its requests read from the start,
-/// where that can be done, since a command can't be told to trust an authority later.
+/// a host from a stranger by.
 pub fn readable() -> bool {
     Authority::new().is_ok()
 }
@@ -899,7 +864,7 @@ impl Secure {
         self
     }
 
-    /// Notes a request that was not passed on, for the end. No more than twenty are kept by name.
+    /// Notes a request that was not passed on, for the end.
     fn keeps_back(&self, what: String) {
         let mut kept = self.kept_back.lock().unwrap_or_else(|e| e.into_inner());
         kept.1 += 1;
@@ -914,13 +879,9 @@ impl Secure {
     }
 
     /// Whether a connection to this host and port is one to read: a value is for it or its requests are under
-    /// rules, and the copy's program begins as an encrypted connection does. A value is never put into a request
-    /// that is sent in the clear, and such a connection to a host under rules is not passed on at all: what goes
-    /// over it could not be held against them.
+    /// rules, and the copy's program begins as an encrypted connection does.
     pub(super) fn reads(&self, host: &str, port: u16, client: &TcpStream, early: &[u8]) -> Reads {
         let ruled = self.rules.cover(host, port);
-        // A host under rules is reached on the ports its rules name and on no other, however it came to be on the
-        // list of hosts: on another port nothing would be held against them.
         if !ruled && self.ruled(host) {
             self.closes(format!("a connection to {host}:{port}, which is not a port that its --request names"));
             return Reads::Refuses;
@@ -1029,8 +990,6 @@ impl Side {
     fn new(tls: Connection, socket: TcpStream) -> Result<Side, String> {
         socket.set_nonblocking(true).map_err(during("a connection"))?;
         let mut side = Side { tls, socket, ended: false, told: false };
-        // What is held for a side is bounded by how this is driven: nothing more is read for it while it has
-        // something left to send.
         side.tls.set_buffer_limit(None);
         Ok(side)
     }
@@ -1044,7 +1003,6 @@ impl Side {
             Err(_) => return Err(Trouble::Line),
         }
         if let Err(e) = self.tls.process_new_packets() {
-            // The other end is told why, if it still listens.
             let _ = self.tls.write_tls(&mut self.socket);
             return Err(Trouble::Tls(e));
         }
@@ -1057,7 +1015,6 @@ impl Side {
                     continue;
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                // Gone without a word: what came before it is still good.
                 Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => self.ended = true,
                 Err(_) => return Err(Trouble::Line),
             }
@@ -1078,10 +1035,7 @@ impl Side {
     }
 
     /// What to wait for on this side: something to read, unless the other side still has to send what was read
-    /// before, and room to send. Nothing at all is waited for on a file numbered -1.
-    /// With `after_its_hello`, nothing is read from this side until the other side has finished saying hello: the
-    /// copy's program is not listened to before the host has shown a certificate this machine trusts, so that no
-    /// value is put into anything for a host that has not.
+    /// before, and room to send.
     fn waits(&self, other: &Side, after_its_hello: bool) -> libc::pollfd {
         let mut events = 0;
         if !self.ended && !other.tls.wants_write() && !(after_its_hello && other.tls.is_handshaking()) {
@@ -1096,7 +1050,6 @@ impl Side {
 
 /// Says no to the copy's program in the words of the protocol it speaks, and ends the connection.
 fn refuse(copy: &mut Side, refused: &Refused) {
-    // Five seconds in all, for it to finish saying hello and then to hear this.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let drive = |copy: &mut Side, done: &dyn Fn(&Side) -> bool| {
         while !done(copy) && !copy.ended && std::time::Instant::now() < until {
@@ -1111,7 +1064,6 @@ fn refuse(copy: &mut Side, refused: &Refused) {
             }
         }
     };
-    // Said before the hello is over, it would be lost: the end of the connection would come first.
     drive(copy, &|copy| !copy.tls.is_handshaking());
     if copy.tls.is_handshaking() {
         return;
@@ -1128,10 +1080,7 @@ fn refuse(copy: &mut Side, refused: &Refused) {
     drive(copy, &|copy| !copy.tls.wants_write());
 }
 
-/// Stands between a program in the copy and a host one of the values is for. The program's connection ends here,
-/// the first lines of each request are read and the values put in, and the request goes on to the host over a
-/// connection of this side's own. What the host answers goes back as it comes. `early` is what the program had sent
-/// before this was called.
+/// Stands between a program in the copy and a host one of the values is for.
 pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &str, port: u16, secure: &Secure) {
     let begin = || -> Result<(Side, Side), String> {
         let shown = secure.authority.shows(host)?;
@@ -1158,7 +1107,6 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
         }
     }
     let (mut requests, mut asked) = (Requests::new(), false);
-    // A program that is shown a certificate it does not take says so, or says nothing and goes, or drops the line.
     let gone = "it ended the connection without a request";
     loop {
         if copy.write().is_err() {
@@ -1173,7 +1121,6 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
         if copy.ended && !asked {
             return not_taken(gone.into());
         }
-        // What one side has ended, the other is told, once everything before it has been said.
         if copy.ended && !there.told {
             there.tls.send_close_notify();
             there.told = true;
@@ -1184,8 +1131,6 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             copy.told = true;
             continue;
         }
-        // With the host gone and its last words passed on, nothing more can come of this. With the copy's program
-        // gone between two requests, nothing more is asked.
         if (there.ended || (copy.ended && requests.between())) && !copy.tls.wants_write() && !there.tls.wants_write() {
             return;
         }
@@ -1193,7 +1138,6 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
         if wait.iter().all(|w| w.fd < 0) {
             return;
         }
-        // An answer is waited for for ten minutes, and half a minute once the program has gone.
         let patience = if copy.ended { 30_000 } else { 600_000 };
         // SAFETY: two entries of this function's own.
         let ready = unsafe { libc::poll(wait.as_mut_ptr(), 2, patience) };
@@ -1205,7 +1149,6 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             let mut got = vec![];
             match copy.read(&mut got) {
                 Ok(()) => {}
-                // The program hung up on what it was shown: it trusts only what it brought along.
                 Err(Trouble::Tls(e)) => return not_taken(e.to_string()),
                 Err(Trouble::Line) => {
                     if !asked {
@@ -1218,8 +1161,6 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             let mut out = vec![];
             let mut first = |raw: &[u8]| {
                 let mut names = std::collections::BTreeSet::new();
-                // The values for this host as they are now: one that was offered may have been given since the
-                // connection began, and is put in from the next request on.
                 let keys = secure.secrets.of(host, port);
                 let read =
                     first_lines(raw, host, port, &keys, &secure.rules, &mut |name| _ = names.insert(name.to_string()));
@@ -1231,7 +1172,6 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
                 let read = read.map_err(|mut refused| {
                     if let Some(asked) = &refused.on_no_rule {
                         secure.keeps_back(asked.clone());
-                        // A refusal says how to ask, where there is somebody to ask.
                         if secure.asks {
                             refused.why = format!(
                                 "{asked} is not among the requests this box may make. `cardboard ask request '{asked}' \
@@ -1258,7 +1198,6 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             let mut got = vec![];
             match there.read(&mut got) {
                 Ok(()) => {}
-                // The host did not show what this machine trusts. The value stays here, and the program is told.
                 Err(Trouble::Tls(e)) => {
                     let why =
                         format!("{host} did not show a certificate this machine trusts, so nothing was sent to it: {e}");
@@ -1308,7 +1247,6 @@ mod tests {
             ("GET".into(), "/repos/me/app".into())
         );
         assert_eq!(told("POST /gists HTTP/1.1\r\n\r\nthe body"), ("POST".into(), "/gists".into()));
-        // What is no request's first line gives what there is, and nothing is as long as a program likes.
         assert_eq!(told("\r\n"), (String::new(), String::new()));
         assert_eq!(told("JUSTONEWORD"), ("JUSTONEWORD".into(), String::new()));
         let long = told(&format!("{} /{} HTTP/1.1\r\n\r\n", "M".repeat(100), "p".repeat(5000)));
@@ -1372,7 +1310,6 @@ mod tests {
         ] {
             assert_eq!(held("api.example.com", 443, method, target), Err("403 Forbidden"), "{method} {target}");
         }
-        // Written one way and read another by some servers: held against no rule.
         for target in [
             "/repos/me/../other/app",
             "/repos/me/%2e%2e/other",
@@ -1385,26 +1322,21 @@ mod tests {
         ] {
             assert_eq!(held("api.example.com", 443, "GET", target), Err("400 Bad Request"), "{target}");
         }
-        // Every method and every path, on its own port. A host and port that no rule names is not held at all.
         assert_eq!(held("files.example.com", 8443, "PUT", "/any/thing"), Ok(()));
         assert_eq!(held("files.example.com", 443, "PUT", "/any/thing"), Ok(()));
         assert_eq!(held("elsewhere.example.com", 443, "DELETE", "/"), Ok(()));
         let why = all.hold("api.example.com", 443, "DELETE", "/repos/me/app?x=1").unwrap_err().why;
         assert!(why.contains("DELETE api.example.com/repos/me/app is not among the requests this box may make"), "{why}");
         assert!(fits(b"/a/*/c", b"/a/b/c") && fits(b"*", b"") && fits(b"/a*", b"/a") && !fits(b"/a/*/c", b"/a/b/d"));
-        // A request that fits a rule and asks for another protocol is not passed on: what followed it on the
-        // connection would be read by nobody. To a host that no rule names it goes, and is followed no further.
         let upgrade = |host: &str| format!("GET /repos/me/app HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n\r\n");
         let read = |host: &str| first_lines(upgrade(host).as_bytes(), host, 443, &[], &all, &mut |_| {});
         let refused = read("api.example.com").unwrap_err();
         assert!(refused.status == "403 Forbidden" && refused.why.contains("asks for another protocol"), "{}", refused.why);
         assert_eq!(read("elsewhere.example.com").unwrap().1, Next::Unread);
-        // A rule is written back as it reads: an address with colons in it in brackets, with and without a port.
         let written = |rule: &str| rules(&[rule]).unwrap().written().join(" ");
         assert_eq!(written("GET [2001:db8::1]:8443/x"), "GET [2001:db8::1]:8443/x");
         assert_eq!(written("GET [2001:db8::1]/x"), "GET [2001:db8::1]/x");
         assert_eq!(written(&written("get,POST api.example.com:8443")), "GET,POST api.example.com:8443/*");
-        // And it holds nothing that moves a terminal.
         assert!(rules(&["GET api.example.com/v1/\u{1b}[2J"]).is_err_and(|why| !why.contains('\u{1b}')));
 
         for (word, why) in [
@@ -1419,7 +1351,6 @@ mod tests {
             let said = rules(&[word]).err().unwrap_or_default();
             assert!(said.contains(why), "{word}: {said}");
         }
-        // The first lines of a request are held as the program wrote them.
         let keys = [];
         let read = |request: &str| first_lines(request.as_bytes(), "api.example.com", 443, &keys, &all, &mut |_| {});
         assert!(read("GET /repos/me/app HTTP/1.1\r\nHost: api.example.com\r\n\r\n").is_ok());
@@ -1432,7 +1363,6 @@ mod tests {
     #[test]
     fn the_value_is_put_in_where_the_stand_in_is() {
         let all = secrets(&["TOKEN@api.example.com", "OTHER@other.example.com"]).unwrap();
-        // In a header, as it is. Another value's stand-in stays what it is: this host is not one of its hosts.
         let request = "GET /user HTTP/1.1\r\nHost: api.example.com\r\nAuthorization: Bearer stand-in-for-token\r\n\
                        X-Other: stand-in-for-other\r\n\r\n";
         let (lines, next, used) = sent(request, &all).unwrap();
@@ -1440,18 +1370,15 @@ mod tests {
             lines.contains("\r\nAuthorization: Bearer real value/+\r\n") && lines.contains("X-Other: stand-in-for-other")
         );
         assert_eq!((next, used), (Next::Body(0), vec!["TOKEN".to_string()]));
-        // As the password of a name and a password, which are sent in another alphabet.
         let both = base64(b"x-access-token:stand-in-for-token");
         let request = format!("GET / HTTP/1.1\r\nhost: API.example.com:443\r\nauthorization: basic {both}\r\n\r\n");
         let (lines, _, used) = sent(&request, &all).unwrap();
         let word = lines.split("Basic ").nth(1).unwrap().trim();
         assert_eq!(from_base64(word).unwrap(), b"x-access-token:real value/+");
         assert_eq!(used, ["TOKEN"]);
-        // In the address, written as an address writes it.
         let (lines, _, _) =
             sent("GET /v1?key=stand-in-for-token&n=1 HTTP/1.1\r\nHost: api.example.com\r\n\r\n", &all).unwrap();
         assert!(lines.starts_with("GET /v1?key=real%20value%2F%2B&n=1 HTTP/1.1\r\n"), "{lines}");
-        // A request without the stand-in goes on as it came.
         let plain = "POST /x HTTP/1.1\r\nHost: api.example.com\r\nContent-Length: 12\r\n\r\n";
         assert_eq!(sent(plain, &all).unwrap(), (plain.to_string(), Next::Body(12), vec![]));
         assert_eq!(base64(b"a"), "YQ==");
@@ -1463,16 +1390,13 @@ mod tests {
         let all = secrets(&["TOKEN@api.example.com"]).unwrap();
         let host = "Host: api.example.com\r\n";
         for (request, status) in [
-            // For another name on the same server.
             ("GET / HTTP/1.1\r\nHost: evil.example.com\r\n\r\n".to_string(), "421 Misdirected Request"),
             ("GET / HTTP/1.1\r\n\r\n".to_string(), "421 Misdirected Request"),
             (format!("GET / HTTP/1.1\r\n{host}Host: evil.example.com\r\n\r\n"), "421 Misdirected Request"),
-            // Two lengths, a length and pieces, a way of sending that is not read here.
             (format!("POST / HTTP/1.1\r\n{host}Content-Length: 1\r\nContent-Length: 2\r\n\r\n"), "400 Bad Request"),
             (format!("POST / HTTP/1.1\r\n{host}Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"), "400 Bad Request"),
             (format!("POST / HTTP/1.1\r\n{host}Transfer-Encoding: gzip, chunked\r\n\r\n"), "400 Bad Request"),
             (format!("POST / HTTP/1.1\r\n{host}Content-Length: +1\r\n\r\n"), "400 Bad Request"),
-            // Lines that servers read differently.
             (format!("GET / HTTP/1.1\r\n{host}X-A: 1\n\r\n"), "400 Bad Request"),
             (format!("GET / HTTP/1.1\r\n{host}X-A : 1\r\n\r\n"), "400 Bad Request"),
             (format!("GET / HTTP/1.1\r\n{host}X-A: 1\r\n  and more\r\n\r\n"), "400 Bad Request"),
@@ -1482,7 +1406,6 @@ mod tests {
         ] {
             assert_eq!(sent(&request, &all).err(), Some(status), "{request:?}");
         }
-        // The same length said twice is one length.
         let twice = format!("POST / HTTP/1.1\r\n{host}Content-Length: 3\r\nContent-Length: 3\r\n\r\n");
         assert_eq!(sent(&twice, &all).unwrap().1, Next::Body(3));
         assert_eq!(sent(&format!("GET /ws HTTP/1.1\r\n{host}Upgrade: websocket\r\n\r\n"), &all).unwrap().1, Next::Unread);
@@ -1493,14 +1416,12 @@ mod tests {
         let all = secrets(&["TOKEN@api.example.com"]).unwrap();
         let keys = all.of("api.example.com", 443);
         let host = "Host: api.example.com\r\nAuthorization: Bearer stand-in-for-token\r\n";
-        // A body of a known length that holds the stand-in, a body in pieces with lines after it, and a third request.
         let came = format!(
             "POST /a HTTP/1.1\r\n{host}Content-Length: 18\r\n\r\nstand-in-for-token\
              POST /b HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\n\r\n5;x=1\r\nhello\r\n3\r\nabc\r\n0\r\nX-After: 1\r\n\r\n\
              GET /c HTTP/1.1\r\n{host}\r\n"
         );
         let want = came.replace("Bearer stand-in-for-token", "Bearer real value/+");
-        // Whole, byte by byte, and in pieces of seven.
         for size in [came.len(), 1, 7] {
             let (mut requests, mut out, mut count) = (Requests::new(), vec![], 0);
             for piece in came.as_bytes().chunks(size) {
@@ -1513,9 +1434,7 @@ mod tests {
             assert_eq!(String::from_utf8(out).unwrap(), want, "in pieces of {size}");
             assert!(count == 3 && requests.between());
         }
-        // The value is put into the first lines and not into a body: what a body says is the program's own.
         assert!(want.contains("\r\n\r\nstand-in-for-token"));
-        // First lines without an end, and a piece without a length.
         let mut requests = Requests::new();
         let long = vec![b'a'; MOST + 2];
         let mut first = |raw: &[u8]| first_lines(raw, "api.example.com", 443, &keys, &Rules::default(), &mut |_| {});

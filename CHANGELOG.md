@@ -5,7 +5,8 @@
 What is there, none of it released yet. cardboard began on 2026-12-27 as a crate in shaketable's repository and
 has been a repository of its own since 2026-12-28.
 
-- `cardboard image pull IMAGE`, `image add NAME --from DIR|ARCHIVE|-`, `image list`, `image drop`. An image is
+- `cardboard --help` prints what every command takes, and `cardboard --version` the version.
+- `cardboard image pull IMAGE [--as NAME]`, `image add NAME --from DIR|ARCHIVE|-`, `image list`, `image drop`. An image is
   fetched by its name from its registry. Its parts are fetched and unpacked at the same time, each in a sandbox
   that can write to that part's folder alone, held against its checksum as it goes by, and kept once under that
   checksum. A registry that is busy is asked again, for about two minutes.

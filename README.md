@@ -1,169 +1,204 @@
 # cardboard
 
-A container system built for coding agents. Like a cardboard box, a box here is quick to put up and take apart,
-light, and of whatever shape the task needs.
+**Containers built for coding agents: quick to put up, quick to take apart, and of whatever shape the task needs.**
+
+[Quickstart](#quickstart) · [How a box works](#how-a-box-works) · [Security model](#security-model) · [Documentation](#documentation)
+
+> [!WARNING]
+> cardboard is version 0.1.0 and has not been released. Its commands, its files on disk and its record may change
+> before a first release. It shares your machine's kernel with what runs in it, and is not yet a boundary for
+> code you do not trust at all.
 
 ```console
-$ cardboard make fix --agent claude --of ~/code/app         # a box with Claude Code in it, your folder at /work
-fetching node:24-slim
-fix: git and ripgrep, from Debian
-fix: Claude Code, from npm
-made: fix
-$ cardboard in fix -- claude                                # sign in once. It reaches Anthropic's hosts and no other
-$ cardboard in fix -- claude -p "Fix the failing test" --permission-mode bypassPermissions
-$ cardboard changed fix                                     # what it did to your files, which it never touched
+$ cardboard make fix --agent claude --of ~/code/app      # a box with Claude Code in it, your folder at /work
+$ cardboard in fix -- claude                             # sign in once. It reaches Anthropic's hosts and no other
+$ cardboard in fix -- claude -p "Fix the failing test"   # the agent works in the box, not on your machine
+$ cardboard changed fix                                  # what it did to your files, which it never touched
 changed  /work/src/tally.js
-$ cardboard diff fix                                        # the same as a patch
-$ cardboard take fix                                        # its work, written into your folder when you say so
+$ cardboard take fix                                     # its work, written into your folder when you say so
+$ cardboard drop fix                                     # gone
 ```
 
-The agent asks no questions there, because the box is what holds it: your folder is under a layer of the box's
-own, your machine's other files are not in it, and the only hosts it reaches are the ones it was put up with.
-A box is for anything else you would rather not run on your machine, too:
+## What is cardboard?
 
-```console
-$ cardboard make fix --image ubuntu:26.04 --of ~/code/app   # an image by its name, your folder at /work
-fetching ubuntu:26.04
-made: fix
-$ cardboard in fix -- make test                             # as you, in the image's system
-$ cardboard in fix --as-root --network -- apt-get install -y ripgrep
-$ cardboard in fix -- rg --version                          # what root installed is the box's own
-$ cardboard mark fix set up                                 # sealed by a rename: nothing is copied
-fix@1
-$ cardboard fork fix try-2                                  # a second box on the same layers
-$ cardboard back fix 1                                      # what it held at the mark, and nothing is lost
-$ cardboard in fix --ask --allow api.example.com -- agent "Fix the failing test"
-$ cardboard changed fix                                     # what the agent did to your files, which it never touched
-changed  /work/src/parse.py
-$ cardboard log fix                                         # and everything else it did, in the order it did it
-$ cardboard take fix                                        # its work, written into your folder when you say so
-$ cardboard drop fix try-2                                  # gone; the image was not touched
-```
+cardboard is a container system for coding agents. It runs an agent, or anything else you would rather not run
+on your machine, in a box: an isolated place with a system of its own, your project under a layer of its own,
+and no way out to the network but the one you give it. It is one static program for Linux, with no daemon, no
+root on your machine and no image to build.
 
-One static program. No daemon, no root on your machine, no image to build. Linux only.
+An agent that may run any command needs a place where any command is safe to run. In a box the agent installs
+what it wants as root, edits your project, and breaks things, and none of it reaches your machine: what it
+wrote lies in the box's own layer until you read it, take it or throw it away. Because nothing is copied, a box
+on an image that is already here is put up, marked, forked and taken apart in hundredths of a second (see
+[Performance](#performance)).
 
-**Status:** version 0.1.0, not released yet, and this repository is private. It began on 2026-12-27 as a crate in
-[shaketable](https://github.com/JaeMinBird/shaketable), whose copies and checks run in its sandbox, and has been a
-repository of its own since 2026-12-28. [`docs/design.md`](docs/design.md) has the design and what is built of
-it.
+cardboard is not a virtual machine and not a replacement for Docker in production. It builds no images and
+runs no services for other machines. It takes the images Docker and Podman use, by their names, and is built
+for the hour or the afternoon that an agent works on a task.
 
-## What a box is
+## How a box works
 
-- **An image by its name.** `ubuntu:26.04`, `quay.io/fedora/fedora:43`, anything a registry hands out: to anyone,
-  or to the name you are logged in with there, by `docker login` or `podman login`. Its parts are fetched and unpacked at the same time, each streamed into a sandbox that can write to that
-  part's folder and nothing else, and held against its checksum as it goes by. A part is kept once, under its
-  checksum: two images that share a part share it on disk. A box stands on the parts as they are, so nothing is
-  merged or copied. An image also comes from a folder or from an archive such as `docker export` writes.
-- **Your folder at `/work`,** under a layer of the box's own. What the box writes never reaches the folder. With
-  `--frozen` the box stands on a copy of the folder as it is now, so that you can go on working in it.
-- **Root inside, without root outside.** `--as-root` installs with apt, apk or dnf, and what it installs is in the
-  box's layer. To a command that is not root the system is closed.
-- **Marks, forks and going back,** none of which copies a file. A mark seals what the box wrote as a layer that is
-  never written to again. A fork is a second box over the same layers. `cardboard history` lists the marks. A box
-  has as many marks as you make: when there are more than one mount takes, about fifty, the older ones are laid
-  together as one layer to stand on, and each can still be gone back to.
-- **No network unless you say so,** and then as narrow as you say: all of it, the hosts you name, or the requests
-  you name. A value such as a token can be used by the box and never held by it. See [`docs/gate.md`](docs/gate.md).
-- **Limits:** memory, processes, processor time and disk.
-- **A box with the agent in it:** `cardboard make NAME --agent claude --of DIR` puts up a box with Claude Code
-  installed, entered with the hosts it talks to and no other. See [`docs/agents.md`](docs/agents.md).
-- **A box keeps what it is entered with:** put up with `--allow`, `--memory` or any other option of
-  `cardboard in`, it is entered with that by every command, and `cardboard with NAME` says or sets it.
-- **What an image says of itself is honoured:** its variables, the command that `cardboard in NAME` runs when
-  you give none, and the folder its commands start in, for a box that works on no folder of yours.
-- **A second command joins a running box:** the same files, network and limits. `cardboard start` runs a command
-  and does not wait for it, `cardboard said` reads what it has said, and `cardboard stop` ends it.
-  `cardboard port NAME PORT` lets you reach a port of the box from this machine, for a server that runs in it.
-- **One record of what it did,** kept outside the box: each command with how it ended and what it used, the
-  hosts it asked for, each request to a host that is read, the values that were put in, each asking and who
-  answered it, each mark with the files it sealed. `cardboard log NAME` reads
-  it, and `--json` gives it to a program. See [`docs/record.md`](docs/record.md).
-- **What a box changed, and its work as a patch.** `cardboard changed NAME` lists the files a box added, changed
-  and deleted, since it was put up or between any two marks. `cardboard diff NAME | git apply`, in your folder,
-  brings the box's work out as a patch, and `cardboard take NAME` writes all of it there.
-- **Asking from inside.** A command in a box that was entered with `--ask` asks for a host it was not given,
-  with `cardboard ask host HOST --why WORDS`, for one kind of request to a host, for a higher limit,
-  or for the use of a value you offered it, and waits. You answer with `cardboard answer`, and a program answers the same way. No answer is a
-  no, and every asking is in the record.
-- **Tools for an agent.** `cardboard mcp` serves all of this to a program that speaks the Model Context Protocol:
-  an agent puts boxes up, runs commands in them, marks, forks, goes back and reads what changed, as tools.
-- **A place for the agent itself to run.** With `--same-path` your folder is at the path it has on your machine,
-  and a command's standard input and output are its own, so an editor or a harness starts an agent or an MCP
-  server as `cardboard in NAME -- PROGRAM`. See [`docs/agents.md`](docs/agents.md).
+**A box is an ordinary process on your machine that runs in isolation.** It has its own files, its own
+processes, users and host name, its own network with nothing in it, and limits on what it may use. It is not a
+virtual machine: there is no second kernel and nothing to boot, which is why a command in a box starts as fast
+as a command outside one. The price is that the isolation is the kernel's, and a box is as strong as that.
 
-What holds a box, and what a box is not, is in [`docs/boundary.md`](docs/boundary.md).
+**Where do its files come from? From an image.** An image is a package of everything a system needs to run: its
+programs, its libraries and its settings. `ubuntu:26.04` is one, and any registry hands them out by name. An
+image is made of layers, each a set of files added, changed or removed over the one before, and a layer is kept
+once on your disk however many images and boxes stand on it.
 
-## How it compares
+**A box adds one thin layer of its own on top.** The image's layers are never written to. Whatever a command in
+the box writes, a package it installs or a file it edits, goes into the box's layer. Delete the box and nothing
+else on your machine has changed.
 
-Two rounds on 2026-12-28, each on a hosted runner of its own with 2 processors and 7.9 GB. From an image's name to
-a command in it, with the image not yet fetched:
+**Your project is in the box the same way.** Your folder is shown at `/work`, under a second layer of the box's
+own. The box reads your files as they are and writes beside them, never into them. `cardboard changed` lists
+what it wrote, `cardboard diff` gives it as a patch, and `cardboard take` writes it into your folder.
 
-| Image | cardboard | `docker run` | `podman run` |
-|---|--:|--:|--:|
-| Ubuntu 26.04 | 1.41 s, 1.78 s | 2.16 s, 1.49 s | 1.86 s, 2.97 s |
-| Python 3.13, slim | 1.32 s, 1.69 s | 5.24 s, 3.36 s | 1.76 s, 2.79 s |
-| Node 24 | 6.52 s, 29.0 s | 28.1 s, 45.4 s | 14.7 s, 18.4 s |
+**A mark seals a layer, and a fork stands on it.** `cardboard mark` turns what the box wrote so far into a layer
+that is never written to again, by renaming a folder. `cardboard back` returns the box to any mark, and
+`cardboard fork` makes a second box over the same layers. Neither copies a file, so trying something three ways
+costs three thin layers.
 
-Two hundred at once, each running a program that waits:
+**The network is closed until you open it.** A box reaches no host at all, the hosts you name, or only the
+requests you name. What it was refused, it can ask for, and you answer.
+
+## Security model
+
+A box is held from outside, by things a command in it can't take off. [`docs/boundary.md`](docs/boundary.md)
+says what holds a box and what a box is not, and [`docs/gate.md`](docs/gate.md) covers the network.
+
+- **Isolation by the kernel:** each box has namespaces of its own for processes, mounts, network, users and
+  host name, no capabilities, and a filter that refuses the system calls that ways out of a sandbox begin with.
+  Where namespaces are forbidden, such as inside another container, a box is held by Landlock instead.
+- **Your files are never written to:** the box works over a layer of its own. Nothing reaches your folder until
+  you run `cardboard take`.
+- **Root inside, without root outside:** `--as-root` installs with apt, apk or dnf into the box's own layer.
+  To your machine that command is still you.
+- **No network by default:** a box is given all of the network, the hosts you name with `--allow`, or the
+  single requests you name with `--request`, and nothing else leaves it.
+- **Credentials stay outside:** with `--secret NAME@HOST` the box holds a stand-in, and the real value is put
+  into its requests on their way to that host alone. The box can use a token and never read it.
+- **Asking, and answering:** a command in a box entered with `--ask` asks for a host, a request, a higher limit
+  or the use of a value, and waits. A host a program merely tried shows up the same way. You answer once, for
+  good, or beforehand by rule. No answer is a no.
+- **Limits:** memory, processes, processor time and disk, kept by a cgroup.
+- **One record:** every command, host, request, asking, answer and mark of a box is written down outside it,
+  where nothing in the box can change it. `cardboard log` reads it.
+
+A box shares your machine's kernel. A machine of its own for code you do not trust at all is planned and not
+built. To report a weakness, see [`SECURITY.md`](SECURITY.md).
+
+## Performance
+
+Measured on 2026-12-28 in two rounds, each on a hosted runner with 2 processors and 7.9 GB, beside Docker 29 and
+Podman 5. [`docs/measured.md`](docs/measured.md) has every number, where it was taken and what was not measured.
 
 | | cardboard | Docker | Podman |
 |---|--:|--:|--:|
-| Until all 200 ran | 6.4 s, 12.6 s | 22.0 s, 34.8 s | 196 of 200 after 6 minutes |
-| What the machine had less of memory meanwhile | 197 MB, 134 MB | 1,080 MB, 876 MB | 2,952 MB, 3,411 MB |
-| Until all were ended | 0.33 s, 0.34 s | 14.2 s, 21.0 s | 4 min 43 s, 4 min 44 s |
+| A second box on a fetched image, to its first command | 0.02 to 0.04 s | 0.18 to 0.29 s | 0.09 to 0.62 s |
+| Python 3.13 by its name, not yet fetched, to a first command | 1.32 s, 1.69 s | 5.24 s, 3.36 s | 1.76 s, 2.79 s |
+| Two hundred at once, until all ran | 6.4 s, 12.6 s | 22.0 s, 34.8 s | 196 of 200 after 6 minutes |
+| Memory the machine had less of meanwhile | 197 MB, 134 MB | 1,080 MB, 876 MB | 2,952 MB, 3,411 MB |
+| Until all two hundred were ended | 0.33 s, 0.34 s | 14.2 s, 21.0 s | 4 min 43 s, 4 min 44 s |
 
-- A second box on a fetched image and its first command took 0.018 to 0.043 s, where `docker run` took 0.18 to
-  0.29 s and `podman run` 0.087 to 0.62 s.
-- Work inside a box took what it takes in a Docker or a Podman container, or less: Python's library compiled in
-  1.42 s and 2.29 s, where Docker took 1.55 s and 2.53 s, Podman 1.55 s and 2.58 s, and gVisor 1.86 s and 2.92 s.
-- A program was stopped at 502 MB of the 512 it was given and at 253 of 256 processes, where Docker and Podman
-  stopped it at 503 and 255.
-- One idle box by itself held 2,116 kB in the program that stays for it and 1.2 MB in its cgroup, in both rounds.
-  A Docker container held 11,096 kB and 10,920 kB in its shim and 0.6 MB in its cgroup, and a Podman container
-  519 kB and 517 kB in `conmon` and 0.3 MB and 0.6 MB in its cgroup: less than a box.
-- On the machine's own programs, which is where Sandlock and Firejail run: 5,000 small files made, read and
-  removed took 0.27 s and 0.47 s in a box, 0.18 s and 0.31 s with no sandbox and under Firejail, which writes to
-  the folder itself, and 33 s and 73 s under Sandlock 0.9.3 with its work folder copied on a write, as a box's
-  is. The other three pieces of work, the same on ARM64, and the limits are in
-  [`docs/measured.md`](docs/measured.md).
-- Twenty commands one after the other in a box that stands took 0.5 to 1.0 s, where `docker run` took 5.8 to 8.5 s
-  and `podman run` 2.7 to 4.3 s (three earlier rounds). A mark of 4,000 files and 200 MB took 0.019 s, and a fork
-  0.005 s, on the development machine.
+A mark of 4,000 files and 200 MB took 0.019 s and a fork 0.005 s, on the development machine in one round. Work
+inside a box took what it takes in a Docker or Podman container, or less. Not every measurement goes
+cardboard's way: Docker fetched Ubuntu sooner in one round and Podman fetched Node 24 sooner in one, and a
+single idle Podman container holds less memory than a single idle box.
 
-Where another tool did better: `docker run` was the sooner for Ubuntu in the second round, and `podman run` for
-Node 24; one idle Podman container held less than one idle box; and with no image, no sandbox and Firejail read
-a tree and made files a little quicker than a box did. [`docs/measured.md`](docs/measured.md) has all of it, with where each number was taken, what was not
-looked into and what has not been measured.
+## Agents and compatibility
 
-## Building it
+- **Claude Code** is set up by one command, `cardboard make NAME --agent claude --of DIR`: the image, git and
+  the agent, entered with the hosts it talks to and no other.
+- **Any other agent** is described by a short file and put up with `--agent FILE`. See
+  [`docs/agents.md`](docs/agents.md).
+- **The Model Context Protocol:** `cardboard mcp` serves the commands as tools, so an agent puts boxes up, runs
+  commands in them, marks, forks and reads what changed.
+- **Editors and harnesses:** with `--same-path` your folder has the path it has on your machine, and a command's
+  input and output are its own, so a harness starts an agent as `cardboard in NAME -- PROGRAM`.
+- **Images** come from any registry by name, with what `docker login` or `podman login` kept where one wants a
+  password, or from a folder or archive with `cardboard image add NAME --from DIR`.
 
-There is no release yet. With Rust 1.89 or later:
+## Status and requirements
 
-```console
-$ rustup target add x86_64-unknown-linux-musl
-$ cargo build --release --target x86_64-unknown-linux-musl
-$ target/x86_64-unknown-linux-musl/release/cardboard machine
-```
+Stages 1, 2 and 4 of [the design](docs/design.md) are built: images, boxes, marks and forks, the gate and the
+record. Stage 3, a box held by Landlock where namespaces are forbidden, runs inside a container and has no
+network yet. Stage 5, a machine of its own, is not begun.
 
-It has to be linked statically, as that target makes it: a box's first program is cardboard itself, and in an image
-there is no library of your machine's.
+cardboard needs Linux with user namespaces, bubblewrap 0.11 or later, and a systemd user session for the
+limits. Fetching an image takes `curl` and `tar`, and a patch takes `diff`. It is tested on x86-64 with every
+change, and built and tested on ARM64 by the release workflow. `cardboard machine` says what your machine has
+and what to do about what is missing.
 
-## What it needs
+## Quickstart
 
-Linux with user namespaces, bubblewrap 0.11 or later, and a systemd user session for the limits. Fetching an image
-takes `curl` and `tar`, and a patch of a box's work takes `diff`. `cardboard machine` says what your machine has
-and what to do about what is missing. A released program carries a bubblewrap of its own for the systems whose
-own is too old or missing.
+There is no release yet, so cardboard is built from source, with Rust 1.89 or later.
 
-## Not there yet
+1. Build it. It is linked statically, because a box's first program is cardboard itself, and an image has none
+   of your machine's libraries.
 
-A machine of its own for code you do not trust at all. And the boundary for machines that forbid namespaces is
-begun and not whole: `cardboard make NAME --of DIR --boundary landlock` puts up a box that is held by Landlock,
-also inside a container, with no network yet, see
-[`docs/boundary.md`](docs/boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock).
-[`docs/design.md`](docs/design.md) says in which stage each comes.
+   ```console
+   $ rustup target add x86_64-unknown-linux-musl
+   $ cargo build --release --target x86_64-unknown-linux-musl
+   $ install -m 755 target/x86_64-unknown-linux-musl/release/cardboard ~/.local/bin/
+   ```
 
-## Licence
+2. Check your machine.
 
-MIT. A released program carries bubblewrap, which is under the LGPL, version 2 or later; its licence is in the
-release file beside the program.
+   ```console
+   $ cardboard machine
+   ```
+
+3. Put up a box on an image, with your project in it, and work there.
+
+   ```console
+   $ cardboard make fix --image ubuntu:26.04 --of ~/code/app   # an image by its name, your folder at /work
+   $ cardboard in fix -- make test                             # a command, as you, in the image's system
+   $ cardboard in fix --as-root --network -- apt-get install -y ripgrep
+   $ cardboard mark fix set up                                 # sealed by a rename: nothing is copied
+   $ cardboard fork fix try-2                                  # a second box on the same layers
+   $ cardboard in fix --ask --allow api.example.com -- agent "Fix the failing test"
+   $ cardboard changed fix                                     # what was done to your files
+   $ cardboard log fix                                         # and everything else, in the order it happened
+   $ cardboard back fix 1                                      # what it held at the mark, and nothing is lost
+   $ cardboard drop fix try-2                                  # gone; the image was not touched
+   ```
+
+## Commands
+
+`cardboard --help` prints what every command takes, and `cardboard --version` the version.
+
+| To | Use |
+|---|---|
+| Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME]`, `image add NAME --from DIR`, `image list`, `image drop` |
+| Put a box up and take it apart | `cardboard make`, `cardboard list`, `cardboard drop` |
+| Run in a box | `cardboard in`, and `cardboard start`, `said`, `stop` and `port` for what is not waited for |
+| Keep and return to a moment | `cardboard mark`, `fork`, `back`, `history` |
+| See and take a box's work | `cardboard changed`, `diff`, `take` |
+| Answer what a box asks for | `cardboard asked`, `answer`, and `--answer` beforehand |
+| Read what a box did | `cardboard log` |
+| Say what a box is entered with | `cardboard with` |
+| Serve all of it to an agent | `cardboard mcp` |
+
+## Documentation
+
+- [`docs/design.md`](docs/design.md): why cardboard is built this way, its five stages, and which are built.
+- [`docs/boundary.md`](docs/boundary.md): what holds a box, root in a box, and the box held by Landlock.
+- [`docs/gate.md`](docs/gate.md): hosts, requests and values, and how a box asks and is answered.
+- [`docs/agents.md`](docs/agents.md): an agent in a box, a file that describes one, and the MCP server.
+- [`docs/record.md`](docs/record.md): every line a box's record can hold, for a person and for a program.
+- [`docs/measured.md`](docs/measured.md): every measurement, with its machine and its rounds.
+- [`CHANGELOG.md`](CHANGELOG.md): what there is, command by command.
+
+## Contributing
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) says how a change goes in, and [`AGENTS.md`](AGENTS.md) how the program is
+laid out and which rules it keeps. The rules a machine can check are tests in `tests/rules.rs`, and a change
+that breaks one is told what to do about it.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE). A released program carries bubblewrap, which is under the LGPL, version 2 or
+later; its license is in the release file beside the program.

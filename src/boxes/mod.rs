@@ -1,0 +1,331 @@
+//! A box: a system of its own at `/`, from an image, and a folder of yours at `/work`, each with a top that takes
+//! what the box's commands write and belongs to the box alone.
+
+mod asked;
+mod changes;
+mod making;
+mod marks;
+mod running;
+mod stands;
+
+pub use self::asked::*;
+pub use self::changes::*;
+pub use self::making::*;
+pub use self::marks::*;
+pub use self::running::*;
+use self::stands::*;
+use crate::sandbox::secret::{Rules, Secrets};
+use crate::sandbox::{self, Allow, Cgroups, Limits, Listed, Means, Place, System};
+use crate::{asking, image, record, store};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::fs;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+
+/// The boundary for a machine that forbids namespaces, as it is named.
+pub const LANDLOCK: &str = "landlock";
+
+/// In the folder of a box that is held by it: what its copy of the folder held when it was made.
+const BEGAN: &str = "began";
+
+/// What is said of a box that is held by Landlock when it is asked for what such a box does not have yet.
+fn not_alone(name: &str, what: &str) -> String {
+    format!(
+        "{name} is held by Landlock, and such a box has {what}. What it wrote is in its copy of the folder: `cardboard changed`, `diff` and `take` read it"
+    )
+}
+
+/// What takes a network of the box's own, a gate, or a system of its own, none of which a box that is held by
+/// Landlock has yet.
+const NOT_ALONE: [&str; 8] = ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask", "--answer"];
+
+/// Refuses options that a box held by Landlock can't be entered with, where a box is to keep them.
+fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {
+    match enters.iter().find(|option| NOT_ALONE.contains(&option.as_str())) {
+        Some(option) => Err(format!(
+            "{name} is held by Landlock, and such a box has no network and nothing is asked from inside it yet, and \
+             its system is this machine's: leave out {option}"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `cardboard with NAME`: the options a box is entered with by every command.
+pub fn enters(name: &str) -> Result<Vec<String>, String> {
+    Ok(found(name)?.made.enters)
+}
+
+/// `cardboard with NAME OPTIONS`: sets what a box is entered with from here on.
+pub fn enter_with(name: &str, enters: &[String]) -> Result<(), String> {
+    let (found, _held) = idle(name, "say what it is entered with")?;
+    if found.made.alone() {
+        not_for_a_box_alone(name, enters)?;
+    }
+    let mut made = found.made;
+    made.enters = enters.to_vec();
+    save(&found.dir, &made)?;
+    keep(&found.dir, name, "with", json!({"enters": enters}));
+    Ok(())
+}
+
+/// What a box stands on.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Made {
+    /// The image its system is from.
+    pub image: Option<String>,
+    /// The folder the box works on, shown under the box's own writes.
+    pub of: Option<PathBuf>,
+    /// Where that folder is shown in the box, when it is not `/work`: the path it has on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<PathBuf>,
+    /// The layer that holds that folder as it was when the box was put up, for a box that stands on such a copy and
+    /// not on the folder itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<String>,
+    /// What holds the box, when it is not namespaces: `landlock`, for a machine that forbids them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<String>,
+    /// The options of `cardboard in` that the box is entered with by every command, as they were given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enters: Vec<String>,
+    pub made: String,
+    /// Every mark this box has made or was forked with, in the order they were made.
+    #[serde(default)]
+    pub marks: Vec<Mark>,
+    /// The mark the box's tops lie over now.
+    #[serde(default)]
+    pub at: Option<u32>,
+}
+
+/// What a box had written between two moments, sealed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mark {
+    pub n: u32,
+    /// The mark this one lies over.
+    pub parent: Option<u32>,
+    /// The layer that holds it, in the store: a folder with `system`, `work` or both.
+    pub layer: String,
+    pub when: String,
+    pub label: Option<String>,
+    /// A layer that holds this mark and every mark that leads up to it, laid together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole: Option<String>,
+}
+
+impl Made {
+    /// The marks that lead up to a mark, the oldest first, with the mark itself last.
+    fn up_to(&self, at: Option<u32>) -> Vec<&Mark> {
+        let (mut chain, mut next) = (vec![], at);
+        while let Some(mark) = next.and_then(|n| self.marks.iter().find(|m| m.n == n)) {
+            chain.push(mark);
+            next = mark.parent;
+            if chain.len() > self.marks.len() {
+                break;
+            }
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// Whether the box is held by Landlock and the filter alone, in no namespace of its own.
+    pub fn alone(&self) -> bool {
+        self.boundary.as_deref() == Some(LANDLOCK)
+    }
+
+    /// Where the box shows what it works on, and where its commands start when it works on a folder.
+    pub fn work(&self) -> &Path {
+        self.shown.as_deref().unwrap_or(Path::new(sandbox::places::WORK))
+    }
+
+    /// Where a command starts when that is not where the work is shown: in a box that works on no folder of the
+    /// user's, the folder its image means a command to start in, where the image names one from the top.
+    fn start(&self) -> Option<PathBuf> {
+        use std::path::Component;
+        let said = self.image.as_deref().filter(|_| self.of.is_none()).and_then(|image| image::settings(image).workdir)?;
+        let folder = PathBuf::from(said);
+        let plain = folder.is_absolute() && folder.components().skip(1).all(|part| matches!(part, Component::Normal(_)));
+        (plain && folder != Path::new("/")).then_some(folder)
+    }
+
+    /// The marks the tops lie over, the oldest first.
+    fn under(&self) -> Vec<&Mark> {
+        self.up_to(self.at)
+    }
+
+    /// The layers of marks that the tops lie over, the lowest first: from the latest mark that has everything up to
+    /// it in one layer, that layer and the layers of the marks after it.
+    fn stands_on(&self) -> Vec<&str> {
+        let chain = self.under();
+        let whole = chain.iter().rposition(|mark| mark.whole.is_some());
+        let apart = chain[whole.map_or(0, |at| at + 1)..].iter().map(|mark| mark.layer.as_str());
+        whole.and_then(|at| chain[at].whole.as_deref()).into_iter().chain(apart).collect()
+    }
+}
+
+/// Where a layer is kept.
+fn layer(id: &str) -> Result<PathBuf, String> {
+    Ok(store::home()?.join("layers").join(id))
+}
+
+/// Held from the moment a layer gets the name it is known by until a box has written down that it stands on it, by
+/// everyone who does that at once, and alone by whoever clears the layers no box knows.
+fn layers_held(alone: bool) -> Result<fs::File, String> {
+    let at = store::home()?.join("layers.lock");
+    let during = |e: std::io::Error| format!("{}: {e}", at.display());
+    let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&at).map_err(during)?;
+    let how = if alone { libc::LOCK_EX } else { libc::LOCK_SH };
+    // SAFETY: an open file, which whoever is handed it keeps for as long as the lock is to hold.
+    match unsafe { libc::flock(lock.as_raw_fd(), how) } {
+        0 => Ok(lock),
+        _ => Err(during(std::io::Error::last_os_error())),
+    }
+}
+
+/// Writes down what a box stands on, whole or not at all.
+fn save(dir: &Path, made: &Made) -> Result<(), String> {
+    let (new, file) = (dir.join("box.json.new"), dir.join("box.json"));
+    let text = serde_json::to_vec(made).map_err(|e| e.to_string())?;
+    fs::write(&new, text).and_then(|()| fs::rename(&new, &file)).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+pub struct Found {
+    pub name: String,
+    pub dir: PathBuf,
+    pub made: Made,
+}
+
+fn at(name: &str) -> Result<PathBuf, String> {
+    store::named("a box", name)?;
+    Ok(store::home()?.join("boxes").join(name))
+}
+
+fn found(name: &str) -> Result<Found, String> {
+    let dir = at(name)?;
+    let Ok(text) = fs::read(dir.join("box.json")) else {
+        return Err(format!("no box called {name}; `cardboard list` shows them, `cardboard make` puts one up"));
+    };
+    let made = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", dir.join("box.json").display()))?;
+    Ok(Found { name: name.to_string(), dir, made })
+}
+
+/// Adds a line to a box's record.
+fn keep(dir: &Path, name: &str, what: &str, line: serde_json::Value) {
+    if let Err(e) = record::note(dir, what, line) {
+        eprintln!("{name}: this could not be written into its record: {e}");
+    }
+}
+
+/// Takes the lock on an open file or folder where nobody holds it, for as long as that stays open.
+fn taken(lock: &fs::File) -> bool {
+    // SAFETY: an open file of the caller's, which is asked for and not waited for.
+    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// Whether nobody holds the lock on an open file: it is taken and let go of at once.
+fn nobody_holds(lock: &fs::File) -> bool {
+    let free = taken(lock);
+    // SAFETY: an open file of the caller's.
+    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
+    free
+}
+
+/// A box that nothing runs in, held for as long as the lock lives.
+fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
+    let found = found(name)?;
+    let lock = fs::File::create(found.dir.join("lock")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
+    if !taken(&lock) {
+        return Err(format!("{name} is running a command; {to} once it has ended"));
+    }
+    let found = self::found(name)?;
+    ends_what_was_left(&found.dir);
+    put_back(&found.dir, &found.made)?;
+    Ok((found, lock))
+}
+
+/// Whether a folder has been made anew over what lay under it, which an overlay notes on the folder.
+pub(crate) fn made_anew(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else { return false };
+    let mut value = [0u8; 1];
+    // SAFETY: two strings that end in a zero, and room for the one byte the kernel writes.
+    let n = unsafe { libc::lgetxattr(path.as_ptr(), c"user.overlay.opaque".as_ptr(), value.as_mut_ptr().cast(), 1) };
+    n == 1 && value[0] == b'y'
+}
+
+/// The lines of a box's record as they are kept, the oldest first.
+pub fn record(name: &str) -> Result<Vec<String>, String> {
+    Ok(record::kept(&found(name)?.dir))
+}
+
+/// The boxes that are up, by name.
+pub fn all() -> Result<Vec<Found>, String> {
+    let dir = store::home()?.join("boxes");
+    Ok(store::folders(&dir).iter().filter_map(|name| found(name).ok()).collect())
+}
+
+/// Takes boxes apart: all of them or none.
+pub fn drop(names: &[String]) -> Result<(), String> {
+    let mut held = vec![];
+    for name in names {
+        let Found { dir, .. } = found(name)?;
+        let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if !taken(&lock) {
+            return Err(format!("{name} is running a command, so nothing was taken apart"));
+        }
+        ends_what_was_left(&dir);
+        held.push((dir, lock));
+    }
+    for (dir, _) in &held {
+        let _ = fs::remove_file(dir.join("box.json"));
+        store::remove(dir);
+    }
+    let layers = store::home()?.join("layers");
+    {
+        let _alone = layers_held(true)?;
+        let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
+        let sealing = |b: &Found| fs::read_to_string(b.dir.join(SEALING)).ok().map(|id| id.trim().to_string());
+        let of_a_box = |b: &Found| {
+            b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).chain(sealing(b)).collect::<Vec<_>>()
+        };
+        let known: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
+        for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
+            let _ = fs::rename(layers.join(&id), layers.join(format!(".gone-{id}")));
+        }
+    }
+    for left in fs::read_dir(&layers).into_iter().flatten().flatten() {
+        let name = left.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".gone-") {
+            store::remove(&left.path());
+        } else if name.starts_with(BEING_MADE)
+            && let Ok(folder) = fs::File::open(left.path())
+            && taken(&folder)
+        {
+            store::remove(&left.path());
+            std::mem::drop(folder);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_the_work_is_shown_at_is_no_writing_of_the_box() {
+        let home = std::env::temp_dir().join(format!("cardboard-home-top-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("code/app")).unwrap();
+        fs::create_dir_all(home.join("srv/start")).unwrap();
+        fs::write(home.join("srv/kept"), "the box's").unwrap();
+        let shown = [Some(Path::new("/home/user/code/app")), Some(Path::new("/home/user/srv/start"))];
+        without_the_place_of_the_work(&home, shown);
+        assert!(!home.join("code").exists() && !home.join("srv/start").exists());
+        assert_eq!(fs::read_to_string(home.join("srv/kept")).unwrap(), "the box's");
+        fs::create_dir_all(home.join("work")).unwrap();
+        without_the_place_of_the_work(&home, [Some(Path::new("/work")), None]);
+        assert!(home.join("work").is_dir());
+        fs::remove_dir_all(home).unwrap();
+    }
+}

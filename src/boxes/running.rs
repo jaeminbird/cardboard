@@ -1,0 +1,566 @@
+//! A command in a box: what it is given, starting it, joining it, stopping it, and what it said.
+
+use super::*;
+
+/// What a command in a box may use and reach.
+#[derive(Default)]
+pub struct Room {
+    pub as_root: bool,
+    pub limits: Limits,
+    /// How many processors' worth of time, when that is limited.
+    pub cpus: Option<f64>,
+    /// How many megabytes the box may hold on disk, when that is limited.
+    pub disk_mb: Option<u64>,
+    pub network: bool,
+    pub allow: Option<Allow>,
+    /// Values the command is to use and never to hold.
+    pub secrets: Secrets,
+    /// The requests it may make to the hosts that are named with them.
+    pub requests: Rules,
+    pub env: Vec<(String, String)>,
+    /// Folders of this machine that the command sees at the same path, read-only.
+    pub tools: Vec<PathBuf>,
+    /// The options that were given and that shape the sandbox.
+    pub shaping: Vec<String>,
+    /// A command in the box may ask for a host it was not given, and whoever started the box answers.
+    pub ask: bool,
+    /// What was said beforehand of what the command may come to ask for, which nobody is asked about then.
+    pub answers: asking::Answers,
+    /// What an answer that is to hold for the box is held against before it is kept: whether a command can be
+    /// entered with the options the box would then have.
+    pub fits: Option<Fits>,
+}
+
+/// The list of hosts a command may reach, with the hosts of its values and of its rules on it: a value is put in,
+/// and a request held against its rules, on the way to its host, so the way has to lead through this program.
+pub fn way_out(room: &Room) -> Result<Option<Allow>, String> {
+    if room.ask && room.network {
+        return Err("--ask lets a command ask for a host to be added to its list, and with the whole network open \
+                    there is no list: give one of the two"
+            .into());
+    }
+    if room.secrets.is_empty() && room.requests.is_empty() {
+        return Ok(room.allow.clone().or(room.ask.then(Allow::default)));
+    }
+    if room.network {
+        return Err("a secret is put in, and a request held against --request, on the way to its host, and with the \
+                    whole network open nothing stands on that way: name the hosts in place of opening the network"
+            .into());
+    }
+    let under = room.requests.names();
+    if let Some(both) = under.iter().find(|host| room.allow.as_ref().is_some_and(|allow| allow.names(host))) {
+        return Err(format!(
+            "{both} is on the list of hosts as a whole and under --request; to a host under --request only the \
+             requests that are named go, so take it off --allow"
+        ));
+    }
+    if let Some(twice) = room.secrets.names().find(|name| room.env.iter().any(|(given, _)| given == name)) {
+        return Err(format!(
+            "{twice} is handed in as a variable and named as a secret; as a variable the box holds its value, as a \
+             secret it never does, so give one of the two"
+        ));
+    }
+    Ok(Some(room.allow.clone().unwrap_or_default().and(&room.secrets.hosts()).and(&room.requests.hosts())))
+}
+
+/// A command that is on record as begun: the record, held open for how it ends, the name the command is kept under
+/// there, and when it began.
+pub(super) struct Begun {
+    pub(super) record: record::Record,
+    pub(super) id: String,
+    pub(super) since: std::time::Instant,
+}
+
+/// Writes into a box's record that a command is about to run.
+pub(super) fn begins(
+    dir: &Path,
+    name: &str,
+    room: &Room,
+    allow: Option<&Allow>,
+    command: &[String],
+    joined: bool,
+    unlimited: bool,
+) -> Result<Begun, String> {
+    let id = crate::kept::hash((name, std::process::id(), store::moment()))[..8].to_string();
+    let names: Vec<&str> = room.env.iter().map(|(name, _)| name.as_str()).collect();
+    let mut line = json!({"id": id, "words": command, "env": names, "ask": room.ask.then_some(true)});
+    if joined {
+        line["joined"] = json!(true);
+    } else {
+        let tools: Vec<String> = room.tools.iter().map(|tool| tool.display().to_string()).collect();
+        line["as"] = json!(if room.as_root { "root" } else { "user" });
+        line["network"] = json!(match (room.network, allow) {
+            (true, _) => "all",
+            (false, Some(_)) => "hosts",
+            (false, None) => "none",
+        });
+        line["allow"] = json!(allow.map(Allow::written));
+        line["values"] = json!(room.secrets.written());
+        line["offers"] = json!(room.secrets.offers());
+        line["requests"] = json!(room.requests.written());
+        line["tools"] = json!(tools);
+        line["limits"] = json!({
+            "memory_mb": room.limits.memory_mb, "processes": room.limits.processes, "cpus": room.cpus, "disk_mb": room.disk_mb
+        });
+        if unlimited {
+            line["limits"] = json!({"disk_mb": room.disk_mb});
+            line["unlimited"] = json!(true);
+        }
+    }
+    let kept = record::Record::open(dir).and_then(|mut record| record.note("command", line).map(|()| record));
+    let record =
+        kept.map_err(|e| format!("{name} keeps a record of its commands, and this one could not be written into it: {e}"))?;
+    Ok(Begun { record, id, since: std::time::Instant::now() })
+}
+
+/// Writes into a box's record how a command ended.
+pub(super) fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
+    let seconds = (begun.since.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+    let mut line = json!({"id": begun.id, "seconds": seconds});
+    if let (Some(line), serde_json::Value::Object(how)) = (line.as_object_mut(), how) {
+        line.extend(how);
+    }
+    if let Err(e) = begun.record.note("ended", line) {
+        eprintln!("{name}: how this command ended could not be written into its record: {e}");
+    }
+}
+
+/// Listens on a port of this machine, at its own address alone, and passes every connection on to a port in the
+/// box, for as long as the box's command runs.
+pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> Result<(), String> {
+    let found = found(name)?;
+    if found.made.alone() {
+        return Err(not_alone(name, "no network of its own, so there is no port of it to reach, and it may open none yet"));
+    }
+    let noted = fs::read_to_string(found.dir.join("cgroup")).map(|cgroup| PathBuf::from(cgroup.trim()));
+    let Some(cgroup) = noted.ok().filter(|cgroup| cgroup.exists()) else {
+        return Err(format!(
+            "{name} is not running a command, and a port of a box is there while one runs; start one with `cardboard in \
+             {name}` first"
+        ));
+    };
+    sandbox::forward(&cgroup, inside, outside, |port| {
+        keep(&found.dir, name, "port", json!({"inside": inside, "outside": port}));
+        ready(port);
+    })
+}
+
+/// The cgroup that is written down for a box, when it is there.
+pub(super) fn noted(dir: &Path) -> Option<PathBuf> {
+    fs::read_to_string(dir.join("cgroup")).ok().map(|cgroup| PathBuf::from(cgroup.trim())).filter(|cgroup| cgroup.exists())
+}
+
+/// Where a box's sandbox is, while a command runs in it.
+pub(super) fn runs(dir: &Path) -> Option<PathBuf> {
+    let cgroup = noted(dir)?;
+    let Ok(lock) = fs::File::open(dir.join("lock")) else { return Some(cgroup) };
+    if !taken(&lock) {
+        return Some(cgroup);
+    }
+    ends_what_was_left(dir);
+    None
+}
+
+/// Ends what runs in the cgroup that is written down for a box, and lets go of the cgroup.
+pub(super) fn ends_what_was_left(dir: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Some(cgroup) = noted(dir) else { return };
+    let which = fs::read_to_string(dir.join("cgroup.is")).ok().and_then(|which| which.trim().parse::<u64>().ok());
+    let the_same = fs::metadata(&cgroup).is_ok_and(|is| Some(is.ino()) == which);
+    let _ = fs::remove_file(dir.join("cgroup"));
+    let _ = fs::remove_file(dir.join("cgroup.is"));
+    if !the_same {
+        return;
+    }
+    if !cgroup.starts_with("/sys/fs/cgroup") {
+        sandbox::Stand::end_what_is_left(&cgroup, &dir.join("home"));
+        return;
+    }
+    let _ = fs::write(cgroup.join("cgroup.kill"), "1");
+    let began = std::time::Instant::now();
+    let holds = || fs::read_to_string(cgroup.join("cgroup.procs")).is_ok_and(|processes| !processes.trim().is_empty());
+    while holds() && began.elapsed() < std::time::Duration::from_secs(2) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let _ = fs::remove_dir(&cgroup);
+}
+
+/// Set for the `cardboard in` that `cardboard start` starts: should a command have got into the box first, this one
+/// is not to join it and be waited for.
+pub(super) const STARTED: &str = "CARDBOARD_STARTED";
+
+pub(super) fn running_already(name: &str) -> String {
+    format!(
+        "{name} is running a command already: `cardboard in {name} -- COMMAND` runs one beside it, and `cardboard stop \
+         {name}` ends it"
+    )
+}
+
+/// `cardboard start NAME ...`: a command in the box that goes on when this program has ended.
+pub fn start(name: &str, words: &[String]) -> Result<Option<i32>, String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let found = found(name)?;
+    if runs(&found.dir).is_some() {
+        return Err(running_already(name));
+    }
+    let said = found.dir.join("said");
+    let _ = fs::remove_file(&said);
+    let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
+    let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
+    let me = std::env::current_exe().map_err(|e| format!("this program's own file: {e}"))?;
+    let mut c = Command::new(me);
+    c.arg("in").arg(name).args(words).env(STARTED, "1").stdin(Stdio::null()).stdout(out).stderr(err);
+    // SAFETY: one call that is allowed between fork and exec.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = c.spawn().map_err(|e| format!("starting the command: {e}"))?;
+    let its = child.id().to_string();
+    let held_by_it = || fs::read_to_string(found.dir.join("pid")).is_ok_and(|pid| pid.trim() == its);
+    loop {
+        if runs(&found.dir).is_some() && held_by_it() {
+            return Ok(None);
+        }
+        if let Some(ended) = child.try_wait().map_err(|e| format!("the command that was started: {e}"))? {
+            return Ok(Some(ended.code().unwrap_or(1)));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Whether a box is running a command now.
+pub fn running(name: &str) -> Result<bool, String> {
+    Ok(runs(&found(name)?.dir).is_some())
+}
+
+/// The file that keeps what a command that was started with `cardboard start` has said.
+pub fn said(name: &str) -> Result<PathBuf, String> {
+    let said = found(name)?.dir.join("said");
+    match said.exists() {
+        true => Ok(said),
+        false => Err(format!(
+            "nothing was started in {name}: `cardboard start {name} -- COMMAND` starts a command and keeps what it says"
+        )),
+    }
+}
+
+/// `cardboard stop NAME`: ends the command a box is running, however it was started.
+pub fn stop(name: &str) -> Result<bool, String> {
+    let found = found(name)?;
+    let lock = fs::File::open(found.dir.join("lock")).ok();
+    let idle = || lock.as_ref().is_none_or(nobody_holds);
+    if idle() {
+        let _ = runs(&found.dir);
+        return Ok(false);
+    }
+    let holder = || -> Option<i32> {
+        let pid: i32 = fs::read_to_string(found.dir.join("pid")).ok()?.trim().parse().ok()?;
+        let lock = fs::canonicalize(found.dir.join("lock")).ok()?;
+        let open = fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
+        open.flatten().any(|file| fs::read_link(file.path()).is_ok_and(|at| at == lock)).then_some(pid)
+    };
+    let waited = |seconds: u64| {
+        let began = std::time::Instant::now();
+        while began.elapsed() < std::time::Duration::from_secs(seconds) {
+            if idle() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    };
+    let mut told = false;
+    for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
+        let Some(pid) = holder() else {
+            return match waited(3) {
+                true => Ok(told),
+                false => Err(format!(
+                    "{name} is in use, and by nothing that `cardboard in {name}` started; try again in a moment"
+                )),
+            };
+        };
+        told = true;
+        // SAFETY: a signal to a process that was just read to be this program, holding this box.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        if waited(seconds) {
+            return Ok(true);
+        }
+    }
+    Err(format!("{name} was told to end twice and has not ended"))
+}
+
+/// Holds options against what a command takes: whether a box can be entered with them and nothing besides.
+pub type Fits = fn(&[String]) -> Result<(), String>;
+
+/// Runs a command in a box and waits for it.
+pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
+    let Found { dir, made, .. } = found(name)?;
+    if room.as_root && made.image.is_none() {
+        return Err(format!(
+            "{name} has no system of its own, and root in a box is root over the box's own system: put it up with --image"
+        ));
+    }
+    let allow = way_out(room)?;
+    let alone = made.alone();
+    if let Some(option) = room.shaping.iter().find(|option| alone && NOT_ALONE.contains(&option.as_str())) {
+        return Err(format!(
+            "{name} is held by Landlock, and such a box has no network and nothing is asked from inside it yet, and its \
+             system is this machine's: leave out {option}"
+        ));
+    }
+    let work = made.work();
+    if let Some(tool) = room.tools.iter().find(|tool| tool.starts_with(work) || work.starts_with(tool)) {
+        return Err(format!(
+            "--tool {}: {name} shows what it works on at {}, and the two would lie over each other; give a folder \
+             that is apart from it",
+            tool.display(),
+            work.display()
+        ));
+    }
+    let cg = match alone {
+        true => {
+            sandbox::landlock::there()?;
+            Cgroups::or_none(&dir)?
+        }
+        false => {
+            let cg = Cgroups::claim()?;
+            sandbox::check()?;
+            cg
+        }
+    };
+    let limits = sandbox::Limits::default();
+    let limited = room.limits.memory_mb != limits.memory_mb || room.limits.processes != limits.processes;
+    if !cg.real() && (limited || room.cpus.is_some()) {
+        return Err(format!(
+            "this machine gives {name} no cgroup, so nothing can hold it to an amount of memory, a number of processes \
+             or a share of the processors: leave out --memory, --processes and --cpus. `cardboard with {name}` says \
+             what the box is entered with by itself"
+        ));
+    }
+    let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let began = std::time::Instant::now();
+    while !taken(&lock) {
+        let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
+        if let Some(cgroup) = running {
+            if let Some(option) = room.shaping.first() {
+                return Err(format!(
+                    "{name} is running a command, and another one joins its sandbox: who it is, its limits and its \
+                     network are the first one's, so leave out {option}"
+                ));
+            }
+            if std::env::var_os(STARTED).is_some() {
+                return Err(running_already(name));
+            }
+            let begun = begins(&dir, name, room, None, command, true, false)?;
+            let start = made.start();
+            let joined = match alone {
+                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command),
+                true => {
+                    let tools: Vec<PathBuf> = fs::read_to_string(dir.join("tools"))
+                        .ok()
+                        .and_then(|kept| serde_json::from_str(&kept).ok())
+                        .unwrap_or_default();
+                    let (tools, env) = (&tools[..], &room.env[..]);
+                    let place =
+                        Place { layers: &[], tools, env, root: None, system: None, work, start: None, home: &[], alone };
+                    let shell = ["sh".to_string()];
+                    let command = if command.is_empty() { &shell[..] } else { command };
+                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command)
+                        .map(|code| sandbox::Joined { code, over_memory: None })
+                }
+            }
+            .map_err(|e| format!("joining {name}: {e}"));
+            let line = match &joined {
+                Ok(joined) => json!({"code": joined.code, "over": joined.over_memory.map(|_| ["memory"])}),
+                Err(e) => json!({"problem": e}),
+            };
+            ends(name, begun, line);
+            let joined = joined?;
+            if let Some(mb) = joined.over_memory {
+                eprintln!("{name} went over its {mb} MB of memory");
+            }
+            return Ok(joined.code);
+        }
+        if began.elapsed() > std::time::Duration::from_secs(3) {
+            return Err(format!("{name} is in use by something that is not a command in it; try again in a moment"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    ends_what_was_left(&dir);
+    let _ = fs::write(dir.join("pid"), std::process::id().to_string());
+    let mut held = found(name)?;
+    put_back(&dir, &held.made)?;
+    if !alone {
+        make_room(&mut held, 0)?;
+    }
+    let made = held.made;
+    let Stands { system: of_system, work: of_work, home: of_home } = match alone {
+        true => Stands { system: vec![], work: vec![], home: vec![] },
+        false => stood_on(&made)?,
+    };
+    if alone {
+        let kept = serde_json::to_string(&room.tools).unwrap_or_default();
+        fs::write(dir.join("tools"), kept).map_err(|e| format!("{}: {e}", dir.join("tools").display()))?;
+    }
+    let system = match &made.image {
+        Some(_) => {
+            sandbox::starts_anywhere()?;
+            let (top, work) = (dir.join("system/top"), dir.join("system/work"));
+            Some(System { layers: of_system, top, work, as_root: room.as_root })
+        }
+        None => None,
+    };
+    let layers: Vec<&PathBuf> = of_work.iter().collect();
+    let settings = made.image.as_deref().map(image::settings).unwrap_or_default();
+    let named = |pair: &String| pair.split_once('=').map(|(name, value)| (name.to_string(), value.to_string()));
+    let of_the_image = settings.env.iter().filter_map(named).filter(|(name, _)| name != "HOME");
+    let env: Vec<(String, String)> = of_the_image.chain(room.env.iter().cloned()).collect();
+    let shell = ["sh".to_string()];
+    let command = match (command.is_empty(), settings.command.is_empty()) {
+        (false, _) => command,
+        (true, false) => &settings.command[..],
+        (true, true) => &shell[..],
+    };
+    let start = made.start();
+    let (tools, start) = (&room.tools[..], start.as_deref());
+    let place =
+        Place { layers: &layers, tools, env: &env, root: None, system: system.as_ref(), work, start, home: &of_home, alone };
+    let mut secrets = room.secrets.clone();
+    secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;
+    let listed =
+        allow.as_ref().map(|allow| if room.ask { Listed::asking(allow.clone()) } else { Listed::fixed(allow.clone()) });
+    let desk = if room.ask { Some(asking::Desk::open(&dir)?) } else { None };
+    let begun = begins(&dir, name, room, allow.as_ref(), command, false, !cg.real())?;
+    let (of_box, id, lines) = (dir.clone(), begun.id.clone(), std::sync::atomic::AtomicUsize::new(0));
+    let each: std::sync::Arc<sandbox::secret::Each> = std::sync::Arc::new(move |seen: &sandbox::secret::Seen| {
+        if lines.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < REQUESTS_KEPT {
+            let line = json!({"id": id, "method": seen.method, "host": seen.host, "path": seen.path,
+                "refused": seen.refused, "values": seen.values});
+            let _ = record::note(&of_box, "request", line);
+        }
+    });
+    let ruled = |host: &str| room.requests.names().iter().any(|under| under == host);
+    let reads = room.ask && sandbox::secret::readable();
+    let (offer, give) = (|name: &str| secrets.offer(name), |name: &str| secrets.give(name));
+    let note = dir.join("cgroup");
+    let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
+    let said = std::env::var_os(STARTED).map(|_| dir.join("said"));
+    let more_disk = std::sync::atomic::AtomicU64::new(0);
+    let disk_now = || room.disk_mb.map(|mb| mb.max(more_disk.load(std::sync::atomic::Ordering::Relaxed)));
+    let has = |of: sandbox::Bound| match of {
+        sandbox::Bound::Disk => Some(disk_now().unwrap_or(sandbox::NO_LIMIT)),
+        sandbox::Bound::Cpus if room.cpus.is_none() => Some(sandbox::NO_LIMIT),
+        _ => sandbox::bound(&note, of),
+    };
+    let raise = |of: sandbox::Bound, to: u64| {
+        if of == sandbox::Bound::Disk {
+            more_disk.fetch_max(to, std::sync::atomic::Ordering::Relaxed);
+            return Ok(());
+        }
+        sandbox::raise(&note, of, to)?;
+        let mut raised = raised.lock().unwrap_or_else(|e| e.into_inner());
+        match of {
+            sandbox::Bound::Memory => raised.0 = to,
+            sandbox::Bound::Processes => raised.1 = to,
+            sandbox::Bound::Disk | sandbox::Bound::Cpus => {}
+        }
+        Ok(())
+    };
+    // SAFETY: asks about an open file.
+    let end = if unsafe { libc::isatty(2) } == 1 { "\r\n" } else { "\n" };
+    let notice = |text: &str| {
+        use std::io::Write as _;
+        let _ = write!(std::io::stderr(), "{text}{end}");
+    };
+    let keeping = std::sync::Mutex::new(());
+    let keep_more = |words: &[String]| {
+        let _one = keeping.lock().unwrap_or_else(|e| e.into_inner());
+        entered_with_more(&dir, name, words, room.fits)
+    };
+    let held = desk.as_ref().zip(listed.as_ref()).map(|(desk, listed)| asking::Held {
+        desk,
+        of_box: &dir,
+        name,
+        command: &begun.id,
+        listed,
+        ruled: &ruled,
+        rules: &room.requests,
+        reads,
+        has: &has,
+        raise: &raise,
+        offer: &offer,
+        give: &give,
+        notice: &notice,
+        keep: &keep_more,
+        answers: &room.answers,
+    });
+    let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
+        Some(held) => asking::serve(held, words, waits),
+        None => (2, "nobody is there to ask".to_string()),
+    };
+    let tries = |place: &str, waits: &dyn Fn() -> bool| {
+        if let Some(held) = &held {
+            asking::tried(held, place, waits)
+        }
+    };
+    let means = Means {
+        limits: &room.limits,
+        cpus: room.cpus,
+        disk_mb: room.disk_mb,
+        more_disk: Some(&more_disk),
+        said: said.as_deref(),
+        network: room.network,
+        allow: listed.as_ref(),
+        log: None,
+        secrets: Some(&secrets),
+        rules: Some(&room.requests),
+        asked: held.is_some().then_some(&answers),
+        tried: held.is_some().then_some(&tries),
+        gently: true,
+        each: Some(&each),
+    };
+    let done = sandbox::stay(&cg, &place, &dir, &means, command);
+    let line = match &done {
+        Ok(done) => {
+            let over = [("memory", done.over_memory), ("processes", done.over_processes), ("disk", done.over_disk)];
+            let over: Vec<&str> = over.into_iter().filter(|(_, went)| *went).map(|(what, _)| what).collect();
+            let counted = &done.counted;
+            json!({
+                "code": done.code,
+                "cpu_seconds": done.cpu_ms as f64 / 1000.0,
+                "memory_mb": done.memory_mb,
+                "over": over,
+                "hosts": {"allowed": done.allowed, "refused": done.refused},
+                "values": counted.values,
+                "kept_back": (counted.kept_back > 0).then_some(counted.kept_back),
+                "kept_back_named": counted.kept_back_named,
+                "closed": counted.closed,
+                "not_taken": counted.not_taken,
+            })
+        }
+        Err(e) => json!({"problem": e}),
+    };
+    ends(name, begun, line);
+    let done = done?;
+    let (memory_mb, processes) = *raised.lock().unwrap_or_else(|e| e.into_inner());
+    if done.over_memory {
+        eprintln!("{name} went over its {memory_mb} MB of memory");
+    }
+    if done.over_processes {
+        eprintln!("{name} went over its {}", crate::count::of(processes as usize, "process"));
+    }
+    if let Some(mb) = disk_now().filter(|_| done.over_disk) {
+        eprintln!("{name} went over its {mb} MB of disk");
+    }
+    if !done.refused.is_empty() {
+        eprintln!("{name} asked for hosts it may not reach: {}", done.refused.join(", "));
+    }
+    for line in &done.told {
+        eprintln!("{name}: {line}");
+    }
+    Ok(done.code)
+}

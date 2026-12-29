@@ -1,9 +1,5 @@
-//! What it takes to put a known agent into a box: the image, what the box is entered with, and what is installed
-//! in it, in turn. That is written down as a file. This program carries one for each agent it knows, and takes
-//! any other by its path: `cardboard make NAME --agent claude`, or `--agent ./mine.json`.
-//!
-//! Everything such a file says is done in the box and to the box. It names no file of this machine and runs
-//! nothing out here.
+//! What it takes to put a known agent into a box: the image, what the box is entered with, and what is installed in
+//! it, in turn.
 
 use serde::Deserialize;
 use std::path::Path;
@@ -20,7 +16,7 @@ pub struct Agent {
     /// What is installed, in turn.
     #[serde(default)]
     pub steps: Vec<Step>,
-    /// What to write to start the agent, said once the box is up. `{name}` stands for the box's name.
+    /// What to write to start the agent, said once the box is up.
     #[serde(default)]
     pub then: String,
 }
@@ -76,10 +72,8 @@ mod tests {
             let (called, agent) = read(name).unwrap();
             assert_eq!(called, name);
             assert!(!agent.image.is_empty() && !agent.steps.is_empty(), "{name}");
-            // What it is entered with are options, each with its value, and it has a way to somewhere.
             assert!(agent.with.iter().any(|word| word == "--allow"), "{name}");
             assert!(agent.with.first().is_some_and(|word| word.starts_with("--")), "{name}");
-            // Whatever is fetched says where from, and nothing is fetched from everywhere.
             for step in &agent.steps {
                 assert!(!step.from.is_empty() && step.from.iter().all(|host| !host.contains('*')), "{name}: {}", step.what);
             }
@@ -95,7 +89,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cardboard-agents-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("mine.json");
-        // A word that is not known is not passed over: it may have been meant to hold something back.
         std::fs::write(&file, r#"{"image": "small", "hosts": ["example.org"]}"#).unwrap();
         assert!(read(file.to_str().unwrap()).unwrap_err().contains("unknown field `hosts`"));
         std::fs::write(&file, r#"{"image": "small", "steps": [{"what": "nothing", "run": []}]}"#).unwrap();

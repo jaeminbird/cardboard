@@ -1,5 +1,6 @@
-//! A second command in a sandbox that is already there: it joins the first one's cgroup and namespaces, so it sees the
-//! same files and ports and counts against the same limits, and it ends with the sandbox when the first command does.
+//! A second command in a sandbox that is already there: it joins the first one's cgroup and namespaces, so it sees
+//! the same files and ports and counts against the same limits, and it ends with the sandbox when the first command
+//! does.
 
 use super::during;
 use super::proxy::pass;
@@ -18,10 +19,8 @@ use std::time::{Duration, Instant};
 /// The kernel's request for the user namespace around a user namespace.
 const PARENT: libc::c_ulong = 0xb702;
 
-/// The process that the sandbox's command runs in, by its number out here. In the sandbox it is number 2: number 1 is
-/// bubblewrap, and the helper that starts the command becomes the command.
+/// The process that the sandbox's command runs in, by its number out here.
 pub(super) fn command_process(cgroup: &Path) -> Result<u32, String> {
-    // A sandbox that was asked for a moment ago is waited for: its cgroup is there before its command is.
     let began = Instant::now();
     loop {
         match now_in(cgroup) {
@@ -40,7 +39,6 @@ fn now_in(cgroup: &Path) -> Result<u32, String> {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
         let Some(numbers) = status.lines().find_map(|l| l.strip_prefix("NSpid:")) else { continue };
         let numbers: Vec<&str> = numbers.split_whitespace().collect();
-        // The deepest one counts: with a network, the sandbox stands inside another program's namespaces.
         if numbers.last() == Some(&"2") && numbers.len() > found.map_or(1, |(depth, _)| depth) {
             found = Some((numbers.len(), pid));
         }
@@ -57,6 +55,7 @@ fn enter(namespace: &File, kind: libc::c_int) -> bool {
 fn related(namespace: &File, request: libc::c_ulong) -> Option<File> {
     // SAFETY: the request takes no argument and answers with a new open file, or with -1.
     let fd = unsafe { libc::ioctl(namespace.as_raw_fd(), request as _) };
+    // SAFETY: a file the kernel has just opened for this process, owned by nobody yet.
     (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) })
 }
 
@@ -70,8 +69,8 @@ const ALL: [(&str, libc::c_int); 6] = [
     ("mnt", libc::CLONE_NEWNS),
 ];
 
-/// The way into a process's namespaces: its user namespaces from the outermost that this process is not in, and those
-/// of the other kinds asked for that differ from this process's own.
+/// The way into a process's namespaces: its user namespaces from the outermost that this process is not in, and
+/// those of the other kinds asked for that differ from this process's own.
 struct Way {
     users: Vec<File>,
     others: Vec<(&'static str, libc::c_int, File)>,
@@ -100,8 +99,7 @@ impl Way {
         Ok(Way { users, others })
     }
 
-    /// Enters them. Each of the other namespaces belongs to one of the user namespaces and can be entered only from
-    /// there, so each is tried after every step inwards. This process must not have started a thread.
+    /// Enters them.
     fn go(mut self) -> Result<(), String> {
         for user in &self.users {
             if !enter(user, libc::CLONE_NEWUSER) {
@@ -117,8 +115,7 @@ impl Way {
 }
 
 /// Listens on a port of this machine and passes every connection on to a port in the sandbox whose cgroup this is,
-/// until that sandbox is gone. The socket that listens is made here first. Then this process enters the sandbox's
-/// network, where every connection it makes from then on begins. `ready` is called once it listens, with the port.
+/// until that sandbox is gone.
 pub fn forward(cgroup: &Path, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> Result<(), String> {
     let pid = command_process(cgroup)?;
     let listener =
@@ -133,7 +130,6 @@ pub fn forward(cgroup: &Path, inside: u16, outside: u16, ready: impl FnOnce(u16)
     let _ = listener.set_nonblocking(true);
     let busy = Arc::new(AtomicUsize::new(0));
     loop {
-        // The cgroup goes when the sandbox's command has ended. Its path is still this machine's.
         if !cgroup.exists() {
             return Ok(());
         }
@@ -174,7 +170,6 @@ fn plain(filter: &[super::filter::Step]) -> std::io::Result<()> {
             libc::prctl(libc::PR_CAPBSET_DROP, capability, 0, 0, 0);
         }
         libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
-        // Version 3 of the call: a header, then two sets of three masks, all empty.
         let (header, none) = ([0x2008_0522u32, 0], [0u32; 6]);
         if libc::syscall(libc::SYS_capset, header.as_ptr(), none.as_ptr()) != 0
             || libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
@@ -189,8 +184,7 @@ fn plain(filter: &[super::filter::Step]) -> std::io::Result<()> {
 static JOINED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static STOPS: AtomicUsize = AtomicUsize::new(0);
 
-/// A stop that is sent to this process is passed on to its command, which is the one that was meant. A second one
-/// ends the command whatever it does about the first.
+/// A stop that is sent to this process is passed on to its command, which is the one that was meant.
 extern "C" fn pass_on(signal: libc::c_int) {
     let command = JOINED.load(Ordering::Relaxed);
     let again = STOPS.fetch_add(1, Ordering::Relaxed) > 0;
@@ -208,8 +202,7 @@ pub struct Joined {
     pub over_memory: Option<u64>,
 }
 
-/// How often something in a cgroup was stopped for memory. Read through a file that was opened while the cgroup could
-/// still be seen from here.
+/// How often something in a cgroup was stopped for memory.
 fn stopped_for_memory(events: &File) -> u64 {
     let mut text = [0u8; 512];
     let n = events.read_at(&mut text, 0).unwrap_or(0);
@@ -217,21 +210,12 @@ fn stopped_for_memory(events: &File) -> u64 {
     text.lines().find_map(|l| l.strip_prefix("oom_kill ")?.trim().parse().ok()).unwrap_or(0)
 }
 
-/// Runs a command in the sandbox whose cgroup this is, with the first command's variables and these on top, and waits
-/// for it. It starts in `work`, where the sandbox shows what it works on. This process must be able to move itself
-/// into that cgroup, and must not have started a thread.
+/// Runs a command in the sandbox whose cgroup this is, with the first command's variables and these on top, and
+/// waits for it.
 pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[String]) -> Result<Joined, String> {
     let (program, args) = command.split_first().ok_or("no command")?;
-    // Before anything else is opened, and while this process is still outside the sandbox: the sandbox ends this
-    // process with itself, and what watches the terminal is then the one to put it back.
     let terminal = super::tty::Terminal::open();
     let pid = command_process(cgroup)?;
-    // The first program in a sandbox is this one's helper, which becomes the command once the sandbox is ready: its
-    // way out, and who answers for names in it. A command that joins waits for that moment, or it would find the
-    // sandbox half made.
-    // And before it is that helper, for a moment, it is still bubblewrap, which started it: a process is the
-    // program that started it until it has become its own, and is told from the command by having the very words
-    // of the process that started it.
     let began = Instant::now();
     let words = |pid: u32| fs::read(format!("/proc/{pid}/cmdline")).ok().filter(|words| !words.is_empty());
     let not_yet = |pid: u32| {
@@ -240,8 +224,6 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
         let started_by = said("PPid:").and_then(|number| number.parse::<u32>().ok());
         match words(pid) {
             Some(its) => its.starts_with(b"/run/inside\0") || started_by.and_then(words).is_some_and(|theirs| theirs == its),
-            // Between two programs a process has no words for an instant. One that has ended has none either, and
-            // is not waited for.
             None => said("State:").is_some_and(|state| !state.starts_with('Z')),
         }
     };
@@ -249,12 +231,8 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
         std::thread::sleep(Duration::from_millis(2));
     }
     let way = Way::to(pid, &ALL)?;
-    // What the first command was given: its PATH and tools, its proxy, what --env passed it.
-    // No more of them than a megabyte: the command in the sandbox decides how long they are.
     let mut given = vec![];
     let variables = File::open(format!("/proc/{pid}/environ")).map_err(during("its variables"))?;
-    // In a sandbox whose one user is root, a command that joins is root too, and is answered as root is. Read
-    // while this process is still out here, where the sandbox's processes can be seen by their numbers.
     let map = fs::read_to_string(format!("/proc/{pid}/uid_map")).unwrap_or_default();
     let root_inside = map.split_whitespace().next() == Some("0");
     variables.take(1 << 20).read_to_end(&mut given).map_err(during("its variables"))?;
@@ -268,11 +246,8 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
     let events = File::open(cgroup.join("memory.events")).map_err(during("memory.events"))?;
     let limit = fs::read_to_string(cgroup.join("memory.max")).ok().and_then(|m| m.trim().parse::<u64>().ok());
     let before = stopped_for_memory(&events);
-    // From here on a program in the sandbox may be able to see this process and the one it starts. Neither may be
-    // read by it: they hold the variables of the shell that ran this program until the command takes their place.
     // SAFETY: changes a flag of this process.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    // Into the cgroup first, while its path can still be seen: from here on this process counts against the limits.
     fs::write(cgroup.join("cgroup.procs"), std::process::id().to_string()).map_err(during("joining its cgroup"))?;
     way.go()?;
     let mut c = Command::new(program);
@@ -280,14 +255,11 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
     if let Some(terminal) = &terminal {
         let [keys, out, err] = terminal.stdio().map_err(during("a terminal for the command"))?;
         c.stdin(keys).stdout(out).stderr(err);
-        // The first command may have had no terminal, and then knows of no kind of one.
         c.envs(std::env::var("TERM").ok().map(|kind| ("TERM", kind)));
     }
-    // Made here: between fork and exec nothing may ask for memory.
     let filter = super::filter::here(root_inside);
     // SAFETY: `plain` keeps to what may be called between fork and exec.
     unsafe { c.pre_exec(move || plain(&filter)) };
-    // Entering a process namespace only counts for children, so the command is one. It ends with this process.
     let mut child = match c.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -307,7 +279,6 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
     }
-    // A signal that is passed on cuts the wait short, and the wait is taken up again.
     let status = loop {
         match child.wait() {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}

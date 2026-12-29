@@ -1,12 +1,5 @@
 //! Asking from inside: a command in a box asks for something the box was not given, and whoever started the box
-//! says yes or no out here. What is asked for is written down in the box's folder, where `cardboard asked` lists
-//! it and `cardboard answer` answers it, a person and a program alike. The command waits meanwhile. No answer is
-//! a no.
-//!
-//! The box says why it asks. What it asks for is written here as this side reads it, and that is what is shown and
-//! what is given: a way to one host, by its name or address, on the ports of the web or on one port; or more of
-//! something the box has a limit on. A yes holds for the command that runs, and for nothing that lasts longer. The
-//! gate is never taken away.
+//! says yes or no out here.
 
 use crate::sandbox::secret::Rules;
 use crate::sandbox::{Allow, Bound, Listed};
@@ -28,7 +21,7 @@ const MOST: u32 = 50;
 const REFUSED_ENOUGH: u32 = 2;
 
 /// No more than this is asked for of anything: as megabytes it is four million million bytes, and no machine has
-/// more processes. A number that no machine can mean is no asking.
+/// more processes.
 const MOST_OF_ANYTHING: u64 = 1 << 22;
 
 /// What the box is to write.
@@ -42,11 +35,9 @@ pub enum Wanted {
     Host(String, Allow),
     /// More of something the box has a limit on: so many megabytes of memory, or so many processes.
     More(Bound, u64),
-    /// The use of a value that was offered to the box, by the name of its variable. The value stays out here, and
-    /// the hosts it is put in for are the ones whoever started the box named: the box names none.
+    /// The use of a value that was offered to the box, by the name of its variable.
     Value(String),
-    /// One kind of request to a host, as it is written, and as a rule: these methods, that host, such a path. The
-    /// host is then reached for that and for nothing else.
+    /// One kind of request to a host, as it is written, and as a rule: these methods, that host, such a path.
     Request(String, Rules),
 }
 
@@ -97,19 +88,8 @@ impl Wanted {
     }
 }
 
-/// What whoever starts a box says beforehand of what its commands may come to ask for, or to try: answers that
-/// are given without anybody being asked. They are read in the order they were given, and the first that names
-/// what is asked for is the answer. What none of them names is asked of whoever is there, as without them.
-///
-/// A yes is said of a host, or of every host, and of a limit up to so much. A no is said of those, of a kind as
-/// a whole, or of everything. No request and no value is given this way: those are given from the start, with
-/// `--request` and `--secret`. What is fixed stays fixed: this machine and a host under rules are refused before
-/// any of these is looked at.
-///
-/// A yes to a host is for the ports it names, as on a list of hosts: those of the web where it names none. A no
-/// to a host is for the host: every port of it, where it names none. And a yes to every host is a yes to every
-/// name. An address is given only by an answer that names that address: nobody reads what `*` opens, and behind
-/// an address may be this machine by another of its addresses, or its neighbours.
+/// What whoever starts a box says beforehand of what its commands may come to ask for, or to try: answers that are
+/// given without anybody being asked.
 #[derive(Debug, Default, Clone)]
 pub struct Answers(Vec<(bool, Said)>);
 
@@ -119,7 +99,7 @@ enum Said {
     Everything,
     /// All that is asked for by this word.
     Kind(&'static str),
-    /// The hosts a list names. Or every host, on the ports that list names.
+    /// The hosts a list names.
     Hosts {
         named: Allow,
         every: bool,
@@ -149,7 +129,6 @@ impl Answers {
                 (false, Some("host"), [_]) => Said::Hosts { named: Allow::every(Some("*"))?, every: true },
                 (_, Some("host"), [_, host]) => {
                     let of = |why: String| format!("--answer '{word}': {why}");
-                    // Every host: `*`, or `*:PORT`, or `*:*`.
                     let every = match host.strip_prefix('*') {
                         Some("") => Some(None),
                         Some(port) => port.strip_prefix(':').filter(|port| !port.is_empty()).map(Some),
@@ -159,7 +138,6 @@ impl Answers {
                         Some(port) => Allow::every(port).map_err(of)?,
                         None => Allow::read(&[host.to_string()]).map_err(of)?,
                     };
-                    // A no to a host is a no to the host, on whatever port.
                     Said::Hosts { named: if yes { named } else { named.whole() }, every: every.is_some() }
                 }
                 (true, Some(of), [_, amount]) if limit(of).is_some() => {
@@ -200,8 +178,8 @@ impl Answers {
     }
 }
 
-/// No more hosts than this are given to one command by what was said beforehand: each is a place on its list,
-/// and for an address a socket that waits. A person is asked for fifty things at most, and shown twenty.
+/// No more hosts than this are given to one command by what was said beforehand: each is a place on its list, and
+/// for an address a socket that waits.
 const GIVEN_MOST: u32 = 100;
 
 /// The words a thing is asked for by.
@@ -211,7 +189,7 @@ const KINDS: [&str; 7] = ["host", "request", "value", "memory", "processes", "di
 #[derive(Debug, PartialEq, Eq)]
 pub struct Asking {
     pub wanted: Wanted,
-    /// Why, in the box's own words. They decide nothing.
+    /// Why, in the box's own words.
     pub why: Option<String>,
     pub wait: Duration,
 }
@@ -219,7 +197,6 @@ pub struct Asking {
 /// Reads the words that came from the box, which are the ones after `cardboard ask`.
 pub fn read(words: &[String]) -> Result<Asking, String> {
     let [kind, what, rest @ ..] = words else { return Err(format!("say what is asked for: {HOW}")) };
-    // A request is written as one word, `'GET host/path'`, or as two.
     let (two, mut rest) = (String::new(), rest);
     let what = match (kind.as_str(), rest.first()) {
         ("request", Some(place)) if !what.contains(char::is_whitespace) && !place.starts_with("--") => {
@@ -270,7 +247,6 @@ pub fn read(words: &[String]) -> Result<Asking, String> {
     while let Some(word) = rest.next() {
         let value = rest.next().ok_or(format!("{word} needs a value: {HOW}"))?;
         match word.as_str() {
-            // No more of it than a line holds, since it is shown to whoever answers.
             "--why" => why = Some(value.chars().take(200).collect::<String>()).filter(|why: &String| !why.trim().is_empty()),
             "--wait" => {
                 let seconds = value.parse::<u64>().ok().filter(|seconds| (1..=LONGEST).contains(seconds));
@@ -293,9 +269,7 @@ pub struct Desk {
     counted: Mutex<(u32, u32, BTreeMap<String, u32>)>,
     /// The hosts this command tried and was refused that were laid here by themselves, each once.
     tried: Mutex<BTreeSet<String>>,
-    /// Held while a yes is acted on. A host that was tried waits for its answer beside whatever a program asks
-    /// for, so what an asking was held against before it waited is looked at again when its answer has come.
-    /// It counts the hosts that were given by what was said beforehand.
+    /// Held while a yes is acted on.
     giving: Mutex<u32>,
 }
 
@@ -331,7 +305,6 @@ impl Desk {
     fn put(&self, n: u32, line: &Value, wait: Duration, waits: &dyn Fn() -> bool) -> Result<Answer, String> {
         let file = |ending: &str| self.dir.join(format!("{n}.{ending}"));
         let during = |e: std::io::Error| format!("{}: {e}", self.dir.display());
-        // Under another name first: an asking that is half written is not one that can be answered.
         fs::write(file("new"), line.to_string()).and_then(|()| fs::rename(file("new"), file("json"))).map_err(during)?;
         let until = Instant::now() + wait;
         let answered = || match (file("always").exists(), file("yes").exists(), file("no").exists()) {
@@ -345,8 +318,6 @@ impl Desk {
             std::thread::sleep(Duration::from_millis(50));
             answer = answered();
         }
-        // An answer takes the asking's file for its own. So whoever takes the file away first has the last word:
-        // if it can't be taken away here, an answer came in this very moment, and it counts.
         if answer.is_none() && fs::rename(file("json"), file("gone")).is_err() {
             answer = answered();
         }
@@ -388,7 +359,7 @@ fn where_it_has(asking: &Value) -> String {
     asking["for"].as_str().and_then(limit).map_or(String::new(), has)
 }
 
-/// One asking as a person reads it. The words the box gave are shown as its own, and move no terminal.
+/// One asking as a person reads it.
 pub fn told(asking: &Value) -> String {
     let why = asking["why"].as_str().map_or(String::new(), |why| format!("  (in the box's own words: {why})"));
     let n = asking["n"].as_u64().unwrap_or(0);
@@ -396,12 +367,7 @@ pub fn told(asking: &Value) -> String {
     record::safe(&format!("{n}  {}{}{why}{tried}", shown(asking), where_it_has(asking)))
 }
 
-/// Answers the asking that has this number. Gives what it was for, as it was shown.
-///
-/// With `always`, a yes is to hold for every command of the box from here on. Whoever runs the box's command
-/// acts on that, and leaves word of how it went, which [`kept`] waits for. The use of a value is given to one
-/// command at a time, by whoever holds it in their shell then, and to no box for good: that is said before
-/// anything is answered.
+/// Answers the asking that has this number.
 pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool, always: bool) -> Result<String, String> {
     let ending = match (yes, always) {
         (true, true) => "always",
@@ -418,13 +384,11 @@ pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool, always: bool) -> Res
             shown(&asking)
         ));
     }
-    // The asking's own file becomes the answer, so that it is answered once, and not at all once it is withdrawn.
     fs::rename(&asked, &answered).map_err(|_| gone)?;
     Ok(shown(&asking))
 }
 
 /// Waits for word of whether what an asking was for is kept for the box, after an answer that was to hold for it.
-/// The word is left by whoever runs the box's command, once it has acted on the answer.
 pub fn kept(of_box: &Path, n: u32, within: Duration) -> Result<(), String> {
     let word = desk(of_box).join(format!("{n}.kept"));
     let until = Instant::now() + within;
@@ -441,8 +405,8 @@ pub fn kept(of_box: &Path, n: u32, within: Duration) -> Result<(), String> {
     }
 }
 
-/// After an answer that is to hold for the box: once what was asked for was given to the command, it is kept
-/// among what the box is entered with, and word of how that went is left for whoever answered.
+/// After an answer that is to hold for the box: once what was asked for was given to the command, it is kept among
+/// what the box is entered with, and word of how that went is left for whoever answered.
 fn for_good(held: &Held, n: u32, asking: &Value, given: Result<(), &str>) {
     let kept = given.map_err(|why| format!("it could not be given: {why}")).and_then(|()| match entered_with(asking) {
         Some(words) => (held.keep)(&words),
@@ -453,7 +417,7 @@ fn for_good(held: &Held, n: u32, asking: &Value, given: Result<(), &str>) {
     let _ = fs::write(file("kept.new"), word).and_then(|()| fs::rename(file("kept.new"), file("kept")));
 }
 
-/// The options of `cardboard in` by which a box is entered with what an asking was for. None for a value.
+/// The options of `cardboard in` by which a box is entered with what an asking was for.
 fn entered_with(asking: &Value) -> Option<Vec<String>> {
     let text = |key: &str| asking[key].as_str().map(String::from);
     let amount = || asking["amount"].as_u64().map(|amount| amount.to_string());
@@ -481,7 +445,7 @@ pub struct Held<'a> {
     pub name: &'a str,
     /// The command, as the record names it.
     pub command: &'a str,
-    /// The list the command's connections are held against. A yes to a host adds to it.
+    /// The list the command's connections are held against.
     pub listed: &'a Listed,
     /// Whether a host is one whose requests are under rules, which an asking for the host does not change.
     pub ruled: &'a (dyn Fn(&str) -> bool + Sync),
@@ -492,10 +456,9 @@ pub struct Held<'a> {
     pub has: &'a (dyn Fn(Bound) -> Option<u64> + Sync),
     pub raise: &'a (dyn Fn(Bound, u64) -> Result<(), String> + Sync),
     /// A value that was offered to the box, by its name: the hosts it is for, and whether it is put in already.
-    /// And how it is given: from then on it is put in, and its hosts are handed back to be reached.
     pub offer: &'a Offer<'a>,
     pub give: &'a (dyn Fn(&str) -> Option<Allow> + Sync),
-    /// Tells whoever started the box that something is asked. Without one, nothing is said.
+    /// Tells whoever started the box that something is asked.
     pub notice: &'a (dyn Fn(&str) + Sync),
     /// Adds an option and its value to what the box is entered with by every command from now on.
     pub keep: &'a (dyn Fn(&[String]) -> Result<(), String> + Sync),
@@ -507,31 +470,19 @@ pub struct Held<'a> {
 const TRIED_MOST: usize = 20;
 
 /// A host that a program in the box tried to reach and was refused, laid on the desk as an asking by itself: the
-/// program has its refusal and nobody in the box waits. Whoever answers is shown what a program that asks for
-/// that host would have shown them, and a yes opens the host from then on, for the program's next try. It lies
-/// there for as long as the command runs, or until the host is on the box's list some other way or under rules.
-///
-/// What is fixed is not laid here, and nothing is said of it: a host whose requests are under rules, this
-/// machine itself, a host that a program asked for and was refused twice, one that was refused when it was
-/// tried, one that was tried before, and every host after the twentieth. A host that nobody answered for is
-/// in the record among those the command was refused, and not as an asking.
+/// program has its refusal and nobody in the box waits.
 pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
     let Ok(list) = Allow::read(&[place.to_string()]) else { return };
     let host = list.written().join(",");
     let name = crate::sandbox::proxy::host_of(&host);
-    // Not, or no longer, something to ask about: the host is on the list, or under rules, which no yes to this
-    // would change, or the command is over.
     let still = || waits() && !held.listed.now().covers(&list) && !(held.ruled)(&name);
     if !list.one_place() || crate::sandbox::proxy::this_machine(&host) || !still() {
         return;
     }
-    // What was said of it beforehand: a no, and nothing is shown or said; a yes, and it is open for the next try.
     match held.answers.says(&Wanted::Host(host.clone(), list.clone())) {
         Some(false) => return,
         Some(true) => {
             {
-                // Looked at again under the lock: a rule that was given in this moment, the same host tried
-                // twice at once, and how many were given this way.
                 let mut given = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
                 if (held.ruled)(&name) || held.listed.now().covers(&list) || *given >= GIVEN_MOST {
                     return;
@@ -568,13 +519,11 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
         name = held.name
     )));
     let began = Instant::now();
-    // As long as the command runs: a day is longer than that is waited for.
     let Ok(answer) = held.desk.put(n, &line, Duration::from_secs(86_400), &still) else { return };
     let answer = match answer {
         Answer::Yes | Answer::Always => {
             let given = {
                 let _giving = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
-                // A rule that was given in this very moment: the host is under it, and is not opened as a whole.
                 let open = !(held.ruled)(&name);
                 if open {
                     held.listed.add(&list);
@@ -591,7 +540,6 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
             "yes"
         }
         Answer::No => {
-            // Refused for good, to a program that asks for it too.
             let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
             *counted.2.entry(host.clone()).or_default() += REFUSED_ENOUGH;
             "no"
@@ -607,19 +555,14 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
 }
 
 /// Answers one question from the box: reads it, holds it against what is fixed, lays it on the desk, waits, and
-/// acts on the answer. Gives the exit code for the program that asked and what to tell it. Every asking that was
-/// understood is written into the box's record with how it ended and who decided.
+/// acts on the answer.
 pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, String) {
     let asking = match read(words) {
         Ok(asking) => asking,
         Err(how) => return (4, format!("cardboard ask: {how}")),
     };
     let (wanted, mut shown) = (&asking.wanted, asking.wanted.shown());
-    // Whether the host of a rule is open to the box in some way and under no rule: on the list by its name, on
-    // whatever port. Rules are held by the name: a host under them is reached on the ports they name and on no
-    // other, so a first rule for such a host would close what whoever started the box, or an earlier yes, opened.
     let open = |rule: &Rules| rule.names().iter().all(|name| !(held.ruled)(name) && held.listed.now().names(name));
-    // A value is asked for by its name. What it is for was said out here, and is shown as it was said.
     let offered = match wanted {
         Wanted::Value(name) => match (held.offer)(name) {
             Some((_, true)) => return (0, format!("{name} is put into this box's requests already")),
@@ -631,16 +574,13 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         },
         _ => None,
     };
-    // What it has already is given without a word to anyone.
     let has = match wanted {
-        // A host under rules is on the list too, for the requests its rules name: it is not what was asked for.
         Wanted::Host(host, list)
             if held.listed.now().covers(list) && !(held.ruled)(&crate::sandbox::proxy::host_of(host)) =>
         {
             return (0, format!("{host} is on this box's list already"));
         }
         Wanted::Host(..) => None,
-        // No limit on it was set for this box, so it has all there is and nothing is raised.
         Wanted::More(of, _) if (held.has)(*of) == Some(crate::sandbox::NO_LIMIT) => {
             return (
                 0,
@@ -655,8 +595,6 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         Wanted::Request(written, rule) if held.rules.has(rule) => {
             return (0, format!("{written} may be made already"));
         }
-        // A host that is open for every request where the rule would be is left so: a rule would close it to
-        // everything else.
         Wanted::Request(written, rule) if open(rule) && held.listed.now().covers(&rule.hosts()) => {
             let host = rule.hosts().written().join(", ");
             return (0, format!("{host} is open to this box for every request, so {written} may be made already"));
@@ -681,22 +619,17 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
             eprintln!("{}: this could not be written into its record: {e}", held.name);
         }
     };
-    // What is fixed outranks any answer, and is not asked about.
     let name_alone = host.map(crate::sandbox::proxy::host_of);
     if let Some(under) = name_alone.filter(|name| (held.ruled)(name)) {
         kept(None, "no", "rule", None, None);
         let why = "requests to it are held against --request, and asking does not change which may be made";
         return (1, format!("refused: {under} is not opened as a whole: {why}"));
     }
-    // A value that was not offered is no value of this box's to ask for: a box does not choose among the
-    // variables of whoever started it.
     if let (Some(name), None) = (value, &offered) {
         kept(None, "no", "rule", None, None);
         let offer = format!("Whoever started the box offers one, with --offer {name}@HOST");
         return (1, format!("refused: {name} is no value this box may ask for the use of. {offer}"));
     }
-    // A host that is open on another port than the one that is asked for: a rule would close that port, which is
-    // not what was asked and not the box's to ask.
     if let Wanted::Request(_, rule) = wanted
         && open(rule)
     {
@@ -706,17 +639,12 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
                    name the request, with --request";
         return (1, format!("refused: {shown}: {name} {why}"));
     }
-    // A request is held against its rule where it is read, on its way to the host, and a box is set up for that
-    // when its command starts or not at all.
     if request.is_some() && !held.reads {
         kept(None, "no", "rule", None, None);
         let why = "this machine has no list of the certificate authorities it trusts, so no request of this box can be \
                    read on its way, and a request is held against a rule only where it is read";
         return (1, format!("refused: {shown}: {why}"));
     }
-    // Nor is this machine itself asked for, or its neighbour on the wire, by a name or by an address: whoever
-    // answers would read a host, and give a way to what listens out here. A request to a place whose requests are
-    // under rules already opens no new way: whoever started the box opened that one.
     let place = match wanted {
         Wanted::Request(_, rule) if !held.rules.hosts().covers(&rule.hosts()) => Some(rule.hosts().written().join(",")),
         _ => host.map(String::from),
@@ -726,14 +654,11 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         let why = "it is the machine this box is on, or its neighbour on the wire, and a box does not ask for those";
         return (1, format!("refused: {own}: {why}. Whoever started the box can open it, with --allow or --request"));
     }
-    // A host is counted by itself, and a limit by its kind: asking for a little less is asking again.
-    // A request is counted by the place it is to: written another way, it is the same host that was refused.
     let to = match wanted {
         Wanted::Request(_, rule) => Some(format!("a request to {}", rule.hosts().written().join(","))),
         _ => None,
     };
     let counted_as = host.or(value).or(to.as_deref()).map_or(wanted.kind().to_string(), String::from);
-    // What whoever started the box said of it beforehand is the answer, and nobody is asked.
     let said = held.answers.says(wanted);
     if let (Some(true), Wanted::Host(..)) = (said, wanted) {
         let mut given = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
@@ -783,7 +708,6 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         let seconds = Some((began.elapsed().as_secs_f64() * 1000.0).round() / 1000.0);
         (Some(n), line, answer, seconds, "answer")
     };
-    // What the box is left with when it is not given what it asked for.
     let stays = match (wanted, has) {
         (Wanted::Host(host, _), _) => format!("{host} stays closed to this box"),
         (Wanted::More(of, _), Some(has)) => format!("this box stays at {}", so_much(*of, has)),
@@ -804,11 +728,9 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
                     .map(|()| format!("given: this box has {} for as long as its command runs", so_much(*of, *amount))),
                 Wanted::Value(name) => match (held.give)(name) {
                     Some(hosts) => {
-                        // Its hosts are reached from now on, and on the way to them it is put in.
                         held.listed.add(&hosts);
                         let its = offered.clone().unwrap_or_default();
                         let for_hosts = its.join(", ");
-                        // A host under rules stays under them: the value goes into the requests they name.
                         let name_of =
                             |host: &String| host.rsplit_once(':').map_or(host.clone(), |(name, _)| name.to_string());
                         let under = if its.iter().any(|host| (held.ruled)(&name_of(host))) {
@@ -827,10 +749,8 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
                     let _giving = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
                     let host = rule.hosts().written().join(", ");
                     if open(rule) {
-                        // Opened while this waited, by a yes to a host that was tried: a rule would close it.
                         Err(format!("{} was opened to this box as a whole meanwhile", rule.names().join(", ")))
                     } else {
-                        // The rule first and the host after it: the host is never reached for anything else.
                         held.rules.add(rule);
                         held.listed.add(&rule.hosts());
                         Ok(format!(
@@ -897,12 +817,10 @@ mod tests {
         assert!(covers("api.example.com:443") && covers("api.example.com:80") && !covers("api.example.com:22"));
         assert_eq!(read(&words(&["host", "example.org:8080"])).unwrap().wanted.shown(), "a way to example.org:8080");
         assert_eq!(read(&words(&["host", "example.org"])).unwrap().wait, Duration::from_secs(WAIT));
-        // More of what the box has a limit on.
         let more = read(&words(&["memory", "4096", "--why", "the linker"])).unwrap();
         assert_eq!((more.wanted.kind(), more.wanted.shown().as_str()), ("memory", "4096 MB of memory"));
         assert_eq!(read(&words(&["processes", "512"])).unwrap().wanted, Wanted::More(Bound::Processes, 512));
         assert_eq!(read(&words(&["processes", "1"])).unwrap().wanted.shown(), "1 process");
-        // No more of its reason is kept than a line holds, and a reason of nothing is none.
         let long = "x".repeat(500);
         assert_eq!(read(&words(&["host", "a.example", "--why", &long])).unwrap().why.unwrap().len(), 200);
         assert_eq!(read(&words(&["host", "a.example", "--why", "  "])).unwrap().why, None);
@@ -970,16 +888,12 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
-        // Nothing is laid for what is fixed, and nothing is said: a host that is on the list, one under rules on
-        // whatever port, this machine, what is no host, and anything once the command is over.
         for place in ["known.example", "ruled.example", "ruled.example:8443", "127.0.0.1:6379", "localhost", "-x.example"] {
             tried(&held, place, &|| true);
         }
         tried(&held, "late.example", &|| false);
         assert!(waiting(&dir).is_empty() && said.lock().unwrap().is_empty());
 
-        // A host that is tried lies there once, however often it is tried, and nobody waits for it but this side.
-        // Answered for good, it is on the list, and kept as the option a box is entered with.
         std::thread::scope(|all| {
             let first = all.spawn(|| tried(&held, "New.example:443", &|| true));
             lies_there(1);
@@ -996,7 +910,6 @@ mod tests {
         let notice = "a: a command tried to reach new.example:443, which this box may not. `cardboard answer a 1 yes` opens";
         assert!(said.lock().unwrap()[0].starts_with(notice), "{:?}", said.lock().unwrap());
 
-        // A host that comes under rules while it lies there is taken back: no yes opens it as a whole.
         std::thread::scope(|all| {
             let one = all.spawn(|| tried(&held, "later.example", &|| true));
             lies_there(2);
@@ -1006,7 +919,6 @@ mod tests {
         assert!(waiting(&dir).is_empty() && !listed.now().names("later.example"));
         assert!(answer(&dir, "a", 2, true, false).unwrap_err().contains("a is not asking 2, or no longer"));
 
-        // A no leaves it closed, to a program that asks for it too, and it is not laid there again.
         std::thread::scope(|all| {
             let one = all.spawn(|| tried(&held, "no.example", &|| true));
             lies_there(3);
@@ -1018,8 +930,6 @@ mod tests {
         tried(&held, "no.example", &|| true);
         assert!(waiting(&dir).is_empty());
 
-        // Twenty of them while one command runs, and no more: three were laid, so seventeen more lie there and the
-        // next is not laid. When the command is over they are gone, and nobody answered.
         let over = AtomicBool::new(false);
         std::thread::scope(|all| {
             for n in 4..=20u32 {
@@ -1032,7 +942,6 @@ mod tests {
             over.store(true, Ordering::Relaxed);
         });
         assert!(waiting(&dir).is_empty());
-        // The record has the two that were answered, as tried, and none of the others.
         let lines: Vec<Value> = record::kept(&dir).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
         let short: Vec<String> =
             lines.iter().map(|line| format!("{} {} {}", line["host"], line["answer"], line["tried"])).collect();
@@ -1042,7 +951,6 @@ mod tests {
 
     #[test]
     fn what_was_said_beforehand_is_the_answer_and_nobody_is_asked() {
-        // What can't be meant is refused with what to write.
         for (text, why) in [
             ("perhaps host a.example", "write `yes host HOST`"),
             ("yes", "write `yes host HOST`"),
@@ -1063,8 +971,6 @@ mod tests {
             let e = Answers::read(&words(&[text])).unwrap_err();
             assert!(e.contains(why) && e.contains(text), "{text}: {e}");
         }
-        // The first that names what is asked for holds, and what none names has no answer. A yes to a host is for
-        // the ports it names, and a no to a host for every port of it.
         let wanted = |text: &[&str]| read(&words(text)).unwrap().wanted;
         let held_against = |answers: &[&str], asked: &[(&[&str], Option<bool>)]| {
             let read = Answers::read(&words(answers)).unwrap();
@@ -1097,8 +1003,6 @@ mod tests {
                 (&["value", "TOKEN"], None),
             ],
         );
-        // Every host is every name, on the ports that are named with it. An address is given only by an answer
-        // that names it, and refused by one that refuses hosts.
         held_against(
             &["no host closed.example", "yes host 192.0.2.7:5432", "no host [2001:db8::1]", "yes host *", "no disk"],
             &[
@@ -1133,7 +1037,6 @@ mod tests {
             Answers::read(&[]).unwrap().is_empty() && Answers::default().says(&wanted(&["host", "a.example"])).is_none()
         );
 
-        // In a box: the answer is acted on as a person's is, nothing is laid on the desk, and nobody is told.
         let answers = Answers::read(&words(&["no host closed.example", "yes host *", "no disk"])).unwrap();
         let dir = scratch("beforehand");
         let desk = Desk::open(&dir).unwrap();
@@ -1171,13 +1074,10 @@ mod tests {
         assert!(code == 1 && text.contains("closed.example stays closed") && text.contains("said so beforehand"), "{text}");
         let (code, text) = ask(&["disk", "4096"]);
         assert!(code == 1 && text.contains("said so beforehand"), "{text}");
-        // What is fixed is not given by any answer: this machine, and a host that is under rules.
         let (code, text) = ask(&["host", "127.0.0.1:6379"]);
         assert!(code == 1 && text.contains("a box does not ask for those"), "{text}");
         let (code, text) = ask(&["host", "ruled.example"]);
         assert!(code == 1 && text.contains("is not opened as a whole"), "{text}");
-        // A host that is tried: open for the next try where a yes was said, and left alone where a no was. Should
-        // one of them be laid on the desk all the same, it is not waited for long, and the desk shows it.
         let began = Instant::now();
         let briefly = || began.elapsed() < Duration::from_secs(2);
         for place in ["tried.example", "tried.example", "closed.example", "closed.example:8443", "ruled.example:8443"] {
@@ -1204,7 +1104,6 @@ mod tests {
         let told = record::told(&record::kept(&dir)[1]);
         assert!(told.ends_with("asked for a way to closed.example: refused, as was said beforehand"), "{told}");
 
-        // No more than a hundred hosts are given to one command this way: two were, so ninety-eight more are.
         for n in 3..=GIVEN_MOST + 1 {
             let host = format!("h{n}.example");
             match n % 2 {
@@ -1226,12 +1125,9 @@ mod tests {
         let listed = Listed::asking(Allow::read(&words(&["known.example"])).unwrap());
         let said = Mutex::new(vec![]);
         let notice = |text: &str| said.lock().unwrap().push(text.to_string());
-        // One host is under rules from the start. Which hosts are is asked of the rules as they are, as a box does.
         let rules = Rules::read(&words(&["GET ruled.example/v1/*"])).unwrap();
         let ruled = |host: &str| rules.names().iter().any(|under| under == host);
-        // A box with 1024 MB of memory, and a limit on processes that nobody can read or raise.
         let memory = Mutex::new(1024u64);
-        // 2048 MB of disk, which is raised as memory is, and no limit on processor time at all.
         let disk = Mutex::new(2048u64);
         let has = |of: Bound| match of {
             Bound::Memory => Some(*memory.lock().unwrap()),
@@ -1251,7 +1147,6 @@ mod tests {
             }
             Bound::Cpus => Err("nothing to raise".to_string()),
         };
-        // One value that was offered, for one host, and one that is put in from the start.
         let put_in = Mutex::new(false);
         let offer = |name: &str| match name {
             "TOKEN" => Some((vec!["api.example.com".to_string()], *put_in.lock().unwrap())),
@@ -1280,19 +1175,16 @@ mod tests {
             answers: &Answers::default(),
         };
         let ask = |text: &[&str]| serve(&held, &words(text), &|| true);
-        // What it has already, what is under rules, and what is not understood: nobody is asked.
         assert_eq!(ask(&["host", "known.example"]), (0, "known.example is on this box's list already".to_string()));
         assert_eq!(ask(&["memory", "512"]), (0, "this box has 1024 MB of memory already".to_string()));
         assert_eq!(ask(&["host", "ruled.example:443"]).0, 1);
         assert_eq!(ask(&["host"]).0, 4);
-        // Nor is anybody asked for this machine itself, by whatever it is written as.
         for own in ["localhost:6379", "127.0.0.1", "169.254.169.254", "[::1]:8080"] {
             let (code, text) = ask(&["host", own]);
             assert!(code == 1 && text.contains("a box does not ask for those"), "{own}: {text}");
         }
         assert!(said.lock().unwrap().is_empty() && waiting(&dir).is_empty());
 
-        // An asking is answered from another thread, as `cardboard answer` does from another program.
         let answers = |n: u32, yes: bool| {
             let dir = dir.clone();
             std::thread::spawn(move || {
@@ -1316,11 +1208,9 @@ mod tests {
         let notice = "a: a command asks for a way to new.example (in the box's own words: for the \\u{1b}[2Jtest). \
                       `cardboard answer a 1 yes` gives it that";
         assert!(said.lock().unwrap()[0].starts_with(notice), "{:?}", said.lock().unwrap());
-        // It is gone from the desk, and can't be answered a second time.
         assert!(waiting(&dir).is_empty());
         assert!(answer(&dir, "a", 1, false, false).unwrap_err().contains("a is not asking 1, or no longer"));
 
-        // A no, twice: the third time nobody is asked.
         for n in [2, 3] {
             let answerer = answers(n, false);
             let refused = "refused: other.example:8080 stays closed to this box";
@@ -1330,13 +1220,11 @@ mod tests {
         let (code, text) = ask(&["host", "other.example:8080"]);
         assert!(code == 1 && text.contains("nobody was asked again"), "{text}");
         assert!(!listed.now().covers(&Allow::read(&words(&["other.example:8080"])).unwrap()));
-        // Nobody answers in the time the program gave, and nobody waits any more: both are a no that says so.
         let began = Instant::now();
         assert_eq!(ask(&["host", "slow.example", "--wait", "1"]).0, 2);
         assert!(began.elapsed() >= Duration::from_secs(1) && waiting(&dir).is_empty());
         assert_eq!(serve(&held, &words(&["host", "left.example"]), &|| false).0, 2);
 
-        // More memory: shown with what the box has, raised on a yes, and what it has is what it asks from then on.
         let answerer = answers(6, true);
         let given = "given: this box has 4096 MB of memory for as long as its command runs";
         assert_eq!(ask(&["memory", "4096", "--why", "the linker"]), (0, given.to_string()));
@@ -1344,7 +1232,6 @@ mod tests {
         assert_eq!(shown, "6  4096 MB of memory, where it has 1024 MB of memory  (in the box's own words: the linker)");
         assert_eq!((answered, *memory.lock().unwrap()), (Ok("4096 MB of memory".to_string()), 4096));
         assert_eq!(ask(&["memory", "2048"]).1, "this box has 4096 MB of memory already");
-        // A yes that can't be done is said as what it is, and a no leaves the box as it was.
         let answerer = answers(7, true);
         let (code, text) = ask(&["processes", "512"]);
         assert!(code == 2 && text.starts_with("the answer was yes, and it could not be done, so this box stays as it is"));
@@ -1353,7 +1240,6 @@ mod tests {
         assert_eq!(ask(&["memory", "8192"]), (1, "refused: this box stays at 4096 MB of memory".to_string()));
         answerer.join().unwrap().1.unwrap();
 
-        // All of it is in the record, with who decided, and nothing that was not understood.
         let lines: Vec<Value> = record::kept(&dir).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
         let short: Vec<String> = lines
             .iter()
@@ -1384,8 +1270,6 @@ mod tests {
         assert!(lines.iter().all(|line| line["what"] == "asked" && line["id"] == "c0ffee00"));
         assert_eq!((lines[5]["n"].as_u64(), lines[5]["why"].as_str()), (Some(1), Some("for the \u{1b}[2Jtest")));
         assert_eq!((lines[11]["has"].as_u64(), lines[12]["problem"].as_str()), (Some(1024), Some("pids.max: no such file")));
-        // The use of a value: by its name alone, shown with the hosts it was offered for. A yes gives its use and
-        // opens its hosts. A value that was not offered is asked of nobody, whatever a box calls it.
         let answerer = answers(9, true);
         let (code, text) = ask(&["value", "TOKEN", "--why", "to open the pull request"]);
         assert!(code == 0 && text.starts_with("given: TOKEN is put into this box's requests to api.example.com"), "{text}");
@@ -1408,16 +1292,12 @@ mod tests {
             (Some("TOKEN"), Some("yes"), &json!(["api.example.com"]))
         );
         assert_eq!((last[1]["value"].as_str(), last[1]["by"].as_str()), (Some("AWS_SECRET_ACCESS_KEY"), Some("rule")));
-        // More disk is asked for as more memory is, beside what the box has. Where no limit was set there is none
-        // to raise, and nobody is asked.
         let answerer = answers(10, true);
         let (code, text) = ask(&["disk", "8192"]);
         assert_eq!((code, text.as_str()), (0, "given: this box has 8192 MB of disk for as long as its command runs"));
         assert_eq!(answerer.join().unwrap().0, "10  8192 MB of disk, where it has 2048 MB of disk");
         assert_eq!(ask(&["disk", "4096"]), (0, "this box has 8192 MB of disk already".to_string()));
         assert_eq!(ask(&["cpus", "8"]), (0, "this box has no limit on its processor time".to_string()));
-        // One kind of request to a host: shown as it is written. A yes adds the rule and opens the host for that
-        // alone, on a host that had no rule as on one that had.
         let one = |text: &str| Rules::read(&words(&[text])).unwrap();
         let answerer = answers(11, true);
         let (code, text) = ask(&["request", "GET api.new.example/v1/*", "--why", "to list them"]);
@@ -1432,7 +1312,6 @@ mod tests {
             ask(&["request", "GET api.new.example/v1/*"]),
             (0, "GET api.new.example/v1/* may be made already".to_string())
         );
-        // Written as two words, and refused: nothing is added.
         let answerer = answers(12, false);
         let refused = (1, "refused: POST api.new.example/v1/items is answered with 403 as before".to_string());
         assert_eq!(ask(&["request", "post", "api.new.example/v1/items"]), refused);
@@ -1441,11 +1320,9 @@ mod tests {
         let answerer = answers(13, true);
         assert_eq!(ask(&["request", "POST ruled.example/v1/items"]).0, 0);
         assert!(answerer.join().unwrap().1.is_ok() && rules.has(&one("POST ruled.example/v1/items")));
-        // A host that is open as a whole is left so, and nobody is asked: a rule would close it to everything else.
         let (code, text) = ask(&["request", "GET known.example/v1/*"]);
         assert!(code == 0 && text.starts_with("known.example:443 is open to this box for every request"), "{text}");
         assert!(!rules.names().contains(&"known.example".to_string()));
-        // Nor is a rule made for a host that is open on another port, which the rule would close: nobody is asked.
         listed.add(&Allow::read(&words(&["half.example:8443"])).unwrap());
         let (code, text) = ask(&["request", "GET half.example/v1/*"]);
         assert!(code == 1 && text.contains("half.example is open to this box on another port"), "{text}");
@@ -1453,7 +1330,6 @@ mod tests {
         assert!(
             ask(&["request", "GET half.example:8443/v1/*"]).1.starts_with("half.example:8443 is open to this box for every")
         );
-        // This machine is not asked for by way of a request either, and where requests can't be read none is given.
         let (code, text) = ask(&["request", "GET 127.0.0.1:8080/admin"]);
         assert!(code == 1 && text.contains("a box does not ask for those"), "{text}");
         let blind = Held { reads: false, ..held };
@@ -1471,7 +1347,6 @@ mod tests {
             "GET other.example/v1/* \"no\" \"rule\"",
         ];
         assert_eq!(last, want);
-        // A request that was refused twice is not asked about a third time, however it is written the third time.
         for n in [14, 15] {
             let answerer = answers(n, false);
             assert_eq!(ask(&["request", "DELETE twice.example/v1/items"]).0, 1);
@@ -1479,7 +1354,6 @@ mod tests {
         }
         let (code, text) = ask(&["request", "DELETE,DELETE twice.example/v1/items*"]);
         assert!(code == 1 && text.contains("it was refused before"), "{text}");
-        // The next command of the box goes on counting where this one stopped: a number is one asking's.
         let desk = Desk::open(&dir).unwrap();
         let held = Held { desk: &desk, ..held };
         let answerer = answers(16, true);

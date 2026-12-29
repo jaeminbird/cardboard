@@ -8,7 +8,13 @@ way, what is built of it and what comes next.
 ```
 src/main.rs        the `cardboard` command: its usage text, its arguments, the exit code for each kind of error
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
-src/boxes.rs       boxes: make, in (and joining), mark, fork, back, history, list, drop
+src/boxes/mod.rs       a box as it is written down and found: what it stands on, its marks, its lock, list, drop
+src/boxes/making.rs    putting a box up: on an image, on a folder or a copy of one, with an agent in it
+src/boxes/running.rs   a command in a box: what it is given, starting, joining, stopping, what it said
+src/boxes/marks.rs     mark, fork, back, history: a layer sealed by a rename, or a whole copy under Landlock
+src/boxes/stands.rs    the layers a box stands on: how many one mount takes, and a mark stopped midway
+src/boxes/changes.rs   what a box changed between any two of its moments
+src/boxes/asked.rs     what a box asks for and how it is answered, from this side of the desk
 src/together.rs    several layers written out as the one layer that reads the same, for a box with many marks
 src/changed.rs     what a box changed: layers read as an overlay reads them, the files that differ, a patch,
                    and the same written into a folder
@@ -40,9 +46,12 @@ src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes.rs     real boxes: thirty-three tests, with a registry of their own (tests/boxes/registry.py), a small
-                   static program that is run inside (tests/boxes/probe.rs), a TLS host of their own, and what
-                   is tried from inside a box that Landlock holds (tests/boxes/alone.py)
+tests/boxes/        real boxes, a file for each area (images, running, marks, changes, gate, asking, record,
+                   tools, landlock) and main.rs for what they share: the built program, a folder for each
+                   test, a registry of their own (registry.py), a small static program that is run inside
+                   (probe.rs), a TLS host of their own, and what is tried from inside a box that Landlock
+                   holds (alone.py)
+tests/rules.rs     the rules of this repository that a machine can hold, each with what to do when it fails
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an
                    agent in a box), record.md (what a box did), measured.md
 ```
@@ -67,6 +76,19 @@ The lint needs Linux too: one dependency, ring, has C code.
 
 ## Rules
 
+**What a machine can hold is held by `tests/rules.rs` and by the lint,** and each says what to do when it fails:
+
+- No comment in the program but `// SAFETY:` above unsafe code. Say it in the code, by a name, a type, an
+  assertion or a test, and put what a reader of the design needs into `docs/`.
+- A doc comment says what a thing is, in one sentence of three lines at most.
+- An option or a command is in the usage text in `src/main.rs`, in `README.md` or a file in `docs/`, and in
+  `CHANGELOG.md`.
+- Six dependencies. No emoji. A line in the layout above for every file of the program.
+
+When you are corrected, or correct someone, make it a check there before you make it a sentence here.
+
+**What takes judgment:**
+
 - **No test reaches the network.** Fetching is tested against `tests/boxes/registry.py`. Real registries are for
   the `box` job in CI, which is where the timings beside Docker come from.
 - **Every number names its machine and how many rounds it was.** What was not measured is said. No number is
@@ -75,14 +97,10 @@ The lint needs Linux too: one dependency, ring, has C code.
   a reader would otherwise reach for. And no section on what other tools do better: close the gap, or say once
   what the design needs.
 - A message says what to write next, as one instruction.
-- A new option changes three places together: the usage text in `src/main.rs`, `README.md` or a file in `docs/`,
-  and `CHANGELOG.md`.
-- No new dependency unless it saves more than it costs. There are six.
 - After touching `src/sandbox/` or `src/fetch.rs`, rehearse the release (`gh workflow run release.yml`): it is the
   only place where the program is built and the tests run on ARM64, and where the carried bubblewrap is used on
   an Ubuntu whose own is too old.
-- Commit messages are plain sentences that say what changed. No emoji anywhere, and no line that names a tool as
-  an author.
+- Commit messages are plain sentences that say what changed, and no line names a tool as an author.
 
 ## Done means
 

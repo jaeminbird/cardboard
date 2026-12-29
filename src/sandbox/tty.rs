@@ -1,7 +1,4 @@
-//! A terminal for a command in a sandbox. When this program was started on a terminal, the command gets a
-//! pseudo-terminal of its own and this program passes bytes between the two. The command then leads a session with a
-//! terminal, so a shell there has job control and Ctrl-C reaches what runs in it, where it used to end the sandbox.
-//! The real terminal is never the sandbox's own, so nothing in the sandbox can type into it.
+//! A terminal for a command in a sandbox.
 
 use std::fs::File;
 use std::io;
@@ -17,22 +14,18 @@ pub struct Terminal {
     watched: File,
 }
 
-/// Waits for word from the program that set the terminal to pass keys on. A byte means it has put the terminal back
-/// itself. The end of the pipe without one means it was killed, and the terminal is put back here: a shell is of no
-/// use on a terminal that was left like that.
+/// Waits for word from the program that set the terminal to pass keys on.
 ///
 /// # Safety
 /// Called in a process that has just been forked: only calls that may be made there, and no return.
 unsafe fn watch(word: libc::c_int, was: &libc::termios) -> ! {
+    // SAFETY: calls that may be made between fork and exec, on numbers and on a struct of the caller's.
     unsafe {
-        // Nothing but the terminal and the pipe: a pipe or a socket held here would never be seen to close. By number,
-        // because the libc that the released program is built with has no name for this call.
         let close = |first: libc::c_int, last: libc::c_uint| libc::syscall(libc::SYS_close_range, first, last, 0);
         if word > 3 {
             close(3, word as libc::c_uint - 1);
         }
         close(word + 1, libc::c_uint::MAX);
-        // Neither a stop meant for the program nor being in the background by then may keep it from its one task.
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT, libc::SIGTTOU] {
             libc::signal(signal, libc::SIG_IGN);
         }
@@ -51,8 +44,8 @@ unsafe fn watch(word: libc::c_int, was: &libc::termios) -> ! {
 }
 
 impl Terminal {
-    /// `None` unless standard input and output are both a terminal: a command whose output is piped or kept in a file
-    /// gets these as they are.
+    /// `None` unless standard input and output are both a terminal: a command whose output is piped or kept in a
+    /// file gets these as they are.
     pub fn open() -> Option<Terminal> {
         // SAFETY: every call is given memory that lives through it, and what each returns is looked at.
         unsafe {
@@ -60,7 +53,6 @@ impl Terminal {
             if libc::isatty(0) != 1 || libc::isatty(1) != 1 || libc::tcgetattr(0, &raw mut was) != 0 {
                 return None;
             }
-            // The one that watches is started first, before there is anything else for it to hold.
             let mut pipe = [0; 2];
             if libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
                 return None;
@@ -82,7 +74,6 @@ impl Terminal {
             libc::ioctl(0, libc::TIOCGWINSZ, &raw mut size);
             let (mut ours, mut theirs) = (0, 0);
             if libc::openpty(&raw mut ours, &raw mut theirs, std::ptr::null_mut(), &raw const was, &raw const size) != 0 {
-                // Dropping `watched` would look like this program's death. Nothing was changed, so that is harmless.
                 return None;
             }
             let (ours, theirs) = (OwnedFd::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs));
@@ -104,14 +95,12 @@ impl Terminal {
     }
 
     /// Passes what is typed to the command and what the command writes to the terminal, and keeps the two terminals
-    /// the same size. Returns once the process `child`, which the caller started and has not waited for yet, has
-    /// ended and its last output has been passed on. All in the calling thread: a process that has entered another's
-    /// namespaces can start none.
+    /// the same size.
     pub fn pass(&self, child: u32) {
         let ours = self.ours.as_raw_fd();
-        // Wakes the wait below the moment the child ends. Without it, on an old kernel, that is seen a little later.
         // SAFETY: a system call on a number. What it returns is an open file or -1.
         let gone = unsafe { libc::syscall(libc::SYS_pidfd_open, child as libc::pid_t, 0) } as libc::c_int;
+        // SAFETY: a file the kernel has just opened for this process, owned by nobody yet.
         let gone = (gone >= 0).then(|| unsafe { OwnedFd::from_raw_fd(gone) });
         let ended = || {
             // SAFETY: asks whether the child has ended, and leaves it for the caller to wait for.
@@ -145,7 +134,6 @@ impl Terminal {
             let last = ended();
             let mut asked = [
                 libc::pollfd { fd: ours, events: libc::POLLIN, revents: 0 },
-                // A terminal that has gone, or input that has ended, is no longer asked.
                 libc::pollfd { fd: keys, events: libc::POLLIN, revents: 0 },
                 libc::pollfd { fd: gone.as_ref().map_or(-1, |g| g.as_raw_fd()), events: libc::POLLIN, revents: 0 },
             ];
@@ -166,7 +154,6 @@ impl Terminal {
                     Some(n) => {
                         all(1, &buffer[..n]);
                     }
-                    // Every program that held the other end has gone.
                     None => return,
                 }
             } else if last || asked[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 {
@@ -191,17 +178,16 @@ impl Drop for Terminal {
         use std::io::Write;
         // SAFETY: the settings are the ones read from this terminal.
         unsafe { libc::tcsetattr(0, libc::TCSANOW, &raw const self.was) };
-        // Told that the terminal is as it was, the one that watches leaves it alone.
         let _ = self.watched.write_all(&[1]);
     }
 }
 
-/// For the command, in the process that is about to become it: a terminal that was handed in becomes its own. It leads
-/// a session by then, or is made to here.
+/// For the command, in the process that is about to become it: a terminal that was handed in becomes its own.
 ///
 /// # Safety
 /// Only calls that may be made between fork and exec.
 pub unsafe fn take() {
+    // SAFETY: calls on this process's own standard input, which may be made between fork and exec.
     unsafe {
         if libc::isatty(0) == 1 {
             libc::setsid();

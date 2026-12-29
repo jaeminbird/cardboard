@@ -1,9 +1,4 @@
-//! Fetching an image by its name: `ubuntu:26.04`, `quay.io/fedora/fedora:43`. A registry is asked what the image is
-//! made of, and each part is then streamed to whoever takes it in, held against its checksum as it goes by. The
-//! parts are asked for at the same time, each by a `curl` of its own.
-//!
-//! The asking is done by `curl`, which every Linux has and which knows this machine's proxies and authorities.
-//! Images that need a password are not fetched yet.
+//! Fetching an image by its name: `ubuntu:26.04`, `quay.io/fedora/fedora:43`.
 
 use ring::digest::{Context, SHA256};
 use serde_json::Value;
@@ -21,12 +16,10 @@ pub struct Settings {
     /// The command that is run when none is given: the image's entry point and its arguments.
     #[serde(default)]
     pub command: Vec<String>,
-    /// The folder the image means its command to start in. A box that works on no folder of the user's starts
-    /// its commands there.
+    /// The folder the image means its command to start in.
     #[serde(default)]
     pub workdir: Option<String>,
-    /// The user the image means its command to be. A box's command is you, or root when asked: this is kept to be
-    /// known.
+    /// The user the image means its command to be.
     #[serde(default)]
     pub user: Option<String>,
 }
@@ -48,10 +41,8 @@ impl Settings {
     }
 }
 
-/// A registry that is busy, or says to slow down, is asked again: seven times more, after one second, then two, four
-/// and so on up to sixty-four, or after as long as the registry says. Registries hold back whoever asks from an
-/// address that many ask from, which a machine in a data centre is, and half a minute of asking again was seen not
-/// to outlast that: Amazon's public registry answered 429 to hosted runners for longer.
+/// A registry that is busy, or says to slow down, is asked again: seven times more, after one second, then two,
+/// four and so on up to sixty-four, or after as long as the registry says.
 const AGAIN: [&str; 4] = ["--retry", "7", "--retry-max-time", "150"];
 
 /// How a part of an image is packed.
@@ -99,12 +90,10 @@ fn showable(text: &str) -> bool {
 }
 
 impl Listed {
-    /// Fetches what the registry keeps under a checksum and writes it to `into` as it comes, then holds what went by
-    /// against the checksum. Whoever takes it in has had all of it by then, so what was made of it is to be thrown
-    /// away when this fails.
+    /// Fetches what the registry keeps under a checksum and writes it to `into` as it comes, then holds what went
+    /// by against the checksum.
     pub fn stream(&self, named: &str, into: &mut dyn Write) -> Result<(), String> {
         let mut c = Command::new("curl");
-        // Asked again only where nothing of the part has come yet: a registry that is busy says so before it sends.
         c.args(["-sS", "-L", "-f", "--connect-timeout", "20"]).args(AGAIN).args(WEB_ALONE).stdin(Stdio::null());
         let told = showing(&mut c, self.shown.as_deref());
         c.arg("--url").arg(format!("{}/blobs/{named}", self.base)).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -148,7 +137,7 @@ impl Listed {
         }
     }
 
-    /// What the image says of itself. An image that says nothing is an image all the same.
+    /// What the image says of itself.
     pub fn settings(&self) -> Result<Settings, String> {
         let Some(named) = &self.settings else { return Ok(Settings::default()) };
         let mut said = vec![];
@@ -169,11 +158,9 @@ pub struct Reference {
 }
 
 impl Reference {
-    /// `NAME`, `NAME:TAG`, `HOST/PATH:TAG` or any of them with `@sha256:...` in place of the tag. Without a host it
-    /// is Docker Hub's, where a name of one part is one of the library's. Without a tag it is `latest`.
+    /// `NAME`, `NAME:TAG`, `HOST/PATH:TAG` or any of them with `@sha256:...` in place of the tag.
     pub fn read(text: &str) -> Result<Reference, String> {
         let wrong = || format!("`{text}` is not the name of an image; write it as ubuntu:26.04 or quay.io/fedora/fedora:43");
-        // A part of a name begins with a letter or a digit, so none of them is `..`.
         let plain = |part: &str| {
             part.starts_with(|c: char| c.is_ascii_alphanumeric())
                 && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
@@ -181,7 +168,6 @@ impl Reference {
         let (path, version) = match text.split_once('@') {
             Some((path, digest)) => (path, digest.to_string()),
             None => match text.rsplit_once(':') {
-                // A colon before the last slash belongs to a host's port.
                 Some((path, tag)) if !tag.contains('/') => (path, tag.to_string()),
                 _ => (text, "latest".to_string()),
             },
@@ -236,14 +222,13 @@ const KINDS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.do
 /// also where it is sent on, and an address as it is written, with nothing in it read as several.
 const WEB_ALONE: [&str; 5] = ["--proto", "=http,https", "--proto-redir", "=http,https", "--globoff"];
 
-/// One answer: its number, and its headers as text. What came with it is in the file that was named.
+/// One answer: its number, and its headers as text.
 struct Answer {
     code: u16,
     headers: String,
 }
 
-/// Asks for an address with `curl`, following where it is sent on. `shown` is what the one who is asked is shown:
-/// `Bearer` and a pass, or `Basic` and a name with its password.
+/// Asks for an address with `curl`, following where it is sent on.
 fn ask(url: &str, kinds: Option<&str>, shown: Option<&str>, into: &Path) -> Result<Answer, String> {
     let mut c = Command::new("curl");
     c.args(["-sS", "-L", "--connect-timeout", "20"]).args(AGAIN).args(WEB_ALONE).stdin(Stdio::null());
@@ -252,7 +237,6 @@ fn ask(url: &str, kinds: Option<&str>, shown: Option<&str>, into: &Path) -> Resu
         c.args(["-H", &format!("Accept: {kinds}")]);
     }
     let told = showing(&mut c, shown);
-    // The address is told as one: part of it may be a registry's own words, which are not to be an option.
     let mut curl = c
         .arg("--url")
         .arg(url)
@@ -274,9 +258,7 @@ fn ask(url: &str, kinds: Option<&str>, shown: Option<&str>, into: &Path) -> Resu
 }
 
 /// The name and the password this user has for a registry, as `docker login` or `podman login` kept them: the two
-/// with a colon between them, in base64, which is how a registry is shown them. From the variable
-/// `DOCKER_AUTH_CONFIG`, which holds what Docker's settings file would, from that file and from Podman's, and from
-/// the program that Docker's settings name as the keeper of passwords, where they name one.
+/// with a colon between them, in base64, which is how a registry is shown them.
 fn kept_for(registry: &str) -> Option<String> {
     let folder = |variable: &str| std::env::var_os(variable).filter(|set| !set.is_empty()).map(std::path::PathBuf::from);
     let home = folder("HOME");
@@ -292,7 +274,6 @@ fn kept_for(registry: &str) -> Option<String> {
 
 /// The same, in one file of settings.
 fn kept_in(kept: &Value, registry: &str) -> Option<String> {
-    // The names a registry is kept under. Docker's own is kept under the address of an older one.
     let mut names = vec![];
     if registry == "registry-1.docker.io" {
         names.extend(["https://index.docker.io/v1/", "index.docker.io", "docker.io"].map(String::from));
@@ -302,7 +283,6 @@ fn kept_in(kept: &Value, registry: &str) -> Option<String> {
     if let Some(both) = names.iter().find_map(|name| kept["auths"][name]["auth"].as_str().filter(base64)) {
         return Some(both.to_string());
     }
-    // A keeper of passwords: a program that is asked for one registry and answers with a name and a secret.
     let keeper = names.iter().find_map(|name| kept["credHelpers"][name].as_str()).or(kept["credsStore"].as_str());
     let plain = |keeper: &&str| !keeper.is_empty() && keeper.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     let keeper = keeper.filter(plain)?;
@@ -315,22 +295,18 @@ fn kept_in(kept: &Value, registry: &str) -> Option<String> {
         }
         let o = asked.wait_with_output().ok()?;
         let said: Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
-        if let (true, Some(user), Some(secret)) = (o.status.success(), said["Username"].as_str(), said["Secret"].as_str()) {
-            // A name of `<token>` is how a keeper says that it holds a pass of another kind, which is not shown so.
-            if !user.is_empty() && user != "<token>" {
-                return Some(crate::sandbox::secret::base64(format!("{user}:{secret}").as_bytes()));
-            }
+        if let (true, Some(user), Some(secret)) = (o.status.success(), said["Username"].as_str(), said["Secret"].as_str())
+            && !user.is_empty()
+            && user != "<token>"
+        {
+            return Some(crate::sandbox::secret::base64(format!("{user}:{secret}").as_bytes()));
         }
     }
     None
 }
 
-/// Whether the place a registry names for its passes is one that is asked, for a pass that anyone is handed and
-/// for one that takes a password. The registry names the place itself, and it is the one a kept password is for, so
-/// a place on another host is taken, as Docker and Podman take it. But it has to be an address that is reached
-/// over TLS. Only a registry on this machine is asked in the clear, and its place then has to be that registry.
-/// Anything else a registry may say there is not asked: a file of this machine, or what curl would read as an
-/// option.
+/// Whether the place a registry names for its passes is one that is asked, for a pass that anyone is handed and for
+/// one that takes a password.
 fn asked_for_passes(registry: &str, from: &str) -> bool {
     from.starts_with("https://") || (in_the_clear(registry) && from.starts_with("http://") && host_of(from) == registry)
 }
@@ -348,8 +324,7 @@ fn wants_a_password_each_time(headers: &str) -> bool {
     line.and_then(|line| line.split_once(':')).is_some_and(|(_, said)| said.trim().to_ascii_lowercase().starts_with("basic"))
 }
 
-/// What a registry wants shown before it answers: where a pass is handed out, and what to ask it for. From the line
-/// `WWW-Authenticate: Bearer realm="...",service="...",scope="..."`.
+/// What a registry wants shown before it answers: where a pass is handed out, and what to ask it for.
 fn challenge(headers: &str) -> Option<String> {
     let line = headers.lines().rev().find(|l| l.to_ascii_lowercase().starts_with("www-authenticate:"))?;
     let said = line.split_once(':')?.1.trim();
@@ -394,15 +369,12 @@ pub fn checksum(file: &Path) -> Result<String, String> {
     Ok(format!("sha256:{}", sum.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
-/// Asks a registry what an image is made of. `folder` takes what is asked for meanwhile.
+/// Asks a registry what an image is made of.
 pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
     fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let base = image.base();
     let mut shown: Option<String> = None;
-    // Whether the name and password that are kept for this registry were shown to it.
     let mut logged_in = false;
-    // A pass from where the registry says passes are handed out, for whoever asks or for a name and a password.
-    // An error when the place could not be asked at all, and the number it answered with when it handed out nothing.
     let handed_out = |from: &str, password: Option<&str>| -> Result<Result<String, u16>, String> {
         let handed = folder.join("pass");
         let got = ask(from, None, password.map(|both| format!("Basic {both}")).as_deref(), &handed)?;
@@ -412,9 +384,6 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
         Ok(token.map(|token| format!("Bearer {token}")).ok_or(got.code))
     };
     let refused = |answer: &Answer| [401, 403].contains(&answer.code);
-    // Asked once without a pass. A registry that wants one says where it is handed out, and what it hands out to
-    // anyone is tried first. When that is not enough, the name and password that are kept for the registry are
-    // shown: to the place that hands out passes, or to the registry with every request, whichever it asks for.
     let mut get = |url: &str, kinds: Option<&str>, into: &Path| -> Result<(), String> {
         let mut answer = ask(url, kinds, shown.as_deref(), into)?;
         if answer.code == 401 && shown.is_none() {
@@ -427,7 +396,6 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
                     crate::record::safe(place)
                 ));
             }
-            // What the place answered with when it handed nothing out to just anyone.
             let mut nothing = None;
             if let Some(from) = &from {
                 match handed_out(from, None)? {
@@ -456,7 +424,6 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
             } else if from.is_none() && !each_time {
                 return Err(format!("{} wants a pass and does not say where to get one", image.registry));
             } else if let Some(code) = nothing.filter(|code| ![401, 403].contains(code)) {
-                // Not a place that wants a password, but one that is not handing out passes now.
                 return Err(format!("{} handed out no pass: it answered {code}", image.registry));
             }
         }
@@ -480,8 +447,6 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
         let text = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
         serde_json::from_slice(&text).map_err(|e| format!("what the registry said of the image can't be read: {e}"))
     };
-    // What the registry says the image is made of is held against the checksum it was asked for by, where it was
-    // asked for by one: the parts are held against that list, so the list has to be the one that was meant.
     let meant = |named: &str, list: &Path| match checksum(list)? {
         found if found == named => Ok(()),
         found => Err(format!("the registry answered for {named} with something else, {found}")),
@@ -508,7 +473,6 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
     let mut parts = vec![];
     for layer in layers {
         let named = layer["digest"].as_str().ok_or("a part of the image has no checksum")?.to_string();
-        // Its checksum is its name in the store, so it has to be what a checksum is and nothing else.
         let hex = named.strip_prefix("sha256:").filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
         if hex.is_none() {
             return Err(format!("a part of the image is named {named}, which is not a checksum this program knows"));
@@ -539,22 +503,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(kept_in(&kept, "ghcr.io").as_deref(), Some("dXNlcjp0aGUgcGFzc3dvcmQ="));
-        // Docker's own registry is kept under the address of an older one.
         assert_eq!(kept_in(&kept, "registry-1.docker.io").as_deref(), Some("aHViOnBhc3M="));
-        // What is no base64 is not shown to anyone, a registry that is not there has none, and a keeper whose name
-        // is a path is not run.
         for registry in ["broken.example", "empty.example", "quay.io", "kept.example"] {
             assert_eq!(kept_in(&kept, registry), None, "{registry}");
         }
-        // A password goes where its registry says, and never in the clear to another host.
         assert!(asked_for_passes("registry.gitlab.com", "https://gitlab.com/jwt/auth?service=container_registry"));
         assert!(asked_for_passes("127.0.0.1:5000", "http://127.0.0.1:5000/token"));
-        // Not in the clear: to another host, to another port of this machine, or to the registry's own name.
         for (registry, place) in [
             ("ghcr.io", "http://ghcr.io.example/token"),
             ("127.0.0.1:5000", "http://127.0.0.1:6000/token"),
             ("ghcr.io", "http://ghcr.io/token"),
-            // And nothing that is no address of the web: a file of this machine, or an option of curl's.
             ("ghcr.io", "file:///etc/passwd"),
             ("127.0.0.1:5000", "file://127.0.0.1:5000/etc/passwd"),
             ("ghcr.io", "-K/home/me/.local/share/cardboard/images/x/list"),
@@ -562,7 +520,6 @@ mod tests {
         ] {
             assert!(!asked_for_passes(registry, place), "{registry} {place}");
         }
-        // What a registry hands out is told to curl on a line of its own: a pass that would end the line is none.
         assert!(showable("eyJhbGciOi.J9-_~+/="));
         for pass in ["", "a b", "a\nurl = file:///etc/passwd", "a\"b", "a\\"] {
             assert!(!showable(pass), "{pass:?}");
@@ -585,7 +542,6 @@ mod tests {
         for odd in ["", "a b", "ubuntu:", "https://quay.io/x", "../x", "x/../y:1", "a:b c"] {
             assert!(read(odd).is_err(), "{odd:?} was taken for an image");
         }
-        // What it is called here, and how its registry is asked.
         let short = |text: &str| Reference::read(text).unwrap().short();
         assert_eq!((short("ubuntu:26.04"), short("quay.io/fedora/fedora:43")), ("ubuntu:26.04".into(), "fedora:43".into()));
         assert_eq!(short(&format!("alpine@{sum}")), "alpine-abababababab");

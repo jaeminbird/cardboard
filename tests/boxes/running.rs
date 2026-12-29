@@ -1,0 +1,547 @@
+//! A command in a box: joining, standard input and output, a stop, a port, one that is not waited for.
+
+use super::*;
+
+#[test]
+fn a_second_command_joins_a_running_box_and_a_value_stays_outside() {
+    let dir = base("joined");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+
+    // While root's command runs, a second one joins its sandbox: it is root too, sees what the first wrote, and is
+    // answered as root is.
+    let mut first = started(&dir, "a", &["--as-root"], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "id"]), ("0".to_string(), Some(0)));
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "write", "/usr/bin/joined", "by the second"]).0, "written");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "give", "/usr/bin/joined", "33"]).0, "given, and it belongs to 0");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/work/said"]).0, "from the folder");
+    // It takes a variable of its own, and nothing that shapes the sandbox, which is the first command's.
+    assert_eq!(inside(&dir, "a", &["--env", "MINE=1"], &["/bin/probe", "env", "MINE"]).0, "1");
+    let (said, code) = inside(&dir, "a", &["--memory", "64"], &["/bin/probe", "id"]);
+    assert!(
+        code == Some(4) && said.contains("another one joins its sandbox") && said.contains("leave out --memory"),
+        "{said}"
+    );
+    // A box that is running is not taken apart.
+    let o = cardboard(&dir, &["drop", "a"]);
+    assert!(
+        o.status.code() == Some(4) && err(&o).contains("a is running a command, so nothing was taken apart"),
+        "{}",
+        err(&o)
+    );
+    // Ended as Ctrl-C or `kill` ends it: the sandbox goes with it, and the box is idle again.
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/usr/bin/joined"]).0, "by the second");
+
+    // A value that is named as a secret is not in the box: the command finds a stand-in, the same one every time.
+    let secret = |name: &str| {
+        let mut c = Command::new(&built().0);
+        c.args(["in", name, "--secret", "TOKEN@api.example.com", "--", "/bin/probe", "env", "TOKEN"]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("TOKEN", "the real value").output().unwrap()
+    };
+    let (once, again) = (out(&secret("a")), out(&secret("a")));
+    assert!(once.starts_with("cardboard-stand-in-") && once == again && !once.contains("real"), "{once}{again}");
+    // For such a command the box's list of authorities was this side's. The next command, which has no value to
+    // use, finds its system's own list again, and not the empty file the other list was laid over.
+    assert_eq!(
+        inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/ssl/certs/ca-certificates.crt"]).0,
+        "the image's own list"
+    );
+    // What does not go together is said before anything runs.
+    for (options, why) in [
+        (vec!["--secret", "TOKEN@api.example.com", "--network"], "with the whole network open nothing stands on that way"),
+        (
+            vec!["--request", "GET api.example.com/x", "--allow", "api.example.com"],
+            "on the list of hosts as a whole and under --request",
+        ),
+        (vec!["--secret", "MISSING@api.example.com"], "this shell has no variable MISSING"),
+        (vec!["--cpus", "none"], "give a number above 0"),
+    ] {
+        let mut c = Command::new(&built().0);
+        c.args([&["in", "a"][..], &options, &["--", "/bin/probe", "id"]].concat());
+        let o = c.env("XDG_DATA_HOME", dir.join("data")).env("TOKEN", "the real value").output().unwrap();
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{options:?}: {}", err(&o));
+        assert!(!err(&o).contains("the real value"));
+    }
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_folder_is_shown_at_its_own_path_and_a_commands_input_and_output_are_its_own() {
+    let dir = base("same");
+    let (linux, repo) = (dir.join("linux"), fs::canonicalize(dir.join("repo")).unwrap());
+    let at = repo.to_str().unwrap();
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert_eq!(said(&["make", "a", "--image", "small", "--of", at, "--same-path"]), ("made: a".to_string(), Some(0)));
+
+    // A command starts in the folder, at the path the folder has out here, and reads and writes it there. What it
+    // writes is the box's, as it is at /work, and at /work there is nothing.
+    assert_eq!(probe("a", &["where"]), at);
+    assert_eq!(probe("a", &["read", &format!("{at}/said")]), "from the folder");
+    assert_eq!(probe("a", &["write", &format!("{at}/new"), "by the box"]), "written");
+    assert_eq!(probe("a", &["there", "/work/said"]), "false");
+    assert!(!repo.join("new").exists(), "what the box wrote reached the folder");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "where"]).0, at);
+    let listed = said(&["list"]).0;
+    assert!(listed.ends_with(&format!("on the image small, with {at} at its own path")), "{listed}");
+    // The folders that lead to it were made in the box's system for the mount, and are no part of what a mark seals.
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    let layers = dir.join("data/cardboard/layers");
+    let sealed: Vec<PathBuf> = fs::read_dir(&layers).unwrap().map(|layer| layer.unwrap().path()).collect();
+    assert!(sealed.len() == 1 && sealed[0].join("work/new").exists() && !sealed[0].join("system").exists(), "{sealed:?}");
+    // A fork shows it at the same path, and so does a command that joins a running one.
+    assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
+    assert_eq!(probe("b", &["read", &format!("{at}/new")]), "by the box");
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    assert_eq!(probe("a", &["where"]), at);
+
+    // What a command is given to read is what it reads, and what it writes is all there is on standard output:
+    // every byte there is, and more of them than a pipe holds. A command that joins is given the same.
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
+    let o = fed(&dir, "a", &["/bin/probe", "pass"], &bytes);
+    assert!(o.stdout == bytes && o.stderr.is_empty() && o.status.code() == Some(0), "joined: {}", err(&o));
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    let o = fed(&dir, "a", &["/bin/probe", "pass"], &bytes);
+    assert!(o.stdout == bytes && o.stderr.is_empty() && o.status.code() == Some(0), "{}", err(&o));
+    // It ends as the command ends, and cardboard adds no word of its own to either.
+    let o = fed(&dir, "a", &["/bin/probe", "end", "7"], b"");
+    assert!(o.stdout.is_empty() && o.stderr.is_empty() && o.status.code() == Some(7), "{}", err(&o));
+
+    // A box on this machine's programs shows the folder the same way.
+    assert!(cardboard(&dir, &["make", "plain", "--of", at, "--same-path"]).status.success());
+    assert_eq!(inside(&dir, "plain", &[], &["sh", "-c", "pwd && cat said"]).0, format!("{at}\nfrom the folder"));
+    // A folder in /tmp lies in the box's own /tmp, which is still the box's around it.
+    let tmp = std::env::temp_dir().join(format!("cardboard-same-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let tmp = fs::canonicalize(&tmp).unwrap();
+    fs::write(tmp.join("said"), "from a folder in /tmp\n").unwrap();
+    assert!(
+        cardboard(&dir, &["make", "t", "--image", "small", "--of", tmp.to_str().unwrap(), "--same-path"]).status.success()
+    );
+    assert_eq!(probe("t", &["where"]), tmp.to_str().unwrap());
+    assert_eq!(probe("t", &["read", "said"]), "from a folder in /tmp");
+    assert_eq!(probe("t", &["write", "/tmp/beside", "the box's own"]), "written");
+    assert!(!Path::new("/tmp/beside").exists());
+
+    let outer = dir.to_str().unwrap();
+    for (words, why) in [
+        (vec!["make", "x", "--same-path"], "name the folder with --of"),
+        (vec!["make", "x", "--of", "/usr/bin", "--same-path"], "/usr/bin lies in /usr, which is a box's own"),
+        (vec!["make", "x", "--of", "/", "--same-path"], "would lie over /proc"),
+        (vec!["in", "a", "--tool", outer, "--", "true"], "the two would lie over each other"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    assert!(cardboard(&dir, &["drop", "a", "b", "plain", "t"]).status.success());
+    fs::remove_dir_all(&tmp).unwrap();
+}
+
+#[test]
+fn a_stop_is_passed_on_to_the_command_which_ends_by_itself_or_is_ended() {
+    let dir = base("stop");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    let (work, running) = (dir.join("data/cardboard/boxes/a/files"), dir.join("data/cardboard/boxes/a/cgroup"));
+    let stop = |command: &std::process::Child| {
+        assert!(Command::new("kill").arg(command.id().to_string()).status().unwrap().success());
+    };
+
+    // A command that has something to do when it is told to end gets to do it, and ends as it chooses to.
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "until-told", "/work/told"]);
+    until("the command to listen", || work.join("told.listens").exists());
+    stop(&first);
+    assert_eq!(first.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("told")).unwrap(), "told to end");
+    until("the box to be idle", || !running.exists());
+    // One that does not hear is left alone by the first stop, and ended with everything in the box by the second.
+    let mut deaf = started(&dir, "a", &[], &["/bin/probe", "deaf", "/work/deaf"]);
+    until("the command to be there", || work.join("deaf").exists());
+    stop(&deaf);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(deaf.try_wait().unwrap().is_none(), "a command that does not hear a stop was ended at once");
+    stop(&deaf);
+    assert_eq!(deaf.wait().unwrap().code(), Some(137));
+    until("the box to be idle", || !running.exists());
+    // A command that joined is told when the program that brought it is, and the box's own command is not.
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    let mut joined = started(&dir, "a", &[], &["/bin/probe", "until-told", "/work/joined"]);
+    until("the command that joined to listen", || work.join("joined.listens").exists());
+    stop(&joined);
+    assert_eq!(joined.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("joined")).unwrap(), "told to end");
+    assert!(first.try_wait().unwrap().is_none() && running.exists(), "the box's own command went with the one that joined");
+    stop(&first);
+    assert_eq!(first.wait().unwrap().code(), Some(143));
+    until("the box to be idle", || !running.exists());
+    // A stop that comes the moment the box is known to run a command is acted on all the same: when cardboard has
+    // ended, nothing is left that says a command runs there.
+    for _ in 0..5 {
+        let mut soon = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+        until("the command to be known of", || running.exists());
+        stop(&soon);
+        let _ = soon.wait();
+        assert!(!running.exists(), "a stop that came early left the box written down as running a command");
+    }
+    // A stop that a terminal sends goes to every program of the group at once, as Ctrl-C does where the command's
+    // output is piped. What makes the sandbox is told nothing by it, and the command is told by cardboard.
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--", "/bin/probe", "until-told", "/work/from-a-terminal"]).process_group(0);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut grouped = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    until("the command to listen", || work.join("from-a-terminal.listens").exists());
+    assert!(Command::new("kill").args(["-INT", "--", &format!("-{}", grouped.id())]).status().unwrap().success());
+    assert_eq!(grouped.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read_to_string(work.join("from-a-terminal")).unwrap(), "told to end");
+    until("the box to be idle", || !running.exists());
+    // How each ended is in the record.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines = record.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    let mut codes: Vec<i64> =
+        lines.filter(|line| line["what"] == "ended").map(|line| line["code"].as_i64().unwrap()).collect();
+    codes.sort_unstable();
+    // The five that were stopped early ended as they were stopped: with the box, or told like the others.
+    assert_eq!(codes[..4], [0, 0, 0, 137], "{record}");
+    assert!(codes.len() == 10 && codes[4..].iter().all(|code| [137, 143].contains(code)), "{record}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_port_of_a_box_is_reached_from_this_machine_while_its_command_runs() {
+    use std::io::{BufRead, Read};
+    let dir = base("port");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    // A box that runs nothing has no port to reach.
+    let o = cardboard(&dir, &["port", "a", "8080"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("a is not running a command"), "{}", err(&o));
+    // A program in the box listens on a port of the box, which has no network but its own.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut server = started(&dir, "a", &[], &["/bin/probe", "serve", "8080"]);
+    until("the command to run", || running.exists());
+    let mut c = Command::new(&built().0);
+    c.args(["port", "a", "8080"]).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut passing = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    std::io::BufReader::new(passing.stdout.take().unwrap()).read_line(&mut said).unwrap();
+    let at = said
+        .trim()
+        .strip_prefix("a: port 8080 of the box is at ")
+        .and_then(|rest| rest.strip_suffix(" until its command ends"));
+    let at = at.unwrap_or_else(|| panic!("it said {said:?}")).to_string();
+    assert!(at.starts_with("127.0.0.1:"), "{at}");
+    // From out here the program is reached at that port, more than once. It may take a moment to listen.
+    let answer = || {
+        let mut heard = String::new();
+        std::net::TcpStream::connect(&at).and_then(|mut there| there.read_to_string(&mut heard)).map(|_| heard)
+    };
+    until("the program in the box to answer", || answer().is_ok_and(|heard| heard == "from the box\n"));
+    assert_eq!(answer().unwrap(), "from the box\n");
+    // With --stay the command says where it listens and is over, and the port is passed on all the same.
+    let o = cardboard(&dir, &["port", "a", "8080", "--stay"]);
+    let stays = out(&o);
+    let stays = stays
+        .trim()
+        .strip_prefix("a: port 8080 of the box is at ")
+        .and_then(|rest| rest.strip_suffix(" until its command ends"));
+    let stays = stays.unwrap_or_else(|| panic!("it said {:?} and {:?}", out(&o), err(&o))).to_string();
+    assert!(o.status.code() == Some(0) && stays.starts_with("127.0.0.1:") && stays != at, "{stays}");
+    let mut heard = String::new();
+    std::net::TcpStream::connect(&stays).and_then(|mut there| there.read_to_string(&mut heard)).unwrap();
+    assert_eq!(heard, "from the box\n");
+    // A port of this machine that is taken is said at once, by the command that was asked.
+    let taken = &stays["127.0.0.1:".len()..];
+    let o = cardboard(&dir, &["port", "a", "8080", "--at", taken, "--stay"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains(taken), "{:?} {:?}", out(&o), err(&o));
+    // It is passed on for as long as the box's command runs, and ends by itself when that has ended.
+    assert!(Command::new("kill").arg(server.id().to_string()).status().unwrap().success());
+    let _ = server.wait();
+    assert_eq!(passing.wait().unwrap().code(), Some(0));
+    until("the port that stayed to be gone", || std::net::TcpStream::connect(&stays).is_err());
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    assert!(
+        record.contains(&format!("port 8080 of the box passed on from port {} of this machine", &at["127.0.0.1:".len()..])),
+        "{record}"
+    );
+    for (words, why) in [
+        (vec!["port", "a", "http"], "`http` is not a port"),
+        (vec!["port", "a", "0"], "`0` is not a port"),
+        (vec!["port", "nope", "80"], "no box called nope"),
+    ] {
+        let o = cardboard(&dir, &words);
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{words:?}: {}", err(&o));
+    }
+    until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_stopped() {
+    let dir = base("started");
+    let repo = dir.join("repo");
+    assert!(cardboard(&dir, &["make", "a", "--of", repo.to_str().unwrap()]).status.success());
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    // Before anything was started there is nothing to read, and nothing to stop, which is no failure.
+    let (_, told, code) = all(&["said", "a"]);
+    assert!(code == Some(4) && told.contains("nothing was started in a"), "{told}");
+    assert_eq!(all(&["stop", "a"]), (String::new(), "a was running no command\n".to_string(), Some(0)));
+    // Words that `in` does not take are said at once, with its exit code, and not left in a file.
+    let (_, told, code) = all(&["start", "a", "--memory", "much", "--", "true"]);
+    assert!(code == Some(4) && told.contains("--memory much: give a whole number above 0"), "{told}");
+
+    // A command that says a line each way, then goes on until it is told to end, and says that too.
+    let line = "echo up; echo beside >&2; trap 'echo told to end; exit 0' TERM; while :; do sleep 0.1; done";
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", line]), ("started: a\n".to_string(), String::new(), Some(0)));
+    until("what it said to be kept", || all(&["said", "a"]).0 == "up\nbeside\n");
+    // The box is running it: it is listed so, a command joins it, and a second one is not started over it.
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!((listed["name"].as_str(), listed["running"].as_bool()), (Some("a"), Some(true)));
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo joined > /work/joined; cat /work/said"]).0, "from the folder");
+    let (_, told, code) = all(&["start", "a", "--", "true"]);
+    assert!(code == Some(4) && told.contains("a is running a command already"), "{told}");
+    // What it says is followed from another program, which is over when the box's command is.
+    let mut c = Command::new(&built().0);
+    c.args(["said", "a", "--last", "1", "--follow"]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let following = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    // Stopped: it was told to end, said so, and the box is idle when `stop` is over.
+    assert_eq!(all(&["stop", "a"]), ("stopped: a\n".to_string(), String::new(), Some(0)));
+    let followed = following.wait_with_output().unwrap();
+    assert_eq!((out(&followed).as_str(), followed.status.code()), ("beside\ntold to end\n", Some(0)));
+    assert_eq!(all(&["said", "a"]).0, "up\nbeside\ntold to end\n");
+    assert_eq!(all(&["said", "a", "--last", "1"]).0, "told to end\n");
+    assert_eq!(all(&["said", "a", "--last", "2"]).0, "beside\ntold to end\n");
+    assert_eq!(all(&["said", "a", "--last", "9"]).0, "up\nbeside\ntold to end\n");
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!(listed.get("running"), None);
+    // What the box wrote while it ran is its own, and the record has the command with how it ended.
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    let record = all(&["log", "a", "--json"]).0;
+    let lines: Vec<serde_json::Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let ended: Vec<_> = lines.iter().filter(|line| line["what"] == "ended").collect();
+    assert_eq!((ended.len(), ended.iter().filter(|line| line["code"] == 0).count()), (2, 2), "{record}");
+    // What a started command says counts as what its box holds on disk: one that says more than the box may hold
+    // is ended, as one that writes more is, and what it said does not fill this machine's disk.
+    // It says a megabyte a hundred times a second, and would not stop by itself.
+    let much = "while :; do head -c 1000000 /dev/zero | tr '\\0' x; sleep 0.01; done";
+    assert_eq!(all(&["start", "a", "--disk", "20", "--", "sh", "-c", much]).0, "started: a\n");
+    // The record has it once the command is over, a moment after the box is no longer written down as running.
+    let ended = || {
+        let record = all(&["log", "a", "--json"]).0;
+        record.lines().rfind(|line| line.contains(r#""what":"ended""#)).map(String::from).unwrap_or_default()
+    };
+    until("the box to be ended for what it said", || ended().contains(r#""over":["disk"]"#));
+    assert!(ended().contains(r#""code":137"#), "{}", ended());
+    let kept = fs::metadata(dir.join("data/cardboard/boxes/a/said")).unwrap().len();
+    // What it had said by the time it was looked at is kept, which is more than it may hold and not much more.
+    assert!(kept > 20 << 20 && kept < 400 << 20, "{kept} bytes were kept");
+    until("the box to be idle", || !dir.join("data/cardboard/boxes/a/cgroup").exists());
+    // A command that is started next has a file of its own to say things in, and whoever follows what the one
+    // before said goes on with that file from its start, however much the one before had said.
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", "echo first; sleep 60"]).0, "started: a\n");
+    let mut c = Command::new(&built().0);
+    c.args(["said", "a", "--follow"]).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut following = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    until("the first of the two to speak", || all(&["said", "a"]).0 == "first\n");
+    // Stopped and started again within one look of whoever follows, as nearly as a test can.
+    let again = "echo again, and more of it than the one before said; sleep 60";
+    assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
+    assert_eq!(all(&["start", "a", "--", "sh", "-c", again]).0, "started: a\n");
+    until("the second command to speak", || all(&["said", "a"]).0 == "again, and more of it than the one before said\n");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(all(&["stop", "a"]).0, "stopped: a\n");
+    // It may have ended between the two, when it looked while the box ran nothing. Followed through, it has both.
+    let mut followed = String::new();
+    std::io::Read::read_to_string(following.stdout.as_mut().unwrap(), &mut followed).unwrap();
+    let _ = following.wait();
+    assert!(followed == "first\n" || followed == "first\nagain, and more of it than the one before said\n", "{followed:?}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_box_keeps_what_it_is_entered_with_and_a_command_brings_the_rest() {
+    let dir = base("entered");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    // What is wrong with an option is said when the box is put up, in the words `in` would use, and no box is made.
+    let folder = repo.to_str().unwrap();
+    for (options, why) in [
+        (&["--memory", "much"][..], "--memory much: give a whole number above 0"),
+        (&["--allow"], "--allow needs a value"),
+        (&["--env", "NOTHING"], "--env NOTHING: write it as KEY=VALUE"),
+        (&["--tool", "/no/such/folder"], "--tool /no/such/folder"),
+    ] {
+        let (text, code) = said(&[&["make", "a", "--image", "small", "--of", folder][..], options].concat());
+        assert!(code == Some(4) && text.contains(why), "{text}");
+        assert!(!dir.join("data/cardboard/boxes/a").exists(), "a box was made of {options:?}");
+    }
+    // A box that is held by Landlock keeps nothing that it can't be entered with.
+    let (text, code) = said(&["make", "a", "--boundary", "landlock", "--allow", "example.org"]);
+    assert!(code == Some(4) && text.contains("leave out --allow"), "{text}");
+
+    let made = ["make", "a", "--image", "small", "--of", folder];
+    let with = ["--env", "KEPT=by the box", "--env", "OTHER=1", "--allow", "example.org", "--memory", "96"];
+    assert_eq!(said(&[&made[..], &with[..]].concat()).1, Some(0));
+    let kept = "--env 'KEPT=by the box' --env OTHER=1 --allow example.org --memory 96";
+    assert_eq!(said(&["with", "a"]), (format!("a is entered with: {kept}"), Some(0)));
+    assert!(said(&["list"]).0.contains(&format!(", entered with {kept}")));
+    // Every command is entered with it, and what a command is given besides comes on top.
+    let probe =
+        |name: &str, options: &[&str], words: &[&str]| inside(&dir, name, options, &[&["/bin/probe"][..], words].concat()).0;
+    assert_eq!(probe("a", &[], &["env", "KEPT"]), "by the box");
+    assert_eq!(probe("a", &["--env", "KEPT=by the command"], &["env", "KEPT"]), "by the command");
+    assert_eq!(probe("a", &["--env", "MINE=1"], &["env", "OTHER"]), "1");
+    let began = |name: &str| {
+        let (record, _) = said(&["log", name]);
+        record.lines().rev().find(|line| line.contains(" began: ")).unwrap_or_default().to_string()
+    };
+    assert!(began("a").contains("with a way to example.org"), "{}", began("a"));
+    probe("a", &["--allow", "example.net"], &["pass"]);
+    assert!(began("a").contains("example.org") && began("a").contains("example.net"), "{}", began("a"));
+    // A command that joins gives nothing that shapes the sandbox, and what the box is entered with is no such
+    // giving: it joins, with the box's variables. An option of its own is still refused.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    assert_eq!(probe("a", &[], &["env", "KEPT"]), "by the box");
+    let (text, code) = inside(&dir, "a", &["--memory", "64"], &["/bin/probe", "pass"]);
+    assert!(code == Some(4) && text.contains("leave out --memory"), "{text}");
+    // It is not said anew while a command runs.
+    let (text, code) = said(&["with", "a", "--env", "KEPT=later"]);
+    assert!(
+        code == Some(4) && text.contains("a is running a command; say what it is entered with once it has ended"),
+        "{text}"
+    );
+    assert_eq!(said(&["stop", "a"]).1, Some(0));
+    first.wait().unwrap();
+    // Said anew, it is that and nothing of what it was. A fork is entered with what its box is.
+    assert_eq!(said(&["with", "a", "--env", "KEPT=later"]), ("a is entered with: --env KEPT=later".to_string(), Some(0)));
+    assert_eq!(probe("a", &[], &["env", "KEPT"]), "later");
+    assert_eq!(probe("a", &[], &["env", "OTHER"]), "not set");
+    assert!(!began("a").contains("with a way to"), "{}", began("a"));
+    assert_eq!(said(&["fork", "a", "b"]).1, Some(0));
+    assert_eq!(probe("b", &[], &["env", "KEPT"]), "later");
+    let (record, _) = said(&["log", "a"]);
+    assert!(record.contains("entered from here on with: --env KEPT=later"), "{record}");
+    let (text, code) = said(&["with", "a", "--speed", "9"]);
+    assert!(code == Some(4) && text.contains("don't know `--speed`: cardboard with NAME [OPTIONS]"), "{text}");
+
+    // Who git takes you for in the folder is given to a box that is asked to carry it: the name and the address,
+    // for whoever writes a commit and for whoever makes it, and nothing else.
+    let git =
+        |words: &[&str]| assert!(Command::new("git").arg("-C").arg(&repo).args(words).output().unwrap().status.success());
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "A Tester"]);
+    git(&["config", "user.email", "tester@example.org"]);
+    assert_eq!(said(&["make", "c", "--image", "small", "--of", folder, "--git-author", "--env", "MINE=1"]).1, Some(0));
+    let kept = "--env MINE=1 --env 'GIT_AUTHOR_NAME=A Tester' --env GIT_AUTHOR_EMAIL=tester@example.org \
+                --env 'GIT_COMMITTER_NAME=A Tester' --env GIT_COMMITTER_EMAIL=tester@example.org";
+    assert_eq!(said(&["with", "c"]).0, format!("c is entered with: {kept}"));
+    assert_eq!(probe("c", &[], &["env", "GIT_AUTHOR_NAME"]), "A Tester");
+    assert_eq!(probe("c", &[], &["env", "GIT_COMMITTER_EMAIL"]), "tester@example.org");
+    // Where git has none for you, that is said, with what to write, and no box is made.
+    let mut nobody = Command::new(&built().0);
+    nobody.args(["make", "d", "--image", "small", "--git-author"]);
+    nobody
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null");
+    let o = nobody.current_dir(&dir).output().unwrap();
+    assert!(
+        o.status.code() == Some(4) && err(&o).contains("--git-author: git has no user.name for you here"),
+        "{}",
+        err(&o)
+    );
+    assert!(!dir.join("data/cardboard/boxes/d").exists());
+    assert_eq!(said(&["drop", "c"]).1, Some(0));
+    assert_eq!(said(&["drop", "a", "b"]).1, Some(0));
+}
+
+#[test]
+fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
+    let dir = base("agent");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    // An agent as a file describes it: the image, what the box is entered with, and what is installed in turn,
+    // one thing as root from a host that is named, one as the user.
+    let helper = dir.join("helper.json");
+    let described = r#"{
+        "image": "small",
+        "with": ["--env", "AGENT=helper", "--memory", "128"],
+        "steps": [
+            {"what": "the helper itself", "from": ["example.org"], "as_root": true,
+             "run": ["/bin/probe", "write", "/usr/bin/helper", "installed"]},
+            {"what": "its settings", "run": ["/bin/probe", "write", "/home/user/settings", "as the user"]}
+        ],
+        "then": "cardboard in {name} -- helper"
+    }"#;
+    fs::write(&helper, described).unwrap();
+    let (file, folder) = (helper.to_str().unwrap(), repo.to_str().unwrap());
+    let o = cardboard(&dir, &["make", "a", "--agent", file, "--of", folder, "--env", "MINE=1"]);
+    // What the command says is that the box is made. What was installed, and what to write next, is said aside.
+    assert_eq!((out(&o).as_str(), o.status.code()), ("made: a\n", Some(0)), "{}", err(&o));
+    let aside = err(&o);
+    for line in ["a: the helper itself", "a: its settings", "cardboard in a -- helper"] {
+        assert!(aside.lines().any(|said| said == line), "{line} in:\n{aside}");
+    }
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    // It is entered with what the agent needs, and with what was given here on top of that.
+    assert_eq!(said(&["with", "a"]).0, "a is entered with: --env AGENT=helper --memory 128 --env MINE=1");
+    let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert_eq!(probe(&["read", "/usr/bin/helper"]), "installed");
+    assert_eq!(probe(&["read", "/home/user/settings"]), "as the user");
+    assert_eq!((probe(&["env", "AGENT"]), probe(&["env", "MINE"])), ("helper".to_string(), "1".to_string()));
+    // What was installed is a mark, so that the box can go back to having the agent and nothing more.
+    let (history, _) = said(&["history", "a"]);
+    assert!(history.contains("\"with helper\""), "{history}");
+    // The steps were not entered with what the box is: the first had its host, and the second had none.
+    let (record, _) = said(&["log", "a"]);
+    let began: Vec<&str> = record.lines().filter(|line| line.contains(" began: ")).collect();
+    assert!(began[0].contains("as root") && began[0].contains("example.org"), "{}", began[0]);
+    assert!(!began[1].contains("as root") && !began[1].contains("with a way to"), "{}", began[1]);
+
+    // Another image may be named. A step that fails leaves no box, and says which it was and how it ended.
+    let broken = dir.join("broken.json");
+    let described = r#"{"image": "none-such", "steps": [{"what": "what can't be had", "run": ["/bin/probe", "end", "3"]}]}"#;
+    fs::write(&broken, described).unwrap();
+    let (text, code) = said(&["make", "b", "--agent", broken.to_str().unwrap(), "--image", "small"]);
+    let why = "what can't be had could not be put into b, so no box was made: it ended with 3";
+    assert!(code == Some(4) && text.contains(why), "{text}");
+    assert!(!dir.join("data/cardboard/boxes/b").exists());
+    // An agent that is not known is said, with those that are, and what is wrong in one's options is said too.
+    let (text, code) = said(&["make", "c", "--agent", "nobody"]);
+    assert!(code == Some(4) && text.contains("no agent of that name is known. Known: claude"), "{text}");
+    fs::write(&broken, r#"{"image": "small", "with": ["--memory", "lots"]}"#).unwrap();
+    let (text, code) = said(&["make", "c", "--agent", broken.to_str().unwrap()]);
+    assert!(code == Some(4) && text.contains("--memory lots: give a whole number above 0"), "{text}");
+    assert!(!dir.join("data/cardboard/boxes/c").exists());
+    assert_eq!(said(&["drop", "a"]).1, Some(0));
+}

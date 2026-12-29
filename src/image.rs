@@ -1,13 +1,4 @@
-//! Images: the files of a Linux, kept once and only read, for every box that stands on them. One is fetched by its
-//! name from a registry, or taken in from a folder or from an archive of one, such as `docker export` writes.
-//!
-//! An image from a registry is made of parts that lie one over the other. Each part is kept by itself, in a folder
-//! named by its checksum, and a box stands on the parts as they are: nothing is merged. So all the parts are
-//! fetched and unpacked at the same time, and two images that share a part share it on disk.
-//!
-//! What is taken in is given its owner's write bit. A box's root writes into folders like `/usr/bin`, which some
-//! systems give no write bit at all: real root writes there by a right that a user's sandbox does not have over
-//! this machine's files, and the owner's bit is what stands in for it.
+//! Images: the files of a Linux, kept once and only read, for every box that stands on them.
 
 use crate::sandbox;
 use crate::store;
@@ -28,8 +19,7 @@ pub struct Image {
     /// What the image says of itself, for one that was fetched: a folder or an archive says nothing.
     #[serde(default)]
     pub settings: crate::fetch::Settings,
-    /// The parts it is made of, for one that was fetched, by their checksums, the lowest first. One that was taken
-    /// in from a folder or an archive has none, and has its files in a folder of its own.
+    /// The parts it is made of, for one that was fetched, by their checksums, the lowest first.
     #[serde(default)]
     pub parts: Vec<String>,
 }
@@ -69,13 +59,12 @@ pub fn layers(name: &str) -> Result<Vec<PathBuf>, String> {
 type Known = (Option<String>, crate::fetch::Settings);
 
 /// Takes an image in under a name: makes its folder, fills it with `fill`, gives the files their owner's write bit,
-/// and writes down what it is. Nothing is left of one that was not taken in whole.
+/// and writes down what it is.
 fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Known, String>) -> Result<(), String> {
     let dir = at(name)?;
     if dir.join("image.json").exists() {
         return Err(format!("there is an image called {name} already; `cardboard image drop {name}` removes it"));
     }
-    // Left by a taking in that did not end.
     store::remove(&dir);
     let files = dir.join("files");
     fs::create_dir_all(&files).map_err(|e| format!("{}: {e}", files.display()))?;
@@ -97,7 +86,6 @@ fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Known, String
     let made = store::now();
     let image = Image { name: name.to_string(), from: from.to_string(), made, checksum, settings, parts: vec![] };
     let text = serde_json::to_vec(&image).map_err(|e| e.to_string())?;
-    // Written last: an image without it was never whole.
     fs::write(dir.join("image.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
@@ -105,7 +93,6 @@ fn take(name: &str, from: &str, fill: impl FnOnce(&Path) -> Result<Known, String
 pub fn add(name: &str, from: &str) -> Result<(), String> {
     take(name, from, |files| {
         if Path::new(from).is_dir() {
-            // `/.` so that the folder's entries land in `files`, hidden ones too.
             let o = Command::new("cp").args(["-a", "--reflink=auto", "--"]).arg(format!("{from}/.")).arg(files).output();
             o.map_err(|e| format!("cp: {e}")).and_then(|o| said(&o, "copying the folder"))?;
         } else {
@@ -121,24 +108,20 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
     })
 }
 
-/// Fetches an image by its name from its registry. Every part that is not here yet is fetched and unpacked, all of
-/// them at the same time, and the image is written down as the list of its parts.
+/// Fetches an image by its name from its registry.
 pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> Result<(), String> {
     let dir = at(name)?;
     if dir.join("image.json").exists() {
         return Err(format!("there is an image called {name} already; `cardboard image drop {name}` removes it"));
     }
-    // Left by a taking in that did not end.
     store::remove(&dir);
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    // Held until the image is written down, so that nobody clears its parts away as ones no image is made of.
     let fetching = parts_locked(false)?;
     let taken = crate::fetch::listed(reference, &dir).and_then(|mut listed| {
         listed.parts = once(std::mem::take(&mut listed.parts));
         let next = std::sync::atomic::AtomicUsize::new(0);
         let wrong = std::sync::Mutex::new(None::<String>);
         let settings = std::thread::scope(|all| {
-            // No more at once than six: each is a connection, a sandbox and an unpacking.
             for _ in 0..listed.parts.len().min(6) {
                 all.spawn(|| {
                     while let Some(part) = listed.parts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
@@ -172,26 +155,22 @@ pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> 
         Ok(image) => image,
         Err(e) => {
             store::remove(&dir);
-            // The parts that did come are ones no image is made of.
             std::mem::drop(fetching);
             let _ = sweep();
             return Err(format!("{as_given} was not taken in as {name}: {e}"));
         }
     };
     let text = serde_json::to_vec(&image).map_err(|e| e.to_string())?;
-    // Written last: an image without it was never whole.
     fs::write(dir.join("image.json"), text).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// Each part once. An image may name the same part more than once, and an overlay takes no folder twice. The last
-/// place a part is named at is the one that is kept: laid there, it brings again all that it brought before.
+/// Each part once.
 fn once(parts: Vec<crate::fetch::Part>) -> Vec<crate::fetch::Part> {
     let last = |n: usize, named: &str| !parts[n + 1..].iter().any(|later| later.named == named);
     parts.iter().enumerate().filter(|(n, part)| last(*n, &part.named)).map(|(_, part)| part.clone()).collect()
 }
 
-/// The lock on the parts in the store. Whoever fetches an image holds it together with others who fetch. Whoever
-/// clears parts away holds it alone and does not wait for it: `None` says that somebody is fetching.
+/// The lock on the parts in the store.
 fn parts_locked(alone: bool) -> Result<Option<fs::File>, String> {
     use std::os::fd::AsRawFd;
     let parts = store::home()?.join("parts");
@@ -207,8 +186,7 @@ fn parts_locked(alone: bool) -> Result<Option<fs::File>, String> {
     }
 }
 
-/// Clears away the parts that no image is made of, and what a fetching that did not end left behind. While somebody
-/// fetches, nothing is cleared: the next time will do.
+/// Clears away the parts that no image is made of, and what a fetching that did not end left behind.
 fn sweep() -> Result<(), String> {
     let Some(_alone) = parts_locked(true)? else { return Ok(()) };
     let known: Vec<String> = all()?.into_iter().flat_map(|image| image.parts).collect();
@@ -222,7 +200,6 @@ fn sweep() -> Result<(), String> {
             _ if name.starts_with('.') && !at.is_dir() => drop_file(&at),
             _ if name.starts_with('.') => store::remove(&at),
             _ => {
-                // Out of sight by a rename first, so that a part is there whole or not at all.
                 let gone = parts.join(format!(".gone-{name}"));
                 if fs::rename(&at, &gone).is_ok() {
                     store::remove(&gone);
@@ -238,8 +215,7 @@ fn drop_file(at: &Path) {
 }
 
 /// Takes one part of an image into the store, unless it is there: streamed from the registry into a `tar` that
-/// stands in a sandbox which can write to the part's folder alone, held against its checksum as it goes by. The
-/// folder gets its name only once all of it is there and right.
+/// stands in a sandbox which can write to the part's folder alone, held against its checksum as it goes by.
 fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(), String> {
     let hex = of.named.trim_start_matches("sha256:");
     let kept = part(hex)?;
@@ -251,7 +227,6 @@ fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(
     store::remove(&new);
     fs::create_dir_all(&new).map_err(|e| format!("{}: {e}", new.display()))?;
     let unpacked = (|| {
-        // What tar complains of goes to a file: it is not read while tar is fed, and a pipe would fill up.
         let complaints = store.join(format!(".said-{hex}-{}", std::process::id()));
         let said = fs::File::create(&complaints).map_err(|e| format!("{}: {e}", complaints.display()))?;
         let mut tar = within(&new)?;
@@ -270,12 +245,10 @@ fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(
         let complained = fs::read_to_string(&complaints).unwrap_or_default();
         let _ = fs::remove_file(&complaints);
         let complaint = complained.lines().last().unwrap_or("tar failed");
-        // Where tar gave up, the part was not sent to its end, and tar knows why.
         streamed.map_err(|e| if ended.success() { e } else { format!("{e}: {complaint}") })?;
         if !ended.success() {
             return Err(format!("unpacking a part of the image: {complaint}"));
         }
-        // Folders come without their owner's write bit, and what a part deletes is written into them.
         writable(&new)?;
         deletions(&new).map_err(|e| format!("a part of the image: {e}"))
     })();
@@ -283,7 +256,6 @@ fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(
         store::remove(&new);
         return Err(e);
     }
-    // Under its name at once and whole. Another fetching may have put the same part there meanwhile.
     if fs::rename(&new, &kept).is_err() {
         store::remove(&new);
         if !kept.is_dir() {
@@ -293,11 +265,7 @@ fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(
     Ok(())
 }
 
-/// Turns what a part says it deletes into what an overlay reads. A part names a deleted file by a file called
-/// `.wh.NAME` beside it, and a folder that starts anew by a file called `.wh..wh..opq` in it. An overlay wants a
-/// device numbered 0, 0 in the deleted file's place, and a note on the folder. An ordinary user may make both.
-///
-/// Only real folders are walked, so nothing is made or noted where a link in the part leads.
+/// Turns what a part says it deletes into what an overlay reads.
 fn deletions(folder: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let path = |at: &Path| std::ffi::CString::new(at.as_os_str().as_bytes()).map_err(std::io::Error::other);
@@ -326,8 +294,6 @@ fn deletions(folder: &Path) -> std::io::Result<()> {
         }
         let gone = folder.join(std::ffi::OsStr::from_bytes(deleted));
         match gone.symlink_metadata() {
-            // The part deletes what lay below and brings its own in the same place. Its own file is what shows. Its
-            // own folder would be joined with the one below, so it is noted as starting anew.
             Ok(is) if is.is_dir() => anew(&gone)?,
             Ok(_) => {}
             Err(_) => {
@@ -355,8 +321,7 @@ fn writable(files: &Path) -> Result<(), String> {
     said(&o, "giving the files their owner's write bit")
 }
 
-/// How an archive of a whole Linux is unpacked into the folder a command stands in. Device files are not for an
-/// ordinary user to make, and a box makes its own /dev.
+/// How an archive of a whole Linux is unpacked into the folder a command stands in.
 const UNPACK: [&str; 5] = ["tar", "-x", "--no-same-owner", "--exclude=dev/*", "--exclude=./dev/*"];
 
 /// A command in a sandbox that can write to the one folder and to nothing else, with no network, standing in that
@@ -417,7 +382,6 @@ mod tests {
         for file in ["etc/.wh.old", "etc/stays", "anew/.wh..wh..opq", "anew/own", ".wh.again", "again/own", "led/.wh.x"] {
             fs::write(dir.join(file), "").unwrap();
         }
-        // A link in the part is not walked into: what lies where it leads is left as it is.
         std::os::unix::fs::symlink("led", dir.join("link")).unwrap();
         deletions(&dir).unwrap();
 
@@ -432,7 +396,6 @@ mod tests {
         assert!(old.file_type().is_char_device() && old.rdev() == 0, "a deleted file is a device numbered 0, 0");
         assert!(!dir.join("etc/.wh.old").exists() && dir.join("etc/stays").is_file());
         assert!(noted("anew") && !dir.join("anew/.wh..wh..opq").exists() && dir.join("anew/own").is_file());
-        // Deleted and brought again by the same part: the folder is the part's own and starts anew.
         assert!(noted("again") && !dir.join(".wh.again").exists() && dir.join("again/own").is_file());
         assert!(!noted("etc") && !noted("led"));
         assert!(dir.join("led/x").symlink_metadata().unwrap().file_type().is_char_device());

@@ -148,14 +148,13 @@ cardboard: boxes for coding agents, quick to put up and take apart
       input and output, until its input ends: an editor or a harness starts it as it starts any such server
 
 With --json, what a command lists is written for a program to read: one JSON object in a line, with what has
-nothing in it left out. `log` and `asked` take it too.
+nothing in it left out. `log` and `asked` take it too. --help prints this, and --version the version.
 
 exit codes: the command's own from `in`; 0 done; 3 this machine lacks something a box needs;
             4 the words were not understood or the thing is not there
 ";
 
-/// `cardboard port NAME PORT --stay`: the same command without `--stay`, in a session of its own. Its first line,
-/// which says where it listens, is said here. Should it end without one, what it said instead is, with its exit code.
+/// `cardboard port NAME PORT --stay`: the same command without `--stay`, in a session of its own.
 fn staying(name: &str, inside: u16, outside: u16) -> Result<i32, String> {
     use std::io::{BufRead, Read};
     use std::os::unix::process::CommandExt;
@@ -247,7 +246,6 @@ fn make(words: &[String]) -> Result<i32, String> {
     let how = "cardboard make NAME [--agent AGENT] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
     let (mut agent, mut git_author) = (None, false);
-    // What the box is to be entered with by every command: any option of `cardboard in`.
     let mut with: Vec<String> = vec![];
     let mut words = words.iter();
     while let Some(w) = words.next() {
@@ -277,8 +275,6 @@ fn make(words: &[String]) -> Result<i32, String> {
         say(&format!("made: {name}"));
         return Ok(0);
     };
-    // A box for an agent: on the agent's image unless another is named, entered with what the agent needs and
-    // with what was given here on top of it, and with the agent installed in it.
     let with = kept(&[agent.with.clone(), with].concat(), how)?;
     let steps = agent.steps.iter().map(|step| {
         let mut words: Vec<String> = step.from.iter().flat_map(|host| ["--allow".to_string(), host.clone()]).collect();
@@ -287,15 +283,12 @@ fn make(words: &[String]) -> Result<i32, String> {
         entered(&mut read, &words).and_then(|()| room(read)).map(|room| (step, room))
     });
     let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {called}: {why}"))?;
-    // Whatever runs a command in a box may have to start this program again where it can set limits, and that
-    // is done before there is a box, or the second start would find one.
     if !steps.is_empty() {
         sandbox::Cgroups::claim()?;
     }
     boxes::make(name, Some(image.map_or(agent.image.as_str(), String::as_str)), folder, flags, boundary, &[])?;
     for (step, room) in &steps {
         eprintln!("{name}: {}", step.what);
-        // What an installer prints is for whoever watches, and not what this command has to say.
         let ended = aside(|| boxes::run(name, room, &step.run));
         if ended != Ok(0) {
             let why = ended.map_or_else(|why| why, |code| format!("it ended with {code}"));
@@ -315,7 +308,7 @@ fn make(words: &[String]) -> Result<i32, String> {
 }
 
 /// Who git takes you for, as variables for every command in a box: the name and the address that a commit made in
-/// `folder`, or anywhere when there is none, would carry. Nothing else of what git is set up with.
+/// `folder`, or anywhere when there is none, would carry.
 fn author(folder: Option<&Path>) -> Result<Vec<String>, String> {
     let asked = |key: &str| -> Result<String, String> {
         let mut git = std::process::Command::new("git");
@@ -357,8 +350,7 @@ fn aside<T>(run: impl FnOnce() -> T) -> T {
 
 const HOW_IN: &str = "cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]";
 
-/// The options of `cardboard in` that take a value, and those that take none. A box can be put up with any of
-/// them, and is then entered with them by every command.
+/// The options of `cardboard in` that take a value, and those that take none.
 const WITH_A_VALUE: [&str; 11] = [
     "--secret",
     "--offer",
@@ -458,33 +450,26 @@ fn room(read: Entered) -> Result<boxes::Room, String> {
 
 fn enter(words: &[String]) -> Result<i32, String> {
     let how = HOW_IN;
-    // Without a command, the one the box's image names, or a shell.
     let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
     let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
     if dashes < words.len() && command.is_empty() {
         return Err(format!("no command after `--`: {how}"));
     }
-    // Read once for the box's name and for what is wrong with the words themselves.
     let mut given = Entered::default();
     entered(&mut given, before)?;
     let name = given.name.ok_or(format!("name the box: {how}"))?;
-    // What the box is entered with comes first, and what is given with this command on top of it. Only the latter
-    // counts as given here: a command that joins a running one may give nothing that shapes the sandbox, and what
-    // the box is entered with is the first command's already.
     let mut all = Entered::default();
     entered(&mut all, &boxes::enters(&name)?)?;
     all.room.shaping.clear();
     let of_the_box = all.answers.len();
     entered(&mut all, before)?;
-    // Of answers the first that names a thing holds, so those given with this command come before the box's own:
-    // as with a limit, what the command is given holds over what the box is entered with.
     all.answers.rotate_left(of_the_box);
     let room = boxes::Room { fits: Some(fits), ..room(all)? };
     boxes::run(&name, &room, command)
 }
 
-/// Words as they would be typed again in a shell, and as they can be printed: anything but letters, digits and
-/// a few signs between quotes, and nothing in them that moves a terminal. Some of them a box wrote.
+/// Words as they would be typed again in a shell, and as they can be printed: anything but letters, digits and a
+/// few signs between quotes, and nothing in them that moves a terminal.
 fn as_typed(words: &[String]) -> String {
     let plain =
         |word: &String| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
@@ -495,8 +480,8 @@ fn as_typed(words: &[String]) -> String {
     cardboard::record::safe(&words.iter().map(typed).collect::<Vec<_>>().join(" "))
 }
 
-/// Whether a box can be entered with these options and nothing besides: what an answer gives a box for good is
-/// held against this before it is kept.
+/// Whether a box can be entered with these options and nothing besides: what an answer gives a box for good is held
+/// against this before it is kept.
 fn fits(enters: &[String]) -> Result<(), String> {
     let mut read = Entered::default();
     entered(&mut read, enters)?;
@@ -520,15 +505,13 @@ fn with(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The options a box is to be entered with, held against what `cardboard in` takes before they are kept. A folder
-/// for tools is kept by its whole path, since it is read again wherever the next command is given.
+/// The options a box is to be entered with, held against what `cardboard in` takes before they are kept.
 fn kept(options: &[String], how: &str) -> Result<Vec<String>, String> {
     let mut read = Entered::default();
     entered(&mut read, options).map_err(|why| why.replace(HOW_IN, how))?;
     if let Some(word) = read.name {
         return Err(format!("don't know `{word}`: {how}"));
     }
-    // An answer is read now and not when the box is first entered, and is for a box that takes askings.
     if !cardboard::asking::Answers::read(&read.answers)?.is_empty() && !read.room.ask {
         return Err("an answer is given to a command that asks, or tries a host: give --ask as well".into());
     }
@@ -546,11 +529,8 @@ fn first_line(program: &str, word: &str) -> Option<String> {
     String::from_utf8_lossy(&o.stdout).lines().next().map(|line| line.trim().to_string()).filter(|_| o.status.success())
 }
 
-/// `cardboard machine`: what this machine has for each way of holding a box. 0 when a box can be put up here, 3 when
-/// not.
+/// `cardboard machine`: what this machine has for each way of holding a box.
 fn machine(json: bool) -> i32 {
-    // First, because it may start this program again: where the cgroup has to come from systemd, that is tried with
-    // a program of no consequence before this one is handed over to it.
     let limits = sandbox::Cgroups::here().or_else(|_| {
         let scope = ["--user", "--scope", "--quiet", "--property", "Delegate=yes", "--", "true"];
         match std::process::Command::new("systemd-run").args(scope).output() {
@@ -572,7 +552,6 @@ fn machine(json: bool) -> i32 {
         missing += usize::from(state == "missing");
     };
     line("ok", &format!("Linux {}", first_line("uname", "-r").unwrap_or_default()), "");
-    // What holds a box by namespaces, which is the one way there is so far.
     match sandbox::maker() {
         Ok(maker) => match &maker.carried {
             Some(why) => line("ok", &format!("{}, the one cardboard carries: {why}", maker.version), ""),
@@ -613,15 +592,11 @@ fn machine(json: bool) -> i32 {
         Some(_) => line("ok", "a box's work as a patch: diff is here", ""),
         None => line("note", "a box's work as a patch: diff is not installed", ""),
     }
-    // The two ways of holding a box that are still to come, so that it is known which this machine could have.
-    // The boundary for where namespaces are forbidden, and whether this machine could hold a box by it.
     match sandbox::landlock::there() {
         Ok(version) => {
             let lacks = sandbox::landlock::lacks(version).map_or(String::new(), |lacks| format!("; {lacks}"));
             let how = "a box is held by it where namespaces are forbidden, when it is put up with --boundary landlock";
             line("ok", &format!("Landlock is here, in its version {version}: {how}{lacks}"), "");
-            // What Landlock does not hold of a file, and what names another process, is answered by this program
-            // where it can listen for a box's calls, and refused where it can't.
             match sandbox::landlock::answers() {
                 true => {
                     line("ok", "in such a box, a file's mode, owner and times and a watch on it are answered outside", "")
@@ -644,7 +619,6 @@ fn machine(json: bool) -> i32 {
         (Err(_), true) => line("note", "/dev/kvm is here and not for this user: the group `kvm` may open it", ""),
         (Err(_), false) => line("note", "/dev/kvm is not here", ""),
     }
-    // Where a box in namespaces can't be put up, one that is held by Landlock still may.
     let alone = sandbox::landlock::there().is_ok();
     match (json, missing, alone) {
         (true, ..) => say(&told(serde_json::json!({"boxes": missing == 0, "by_landlock": alone}))),
@@ -746,7 +720,6 @@ fn run(words: &[String]) -> Result<i32, String> {
                             cardboard::changed::How::Changed => "changed",
                             cardboard::changed::How::Deleted => "deleted",
                         };
-                        // A folder for itself is known by the stroke at its end.
                         let stroke = if change.folder { "/" } else { "" };
                         let path = format!("{}{stroke}", under.join(&change.path).display());
                         say(&match json {
@@ -803,7 +776,6 @@ fn run(words: &[String]) -> Result<i32, String> {
                         into.display()
                     ));
                 }
-                // A box that works on a copy holds its work against the folder it goes into.
                 let elsewhere = changes.into_another(&into)?;
                 let (written, deleted) = cardboard::changed::take(elsewhere.as_ref().unwrap_or(&changes.work), &into)?;
                 if elsewhere.is_none() {
@@ -839,8 +811,6 @@ fn run(words: &[String]) -> Result<i32, String> {
         }
         "start" if rest.first().is_some_and(|name| !name.starts_with('-')) => {
             let name = &rest[0];
-            // The words are held against what `in` takes before anything is started, so that what is wrong with
-            // them is said here and not in a file.
             match boxes::start(name, &rest[1..])? {
                 None => {
                     say(&format!("started: {name}"));
@@ -873,11 +843,9 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
             let name = name.ok_or(format!("name the box: {how}"))?;
             let file = boxes::said(name)?;
-            // Opened before it is read whole, so that what is said from here on is read from where that ended.
             let mut more = std::fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let mut said = vec![];
             std::io::Read::read_to_end(&mut more, &mut said).map_err(|e| format!("{}: {e}", file.display()))?;
-            // The last lines: what follows the line break that has so many of them after it.
             let from = match last {
                 Some(last) => {
                     let body = said.strip_suffix(b"\n").unwrap_or(&said);
@@ -888,15 +856,11 @@ fn run(words: &[String]) -> Result<i32, String> {
             };
             let mut out = std::io::stdout();
             let _ = out.write_all(&said[from..]).and_then(|()| out.flush());
-            // What it says from here on, until the box runs no command and nothing more has come. It ends too
-            // when nobody reads this any more.
             if follow {
                 loop {
                     let running = boxes::running(name)?;
                     let mut some = vec![];
                     let _ = std::io::Read::read_to_end(&mut more, &mut some);
-                    // A command that was started meanwhile says what it says into a file of its own. What was left
-                    // of the last one's is read first, above, and then the new one from its start.
                     let another = |one: std::fs::Metadata, other: std::fs::Metadata| {
                         use std::os::unix::fs::MetadataExt;
                         (one.dev(), one.ino()) != (other.dev(), other.ino())
@@ -926,7 +890,6 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
             Ok(0)
         }
-        // In a box: what a command there asks of whoever started the box.
         "ask" => Ok(sandbox::inside::asks(rest)),
         "asked" if !rest.is_empty() => {
             let how = "cardboard asked NAME [--json] [--wait SECONDS]";
@@ -980,7 +943,6 @@ fn run(words: &[String]) -> Result<i32, String> {
                 "no" => (false, false),
                 _ => return Err(format!("`{answer}` is no answer; yes, always or no is: {how}")),
             };
-            // What was asked for is the box's own text in places, and is said so that it can't move a terminal.
             let (asked, kept) = boxes::answer(name, n, yes, always)?;
             let asked = cardboard::record::safe(&asked);
             match (yes, kept) {
@@ -1034,7 +996,6 @@ fn run(words: &[String]) -> Result<i32, String> {
 
 fn main() {
     let words = sandbox::words();
-    // The copy of this program that a sandbox starts inside itself.
     if let Some((inside, rest)) = words.split_first()
         && inside == "inside"
     {

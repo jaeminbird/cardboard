@@ -1,13 +1,5 @@
 //! `cardboard mcp`: the same calls for a program that speaks the Model Context Protocol, over standard input and
-//! output. A harness or an editor starts it as it starts any such server, and its agent then puts boxes up, runs
-//! commands in them, marks, forks, goes back, reads what changed and takes boxes apart, as tools.
-//!
-//! Every tool is this program started again with the words a person would type, so a tool does what the command
-//! does and nothing else, and a command that claims a cgroup or is stopped does so in a process of its own.
-//!
-//! Two eras of the protocol are spoken. The revision of 2026-07-28 has no handshake: every request says its version
-//! in `_meta`, and `server/discover` says what the server is. The revisions before it begin with `initialize`. A
-//! request is of the first kind when it names a version, and of the second when a handshake came before it.
+//! output.
 
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -316,8 +308,7 @@ struct Words {
     last: Option<usize>,
 }
 
-/// Reads what a tool was given into the words of a command. What is wrong with it is said as a person would be
-/// told.
+/// Reads what a tool was given into the words of a command.
 fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
     if let Some(unknown) = given.keys().find(|name| !tool.takes.iter().any(|takes| takes.0 == name.as_str())) {
         return Err(format!("{} takes no `{unknown}`", tool.name));
@@ -330,7 +321,6 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
         Some(Value::String(text)) => Ok(Some(text.clone())),
         Some(_) => Err(format!("`{name}` is a text")),
     };
-    // The name of a box is a word of its own on a command line, where one that begins with a dash would be an option.
     let named = |name: &str| match text(name)? {
         Some(word) if word.starts_with('-') || word.is_empty() => Err(format!("`{word}` can't be the name of a box")),
         Some(word) => Ok(word),
@@ -381,7 +371,6 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             if let Some(agent) = text("agent")? {
                 words.extend(["--agent".to_string(), agent]);
             }
-            // What the box is entered with by every command, as the options of `cardboard in` are written.
             words.extend(list("with")?);
         }
         "box_run" | "box_start" => {
@@ -428,7 +417,6 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             words.extend(command);
             if tool.name == "box_run" {
                 call.input = text("input")?;
-                // No longer than a day, whatever is asked: a time that can't be counted to is no time to wait for.
                 call.seconds = Some(number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600).min(86_400));
             }
         }
@@ -483,7 +471,6 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             words.extend(["asked".to_string(), named("name")?, "--json".to_string()]);
             if let Some(seconds) = number("wait")? {
                 words.extend(["--wait".to_string(), seconds.to_string()]);
-                // The tool itself is given a little longer than the command it waits with, which takes an hour at most.
                 call.seconds = Some(seconds.min(3600) + 30);
             }
         }
@@ -539,14 +526,12 @@ fn started(
     c.stdin(if call.input.is_some() { Stdio::piped() } else { Stdio::null() });
     let mut child = c.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
     running.started.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string(), child.id());
-    // Taken back before there was anything to stop: it is stopped now.
     if running.taken_back.lock().unwrap_or_else(|e| e.into_inner()).contains(key) {
         stop(child.id());
     }
     let (mut out, mut err) = (child.stdout.take().ok_or("no output")?, child.stderr.take().ok_or("no output")?);
     let (input, feed) = (call.input.clone(), child.stdin.take());
     let done = std::thread::scope(|all| {
-        // Fed and read beside the waiting: more than a pipe holds would never be taken otherwise.
         all.spawn(move || {
             if let (Some(mut feed), Some(input)) = (feed, input) {
                 let _ = feed.write_all(input.as_bytes());
@@ -570,7 +555,6 @@ fn started(
                 Ok(None) => {}
                 Err(e) => break Err(format!("waiting for the command: {e}")),
             }
-            // Out of time: told to end as a stop tells it, and ended outright when it has not after a while.
             if until.is_some_and(|until| Instant::now() >= until) && stopped_at.is_none() {
                 late = true;
                 stop(child.id());
@@ -591,8 +575,7 @@ fn started(
     done
 }
 
-/// Calls a tool. A tool that could not do what it was asked says so as its result, with `isError`: that is for the
-/// agent to read and act on. Only a tool that is not there is an error of the protocol, and is told apart before.
+/// Calls a tool.
 fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &str, running: &Running) -> Value {
     let failed = |why: String| json!({"content": [{"type": "text", "text": why}], "isError": true});
     let call = match words(tool, given) {
@@ -609,7 +592,6 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
         out = lines[lines.len().saturating_sub(last)..].join("\n");
     }
     if tool.name == "box_run" {
-        // How a command in a box ended is what was asked for, whatever its exit code.
         let mut text = out.clone();
         if !err.trim().is_empty() {
             text.push_str(&format!(
@@ -628,7 +610,6 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
     }
     match code {
         0 => {
-            // What was said beside the answer belongs to it: what a patch does not carry, that an image was fetched.
             let beside = if err.trim().is_empty() { String::new() } else { format!("\n{}", err.trim_end()) };
             json!({"content": [{"type": "text", "text": format!("{}{beside}", out.trim_end())}], "isError": false})
         }
@@ -644,8 +625,7 @@ fn refusal(id: &Value, code: i64, message: &str, data: Option<Value>) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": error})
 }
 
-/// Which era a request is of: the one that names its version, or the one that came after a handshake. What is wrong
-/// with it is the error to answer with.
+/// Which era a request is of: the one that names its version, or the one that came after a handshake.
 fn era(id: &Value, params: &Value, shaken: bool) -> Result<bool, Value> {
     let meta = params.get("_meta").and_then(Value::as_object);
     match meta.and_then(|meta| meta.get(VERSION)) {
@@ -679,13 +659,12 @@ fn era(id: &Value, params: &Value, shaken: bool) -> Result<bool, Value> {
     }
 }
 
-/// Serves until standard input ends. Gives the exit code.
+/// Serves until standard input ends.
 pub fn serve() -> i32 {
     let Ok(exe) = std::env::current_exe() else { return 3 };
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let say = |out: &Mutex<std::io::Stdout>, message: &Value| {
         let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
-        // One message in a line: a message has no line break in it, as JSON is written here.
         let _ = writeln!(out, "{message}");
         let _ = out.flush();
     };
@@ -705,11 +684,9 @@ pub fn serve() -> i32 {
             say(&out, &refusal(&Value::Null, -32600, "a message is one JSON object", None));
             continue;
         };
-        // An answer, to nothing this server asked.
         let Some(method) = object.get("method").and_then(Value::as_str) else { continue };
         let params = object.get("params").cloned().unwrap_or(json!({}));
         let Some(id) = object.get("id").filter(|id| !id.is_null()) else {
-            // A notice. The one that takes a call back stops what the call started, and no answer follows.
             if method == "notifications/cancelled" {
                 let key = params.get("requestId").map(Value::to_string).unwrap_or_default();
                 running.taken_back.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
@@ -772,8 +749,6 @@ pub fn serve() -> i32 {
                     };
                     let given = params.get("arguments").and_then(Value::as_object).cloned().unwrap_or_default();
                     let (exe, out, running, id) = (exe.clone(), out.clone(), running.clone(), id.clone());
-                    // In a thread of its own: a command may run for long, and a box that asks waits for an answer
-                    // that comes as another call.
                     calls.push(std::thread::spawn(move || {
                         let key = id.to_string();
                         let result = called(&exe, tool, &given, &key, &running);
@@ -793,7 +768,6 @@ pub fn serve() -> i32 {
             _ => say(&out, &refusal(id, -32601, &format!("Method not found: {method}"), None)),
         }
     }
-    // Nobody is there to read an answer: what still runs is told to end, and then this ends.
     for process in running.started.lock().unwrap_or_else(|e| e.into_inner()).values() {
         stop(*process);
     }
@@ -840,7 +814,6 @@ mod tests {
             words(tool("box_run"), &given(json!({"name": "a", "command": ["cat"], "input": "x", "seconds": 5}))).unwrap();
         assert_eq!((call.input.as_deref(), call.seconds), (Some("x"), Some(5)));
         assert_eq!(words(tool("box_run"), &given(json!({"name": "a", "command": ["true"]}))).unwrap().seconds, Some(600));
-        // The one that does not wait takes what the one that waits takes, but nothing to read and no time to end by.
         let start =
             json!({"name": "a", "command": ["npm", "run", "dev"], "allow": ["registry.npmjs.org"], "memory_mb": 2048});
         let call = words(tool("box_start"), &given(start)).unwrap();
@@ -853,7 +826,6 @@ mod tests {
         assert_eq!(said("box_stop", json!({"name": "a"})), Ok("stop a".to_string()));
         assert_eq!(said("box_asked", json!({"name": "a"})), Ok("asked a --json".to_string()));
         assert_eq!(said("box_asked", json!({"name": "a", "wait": 60})), Ok("asked a --json --wait 60".to_string()));
-        // A time that could not be counted to is cut to one that can, for the tool's own waiting.
         let long = words(tool("box_asked"), &given(json!({"name": "a", "wait": u64::MAX}))).unwrap();
         assert_eq!(long.seconds, Some(3630));
         let long = words(tool("box_run"), &given(json!({"name": "a", "command": ["true"], "seconds": u64::MAX}))).unwrap();
@@ -878,7 +850,6 @@ mod tests {
         assert_eq!(said("box_list", json!({})), Ok("list --json".to_string()));
         assert_eq!(said("machine", json!({})), Ok("machine --json".to_string()));
         assert_eq!(words(tool("box_log"), &given(json!({"name": "a", "last": 5}))).unwrap().last, Some(5));
-        // What can't be meant is said, and a name is never taken for an option.
         for (name, with, why) in [
             ("box_make", json!({}), "box_make needs `name`"),
             ("box_make", json!({"name": "--image"}), "`--image` can't be the name of a box"),
@@ -907,7 +878,6 @@ mod tests {
                 takes["type"] == "object" && takes["additionalProperties"] == false && tool["description"].is_string(),
                 "{tool}"
             );
-            // What it needs is among what it takes.
             for need in takes["required"].as_array().unwrap() {
                 assert!(takes["properties"].get(need.as_str().unwrap()).is_some(), "{tool}");
             }
@@ -931,7 +901,6 @@ mod tests {
         assert_eq!(other["error"]["code"], -32022);
         assert_eq!(other["error"]["data"]["requested"], "1900-01-01");
         assert_eq!(other["error"]["data"]["supported"][0], MODERN);
-        // No more of a long output is handed back than its end.
         let long = vec![b'x'; MOST + 10];
         assert!(end_of(&long).starts_with("(the first 10 bytes are left out)\nxxx") && end_of(b"short") == "short");
     }
