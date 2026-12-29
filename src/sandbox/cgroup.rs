@@ -430,6 +430,8 @@ impl Stand {
     /// family is gone through again and again, and a process that starts others faster than they are found
     /// outruns that until its time is up.
     fn end(dir: &Path) {
+        // Looked at first: the warden is held before it is written down, so one that is written down is held.
+        let warded = dir.join("warded").exists();
         // The warden, through the file that holds it: once it has ended, this reaches nobody.
         let warden = WARDEN.load(Ordering::Relaxed);
         if warden >= 0 {
@@ -441,7 +443,7 @@ impl Stand {
             unsafe { libc::kill(joiner as libc::pid_t, libc::SIGTERM) };
         }
         // Without a warden, or with one that was ended before it could do its work: by who started whom.
-        if !dir.join("warded").exists() {
+        if !warded {
             Stand::end_all(&Stand::heads(dir));
         }
     }
@@ -455,6 +457,12 @@ impl Stand {
             return;
         };
         let its = format!("HOME={}", home.display());
+        // A command that joined is somebody else's process, and lives on when the holder is gone. The program
+        // that started it is told, and passes that on.
+        for joiner in Stand::joiners(dir) {
+            // SAFETY: a signal to a program that is written down as having joined and still holds its lock.
+            unsafe { libc::kill(joiner as libc::pid_t, libc::SIGTERM) };
+        }
         for _ in 0..200 {
             let mut left = vec![];
             for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {

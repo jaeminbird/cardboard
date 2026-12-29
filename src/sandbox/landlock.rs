@@ -546,12 +546,17 @@ pub(super) fn held(place: &Place, home: &Path, tmp: &Path, cgroup: &Path) -> cal
 /// What a stop to a program that joined is passed on to: the process it started. 0 when there is none.
 static PASSED_ON: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
+/// As what it is passed on: a word to end, to a warden, which then ends everything of its command's. To a command
+/// with no warden over it, its end: a word it may not heed would leave it running after its box is over, and
+/// what it started is found only once it has ended.
+static PASSED_AS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(libc::SIGTERM);
+
 extern "C" fn passes_on(_signal: libc::c_int) {
     let to = PASSED_ON.load(std::sync::atomic::Ordering::Relaxed);
     if to > 0 {
         // SAFETY: one call, which is allowed in a signal's handler, to a process this one started and has not
         // waited for yet.
-        unsafe { libc::kill(to, libc::SIGTERM) };
+        unsafe { libc::kill(to, PASSED_AS.load(std::sync::atomic::Ordering::Relaxed)) };
     }
 }
 
@@ -595,7 +600,10 @@ pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[St
     let takes_in = stands;
     // A stop is passed on to what this program started, which is the warden where there is one, and this program
     // goes on to say how its command ended. Told by whoever holds the box when the box's own command is over.
+    PASSED_AS.store(if warden > 0 { libc::SIGTERM } else { libc::SIGKILL }, std::sync::atomic::Ordering::Relaxed);
     PASSED_ON.store(child.id() as i32, std::sync::atomic::Ordering::Relaxed);
+    // Whether this process is still the one that takes in what loses its parent, which is given back once.
+    let mut takes = true;
     let handler = passes_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
     // SAFETY: a handler that makes one call, which is allowed in one.
     unsafe {
@@ -616,20 +624,36 @@ pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[St
         }
         // With no cgroup, what loses its parent stays this program's, so that it is still found.
         Err(_) if takes_in => {}
-        Err(_) => calls::releases(),
+        Err(_) => {
+            calls::releases();
+            takes = false;
+        }
     }
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
     }
-    let ended = child.wait().map_err(during("waiting for the command"))?;
+    let ended = child.wait();
     PASSED_ON.store(0, std::sync::atomic::Ordering::Relaxed);
+    // A stop is this program's own again, now that there is nothing to pass it on to.
+    // SAFETY: puts back what a signal does when nothing is said about it.
+    unsafe {
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::signal(signal, libc::SIG_DFL);
+        }
+    }
+    if ended.is_err() && takes {
+        calls::releases();
+    }
+    let ended = ended.map_err(during("waiting for the command"))?;
     // Nothing that it started outlives it where no cgroup holds it until the box's own command ends. Its warden
     // has seen to that, unless there was none or it was ended itself, which is when it ends by a signal: then
     // this does, by who started whom.
     if takes_in && (warden == 0 || ended.code().is_none()) {
         super::Stand::end_all(&[std::process::id()]);
     }
-    calls::releases();
+    if takes {
+        calls::releases();
+    }
     drop(terminal);
     Ok(ended.code().unwrap_or_else(|| 128 + ended.signal().unwrap_or(0)))
 }
