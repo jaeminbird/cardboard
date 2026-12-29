@@ -709,3 +709,31 @@ fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
     );
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn a_request_that_was_answered_beforehand_is_given_with_nobody_asked_and_no_other_with_it() {
+    let Some(own) = an_address_of_this_machine() else {
+        eprintln!("this machine has no address but its loopback: a request to a host that no rule named was not asked for");
+        return;
+    };
+    let dir = base("answered-request");
+    let (trusted, port, got) = a_host_at(&dir, &own);
+    let host = format!("{own}:{port}");
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let ask = |what: &str| format!("cardboard ask request '{what} {host}/ok/1'; echo \"asked: $?\"");
+    let curl = |method: &str| format!("curl -s -o /dev/null -w '%{{http_code}} ' -X {method} https://{host}/ok/1");
+    let script = format!("{}; {}; {}; {}", ask("DELETE"), ask("GET"), curl("GET"), curl("DELETE"));
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--ask", "--answer", &format!("yes request GET {host}/ok/*"), "--answer", "no"]);
+    c.args(["--", "sh", "-c", &script]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("SSL_CERT_FILE", &trusted);
+    let o = c.stdin(std::process::Stdio::null()).output().unwrap();
+    let said = out(&o);
+    assert!(said.starts_with("asked: 1\ngiven: GET") && said.ends_with("asked: 0\n200 403 "), "{said}{}", err(&o));
+    let heard = got.lock().unwrap().clone();
+    assert!(heard.len() == 1 && heard[0].starts_with("GET /ok/1 "), "{heard:?}");
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    let given = format!("asked for the request GET {host}/ok/1: given, as was said beforehand");
+    assert!(record.contains(&given) && record.contains("refused, as was said beforehand"), "{record}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}

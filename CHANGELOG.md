@@ -196,6 +196,8 @@ has been a repository of its own since 2026-12-28.
   take a process that was becoming another program for one that had, and then ran with no way out.
 - With `--network` a box reaches all that this machine does but the addresses at which a cloud tells a machine its
   secrets (`169.254.169.254` and its like): an agent on a hosted machine could take that machine's own credentials.
+- `--answer 'yes request METHODS HOST/PATH'`: a request that a command asks for is given without anybody being asked,
+  that one and any that is part of it. `no host HOST` refuses requests to that host too.
 - `cardboard forget NAME N` gives up every mark of a box but N and those that came from it, and deletes what only they
   held. A box that lived for days kept everything it had ever sealed.
 - `cardboard diff` writes a patch as git does: with files that hold nothing, with links, and with whether a file may be

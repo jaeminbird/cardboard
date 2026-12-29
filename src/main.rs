@@ -112,6 +112,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       tried. A yes is for ports 80 and 443 unless it names a port, or `:*` for all; a no
                       is for every port unless it names one; and an address is given only by a yes that
                       names it. `yes memory MB`, and so for processes, disk and cpus, for up to so much;
+                      `yes request METHODS HOST/PATH` for that request and any that is part of it;
                       `no memory`, `no host`, `no request`, `no value` for all of a kind; and `no` for
                       all the rest. The first that names what is asked for holds, a command's own before
                       the box's. What none names is asked of you. Needs --ask
