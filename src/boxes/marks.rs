@@ -422,6 +422,7 @@ pub fn standing(found: &Found) -> serde_json::Value {
     line["at"] = json!(found.made.at);
     line["marks"] = json!(found.made.marks.len());
     line["running"] = json!(running.then_some(true));
+    line["called"] = json!(called_now(&found.dir));
     line
 }
 

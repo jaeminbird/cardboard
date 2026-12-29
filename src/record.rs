@@ -364,6 +364,9 @@ pub fn told(kept: &str) -> String {
                 .map(word)
                 .collect();
             let mut how = vec![];
+            if let Some(called) = text("called") {
+                how.push(format!("called {called}"));
+            }
             if text("as") == Some("root") {
                 how.push("as root".to_string());
             }

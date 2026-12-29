@@ -30,6 +30,8 @@ has been a repository of its own since 2026-12-28.
   fetch by its name.
 - `cardboard disk` says what each box and each image takes on disk: what goes with it when it is dropped, and what others
   are made of too.
+- `cardboard start NAME --called WORD` gives a started command a name of its own and lets it join what the box runs
+  already, so that a database, a server and an agent run in one box. `said NAME WORD` and `stop NAME WORD` are about it.
 - What went wrong is said with nothing in it that a terminal acts on, also where a box chose the name of a file.
 - `docs/risks.md` says which kind of box is for which risk, what comes out of a box, and what nobody has looked at.
 - What makes a sandbox is started with a plain `PATH`. A program in a box could read yours, and with it which programs

@@ -755,6 +755,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         if let Some(mb) = means.disk_mb {
             let mut folders = vec![keep.join("files"), home.clone(), tmp.clone(), keep.join("log")];
             folders.extend(means.said.map(Path::to_path_buf));
+            folders.push(keep.join("called"));
             let (group, over) = (&group, &over_disk);
             scope.spawn(move || {
                 let mut pause = Duration::from_millis(250);

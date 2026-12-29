@@ -335,7 +335,14 @@ stopped: fix
   box, or until the box is dropped. It counts as what the box holds on disk: with `--disk`, a command that says
   more than the box may hold is ended, as one that writes more is. Without `--disk` nothing bounds it but the
   disk, as nothing bounds what the box writes.
-- **Commands join it** as they join any running box, and a box that runs something already is not started in.
+- **Several at once have names.** `cardboard start fix --called db -- postgres -D data` and then
+  `cardboard start fix --called web -- npm run dev` run beside each other in one box, on one `localhost`, and so does
+  whatever `cardboard in fix` runs. `cardboard said fix db` and `cardboard stop fix db` are about that one. The box
+  ends with the command that was started first, and the others with it, so start with the one that is to last, or with
+  `sleep infinity`. Who it is, the limits and the network are the first one's. `cardboard list --json` has the names of
+  those that run, as `called`.
+- **Commands join it** as they join any running box, and a box that runs something already is not started in without
+  `--called`.
   `cardboard start NAME -- sleep infinity` keeps a box standing, and every `cardboard in` after it joins, with no
   sandbox to put up: [`measured.md`](measured.md) has what twenty commands in a box that stands took.
 - **`cardboard stop NAME` ends it,** and any command of a box, however it was started: the command is told to
@@ -386,7 +393,7 @@ line, with what has nothing in it left out:
 
 | Command | One line for each |
 |---|---|
-| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `at` (the mark its tops lie over), `marks`, and `running` while a command runs in it |
+| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `at` (the mark its tops lie over), `marks`, `running` while a command runs in it, and `called`, the names of the started ones that have one |
 | `cardboard history NAME --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
 | `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
 | `cardboard usage [NAME...] --json` | box that runs a command: `name`, `memory_mb` and `processes` with `of_memory_mb` and `of_processes`, what it may have, `cpu_seconds` since its command began, and `disk_mb`, what it holds that no mark has sealed, which for a box held by Landlock is its whole copy. Memory is without what the kernel keeps of files. [Without a cgroup](boundary.md#where-no-cgroup-is-to-be-had) `cpu_seconds` leaves out commands that joined and are over |
@@ -413,7 +420,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 |---|---|
 | `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, and `with` for what the box is entered with by every command |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
-| `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
+| `box_start`, `box_said`, `box_stop` | each with `called` for one of several; `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names |

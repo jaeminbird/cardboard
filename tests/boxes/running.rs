@@ -1021,3 +1021,63 @@ fn what_a_running_box_uses_is_said_beside_what_it_may() {
     }
     assert!(used().is_empty());
 }
+
+/// Several commands are started in one box, each under a name: each is read and stopped by itself, and all end with the
+/// first.
+#[test]
+fn several_commands_are_started_in_one_box_under_names_of_their_own() {
+    let dir = base("called");
+    for (name, group) in [("a", ""), ("b", "none")] {
+        let all = |words: &[&str]| {
+            let mut c = Command::new(&built().0);
+            c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+            let o = c.env("CARDBOARD_CGROUP", group).output().unwrap();
+            (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+        };
+        let started = |called: &str, line: &str| all(&["start", name, "--called", called, "--", "sh", "-c", line]);
+        let serves =
+            "import http.server; http.server.test(http.server.SimpleHTTPRequestHandler, port=8000, bind='127.0.0.1')";
+        assert!(cardboard(&dir, &["make", name]).status.success());
+        assert_eq!(started("base", "echo base is up; sleep 300"), (format!("started: {name} base"), Some(0)));
+        let web = ["start", name, "--called", "web", "--", "python3", "-u", "-c", serves];
+        assert_eq!(all(&web), (format!("started: {name} web"), Some(0)));
+        let told = "trap 'echo told; exit 0' TERM; echo up; while :; do sleep 0.05; done";
+        assert_eq!(started("third", told).1, Some(0));
+        until("the server to answer", || {
+            let asks = "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000').status)";
+            all(&["in", name, "--", "python3", "-c", asks]).0 == "200"
+        });
+        let listed =
+            || -> serde_json::Value { serde_json::from_str(all(&["list", "--json"]).0.lines().last().unwrap()).unwrap() };
+        assert_eq!(listed()["called"], serde_json::json!(["base", "third", "web"]));
+        assert_eq!(all(&["said", name, "base"]).0, "base is up");
+        assert!(all(&["said", name, "web"]).0.contains("GET / HTTP/1.1\" 200"), "{}", all(&["said", name, "web"]).0);
+        // One name runs once, one is stopped by itself, and the one that all stand by is not.
+        assert!(started("web", "true").0.contains(&format!("{name} runs a command called web already")));
+        assert_eq!(all(&["stop", name, "third"]), (format!("stopped: {name} third"), Some(0)));
+        assert_eq!(all(&["said", name, "third"]).0, "up\ntold");
+        assert_eq!(all(&["stop", name, "third"]), (format!("{name} was running nothing called third"), Some(0)));
+        assert_eq!(listed()["called"], serde_json::json!(["base", "web"]));
+        let (text, code) = all(&["stop", name, "base"]);
+        assert!(code == Some(4) && text.contains("all it runs end with it"), "{text}");
+        // It is started again, and one that is over at once or can't be started says so here.
+        assert_eq!(started("third", "echo again; sleep 300").1, Some(0));
+        until("what it says to be its own", || all(&["said", name, "third"]).0 == "again");
+        assert_eq!(started("brief", "echo no; exit 7"), ("no".to_string(), Some(7)));
+        let (text, code) = all(&["start", name, "--called", "more", "--memory", "64", "--", "true"]);
+        assert!(code == Some(4) && text.contains("leave out --memory"), "{text}");
+        for (words, why) in [
+            (vec!["start", name, "--called", "../x", "--", "true"], "can't be the name of a command"),
+            (vec!["start", name, "--called", "--", "true"], "--called needs a name"),
+            (vec!["said", name, "nope"], "nothing called nope was started"),
+            (vec!["start", name, "--", "true"], "is running a command already"),
+        ] {
+            let (text, code) = all(&words);
+            assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+        }
+        assert_eq!(all(&["stop", name]), (format!("stopped: {name}"), Some(0)));
+        until("all to have ended", || listed()["called"].is_null());
+        assert!(all(&["log", name]).0.contains("(called web, beside the command that was running)"));
+        assert!(cardboard(&dir, &["drop", name]).status.success());
+    }
+}

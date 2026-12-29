@@ -42,6 +42,7 @@ struct Tool {
 }
 
 const NAME: Takes = Takes("name", "string", "The box's name.");
+const CALLED: Takes = Takes("called", "string", "The name of its own that a started command has beside others.");
 const FROM: Takes = Takes("from", "integer", "The mark to start from. Without it, from when the box was put up.");
 const TO: Takes = Takes("to", "integer", "The mark to end at. Without it, what the box holds now.");
 
@@ -163,22 +164,24 @@ static TOOLS: [Tool; 23] = [
         title: "Start a command in a box",
         says: "Starts a command in a box and does not wait for it: a server, a long build, or `sleep infinity` to keep \
                a box standing. What it says is read with box_said, box_run runs commands beside it, and box_stop ends \
-               it. The options are those of box_run.",
-        takes: runs![NAME;],
+               it. The options are those of box_run. With `called` it joins what the box runs already, so that a \
+               database, a server and more can run in one box, which ends with the first of them.",
+        takes: runs![NAME, CALLED;],
         needs: &["name", "command"],
     },
     Tool {
         name: "box_said",
         title: "What a started command has said",
         says: "What the command that box_start started has written so far, to standard output and standard error.",
-        takes: &[NAME, Takes("last", "integer", "Only so many of its last lines. 200 unless given.")],
+        takes: &[NAME, CALLED, Takes("last", "integer", "Only so many of its last lines. 200 unless given.")],
         needs: &["name"],
     },
     Tool {
         name: "box_stop",
         title: "Stop a box's command",
-        says: "Ends the command a box is running: it is told to end and has ten seconds. The box and what it wrote stay.",
-        takes: &[NAME],
+        says: "Ends the command a box is running: it is told to end and has ten seconds. The box and what it wrote stay. \
+               With `called`, the one command that was started under that name, and the others go on.",
+        takes: &[NAME, CALLED],
         needs: &["name"],
     },
     Tool {
@@ -424,7 +427,12 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             let seconds = number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600).min(86_400);
             match tool.name {
                 "box_run" => words.extend(["in".to_string(), named("name")?]),
-                "box_start" => words.extend(["start".to_string(), named("name")?]),
+                "box_start" => {
+                    words.extend(["start".to_string(), named("name")?]);
+                    if text("called")?.is_some() {
+                        words.extend(["--called".to_string(), named("called")?]);
+                    }
+                }
                 _ => {
                     words.push("run".into());
                     for (name, option) in [("image", "--image"), ("folder", "--of")] {
@@ -490,9 +498,18 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
         }
         "box_said" => {
             let last = number("last")?.filter(|last| *last > 0).unwrap_or(200);
-            words.extend(["said".to_string(), named("name")?, "--last".to_string(), last.to_string()]);
+            words.extend(["said".to_string(), named("name")?]);
+            if text("called")?.is_some() {
+                words.push(named("called")?);
+            }
+            words.extend(["--last".to_string(), last.to_string()]);
         }
-        "box_stop" => words.extend(["stop".to_string(), named("name")?]),
+        "box_stop" => {
+            words.extend(["stop".to_string(), named("name")?]);
+            if text("called")?.is_some() {
+                words.push(named("called")?);
+            }
+        }
         "box_port" => {
             let port = number("port")?.ok_or("`port` is the port in the box")?;
             words.extend(["port".to_string(), named("name")?, port.to_string()]);
@@ -911,6 +928,11 @@ mod tests {
         assert_eq!(said("box_said", json!({"name": "a"})), Ok("said a --last 200".to_string()));
         assert_eq!(said("box_said", json!({"name": "a", "last": 5})), Ok("said a --last 5".to_string()));
         assert_eq!(said("box_stop", json!({"name": "a"})), Ok("stop a".to_string()));
+        assert_eq!(said("box_stop", json!({"name": "a", "called": "db"})), Ok("stop a db".to_string()));
+        assert_eq!(said("box_said", json!({"name": "a", "called": "db"})), Ok("said a db --last 200".to_string()));
+        assert!(said("box_said", json!({"name": "a", "called": "--follow"})).is_err());
+        let db = json!({"name": "a", "called": "db", "command": ["postgres"]});
+        assert_eq!(said("box_start", db), Ok("start a --called db -- postgres".to_string()));
         assert_eq!(said("box_asked", json!({"name": "a"})), Ok("asked a --json".to_string()));
         assert_eq!(said("box_asked", json!({"name": "a", "wait": 60})), Ok("asked a --json --wait 60".to_string()));
         let long = words(tool("box_asked"), &given(json!({"name": "a", "wait": u64::MAX}))).unwrap();
