@@ -31,6 +31,9 @@ impl One {
     }
 }
 
+/// The signal by which a command that joined a sandbox hears that the sandbox is over.
+pub const IT_IS_OVER: libc::c_int = libc::SIGHUP;
+
 /// A folder that stands in for a sandbox's cgroup.
 pub struct Stand;
 
@@ -183,13 +186,26 @@ impl Stand {
         if Stand::number(dir, "holder") != Some(unsafe { libc::getppid() } as u32) {
             return 128 + libc::SIGKILL;
         }
+        let mut args = args.to_vec();
+        let lives = std::io::pipe().ok();
+        let shown = lives.as_ref().map(|(shown, _)| shown.as_raw_fd());
+        if let Some((at, shown)) = args.windows(2).position(|two| two == ["/run/inside", "inside"]).zip(shown) {
+            args.splice(at + 2..at + 2, ["--kept".to_string(), shown.to_string()]);
+        }
         let mut c = Command::new(program);
         c.args(args);
-        // SAFETY: two calls that are allowed between fork and exec, on a set that was copied into the closure.
+        let keeper = std::process::id();
+        // SAFETY: calls that are allowed between fork and exec, on a set that was copied into the closure.
         unsafe {
             c.pre_exec(move || {
                 libc::sigprocmask(libc::SIG_SETMASK, &raw const before, std::ptr::null_mut());
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                if libc::getppid() as u32 != keeper {
+                    libc::_exit(128 + libc::SIGKILL);
+                }
+                if let Some(shown) = shown {
+                    libc::fcntl(shown, libc::F_SETFD, 0);
+                }
                 Ok(())
             });
         }
@@ -265,6 +281,14 @@ impl Stand {
 
     fn number(dir: &Path, file: &str) -> Option<u32> {
         fs::read_to_string(dir.join(file)).ok().and_then(|pid| pid.trim().parse::<u32>().ok())
+    }
+
+    /// Says to every command that joined that the sandbox is over, which is no stop that gives it time.
+    fn tell_the_joiners(dir: &Path) {
+        for joiner in Stand::joiners(dir) {
+            // SAFETY: a signal to a program that is written down as having joined and still holds its lock.
+            unsafe { libc::kill(joiner as libc::pid_t, IT_IS_OVER) };
+        }
     }
 
     /// The commands that joined and still live, by the programs that started them.
@@ -419,10 +443,7 @@ impl Stand {
             // SAFETY: a signal through an open file of this process's.
             unsafe { libc::syscall(libc::SYS_pidfd_send_signal, warden, libc::SIGTERM, std::ptr::null::<u8>(), 0u32) };
         }
-        for joiner in Stand::joiners(dir) {
-            // SAFETY: a signal to a program that is written down as having joined and still holds its lock.
-            unsafe { libc::kill(joiner as libc::pid_t, libc::SIGTERM) };
-        }
+        Stand::tell_the_joiners(dir);
         match dir.join("keeper").exists() {
             true if !warded => Stand::end_the_keeper(dir),
             false if !warded => Stand::end_all(&Stand::heads(dir), &Stand::before(dir)),
@@ -463,10 +484,7 @@ impl Stand {
             return;
         };
         let its = format!("HOME={}", home.display());
-        for joiner in Stand::joiners(dir) {
-            // SAFETY: a signal to a program that is written down as having joined and still holds its lock.
-            unsafe { libc::kill(joiner as libc::pid_t, libc::SIGTERM) };
-        }
+        Stand::tell_the_joiners(dir);
         for _ in 0..200 {
             let mut left = vec![];
             for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {

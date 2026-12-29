@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 mod stand;
 
-pub use stand::Stand;
 use stand::{HEARS, STANDS, holds};
+pub use stand::{IT_IS_OVER, Stand};
 
 /// Set when systemd has started this program again in a cgroup it can divide up: the number of words it was first
 /// started with.

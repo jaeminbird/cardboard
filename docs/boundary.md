@@ -231,7 +231,9 @@ box of either kind runs there all the same, and `cardboard machine` says so.
 - **`--cpus` is refused** with a sentence. `--disk` holds as ever.
 - **It ends whole.** A process of cardboard's own keeps such a box: it is the parent of the box's first process and of
   whatever loses its own in there, and it ends all of it once the command is over, when told, and when cardboard is gone.
-  What is not below it is not the box's, and is neither counted nor ended. A box held by Landlock has its warden for that.
+  What is not below it is not the box's, and is neither counted nor ended. Where somebody kills that process with
+  `kill -9` in the few thousandths of a second in which bubblewrap puts the box up, the box can stay behind: seldom, and
+  more often with `--network`. A box held by Landlock has its warden for that.
 - **One program holds one such box at a time.** That is of interest only to a program built on cardboard's own library.
 - **Looking costs a little,** by what there is of the box and not of the machine. Two hundred boxes that did nothing used a
   quarter of one processor, where with cgroups they used 2 to 6 hundredths of one (the development machine, 20

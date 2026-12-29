@@ -497,7 +497,22 @@ static PASSED_ON: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::n
 /// As what it is passed on: a word to end, to a warden, which then ends everything of its command's.
 static PASSED_AS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(libc::SIGTERM);
 
-extern "C" fn passes_on(_signal: libc::c_int) {
+/// The command that is told to end first, and has ten seconds to, where it was started under a name: 0 for none.
+static TOLD_FIRST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn passes_on(signal: libc::c_int) {
+    let command = TOLD_FIRST.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if command > 0 && signal != super::cgroup::IT_IS_OVER {
+        let again = passes_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        // SAFETY: calls that are allowed in a signal's handler. The command is its warden's to wait for, which ends right
+        // after it, so that its number is another's only if it is given out again within that moment.
+        unsafe {
+            libc::signal(libc::SIGALRM, again);
+            libc::kill(command, libc::SIGTERM);
+            libc::alarm(super::TO_END as libc::c_uint / 1000);
+        }
+        return;
+    }
     let to = PASSED_ON.load(std::sync::atomic::Ordering::Relaxed);
     if to > 0 {
         // SAFETY: one call, which is allowed in a signal's handler, to a process this one started and has not
@@ -557,7 +572,9 @@ pub fn join(
         }
     }
     noted(&ours);
-    if let Some(up) = up {
+    super::join::time(its, seconds);
+    if let Some(up) = &up {
+        TOLD_FIRST.store(its as i32, std::sync::atomic::Ordering::Relaxed);
         let _ = up.set_len(0);
     }
     match proxy::take(&ours) {
@@ -577,8 +594,8 @@ pub fn join(
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
     }
-    super::join::time(its, seconds);
     let ended = child.wait();
+    TOLD_FIRST.store(0, std::sync::atomic::Ordering::Relaxed);
     let over_time = super::join::timed();
     PASSED_ON.store(0, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: puts back what a signal does when nothing is said about it.
@@ -591,6 +608,10 @@ pub fn join(
         calls::releases();
     }
     let ended = ended.map_err(during("waiting for the command"))?;
+    if up.is_some() && warden == 0 {
+        // SAFETY: a signal to the group that this process's own child began, which is its number until the last of it ends.
+        unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    }
     if takes_in && (warden == 0 || ended.code().is_none()) {
         super::Stand::end_all(&[std::process::id()], &super::Stand::before(cgroup));
     }

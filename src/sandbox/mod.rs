@@ -71,7 +71,6 @@ impl Default for Limits {
     }
 }
 
-/// For `map_err`: the error with what was being done, or the file it was done to, in front.
 /// The file of this program, to be started again or shown in a sandbox: the build that runs now, and no other.
 pub fn this_program() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(during("finding this program"))?;
@@ -81,6 +80,7 @@ pub fn this_program() -> Result<PathBuf, String> {
     }
 }
 
+/// For `map_err`: the error with what was being done, or the file it was done to, in front.
 fn during<E: std::fmt::Display>(what: impl std::fmt::Display) -> impl FnOnce(E) -> String {
     move |e| format!("{what}: {e}")
 }
@@ -282,6 +282,8 @@ pub struct Stayed {
     pub over_processes: bool,
     /// It was stopped for holding more on disk than it may.
     pub over_disk: bool,
+    /// Of that, whether it was for a folder that can't be read, so that nobody can say what it holds.
+    pub hides: bool,
     /// It was told to end for taking longer than it may.
     pub over_time: bool,
     /// The hosts and ports it asked for that were not on its list, each once.
@@ -309,6 +311,10 @@ static STOPPED_BY: AtomicI32 = AtomicI32::new(0);
 
 /// How long a command has to end by itself once a stop was passed on to it, in thousandths of a second.
 pub const TO_END: libc::c_int = 10_000;
+
+/// How many looks in a row may find a folder that can't be read, as one is that is being installed, before what a sandbox
+/// holds on disk is taken to be hidden.
+const UNREAD_MOST: u32 = 4;
 
 extern "C" fn end(signal: libc::c_int) {
     STOPPED.store(true, Ordering::Relaxed);
@@ -447,10 +453,12 @@ fn pasta(inner: &Command, exe: &Path) -> Result<Command, String> {
 pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[String]) -> Result<Stayed, String> {
     keep_files_back();
     let (limits, cpus) = (means.limits, means.cpus);
-    if let Some(mb) = means.disk_mb
-        && held(&["files", "home", "log", "system/top"].map(|part| keep.join(part))).is_none_or(|bytes| bytes > mb << 20)
-    {
-        return Ok(Stayed { code: 137, over_disk: true, ..Stayed::default() });
+    if let Some(mb) = means.disk_mb {
+        let (bytes, whole) = takes(&["files", "home", "log", "system/top"].map(|part| keep.join(part)));
+        let over = bytes > mb << 20;
+        if over || !whole {
+            return Ok(Stayed { code: 137, over_disk: true, hides: !over, ..Stayed::default() });
+        }
     }
     let terminal = if means.log.is_none() { tty::Terminal::open() } else { None };
     let exe = this_program()?;
@@ -688,7 +696,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         }
     };
     let (proxy, theirs) = proxied.unzip();
-    let (over_disk, over_time) = (AtomicBool::new(false), AtomicBool::new(false));
+    let [over_disk, over_time, hides] = [const { AtomicBool::new(false) }; 3];
     let ended = AtomicBool::new(false);
     let (woken, mut wake) = match (alone || means.asked.is_some()).then(std::io::pipe).and_then(Result::ok) {
         Some((woken, wake)) => (Some(woken), Some(wake)),
@@ -766,21 +774,25 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             folders.extend(means.said.map(Path::to_path_buf));
             let called = [keep.join("called")];
             let mut before = takes(&called).0;
-            let (group, over) = (&group, &over_disk);
+            let (group, over, hides) = (&group, &over_disk, &hides);
             scope.spawn(move || {
-                let mut pause = Duration::from_millis(250);
+                let (mut pause, mut unread) = (Duration::from_millis(250), 0);
                 while wait.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
                     let began = Instant::now();
                     let said = takes(&called).0;
                     before = before.min(said);
-                    let holds = held(&folders).map(|bytes| bytes + said - before);
+                    let (bytes, whole) = takes(&folders);
                     let most = mb.max(means.more_disk.map_or(0, |more| more.load(Ordering::Relaxed)));
-                    if holds.is_none_or(|bytes| bytes > most << 20) {
+                    unread = if whole { 0 } else { unread + 1 };
+                    let too_much = bytes + said - before > most << 20;
+                    if too_much || unread == UNREAD_MOST {
+                        hides.store(!too_much, Ordering::Relaxed);
                         over.store(true, Ordering::Relaxed);
                         let _ = group.put("cgroup.kill", "1");
                         return;
                     }
-                    pause = (began.elapsed() * 20).max(Duration::from_millis(250));
+                    let rest = if whole { began.elapsed() * 20 } else { Duration::ZERO };
+                    pause = rest.max(Duration::from_millis(250));
                 }
             });
         }
@@ -877,6 +889,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         over_memory: group.count("memory.events", "oom_kill ") > 0,
         over_processes: group.count("pids.events", "max ") > 0,
         over_disk: over_disk.load(Ordering::Relaxed),
+        hides: hides.load(Ordering::Relaxed),
         over_time: over_time.load(Ordering::Relaxed),
         allowed,
         refused,

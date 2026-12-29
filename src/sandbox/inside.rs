@@ -134,9 +134,30 @@ pub enum Who {
     Root,
 }
 
+/// Whether nobody holds the other end of a pipe any more, by which a sandbox knows that its keeper is gone. The pipe is
+/// closed: the command is not handed it.
+fn is_let_go_of(pipe: RawFd) -> bool {
+    let mut asked = libc::pollfd { fd: pipe, events: 0, revents: 0 };
+    // SAFETY: asks about one file, with room for the answer, and closes a file that this process was started with.
+    unsafe {
+        let answered = libc::poll(&raw mut asked, 1, 0) > 0;
+        libc::close(pipe);
+        answered && asked.revents & libc::POLLHUP != 0
+    }
+}
+
 /// The words after `inside` on this program's command line, which a sandbox starts it with: what to make ready, and
 /// then the command.
 pub fn dispatch(words: &[String]) -> i32 {
+    let words = match words {
+        [flag, pipe, rest @ ..] if flag == "--kept" => {
+            if pipe.parse().is_ok_and(is_let_go_of) {
+                return 128 + libc::SIGKILL;
+            }
+            rest
+        }
+        _ => words,
+    };
     let (who, words) = match words {
         [flag, who, rest @ ..] if flag == "--as" => (if who == "root" { Who::Root } else { Who::InSystem }, rest),
         _ => (Who::User, words),
@@ -294,4 +315,21 @@ pub fn main(plan: &str) -> i32 {
     told.problem = result.and_then(|p: Plan| act(&p, &mut told)).err();
     say!("{}", serde_json::to_string(&told).expect("plain data"));
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pipe_that_nobody_holds_any_more_is_told_from_one_that_is_held_and_from_none() {
+        use std::os::fd::IntoRawFd;
+        let (shown, held) = std::io::pipe().unwrap();
+        assert!(!is_let_go_of(shown.into_raw_fd()));
+        drop(held);
+        let (shown, held) = std::io::pipe().unwrap();
+        drop(held);
+        assert!(is_let_go_of(shown.into_raw_fd()));
+        assert!(!is_let_go_of(1 << 20), "no such file is open");
+    }
 }

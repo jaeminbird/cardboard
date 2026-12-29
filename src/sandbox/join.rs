@@ -192,6 +192,14 @@ extern "C" fn pass_on(signal: libc::c_int) {
         // SAFETY: kill is allowed in a signal handler, and the number is this process's own child's, or its group's.
         unsafe { libc::kill(command, if again { libc::SIGKILL } else { signal }) };
     }
+    if command < 0 && !again && !OVER_TIME.load(Ordering::Relaxed) {
+        let handler = time_is_over as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        // SAFETY: calls that are allowed in a signal handler. The ten seconds of a stop take the place of its time.
+        unsafe {
+            libc::signal(libc::SIGALRM, handler);
+            libc::alarm(super::TO_END as libc::c_uint / 1000);
+        }
+    }
 }
 
 /// How a command that joined a sandbox ended.
@@ -210,6 +218,11 @@ static OVER_TIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// The first time the command is told to end, and ten seconds later it is ended.
 extern "C" fn time_is_over(_: libc::c_int) {
     let command = JOINED.load(Ordering::Relaxed);
+    if command < 0 && STOPS.load(Ordering::Relaxed) > 0 && !OVER_TIME.load(Ordering::Relaxed) {
+        // SAFETY: as below. The command was stopped, and this is the end of the ten seconds it had.
+        unsafe { libc::kill(command, libc::SIGKILL) };
+        return;
+    }
     let again = OVER_TIME.swap(true, Ordering::Relaxed);
     if command != 0 {
         // SAFETY: kill and alarm are allowed in a signal handler, and the number is this process's own child's, or its
@@ -333,9 +346,8 @@ pub fn join(
         }
     };
     time(child.id(), seconds);
-    if let Some(up) = &up {
+    if up.is_some() {
         JOINED.store(-(child.id() as i32), Ordering::Relaxed);
-        let _ = up.set_len(0);
     }
     let handler = pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
     // SAFETY: the handler only sends a signal to a process by its number.
@@ -343,6 +355,9 @@ pub fn join(
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
             libc::signal(signal, handler);
         }
+    }
+    if let Some(up) = &up {
+        let _ = up.set_len(0);
     }
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
