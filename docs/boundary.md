@@ -189,6 +189,31 @@ That is weaker in three ways, and `CARDBOARD_WARDEN=none` asks for it anywhere:
   whoever next asks after the box, with a cgroup. Without one it is found by the session the command began and
   the home folder it was started with, and a process that left that session is not found.
 
+### Marks, forks and going back, as whole copies
+
+A box in namespaces stands on layers, and a mark of it is a rename. A box held by Landlock stands on none, so
+its mark is all that it holds, copied: its work and its home folder. Going back gives the box a copy of what
+the mark holds, and a fork begins with a copy of what its box holds and knows the marks that led there.
+
+- **What a mark keeps:** files with their modes and the times they were written, links, folders with their
+  modes, and pipes. Not that two names were one file, not extended attributes, and no sockets or devices.
+- **How it began is kept by its first mark,** which is taken whatever the box holds: `cardboard mark NAME` before
+  a box's first command. `cardboard back NAME 0` says so, since nothing else keeps the beginning.
+- **Nothing is lost by going back:** what the box holds and has not marked is marked first, as for any box. Both
+  folders are copied before either is put in place, each is put in place in one step, and should the second
+  step fail the first is taken back.
+- **What changed between two marks** is told by what each holds, where the earlier led up to the later, and from
+  how the box began, by the folder.
+- **It costs a copy each time.** Taken on 2026-12-28 on the development machine, three rounds, on a box whose work
+  is 1.5 GB in 47,440 files, on ext4: a mark took 2.81, 3.13 and 2.83 s, and a fork 2.37, 2.33 and 2.43 s. Going
+  back took 1.73, 2.67 and 4.46 s: the third went back from files that were themselves copies, and those are read
+  once more to see that nothing of them is unmarked. A mark where nothing had changed took 0.20 s in every
+  round, since what the box has not touched is not read. One box, three forks and three marks of it held
+  10.8 GB. Where the file system can share what two files hold, a copy is names alone, which was not run.
+- **After going back, the first `cardboard changed` reads every file** (1.19 to 1.20 s on that box): the files
+  are new copies, and what they were written down as when the box was put up names the old ones.
+- **A file that its owner may not read stops a mark,** which says so and what to write. Nothing is lost by it.
+
 ### Where no cgroup is to be had
 
 Inside most containers a program can divide no cgroup and ask nobody for one. A box held by Landlock runs there
@@ -222,7 +247,7 @@ tree of 15 MB took 0.17 s in every round, which is the copy and its checksums.
 - No image, and so no root: its system is this machine's.
 - No network, no hosts, values or requests, and no asking from inside. Those need the gate to stand where a box
   with no network of its own can reach it and nothing else, which is not built.
-- No marks, forks or going back: it has no layers. And no `cardboard port`.
+- No `cardboard port`.
 - No memory shared by a name (`/dev/shm`), so Python's `multiprocessing` has no locks, and no terminals of its
   own to hand out.
 

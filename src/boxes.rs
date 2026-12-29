@@ -24,40 +24,56 @@ use std::path::{Path, PathBuf};
 ///
 /// Not carried: that two names were one file, extended attributes, and sockets and devices.
 fn copied(from: &Path, to: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
     let entries = fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
         let (was, at) = (entry.path(), to.join(entry.file_name()));
-        let said = |e: std::io::Error| format!("{}: {e}", was.display());
+        // A file that its owner may not read is the commonest reason, and a command in a box can make one.
+        let said = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                format!("{} can't be read ({e}): `chmod -R u+rwX {}` and ask again", was.display(), from.display())
+            }
+            _ => format!("{}: {e}", was.display()),
+        };
         let is = was.symlink_metadata().map_err(said)?;
         let written = fs::FileTimes::new().set_modified(is.modified().map_err(said)?);
+        let mode = fs::Permissions::from_mode(is.permissions().mode() & 0o7777);
         match is.file_type() {
             kind if kind.is_dir() => {
                 // Its own mode comes last: a folder that may not be written to still has to be filled.
                 fs::create_dir(&at).map_err(said)?;
                 copied(&was, &at)?;
-                fs::set_permissions(&at, fs::Permissions::from_mode(is.permissions().mode() & 0o7777)).map_err(said)?;
+                fs::set_permissions(&at, mode).map_err(said)?;
                 fs::File::open(&at).and_then(|folder| folder.set_times(written)).map_err(said)?;
             }
             kind if kind.is_symlink() => {
                 std::os::unix::fs::symlink(fs::read_link(&was).map_err(said)?, &at).map_err(said)?
             }
             kind if kind.is_file() => {
-                fs::copy(&was, &at).map_err(said)?;
-                // The time is set through the file as it was opened to be written, which one that may only be
-                // read is not: so the mode is put on after.
-                fs::set_permissions(&at, fs::Permissions::from_mode(0o600)).map_err(said)?;
-                fs::File::options().write(true).open(&at).and_then(|file| file.set_times(written)).map_err(said)?;
-                fs::set_permissions(&at, fs::Permissions::from_mode(is.permissions().mode() & 0o7777)).map_err(said)?;
+                // Opened as the file it was a moment ago: no link is followed and no pipe waited on, should
+                // something have been put in its place meanwhile. Then it is looked at again, open.
+                let how = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+                let mut read = fs::OpenOptions::new().read(true).custom_flags(how).open(&was).map_err(said)?;
+                if !read.metadata().map_err(said)?.is_file() {
+                    return Err(format!("{} was a file and is none any more; ask again", was.display()));
+                }
+                // Made for its owner alone, written, given its time, and given its mode last: a file that may only
+                // be read could not be written to.
+                let mut made = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&at).map_err(said)?;
+                std::io::copy(&mut read, &mut made).map_err(said)?;
+                made.set_times(written).map_err(said)?;
+                fs::set_permissions(&at, mode).map_err(said)?;
             }
             kind if kind.is_fifo() => {
                 let name = std::ffi::CString::new(at.as_os_str().as_encoded_bytes())
                     .map_err(|e| format!("{}: {e}", at.display()))?;
                 // SAFETY: a string that ends in a zero.
-                if unsafe { libc::mkfifo(name.as_ptr(), is.permissions().mode() & 0o7777) } != 0 {
+                if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
                     return Err(said(std::io::Error::last_os_error()));
                 }
+                // Its mode as it was, whatever this program's own way with new files is.
+                fs::set_permissions(&at, mode).map_err(said)?;
             }
             _ => {}
         }
@@ -669,9 +685,9 @@ fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 2]) {
 /// Seals what an idle box has written since its last mark, as a layer, and lays new tops over it. None when it has
 /// written nothing.
 fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
-    // A mark is a layer, and a box that is held by Landlock stands on none.
+    // A box that is held by Landlock stands on no layers, and its mark is all that it holds.
     if found.made.alone() {
-        return Err(not_alone(&found.name, "no marks yet, so it is not marked, forked or gone back in"));
+        return seal_whole(found, label);
     }
     let dir = &found.dir.clone();
     let (system, work, home) = (dir.join("system/top"), dir.join("files"), dir.join("home"));
@@ -736,6 +752,133 @@ fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
         json!({"n": n, "over": over, "label": label, "layer": id, "written": written, "deleted": deleted, "paths": paths});
     keep(dir, &found.name, "mark", line);
     Ok(Some(n))
+}
+
+/// What a box that is held by Landlock holds, and what a mark of it keeps of each: the folder in the box, the
+/// folder in the mark's layer, and the file in which the folder is written down as it was at the mark.
+const HELD: [(&str, &str, &str); 2] = [("files", "work", BEGAN), ("home", "home", "began-home")];
+
+/// What such a box's folders were written down as when it was last marked, or when it was put up where it has
+/// no mark: its work as the copy that was made of the folder, and its home folder empty.
+fn written_down(dir: &Path, made: &Made) -> Result<[Vec<crate::changed::Was>; 2], String> {
+    let last = made.at.and_then(|at| made.marks.iter().find(|mark| mark.n == at));
+    let read = |record: &str| match last {
+        Some(mark) => crate::changed::kept(&layer(&mark.layer)?.join(record)),
+        None if record == BEGAN => crate::changed::kept(&dir.join(BEGAN)),
+        None => Ok(vec![]),
+    };
+    Ok([read(HELD[0].2)?, read(HELD[1].2)?])
+}
+
+/// A mark of a box that is held by Landlock. Such a box stands on no layers, so nothing can be sealed by a rename:
+/// the mark is a whole copy of its work and of its home folder, each with what it holds written down, so that
+/// what the box changes afterwards is told without reading what it did not touch. Where the file system can share
+/// what two files hold, the copy is names alone. Nothing is moved, so a mark that is cut short loses nothing.
+fn seal_whole(found: &mut Found, label: Option<&str>) -> Result<Option<u32>, String> {
+    use crate::changed;
+    let dir = found.dir.clone();
+    let was = written_down(&dir, &found.made)?;
+    let (mut written, mut deleted) = (vec![], vec![]);
+    for ((folder, ..), was) in HELD.iter().zip(&was) {
+        let at = dir.join(folder);
+        let (new, gone) = changed::since(was, &at)?;
+        let named = |(path, folder): &(PathBuf, bool)| {
+            (format!("{}{}", at.join(path).display(), if *folder { "/" } else { "" }), *folder)
+        };
+        written.extend(new.iter().map(named));
+        deleted.extend(gone.iter().map(named));
+    }
+    // A box with no mark yet is marked as it is, also when it has written nothing: that mark is how it began,
+    // which nothing else keeps.
+    if written.is_empty() && deleted.is_empty() && !found.made.marks.is_empty() {
+        return Ok(None);
+    }
+    let n = found.made.marks.iter().map(|m| m.n).max().unwrap_or(0) + 1;
+    let id = crate::kept::hash((&found.name, n, store::now(), std::process::id()));
+    // Copied under a name that no clearing of layers takes for a layer, and held while it is.
+    let (new, _making) = being_made(&id)?;
+    let copy = HELD.iter().try_for_each(|(folder, part, record)| {
+        let (from, into) = (dir.join(folder), new.join(part));
+        fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+        // The folder as the box has it is written down first, and not the copy: what the box changes from here
+        // on is held against this. Then it is copied, and then looked at again: nothing runs in the box now, and
+        // should something have outlived its command and written meanwhile, the copy is not what was written
+        // down, and is no mark.
+        let down = changed::began(&from)?;
+        copied(&from, &into)?;
+        let (written, gone) = changed::since(&down, &from)?;
+        if !written.is_empty() || !gone.is_empty() {
+            return Err(format!("{} changed while it was copied, though no command runs in the box", from.display()));
+        }
+        changed::keep(&down, &new.join(record))
+    });
+    // The copy gets the name it is known by, and the box writes it down, with nobody clearing layers in between.
+    let known = copy.and_then(|()| layers_held(false));
+    let _known = match known {
+        Ok(known) => known,
+        Err(why) => {
+            store::remove(&new);
+            return Err(format!("{why}. Nothing was marked, and {} holds what it held", found.name));
+        }
+    };
+    let kept = layer(&id)?;
+    if let Err(e) = fs::rename(&new, &kept) {
+        store::remove(&new);
+        return Err(format!("{}: {e}. Nothing was marked, and {} holds what it held", kept.display(), found.name));
+    }
+    let over = found.made.at;
+    let mark = Mark { n, parent: over, layer: id.clone(), when: store::now(), label: label.map(String::from), whole: None };
+    found.made.marks.push(mark);
+    found.made.at = Some(n);
+    if let Err(why) = save(&dir, &found.made) {
+        found.made.marks.retain(|mark| mark.n != n);
+        found.made.at = over;
+        store::remove(&kept);
+        return Err(format!("{why}. Nothing was marked, and {} holds what it held", found.name));
+    }
+    // Files and links are counted as written, and whatever is gone as deleted, a folder among it.
+    let first = |paths: &[(String, bool)]| paths.iter().take(200).map(|(path, _)| path.clone()).collect::<Vec<_>>();
+    let files = written.iter().filter(|(_, folder)| !folder).count();
+    let paths = json!({"written": first(&written), "deleted": first(&deleted)});
+    let counted = json!({"n": n, "over": over, "label": label, "layer": id, "written": files, "deleted": deleted.len(), "paths": paths});
+    keep(&dir, &found.name, "mark", counted);
+    Ok(Some(n))
+}
+
+/// Gives a box that is held by Landlock what a mark of it holds: its work and its home folder become copies of
+/// the mark's. Both are copied first, beside what the box holds, which is all that can take long or fail for
+/// want of room. Then each is put in the place of what was there in one step. Should the second step fail, the
+/// first is taken back, so that the box holds the one mark or the other and not half of each.
+fn hold_again(dir: &Path, mark: &Mark) -> Result<(), String> {
+    let kept = layer(&mark.layer)?;
+    let coming = |folder: &str| dir.join(format!("{folder}.coming"));
+    let exchanged = |folder: &str| -> Result<(), String> {
+        let name = |path: &Path| {
+            std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let (one, other) = (name(&dir.join(folder))?, name(&coming(folder))?);
+        // SAFETY: two strings that end in a zero. The 2 is the word for exchanging the two names.
+        match unsafe {
+            libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, one.as_ptr(), libc::AT_FDCWD, other.as_ptr(), 2u32)
+        } {
+            0 => Ok(()),
+            _ => Err(format!("{}: {}", dir.join(folder).display(), std::io::Error::last_os_error())),
+        }
+    };
+    let clear = || HELD.iter().for_each(|(folder, ..)| store::remove(&coming(folder)));
+    let copies = HELD.iter().try_for_each(|(folder, part, _)| {
+        store::remove(&coming(folder));
+        fs::create_dir_all(coming(folder)).map_err(|e| format!("{}: {e}", coming(folder).display()))?;
+        copied(&kept.join(part), &coming(folder))
+    });
+    let put = copies.and_then(|()| exchanged(HELD[0].0)).and_then(|()| {
+        // The work is in place. The home folder follows, or the work is put back as it was.
+        exchanged(HELD[1].0).inspect_err(|_| _ = exchanged(HELD[0].0))
+    });
+    // Under the other names lies what the box held until now, which its last mark keeps, or the copies that were
+    // not put in place.
+    clear();
+    put.map_err(|why| format!("{why}. The box holds what it held before"))
 }
 
 /// Lays the marks a box stands on together as one layer, but for the latest `apart`, and notes that layer on the
@@ -820,11 +963,25 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     for part in ["files", "work", "home", "system/top", "system/work"] {
         fs::create_dir_all(dir.join(part)).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    // A box that is held by Landlock stands on no layers that a second box could stand on too: the fork begins
+    // with a copy of what the box holds, which is what its last mark holds, and with the same folder written down
+    // as what both began with.
+    if found.made.alone() {
+        let begun = HELD.iter().try_for_each(|(folder, ..)| copied(&found.dir.join(folder), &dir.join(folder)));
+        let begun =
+            begun.and_then(|()| fs::copy(found.dir.join(BEGAN), dir.join(BEGAN)).map(|_| ()).map_err(|e| e.to_string()));
+        if let Err(why) = begun {
+            store::remove(&dir);
+            return Err(format!("{new} could not be given what {name} holds: {why}"));
+        }
+    }
     // The fork knows the marks it stands on, and none of the first box's other ones.
     let marks = found.made.under().into_iter().cloned().collect();
-    let Made { image, of, shown, frozen, enters, at, .. } = &found.made;
-    let (image, of, shown, frozen, enters) = (image.clone(), of.clone(), shown.clone(), frozen.clone(), enters.clone());
-    let made = Made { image, of, shown, frozen, boundary: None, enters, made: store::now(), marks, at: *at };
+    let Made { image, of, shown, frozen, boundary, enters, at, .. } = &found.made;
+    let (image, of, frozen, enters) = (image.clone(), of.clone(), frozen.clone(), enters.clone());
+    // Shown where it lies, which for a box that is held by Landlock is in its own folder.
+    let shown = if found.made.alone() { Some(dir.join("files")) } else { shown.clone() };
+    let made = Made { image, of, shown, frozen, boundary: boundary.clone(), enters, made: store::now(), marks, at: *at };
     save(&dir, &made)?;
     let mut line = put_up(&made);
     line["from"] = json!({"box": name, "mark": at});
@@ -840,7 +997,18 @@ pub fn back(name: &str, n: u32) -> Result<String, String> {
     if n != 0 && !found.made.marks.iter().any(|m| m.n == n) {
         return Err(format!("{name} has no mark {n}; `cardboard history {name}` lists its marks"));
     }
+    if n == 0 && found.made.alone() {
+        return Err(format!(
+            "{name} is held by Landlock, and such a box keeps what it held at each mark and not how it began, unless \
+             it was marked then: `cardboard history {name}` lists its marks, and `cardboard mark` before a box's \
+             first command keeps its beginning as mark 1"
+        ));
+    }
     let kept = seal(&mut found, Some(&format!("before going back to {n}")))?;
+    if found.made.alone() {
+        let mark = found.made.marks.iter().find(|mark| mark.n == n).cloned();
+        hold_again(&found.dir, &mark.ok_or(format!("{name} has no mark {n}"))?)?;
+    }
     found.made.at = (n != 0).then_some(n);
     save(&found.dir, &found.made)?;
     keep(&found.dir, name, "back", json!({"to": found.made.at}));
@@ -1028,8 +1196,19 @@ pub struct Changes {
     pub work_at: PathBuf,
     pub system: Vec<crate::changed::Change>,
     pub work: Vec<crate::changed::Change>,
-    /// For a box that is held by Landlock: where its copy was written down as it was, and where the copy lies.
-    record: Option<(PathBuf, PathBuf)>,
+    /// For a box that is held by Landlock: what its changes were told by.
+    record: Option<CopyOf>,
+}
+
+/// What the changes of a box that is held by Landlock were told by: the copy that holds the later moment, and
+/// what it was written down as at the earlier one.
+struct CopyOf {
+    record: PathBuf,
+    copy: PathBuf,
+    /// Whether they are held against the folder they go into, which they are from how the box began.
+    into: bool,
+    /// Whether they are all of the box's work, from how it began to what it holds now.
+    whole: bool,
 }
 
 /// What a box that is held by Landlock changed in its copy, as it goes into a folder.
@@ -1045,8 +1224,8 @@ impl Changes {
     /// folder they go into: none of them for any other box, whose changes are the same wherever they go.
     pub fn into_another(&self, folder: &Path) -> Result<Option<Vec<crate::changed::Change>>, String> {
         match &self.record {
-            Some((record, copy)) if self.of.as_deref() != Some(folder) => {
-                work_of_a_copy(record, Some(folder), copy).map(Some)
+            Some(told) if told.into && self.of.as_deref() != Some(folder) => {
+                work_of_a_copy(&told.record, Some(folder), &told.copy).map(Some)
             }
             _ => Ok(None),
         }
@@ -1056,8 +1235,8 @@ impl Changes {
     /// given, so it is written down anew. What is done to the folder from here on is not undone by taking again.
     pub fn taken(&self) -> Result<(), String> {
         match &self.record {
-            Some((record, copy)) => crate::changed::keep(&crate::changed::began(copy)?, record),
-            None => Ok(()),
+            Some(told) if told.whole => crate::changed::keep(&crate::changed::began(&told.copy)?, &told.record),
+            _ => Ok(()),
         }
     }
 }
@@ -1090,15 +1269,6 @@ pub fn changes<T>(
     let made = &found.made;
     // A box that is held by Landlock has no layers to read: its work is a whole copy of the folder, and what it
     // changed is what the copy no longer holds as it did when it was made.
-    if made.alone() {
-        if from != 0 || to.is_some() {
-            return Err(not_alone(name, "no marks yet to tell changes between"));
-        }
-        let (record, copy) = (found.dir.join(BEGAN), found.dir.join("files"));
-        let work = work_of_a_copy(&record, made.of.as_deref(), &copy)?;
-        let (of, work_at, record) = (made.of.clone(), made.work().to_path_buf(), Some((record, copy)));
-        return then(&Changes { of, work_at, system: vec![], work, record });
-    }
     let how = format!("`cardboard history {name}` lists its marks");
     if let Some(n) = [Some(from), to].into_iter().flatten().find(|n| *n != 0 && !made.marks.iter().any(|m| m.n == *n)) {
         return Err(format!("{name} has no mark {n}; {how}"));
@@ -1115,6 +1285,36 @@ pub fn changes<T>(
             "mark {from} of {name} does not lead up to {later}, so nothing changed from the one to the other; {how}"
         ));
     };
+    // A box that is held by Landlock has no layers to read: its work is a whole copy of the folder, and what it
+    // changed is what the copy no longer holds as it did when it was made, or as it was written down at a mark.
+    if made.alone() {
+        let _ = after;
+        let marked = |n: u32| {
+            let mark = made.marks.iter().find(|mark| mark.n == n);
+            mark.ok_or(format!("{name} has no mark {n}; {how}")).and_then(|mark| layer(&mark.layer))
+        };
+        // From how it began, or from a mark: the work as it was written down then. To what it holds now, or to
+        // what a mark holds, which is a copy of its own.
+        let record = match from {
+            0 => found.dir.join(BEGAN),
+            n => marked(n)?.join(BEGAN),
+        };
+        let copy = match to {
+            None => found.dir.join("files"),
+            Some(0) => return Err(not_alone(name, "no copy of how it began, so nothing is told up to that")),
+            Some(n) => marked(n)?.join("work"),
+        };
+        // What a change was before: from how the box began, the folder it goes into, as that is now. From a
+        // mark, what the mark holds.
+        let (before, into) = match from {
+            0 => (made.of.clone(), true),
+            n => (Some(marked(n)?.join("work")), false),
+        };
+        let work = work_of_a_copy(&record, before.as_deref(), &copy)?;
+        let record = CopyOf { record, copy, into, whole: from == 0 && to.is_none() };
+        let (of, work_at) = (made.of.clone(), made.work().to_path_buf());
+        return then(&Changes { of, work_at, system: vec![], work, record: Some(record) });
+    }
     let mut layers: [(Vec<PathBuf>, Vec<PathBuf>); 2] = Default::default();
     let [of_system, of_work] = &mut layers;
     for (part, top, (upper, lower)) in [("system", "system/top", of_system), ("work", "files", of_work)] {

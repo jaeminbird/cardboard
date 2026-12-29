@@ -122,13 +122,17 @@ has been a repository of its own since 2026-12-28.
   calls, as in WSL 2, those are refused, and `CARDBOARD_CALLS=refused` asks for that anywhere. `changed`, `diff`
   and `take` tell what the box changed since its copy was made, by what was written down of the copy then, and
   leave alone what became of the folder meanwhile, also when the work is taken a second time. Such a box has no
-  image, no network and no marks yet. `cardboard machine` says whether this machine can hold one and which way
+  image and no network yet. `cardboard machine` says whether this machine can hold one and which way
   its calls go.
 - A box that is held by Landlock runs where no cgroup can be had, which is the inside of most containers: as
   root in a Docker container it starts, and `cardboard machine` says that it can. Nothing limits its memory or
   its processes there, which is said when a limit is asked for. Its copy of the folder is made by cardboard
   itself and as whoever makes it, so that root, having given up its rights, can write to it, and so that it is
   made the same where `cp` is BusyBox's.
+- A box that is held by Landlock is marked, forked and gone back in. It stands on no layers, so its mark is a
+  whole copy of its work and its home folder, going back gives it a copy of what a mark holds, and a fork begins
+  with a copy of what its box holds. What changed between two marks is told by what each holds. How such a box
+  began is kept by its first mark, which is taken whatever the box holds, and `cardboard back NAME 0` says so.
 - `cardboard make --git-author` gives a box the name and the address that git has for you, as variables for
   every command, so that commits made in the box carry them. Nothing else of what git is set up with goes in.
 - The record says of a command that nothing limited its memory or its processes, where a box ran with no cgroup.

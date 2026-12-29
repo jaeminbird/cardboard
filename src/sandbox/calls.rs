@@ -618,6 +618,12 @@ mod tests {
     fn a_process_of_the_sandbox_is_the_kernels_to_answer_for_and_any_other_is_not_there() {
         let (dir, held) = stage("process");
         let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        // Until it has become the program it was started as, it is this program still, which is never the
+        // sandbox's own.
+        let this = std::env::current_exe().unwrap();
+        while fs::read_link(format!("/proc/{}/exe", child.id())).is_ok_and(|exe| exe == this) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let limit = |pid: u64, held: &Held| call(libc::SYS_prlimit64, [pid, 7, 0, 0, 0, 0], held);
         // -1 stands for a call that goes on to the kernel.
         assert_eq!(limit(child.id().into(), &held), Ok(-1));

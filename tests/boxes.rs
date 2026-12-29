@@ -2414,11 +2414,7 @@ fn a_box_is_held_by_landlock_where_no_namespace_is_to_be_had() {
     assert_eq!((lines, code), (want.to_vec(), Some(0)));
     let (patch, _) = said(&["diff", "a"]);
     assert!(patch.contains("--- a/said\n+++ b/said\n@@ -1 +1 @@\n-from the folder\n+by the box"), "{patch}");
-    // It has no layers, so nothing of it is marked, and what would take a network or a gate is not there yet.
-    for words in [&["mark", "a"][..], &["fork", "a", "b"], &["back", "a", "0"]] {
-        let (text, code) = said(words);
-        assert!(code == Some(4) && text.contains("a is held by Landlock, and such a box has no marks yet"), "{text}");
-    }
+    // What would take a network or a gate is not there yet.
     for option in ["--network", "--ask"] {
         let (text, code) = said(&["in", "a", option, "--", "true"]);
         assert!(code == Some(4) && text.contains(&format!("leave out {option}")), "{text}");
@@ -2853,4 +2849,128 @@ fn with_no_cgroup(test: &str, warden: bool) {
     }
     assert_eq!(said(&["drop", "a"]).1, Some(0));
     until("what was left to end", || asleep(fourth) == 0);
+}
+
+#[test]
+fn a_box_held_by_landlock_is_marked_forked_and_gone_back_in() {
+    let dir = base("whole-marks");
+    if landlock(&dir).is_none() {
+        eprintln!("this machine can hold no box by Landlock, so none was held by it here");
+        return;
+    }
+    let repo = fs::canonicalize(dir.join("repo")).unwrap();
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let sh = |name: &str, script: &str| inside(&dir, name, &[], &["sh", "-c", script]).0;
+    assert_eq!(said(&["make", "a", "--of", repo.to_str().unwrap(), "--boundary", "landlock"]).1, Some(0));
+    let work = |name: &str| fs::canonicalize(dir.join("data/cardboard/boxes").join(name).join("files")).unwrap();
+    let at = |name: &str, file: &str| format!("{}/{file}", work(name).display());
+    // How it began is not kept unless it is marked then, and that is said with what to write.
+    let (text, code) = said(&["back", "a", "0"]);
+    assert!(code == Some(4) && text.contains("`cardboard mark` before a box's first command keeps its beginning"), "{text}");
+    // A mark is all the box holds, copied: its work and its home folder. Its first mark is taken whatever it holds,
+    // and after that there is nothing to mark where nothing changed.
+    assert_eq!(said(&["mark", "a", "as", "it", "began"]).0, "a@1");
+    assert_eq!(said(&["mark", "a"]).0, "a@1: nothing has changed since");
+    let first = "echo first > said && echo kept > ~/note && mkdir deep && echo x > deep/file && mkfifo pipe && echo done";
+    assert_eq!(sh("a", first), "done");
+    assert_eq!(said(&["mark", "a", "the", "first"]).0, "a@2");
+    assert_eq!(said(&["mark", "a"]).0, "a@2: nothing has changed since");
+    // Files and links are counted, and a folder is not a file.
+    let (record, _) = said(&["log", "a"]);
+    let marked = record.lines().rev().find(|line| line.contains("mark 2")).unwrap_or_default();
+    assert!(marked.contains("4 files written, 0 deleted"), "{record}");
+    assert_eq!(sh("a", "echo second > said && rm -r deep && echo more > made && echo later > ~/note && echo done"), "done");
+    assert_eq!(said(&["mark", "a"]).0, "a@3");
+    // What changed between two marks is told by what each holds: what the later deleted of the earlier too.
+    let lines = |words: &[&str]| -> Vec<String> {
+        said(words).0.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect()
+    };
+    let between = [
+        format!("deleted {}", at("a", "deep/")),
+        format!("deleted {}", at("a", "deep/file")),
+        format!("added {}", at("a", "made")),
+        format!("changed {}", at("a", "said")),
+    ];
+    assert_eq!(lines(&["changed", "a", "2", "3"]), between);
+    assert!(said(&["diff", "a", "2", "3"]).0.contains("-first\n+second"));
+    // From a mark to what it holds now, where nothing has changed since: nothing. The pipe is the same pipe.
+    assert_eq!(lines(&["changed", "a", "3"]), Vec::<String>::new());
+    // Gone back to a mark, it holds what it held then, in its work and in its home folder, and again nothing is
+    // told of it as changed since that mark, though every file of it is a new copy.
+    assert_eq!(said(&["back", "a", "2"]).0, "a holds what it held at mark 2");
+    assert_eq!(
+        sh("a", "cat said deep/file ~/note; test -p pipe && echo a pipe; ls made 2>&1 | grep -c 'No such'"),
+        "first\nx\nkept\na pipe\n1"
+    );
+    assert_eq!(lines(&["changed", "a", "2"]), Vec::<String>::new());
+    assert_eq!(said(&["mark", "a"]).0, "a@2: nothing has changed since");
+    assert_eq!(said(&["back", "a", "2"]).0, "a holds what it held at mark 2");
+    // It goes on from there, and what it then writes is a mark over the one it went back to.
+    assert_eq!(sh("a", "echo third > said && echo done"), "done");
+    assert_eq!(said(&["mark", "a"]).0, "a@4");
+    let (history, _) = said(&["history", "a"]);
+    let fourth = history.lines().find(|line| line.trim_start_matches(['*', '|', ' ']).starts_with("4 ")).unwrap_or_default();
+    assert!(fourth.contains("over mark 2"), "{history}");
+    // Two marks that neither led to the other have nothing to tell of each other, and nothing of the one is taken
+    // out as if it had come after the other.
+    for words in [&["changed", "a", "3", "4"][..], &["take", "a", "3", "4"], &["changed", "a", "3"]] {
+        let (text, code) = said(words);
+        assert!(code == Some(4) && text.contains("mark 3 of a does not lead up to"), "{text}");
+    }
+    // What it wrote and did not mark is kept as a mark when it goes back, so that nothing is lost: a file's time
+    // and a folder's mode among it.
+    assert_eq!(sh("a", "echo unmarked > said && touch -d 2001-02-03 made 2>/dev/null; echo done"), "done");
+    assert_eq!(said(&["back", "a", "3"]).0, "a holds what it held at mark 3. What it held before is mark 5");
+    assert_eq!(sh("a", "cat said made ~/note; ls deep 2>&1 | grep -c 'No such'"), "second\nmore\nlater\n1");
+    assert_eq!(said(&["back", "a", "5"]).0, "a holds what it held at mark 5");
+    assert_eq!(sh("a", "cat said"), "unmarked");
+    // Back to how it began, which the first mark kept.
+    assert_eq!(said(&["back", "a", "1"]).0, "a holds what it held at mark 1");
+    assert_eq!(sh("a", "cat said; ls | wc -l"), "from the folder\n1");
+    assert_eq!(said(&["back", "a", "3"]).0, "a holds what it held at mark 3");
+    let (text, code) = said(&["back", "a", "9"]);
+    assert!(code == Some(4) && text.contains("a has no mark 9"), "{text}");
+    // A file that its owner may not read stops a mark, with what to write, and nothing is lost by it. A command in
+    // the box can make one where its calls are answered. Here it is made from outside.
+    fs::write(work("a").join("closed"), "secret\n").unwrap();
+    fs::set_permissions(work("a").join("closed"), std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    let (text, code) = said(&["mark", "a"]);
+    assert!(code == Some(4) && text.contains("can't be read") && text.contains("chmod -R u+rwX"), "{text}");
+    fs::remove_file(work("a").join("closed")).unwrap();
+
+    // A fork begins with what the box holds, in a folder of its own, and knows the marks that led there.
+    assert_eq!(said(&["fork", "a", "b"]).1, Some(0));
+    assert_eq!(sh("b", "pwd; cat said ~/note"), format!("{}\nsecond\nlater", work("b").display()));
+    assert_eq!(sh("b", "echo by the fork > said && echo done"), "done");
+    assert_eq!(sh("a", "cat said"), "second");
+    assert!(said(&["list"]).0.lines().any(|line| line.starts_with("b ") && line.contains("held by Landlock")));
+    let (history, _) = said(&["history", "b"]);
+    assert!(
+        history.contains("\"as it began\"") && history.contains("\"the first\"") && history.lines().count() == 3,
+        "{history}"
+    );
+    // The first box is taken apart, and the fork still goes back to a mark they shared.
+    assert_eq!(said(&["drop", "a"]).1, Some(0));
+    assert_eq!(said(&["back", "b", "2"]).0, "b holds what it held at mark 2. What it held before is mark 4");
+    assert_eq!(sh("b", "cat said deep/file"), "first\nx");
+    // Its work is told against the folder and taken into it, as before there were marks: all of it, or what it
+    // held at a mark, into its own folder or into another.
+    let (listed, _) = said(&["changed", "b"]);
+    assert!(listed.contains(&format!("changed  {}", at("b", "said"))) && listed.contains(&at("b", "deep/file")), "{listed}");
+    let other = dir.join("other");
+    fs::create_dir_all(&other).unwrap();
+    assert_eq!(said(&["take", "b", "0", "3", "--to", other.to_str().unwrap()]).1, Some(0));
+    assert_eq!(fs::read_to_string(other.join("said")).unwrap(), "second\n");
+    assert!(other.join("made").exists() && !other.join("deep").exists());
+    assert_eq!(said(&["take", "b"]).1, Some(0));
+    assert_eq!(fs::read_to_string(repo.join("said")).unwrap(), "first\n");
+    assert_eq!(fs::read_to_string(repo.join("deep/file")).unwrap(), "x\n");
+    assert!(!repo.join("made").exists());
+    // With the last box gone, no layer of a mark is left.
+    assert_eq!(said(&["drop", "b"]).1, Some(0));
+    let left = fs::read_dir(dir.join("data/cardboard/layers")).map(|layers| layers.count()).unwrap_or(0);
+    assert_eq!(left, 0, "a mark's layer was left behind");
 }
