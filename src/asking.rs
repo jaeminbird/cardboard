@@ -97,6 +97,116 @@ impl Wanted {
     }
 }
 
+/// What whoever starts a box says beforehand of what its commands may come to ask for, or to try: answers that
+/// are given without anybody being asked. They are read in the order they were given, and the first that names
+/// what is asked for is the answer. What none of them names is asked of whoever is there, as without them.
+///
+/// A yes is said of a host, or of every host, and of a limit up to so much. A no is said of those, of a kind as
+/// a whole, or of everything. No request and no value is given this way: those are given from the start, with
+/// `--request` and `--secret`. What is fixed stays fixed: this machine and a host under rules are refused before
+/// any of these is looked at.
+///
+/// A yes to a host is for the ports it names, as on a list of hosts: those of the web where it names none. A no
+/// to a host is for the host: every port of it, where it names none. And a yes to every host is a yes to every
+/// name. An address is given only by an answer that names that address: nobody reads what `*` opens, and behind
+/// an address may be this machine by another of its addresses, or its neighbours.
+#[derive(Debug, Default, Clone)]
+pub struct Answers(Vec<(bool, Said)>);
+
+/// What one answer is about.
+#[derive(Debug, Clone)]
+enum Said {
+    Everything,
+    /// All that is asked for by this word.
+    Kind(&'static str),
+    /// The hosts a list names. Or every host, on the ports that list names.
+    Hosts {
+        named: Allow,
+        every: bool,
+    },
+    /// So much of something, or less.
+    UpTo(Bound, u64),
+}
+
+impl Answers {
+    /// Each as it is written after `--answer`: `yes host *.example.com`, `no host`, `yes memory 8192`, `no`.
+    pub fn read(words: &[String]) -> Result<Answers, String> {
+        let how = "write `yes host HOST` or `no host HOST`, with a host as --allow takes one or * for every host; `yes \
+                   memory MB`, and so for processes, disk and cpus, for up to so much; `no memory`, `no host`, `no \
+                   request`, `no value` for all of a kind; or `no` for everything that no answer before it names";
+        let mut read = vec![];
+        for word in words {
+            let parts: Vec<&str> = word.split_whitespace().collect();
+            let wrong = || format!("--answer '{word}': {how}");
+            let yes = match parts.first() {
+                Some(&"yes") => true,
+                Some(&"no") => false,
+                _ => return Err(wrong()),
+            };
+            let kind = parts.get(1).and_then(|kind| KINDS.into_iter().find(|known| known == kind));
+            let said = match (yes, kind, &parts[1..]) {
+                (false, _, []) => Said::Everything,
+                (false, Some("host"), [_]) => Said::Hosts { named: Allow::every(Some("*"))?, every: true },
+                (_, Some("host"), [_, host]) => {
+                    let of = |why: String| format!("--answer '{word}': {why}");
+                    // Every host: `*`, or `*:PORT`, or `*:*`.
+                    let every = match host.strip_prefix('*') {
+                        Some("") => Some(None),
+                        Some(port) => port.strip_prefix(':').filter(|port| !port.is_empty()).map(Some),
+                        None => None,
+                    };
+                    let named = match every {
+                        Some(port) => Allow::every(port).map_err(of)?,
+                        None => Allow::read(&[host.to_string()]).map_err(of)?,
+                    };
+                    // A no to a host is a no to the host, on whatever port.
+                    Said::Hosts { named: if yes { named } else { named.whole() }, every: every.is_some() }
+                }
+                (true, Some(of), [_, amount]) if limit(of).is_some() => {
+                    let amount = amount.parse::<u64>().ok().filter(|amount| (1..=MOST_OF_ANYTHING).contains(amount));
+                    Said::UpTo(limit(of).unwrap_or(Bound::Memory), amount.ok_or_else(wrong)?)
+                }
+                (true, Some("request" | "value"), _) => {
+                    return Err(format!(
+                        "--answer '{word}': a request is given beforehand with --request and a value with --secret, \
+                         and neither by an answer"
+                    ));
+                }
+                (false, Some(kind), [_]) => Said::Kind(kind),
+                _ => return Err(wrong()),
+            };
+            read.push((yes, said));
+        }
+        Ok(Answers(read))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The answer that was given beforehand to this, if one was.
+    fn says(&self, wanted: &Wanted) -> Option<bool> {
+        let names = |(yes, said): &(bool, Said)| match (said, wanted) {
+            (Said::Everything, _) => true,
+            (Said::Kind(kind), _) => wanted.kind() == *kind,
+            (Said::Hosts { named, every }, Wanted::Host(host, list)) => {
+                let address = crate::sandbox::proxy::host_of(host).parse::<std::net::IpAddr>().is_ok();
+                named.covers(list) && !(*yes && *every && address)
+            }
+            (Said::UpTo(of, most), Wanted::More(more, amount)) => word(*of) == word(*more) && amount <= most,
+            _ => false,
+        };
+        self.0.iter().find(|answer| names(answer)).map(|(yes, _)| *yes)
+    }
+}
+
+/// No more hosts than this are given to one command by what was said beforehand: each is a place on its list,
+/// and for an address a socket that waits. A person is asked for fifty things at most, and shown twenty.
+const GIVEN_MOST: u32 = 100;
+
+/// The words a thing is asked for by.
+const KINDS: [&str; 7] = ["host", "request", "value", "memory", "processes", "disk", "cpus"];
+
 /// What a program in a box asked for, as this side reads it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Asking {
@@ -185,7 +295,8 @@ pub struct Desk {
     tried: Mutex<BTreeSet<String>>,
     /// Held while a yes is acted on. A host that was tried waits for its answer beside whatever a program asks
     /// for, so what an asking was held against before it waited is looked at again when its answer has come.
-    giving: Mutex<()>,
+    /// It counts the hosts that were given by what was said beforehand.
+    giving: Mutex<u32>,
 }
 
 /// How an asking ended.
@@ -388,6 +499,8 @@ pub struct Held<'a> {
     pub notice: &'a (dyn Fn(&str) + Sync),
     /// Adds an option and its value to what the box is entered with by every command from now on.
     pub keep: &'a (dyn Fn(&[String]) -> Result<(), String> + Sync),
+    /// What whoever started the box said beforehand, which is not asked of anybody.
+    pub answers: &'a Answers,
 }
 
 /// No more hosts than this become askings by themselves while one command runs.
@@ -411,6 +524,29 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
     let still = || waits() && !held.listed.now().covers(&list) && !(held.ruled)(&name);
     if !list.one_place() || crate::sandbox::proxy::this_machine(&host) || !still() {
         return;
+    }
+    // What was said of it beforehand: a no, and nothing is shown or said; a yes, and it is open for the next try.
+    match held.answers.says(&Wanted::Host(host.clone(), list.clone())) {
+        Some(false) => return,
+        Some(true) => {
+            {
+                // Looked at again under the lock: a rule that was given in this moment, the same host tried
+                // twice at once, and how many were given this way.
+                let mut given = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
+                if (held.ruled)(&name) || held.listed.now().covers(&list) || *given >= GIVEN_MOST {
+                    return;
+                }
+                *given += 1;
+                held.listed.add(&list);
+            }
+            let line = json!({"id": held.command, "answer": "yes", "by": "beforehand", "for": "host", "host": host,
+                "tried": true});
+            if let Err(e) = record::note(held.of_box, "asked", line) {
+                eprintln!("{}: this could not be written into its record: {e}", held.name);
+            }
+            return;
+        }
+        None => {}
     }
     let n = {
         let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
@@ -597,36 +733,56 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         _ => None,
     };
     let counted_as = host.or(value).or(to.as_deref()).map_or(wanted.kind().to_string(), String::from);
-    let n = {
-        let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
-        if counted.0 >= MOST || counted.2.get(&counted_as).is_some_and(|refused| *refused >= REFUSED_ENOUGH) {
-            drop(counted);
+    // What whoever started the box said of it beforehand is the answer, and nobody is asked.
+    let said = held.answers.says(wanted);
+    if let (Some(true), Wanted::Host(..)) = (said, wanted) {
+        let mut given = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
+        if *given >= GIVEN_MOST {
+            drop(given);
             kept(None, "no", "rule", None, None);
-            let why = "it was refused before, or this command has asked too often; nobody was asked again";
+            let why = format!("this command was given {GIVEN_MOST} hosts by what was said beforehand, and no more");
             return (1, format!("refused: {shown}: {why}"));
         }
-        counted.0 += 1;
-        counted.1 += 1;
-        let _ = fs::write(&held.desk.last, counted.1.to_string());
-        counted.1
-    };
-    let mut line = json!({"n": n, "at": store::moment(), "command": held.command});
-    if let (Some(line), Some(what)) = (line.as_object_mut(), what.as_object()) {
-        line.extend(what.iter().filter(|(_, value)| !value.is_null()).map(|(name, value)| (name.clone(), value.clone())));
+        *given += 1;
     }
-    let why = asking.why.as_ref().map_or(String::new(), |why| format!(" (in the box's own words: {why})"));
-    (held.notice)(&record::safe(&format!(
-        "{name}: a command asks for {shown}{}{why}. `cardboard answer {name} {n} yes` gives it that for as long as that \
-         command runs, `always` in place of `yes` for every command of the box from now on, and `no` refuses",
-        where_it_has(&line),
-        name = held.name
-    )));
-    let began = Instant::now();
-    let answer = match held.desk.put(n, &line, asking.wait, waits) {
-        Ok(answer) => answer,
-        Err(e) => return (2, format!("cardboard ask: the asking could not be written down, so nobody was asked: {e}")),
+    let (n, line, answer, seconds, by) = if let Some(yes) = said {
+        (None, Value::Null, if yes { Answer::Yes } else { Answer::No }, None, "beforehand")
+    } else {
+        let n = {
+            let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
+            if counted.0 >= MOST || counted.2.get(&counted_as).is_some_and(|refused| *refused >= REFUSED_ENOUGH) {
+                drop(counted);
+                kept(None, "no", "rule", None, None);
+                let why = "it was refused before, or this command has asked too often; nobody was asked again";
+                return (1, format!("refused: {shown}: {why}"));
+            }
+            counted.0 += 1;
+            counted.1 += 1;
+            let _ = fs::write(&held.desk.last, counted.1.to_string());
+            counted.1
+        };
+        let mut line = json!({"n": n, "at": store::moment(), "command": held.command});
+        if let (Some(line), Some(what)) = (line.as_object_mut(), what.as_object()) {
+            let said = what.iter().filter(|(_, value)| !value.is_null());
+            line.extend(said.map(|(name, value)| (name.clone(), value.clone())));
+        }
+        let why = asking.why.as_ref().map_or(String::new(), |why| format!(" (in the box's own words: {why})"));
+        (held.notice)(&record::safe(&format!(
+            "{name}: a command asks for {shown}{}{why}. `cardboard answer {name} {n} yes` gives it that for as long as \
+             that command runs, `always` in place of `yes` for every command of the box from now on, and `no` refuses",
+            where_it_has(&line),
+            name = held.name
+        )));
+        let began = Instant::now();
+        let answer = match held.desk.put(n, &line, asking.wait, waits) {
+            Ok(answer) => answer,
+            Err(e) => {
+                return (2, format!("cardboard ask: the asking could not be written down, so nobody was asked: {e}"));
+            }
+        };
+        let seconds = Some((began.elapsed().as_secs_f64() * 1000.0).round() / 1000.0);
+        (Some(n), line, answer, seconds, "answer")
     };
-    let seconds = Some((began.elapsed().as_secs_f64() * 1000.0).round() / 1000.0);
     // What the box is left with when it is not given what it asked for.
     let stays = match (wanted, has) {
         (Wanted::Host(host, _), _) => format!("{host} stays closed to this box"),
@@ -684,29 +840,33 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
                     }
                 }
             };
-            if answer == Answer::Always {
+            if let (Answer::Always, Some(n)) = (answer, n) {
                 for_good(held, n, &line, done.as_ref().map(|_| ()).map_err(|why| why.as_str()));
             }
             match done {
                 Ok(told) => {
-                    kept(Some(n), "yes", "answer", seconds, None);
+                    kept(n, "yes", by, seconds, None);
                     (0, told)
                 }
                 Err(e) => {
-                    kept(Some(n), "yes", "answer", seconds, Some(&e));
+                    kept(n, "yes", by, seconds, Some(&e));
                     (2, format!("the answer was yes, and it could not be done, so {stays}: {e}"))
                 }
             }
+        }
+        Answer::No if said.is_some() => {
+            kept(n, "no", by, seconds, None);
+            (1, format!("refused: {stays}. Whoever started the box said so beforehand, and nobody is asked"))
         }
         Answer::No => {
             let mut counted = held.desk.counted.lock().unwrap_or_else(|e| e.into_inner());
             *counted.2.entry(counted_as).or_default() += 1;
             drop(counted);
-            kept(Some(n), "no", "answer", seconds, None);
+            kept(n, "no", by, seconds, None);
             (1, format!("refused: {stays}"))
         }
         Answer::Nobody => {
-            kept(Some(n), "none", "nobody", seconds, None);
+            kept(n, "none", "nobody", seconds, None);
             (2, format!("no answer came, so {stays}. Whoever started the box answers, with `cardboard answer`"))
         }
     }
@@ -801,6 +961,7 @@ mod tests {
             give: &|_: &str| None,
             notice: &notice,
             keep: &keep,
+            answers: &Answers::default(),
         };
         let lies_there = |n: u32| {
             let began = Instant::now();
@@ -880,6 +1041,185 @@ mod tests {
     }
 
     #[test]
+    fn what_was_said_beforehand_is_the_answer_and_nobody_is_asked() {
+        // What can't be meant is refused with what to write.
+        for (text, why) in [
+            ("perhaps host a.example", "write `yes host HOST`"),
+            ("yes", "write `yes host HOST`"),
+            ("yes host", "write `yes host HOST`"),
+            ("yes host a.example b.example", "write `yes host HOST`"),
+            ("yes host http://a.example/x", "takes the host alone"),
+            ("yes host *:", "is not a host"),
+            ("yes host *:0", "`0` is not a port"),
+            ("yes host *x", "is not a host"),
+            ("yes host 2130706433", "is not a host"),
+            ("yes memory", "write `yes host HOST`"),
+            ("yes memory much", "write `yes host HOST`"),
+            ("no memory 512", "write `yes host HOST`"),
+            ("no weather", "write `yes host HOST`"),
+            ("yes request GET a.example/x", "given beforehand with --request"),
+            ("yes value TOKEN", "a value with --secret"),
+        ] {
+            let e = Answers::read(&words(&[text])).unwrap_err();
+            assert!(e.contains(why) && e.contains(text), "{text}: {e}");
+        }
+        // The first that names what is asked for holds, and what none names has no answer. A yes to a host is for
+        // the ports it names, and a no to a host for every port of it.
+        let wanted = |text: &[&str]| read(&words(text)).unwrap().wanted;
+        let held_against = |answers: &[&str], asked: &[(&[&str], Option<bool>)]| {
+            let read = Answers::read(&words(answers)).unwrap();
+            for (asked, answer) in asked {
+                assert_eq!(read.says(&wanted(asked)), *answer, "{asked:?} under {answers:?}");
+            }
+        };
+        let (yes, no) = (Some(true), Some(false));
+        held_against(
+            &[
+                "yes host *.example.com",
+                "no host tracker.example.org",
+                "yes memory 4096",
+                "no processes",
+                "yes host one.example:8443",
+            ],
+            &[
+                (&["host", "api.example.com"], yes),
+                (&["host", "API.Example.com."], yes),
+                (&["host", "api.example.com:8443"], None),
+                (&["host", "example.com"], None),
+                (&["host", "tracker.example.org"], no),
+                (&["host", "tracker.example.org:22"], no),
+                (&["host", "one.example:8443"], yes),
+                (&["host", "one.example"], None),
+                (&["memory", "4096"], yes),
+                (&["memory", "4097"], None),
+                (&["processes", "300"], no),
+                (&["request", "GET api.example.com/x"], None),
+                (&["value", "TOKEN"], None),
+            ],
+        );
+        // Every host is every name, on the ports that are named with it. An address is given only by an answer
+        // that names it, and refused by one that refuses hosts.
+        held_against(
+            &["no host closed.example", "yes host 192.0.2.7:5432", "no host [2001:db8::1]", "yes host *", "no disk"],
+            &[
+                (&["host", "closed.example"], no),
+                (&["host", "closed.example:22"], no),
+                (&["host", "any.example"], yes),
+                (&["host", "any.example:22"], None),
+                (&["host", "192.0.2.7:5432"], yes),
+                (&["host", "192.0.2.7"], None),
+                (&["host", "192.0.2.8:5432"], None),
+                (&["host", "[2001:db8:0:0:0:0:0:1]:22"], no),
+                (&["host", "[2001:0DB8::2]"], None),
+                (&["disk", "100"], no),
+                (&["memory", "100"], None),
+            ],
+        );
+        held_against(
+            &["yes host *:22", "no host *.internal.example", "yes host *:*", "no"],
+            &[
+                (&["host", "git.example:22"], yes),
+                (&["host", "db.internal.example:5432"], no),
+                (&["host", "any.example:5432"], yes),
+                (&["host", "192.0.2.7:22"], no),
+                (&["request", "GET any.example/x"], no),
+            ],
+        );
+        held_against(
+            &["no host"],
+            &[(&["host", "any.example:22"], no), (&["host", "192.0.2.7"], no), (&["memory", "1"], None)],
+        );
+        assert!(
+            Answers::read(&[]).unwrap().is_empty() && Answers::default().says(&wanted(&["host", "a.example"])).is_none()
+        );
+
+        // In a box: the answer is acted on as a person's is, nothing is laid on the desk, and nobody is told.
+        let answers = Answers::read(&words(&["no host closed.example", "yes host *", "no disk"])).unwrap();
+        let dir = scratch("beforehand");
+        let desk = Desk::open(&dir).unwrap();
+        let listed = Listed::asking(Allow::default());
+        let said = Mutex::new(vec![]);
+        let notice = |text: &str| said.lock().unwrap().push(text.to_string());
+        let rules = Rules::read(&words(&["GET ruled.example/v1/*"])).unwrap();
+        let ruled = |host: &str| rules.names().iter().any(|under| under == host);
+        let memory = Mutex::new(1024u64);
+        let raise = |_: Bound, to: u64| {
+            *memory.lock().unwrap() = to;
+            Ok(())
+        };
+        let held = Held {
+            desk: &desk,
+            of_box: &dir,
+            name: "a",
+            command: "c0ffee00",
+            listed: &listed,
+            ruled: &ruled,
+            rules: &rules,
+            reads: true,
+            has: &|_: Bound| Some(*memory.lock().unwrap()),
+            raise: &raise,
+            offer: &|_: &str| None,
+            give: &|_: &str| None,
+            notice: &notice,
+            keep: &|_: &[String]| Ok(()),
+            answers: &answers,
+        };
+        let ask = |text: &[&str]| serve(&held, &words(text), &|| true);
+        let given = "given: open.example can be reached from this box for as long as its command runs";
+        assert_eq!(ask(&["host", "open.example", "--why", "it is needed"]), (0, given.to_string()));
+        let (code, text) = ask(&["host", "closed.example"]);
+        assert!(code == 1 && text.contains("closed.example stays closed") && text.contains("said so beforehand"), "{text}");
+        let (code, text) = ask(&["disk", "4096"]);
+        assert!(code == 1 && text.contains("said so beforehand"), "{text}");
+        // What is fixed is not given by any answer: this machine, and a host that is under rules.
+        let (code, text) = ask(&["host", "127.0.0.1:6379"]);
+        assert!(code == 1 && text.contains("a box does not ask for those"), "{text}");
+        let (code, text) = ask(&["host", "ruled.example"]);
+        assert!(code == 1 && text.contains("is not opened as a whole"), "{text}");
+        // A host that is tried: open for the next try where a yes was said, and left alone where a no was. Should
+        // one of them be laid on the desk all the same, it is not waited for long, and the desk shows it.
+        let began = Instant::now();
+        let briefly = || began.elapsed() < Duration::from_secs(2);
+        for place in ["tried.example", "tried.example", "closed.example", "closed.example:8443", "ruled.example:8443"] {
+            tried(&held, place, &briefly);
+        }
+        tried(&held, "localhost:8080", &briefly);
+        let on = |place: &str| listed.now().covers(&Allow::read(&words(&[place])).unwrap());
+        assert!(on("open.example") && on("tried.example") && !on("closed.example") && !on("closed.example:8443"));
+        assert!(!on("ruled.example:8443") && !on("localhost:8080"));
+        assert!(waiting(&dir).is_empty() && said.lock().unwrap().is_empty() && began.elapsed() < Duration::from_secs(2));
+        let lines: Vec<Value> = record::kept(&dir).iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let short: Vec<String> =
+            lines.iter().map(|line| format!("{} {} {} {}", line["for"], line["answer"], line["by"], line["n"])).collect();
+        let want = [
+            r#""host" "yes" "beforehand" null"#,
+            r#""host" "no" "beforehand" null"#,
+            r#""disk" "no" "beforehand" null"#,
+            r#""host" "no" "rule" null"#,
+            r#""host" "no" "rule" null"#,
+            r#""host" "yes" "beforehand" null"#,
+        ];
+        assert_eq!(short, want);
+        assert_eq!((lines[0]["why"].as_str(), lines[5]["tried"].as_bool()), (Some("it is needed"), Some(true)));
+        let told = record::told(&record::kept(&dir)[1]);
+        assert!(told.ends_with("asked for a way to closed.example: refused, as was said beforehand"), "{told}");
+
+        // No more than a hundred hosts are given to one command this way: two were, so ninety-eight more are.
+        for n in 3..=GIVEN_MOST + 1 {
+            let host = format!("h{n}.example");
+            match n % 2 {
+                0 => tried(&held, &host, &briefly),
+                _ => _ = ask(&["host", &host]),
+            }
+        }
+        assert!(on(&format!("h{GIVEN_MOST}.example")) && !on(&format!("h{}.example", GIVEN_MOST + 1)));
+        let (code, text) = ask(&["host", "one-more.example"]);
+        assert!(code == 1 && text.contains("was given 100 hosts by what was said beforehand"), "{text}");
+        assert!(waiting(&dir).is_empty() && began.elapsed() < Duration::from_secs(2));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn an_asking_waits_on_the_desk_for_a_yes_a_no_or_nobody() {
         let dir = scratch("desk");
         let desk = Desk::open(&dir).unwrap();
@@ -937,6 +1277,7 @@ mod tests {
             give: &give,
             notice: &notice,
             keep: &|_: &[String]| Ok(()),
+            answers: &Answers::default(),
         };
         let ask = |text: &[&str]| serve(&held, &words(text), &|| true);
         // What it has already, what is under rules, and what is not understood: nobody is asked.

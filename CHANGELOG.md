@@ -42,6 +42,18 @@ has been a repository of its own since 2026-12-28.
   opens it for the next try. Nobody in the box waits for it. So a program that knows nothing of asking, and one
   that asks for a name's address without a proxy, is seen out here while it runs and not only in the record
   afterwards.
+- `--answer ANSWER`, on `cardboard in`, `make` and `with`: an answer given beforehand, so that nobody is asked.
+  `yes host HOST` and `no host HOST`, with a host as `--allow` takes one or `*` for every host, answer a host
+  that is asked for or tried; `yes memory MB`, and so for processes, disk and cpus, gives up to so much; `no
+  host`, `no memory`, `no request` and `no value` refuse all of a kind, and `no` everything. The first that
+  names what is asked for holds, a command's own before the box's, and what none names is asked as before. A
+  yes to a host is for the ports it names, 80 and 443 where it names none; a no to a host is for every port of
+  it; `*` is every name, and an address is given only by a yes that names it. A hundred hosts at most are given
+  to one command this way. The record says `beforehand` for who decided. `box_run` and `box_start` of the MCP
+  server take `answers`.
+- A host that is written as one number, or with numbers to the eight or the sixteen, is no host, on a list of
+  hosts or in an answer: a resolver would read it as an address, and nothing would know it for the same host
+  as that address written with dots. An address with colons is kept in one spelling however it was written.
 - `cardboard answer NAME N always`: a yes that holds for the box. What was asked for, a host, a request or a
   higher limit, is added to what the box is entered with by every command from then on, as `cardboard with NAME`
   says. The use of a value is given to one command alone, and `always` is refused for it. `box_answer` of the MCP

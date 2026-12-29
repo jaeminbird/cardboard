@@ -117,6 +117,26 @@ impl Allow {
         self.0.iter().map(one).collect()
     }
 
+    /// Every host, by whatever name: on the two ports of the web, on one port, or with `*` on every port. This is
+    /// for what is said of hosts beforehand, in an answer. A list that a box is given takes no such thing.
+    pub fn every(port: Option<&str>) -> Result<Allow, String> {
+        let ports = match port {
+            None => Ports::Web,
+            Some("*") => Ports::Any,
+            Some(port) => Ports::One(port.parse().ok().filter(|port| *port > 0).ok_or(format!("`{port}` is not a port"))?),
+        };
+        Ok(Allow(vec![("*".to_string(), ports)]))
+    }
+
+    /// The same hosts, each on every port where no port was named for it.
+    pub fn whole(&self) -> Allow {
+        let whole = |(host, ports): &(String, Ports)| match ports {
+            Ports::Web => (host.clone(), Ports::Any),
+            named => (host.clone(), named.clone()),
+        };
+        Allow(self.0.iter().map(whole).collect())
+    }
+
     /// Whether everything another list names is on this one already.
     pub fn covers(&self, other: &Allow) -> bool {
         other.0.iter().all(|(host, ports)| match ports {
@@ -237,7 +257,21 @@ pub(super) fn split(word: &str) -> Option<(String, Option<&str>)> {
             _ => (word, ""),
         },
     };
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let mut host = host.trim_end_matches('.').to_ascii_lowercase();
+    // An address with colons is kept as it is written out, however it was written: one address, one text.
+    if let Ok(address) = host.parse::<std::net::Ipv6Addr>() {
+        host = address.to_string();
+    }
+    // What ends in a number is an address, and is one only as four numbers with dots between them. A resolver
+    // reads other spellings of an address too, one number or eight or sixteen to the digit, and nothing here
+    // would know two of them for the same host.
+    let last = host.rsplit('.').next().unwrap_or_default();
+    let digits =
+        |text: &str, sixteen: bool| text.bytes().all(|b| if sixteen { b.is_ascii_hexdigit() } else { b.is_ascii_digit() });
+    let number = !last.is_empty() && (digits(last, false) || last.strip_prefix("0x").is_some_and(|rest| digits(rest, true)));
+    if number && !host.contains(':') && host.parse::<Ipv4Addr>().is_err() {
+        return None;
+    }
     (!host.is_empty()).then_some((host, (!port.is_empty()).then_some(port)))
 }
 
