@@ -254,6 +254,12 @@ pub fn record(name: &str) -> Result<Vec<String>, String> {
     Ok(record::kept(&found(name)?.dir))
 }
 
+/// The names of the boxes that begin with these letters.
+pub fn beginning(letters: &str) -> Vec<String> {
+    let boxes = store::home().map(|home| store::folders(&home.join("boxes"))).unwrap_or_default();
+    boxes.into_iter().filter(|name| name.starts_with(letters)).collect()
+}
+
 /// The boxes that are up, by name.
 pub fn all() -> Result<Vec<Found>, String> {
     let dir = store::home()?.join("boxes");

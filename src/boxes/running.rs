@@ -11,6 +11,8 @@ pub struct Room {
     pub cpus: Option<f64>,
     /// How many megabytes the box may hold on disk, when that is limited.
     pub disk_mb: Option<u64>,
+    /// How many seconds a command may take, when that is limited.
+    pub seconds: Option<u64>,
     pub network: bool,
     pub allow: Option<Allow>,
     /// Values the command is to use and never to hold.
@@ -29,7 +31,12 @@ pub struct Room {
     /// What an answer that is to hold for the box is held against before it is kept: whether a command can be
     /// entered with the options the box would then have.
     pub fits: Option<Fits>,
+    /// The box is taken apart as soon as the command is over, and nothing is taken out of it.
+    pub passing: bool,
 }
+
+/// How a command ends that took longer than it may, whatever it ended with itself: as `timeout` has it.
+const OVER_TIME: i32 = 124;
 
 /// The list of hosts a command may reach, with the hosts of its values and of its rules on it: a value is put in,
 /// and a request held against its rules, on the way to its host, so the way has to lead through this program.
@@ -521,16 +528,23 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         asked: held.is_some().then_some(&answers),
         tried: held.is_some().then_some(&tries),
         gently: true,
+        seconds: room.seconds,
+        passing: room.passing,
         each: Some(&each),
     };
     let done = sandbox::stay(&cg, &place, &dir, &means, command);
     let line = match &done {
         Ok(done) => {
-            let over = [("memory", done.over_memory), ("processes", done.over_processes), ("disk", done.over_disk)];
+            let over = [
+                ("memory", done.over_memory),
+                ("processes", done.over_processes),
+                ("disk", done.over_disk),
+                ("time", done.over_time),
+            ];
             let over: Vec<&str> = over.into_iter().filter(|(_, went)| *went).map(|(what, _)| what).collect();
             let counted = &done.counted;
             json!({
-                "code": done.code,
+                "code": if done.over_time { OVER_TIME } else { done.code },
                 "cpu_seconds": done.cpu_ms as f64 / 1000.0,
                 "memory_mb": done.memory_mb,
                 "over": over,
@@ -561,6 +575,10 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     }
     for line in &done.told {
         eprintln!("{name}: {line}");
+    }
+    if let Some(seconds) = room.seconds.filter(|_| done.over_time) {
+        eprintln!("{name} went over its {}", crate::count::of(seconds as usize, "second"));
+        return Ok(OVER_TIME);
     }
     Ok(done.code)
 }

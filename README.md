@@ -67,6 +67,8 @@ $ cardboard drop fix                                     # the box is gone, and 
   any mark, and `cardboard fork` starts a second box on the same layers.
 - **Set up once.** `cardboard image add NAME --from-box BOX` makes what was installed in one box an image for
   every other, and an agent that was installed for one box is there at once for the next.
+- **A throwaway box in one line.** `cardboard run --image python:3.13 --of . -- pytest` puts a box up, runs the
+  command and leaves nothing. With `--take`, what it changed lands in your folder if it succeeded, and only then.
 - **Root inside, not outside.** The agent installs with apt, apk or dnf as root in its box. On your machine
   that command is still you.
 - **A network that is closed until you open it.** All of it, the hosts you name, or single requests. A token
@@ -195,6 +197,7 @@ password, or from a folder or archive with `cardboard image add NAME --from DIR`
 |---|---|
 | Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image list`, `image drop` |
 | Put a box up and take it apart | `cardboard make`, `cardboard list`, `cardboard drop` |
+| Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |
 | Run in a box | `cardboard in`, and `cardboard start`, `said`, `stop` and `port` for what is not waited for |
 | Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history` |
 | See and take a box's work | `cardboard changed`, `diff`, `take` |

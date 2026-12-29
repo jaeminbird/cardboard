@@ -253,6 +253,8 @@ pub struct Stayed {
     pub over_processes: bool,
     /// It was stopped for holding more on disk than it may.
     pub over_disk: bool,
+    /// It was told to end for taking longer than it may.
+    pub over_time: bool,
     /// The hosts and ports it asked for that were not on its list, each once.
     pub refused: Vec<String>,
     /// What became of the values it was to use and not to hold: which went into how many requests to which host.
@@ -333,6 +335,10 @@ pub struct Means<'a> {
     /// A stop that is sent to this program (Ctrl-C, `kill`, a terminal that goes) is passed on to the command,
     /// which then has ten seconds to end by itself.
     pub gently: bool,
+    /// How many seconds the command may take, when that is limited. It is told to end then, as by a stop.
+    pub seconds: Option<u64>,
+    /// Nobody uses what the sandbox wrote once its command is over, so that it is ended and not waited for.
+    pub passing: bool,
     /// Who is told of each request to a host whose requests are read: a host a value is for, or one under rules.
     pub each: Option<&'a std::sync::Arc<secret::Each>>,
 }
@@ -382,6 +388,16 @@ fn answer(ask: &Path, asked: &Asked, over: &calls::Over) -> Result<(), String> {
 
 /// The address at which a sandbox with a network finds a resolver: pasta passes questions on to this machine's.
 const RESOLVER: &str = "169.254.1.1";
+
+/// Sends a signal to the command of a sandbox, by its number where that is known already. Whether it was sent.
+fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signal: libc::c_int) -> bool {
+    let command = match started.load(Ordering::Relaxed) {
+        0 => join::command_process(&group.0),
+        pid => Ok(pid),
+    };
+    // SAFETY: a signal to a process of this user's own, by its number.
+    command.is_ok_and(|pid| unsafe { libc::kill(pid as libc::pid_t, signal) } == 0)
+}
 
 /// Puts pasta in front of a sandbox.
 fn pasta(inner: &Command) -> Result<Command, String> {
@@ -634,7 +650,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         }
     };
     let (proxy, theirs) = proxied.unzip();
-    let over_disk = AtomicBool::new(false);
+    let (over_disk, over_time) = (AtomicBool::new(false), AtomicBool::new(false));
     let ended = AtomicBool::new(false);
     let (woken, mut wake) = match (alone || means.asked.is_some()).then(std::io::pipe).and_then(Result::ok) {
         Some((woken, wake)) => (Some(woken), Some(wake)),
@@ -645,6 +661,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let handed = std::sync::atomic::AtomicUsize::new(0);
     let status = std::thread::scope(|scope| {
         let (done, wait) = std::sync::mpsc::channel::<()>();
+        let (in_time, late) = std::sync::mpsc::channel::<()>();
         if let Some(asked) = means.asked {
             let (ask, over) = (&ask, &over);
             scope.spawn(move || {
@@ -680,18 +697,24 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 if hears.read(&mut word).unwrap_or(0) != 1 || word[0] != b's' || ended.load(Ordering::Relaxed) {
                     return;
                 }
-                let signal = STOPPED_BY.load(Ordering::Relaxed);
-                let command = match started.load(Ordering::Relaxed) {
-                    0 => join::command_process(&group.0),
-                    pid => Ok(pid),
-                };
-                // SAFETY: a signal to a process of this user's own, by its number.
-                let passed = command.is_ok_and(|pid| unsafe { libc::kill(pid as libc::pid_t, signal) } == 0);
+                let passed = tell(group, started, STOPPED_BY.load(Ordering::Relaxed));
                 let mut wait = [libc::pollfd { fd: hears.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
                 // SAFETY: one entry, as said.
                 let came = passed && unsafe { libc::poll(wait.as_mut_ptr(), 1, TO_END) } > 0;
                 if !(came && hears.read(&mut word).unwrap_or(0) == 1 && word[0] == b'e') {
                     let _ = group.put("cgroup.kill", "1");
+                }
+            });
+        }
+        if let Some(seconds) = means.seconds {
+            let (group, started, over_time) = (&group, &started, &over_time);
+            scope.spawn(move || {
+                let runs_on = |most: Duration| late.recv_timeout(most) == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+                if runs_on(Duration::from_secs(seconds)) {
+                    over_time.store(true, Ordering::Relaxed);
+                    if !tell(group, started, libc::SIGTERM) || runs_on(Duration::from_millis(TO_END as u64)) {
+                        let _ = group.put("cgroup.kill", "1");
+                    }
                 }
             });
         }
@@ -769,6 +792,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         });
         drop(terminal);
         let _ = done.send(());
+        let _ = in_time.send(());
         ended.store(true, Ordering::Relaxed);
         if let Some(allow) = means.allow {
             allow.over();
@@ -787,23 +811,28 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     }
     drop(told);
     drop(noted);
-    for beside in ["work/work", "home-work/work"] {
+    for beside in ["work/work", "home-work/work", "system/work/work"] {
         let _ = fs::set_permissions(keep.join(beside), fs::Permissions::from_mode(0o700));
     }
     let status = status.map_err(|e| format!("{}: {e}", if alone { "starting the command" } else { "bwrap" }))?;
     let (allowed, refused) = proxy.map(proxy::Proxy::end).unwrap_or_default();
-    Ok(Stayed {
+    let stayed = Stayed {
         code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
         over_memory: group.count("memory.events", "oom_kill ") > 0,
         over_processes: group.count("pids.events", "max ") > 0,
         over_disk: over_disk.load(Ordering::Relaxed),
+        over_time: over_time.load(Ordering::Relaxed),
         allowed,
         refused,
         told: secure.as_ref().map(|secure| secure.told()).unwrap_or_default(),
         counted: secure.map(|secure| secure.counted()).unwrap_or_default(),
         cpu_ms: group.count("cpu.stat", "usage_usec ") / 1000,
         memory_mb: group.get("memory.peak").trim().parse::<u64>().ok().map(|bytes| bytes >> 20),
-    })
+    };
+    if means.passing {
+        group.let_go();
+    }
+    Ok(stayed)
 }
 
 /// What these files and folders take on disk, in bytes.

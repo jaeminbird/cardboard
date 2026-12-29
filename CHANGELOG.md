@@ -188,6 +188,9 @@ has been a repository of its own since 2026-12-28.
   it writes nowhere.
 - A command that joins a box in the moment the box's own command starts waits until that one runs, always. It could
   take a process that was becoming another program for one that had, and then ran with no way out.
+- `cardboard run [--take] [OPTIONS] -- COMMAND`: one command in a box that is put up for it and taken apart after it.
+  With `--take`, what it changed is written into the folder when it ended with 0, and nothing when it did not.
+- `--seconds N`: how long a command may take. It is told to end then, has ten seconds to, and `cardboard` ends with 124.
 - A command in a box starts and ends in a fifth of the time it took. cardboard asks the user's systemd for a cgroup
   over its socket, where it started `systemd-run` and was then started again by it, and it starts bubblewrap to
   learn its version once and not with every command. Where the socket gives no answer, `systemd-run` is used.

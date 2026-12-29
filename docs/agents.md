@@ -86,6 +86,23 @@ $ cardboard make fix --image with-gcc --of ~/code/app
   box, and a fork of a box has them.
 - **It stays on this machine.** An image made this way is not written out as an archive and not sent to a registry.
 
+## One command, and nothing left
+
+```console
+$ cardboard run --image python:3.13 --of ~/code/app -- pytest
+$ cardboard run --take --of ~/code/app --seconds 600 --allow registry.npmjs.org -- npm update
+taken out of run-1798552211804-4711 into /home/me/code/app: 2 files written, 0 deleted
+```
+
+`cardboard run` puts a box up for one command, runs it, ends with its exit code and takes the box apart. It takes
+every option of `cardboard make`, and what the command writes to its output is all that is written there.
+
+- **`--take` is all or nothing.** What the command changed is written into the folder when it ended with 0. When it
+  failed, was stopped or went over a limit, the folder is as it was. Where a change can't be written, because the
+  folder has something else in its place, the box's work is kept in a box of its own and you are told which.
+- **`--seconds N`** ends a command that takes longer: it is told to end, has ten seconds to, and `cardboard` ends
+  with 124. A box can be entered with it too, as with any other limit.
+
 ## What a box is entered with
 
 A box is put up with any option of `cardboard in`, and is then entered with it by every command: the hosts it may

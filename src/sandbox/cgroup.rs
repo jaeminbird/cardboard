@@ -448,6 +448,19 @@ impl Cgroup {
     }
 }
 
+impl Cgroup {
+    /// Ends what is left in it and leaves the rest to systemd, which clears a scope away once nothing is in it: for a
+    /// sandbox whose files nobody uses again, so that the kernel's taking down of its mounts is waited for by nobody.
+    pub(super) fn let_go(self) {
+        if !real(&self.0) {
+            return;
+        }
+        let _ = self.put("cgroup.kill", "1");
+        let _ = fs::remove_dir(&self.0);
+        std::mem::forget(self);
+    }
+}
+
 /// How long the end of a sandbox is waited for before its cgroup is given up and left behind.
 const LAST: Duration = Duration::from_secs(60);
 

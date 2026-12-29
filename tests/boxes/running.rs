@@ -580,3 +580,85 @@ fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
     assert!(!dir.join("data/cardboard/boxes/c").exists());
     assert_eq!(said(&["drop", "a"]).1, Some(0));
 }
+
+#[test]
+fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
+    let dir = base("once");
+    let repo = dir.join("repo");
+    let folder = repo.to_str().unwrap();
+    let run = |words: &[&str]| cardboard(&dir, &[&["run"][..], words].concat());
+    let left = || {
+        let boxes = fs::read_dir(dir.join("data/cardboard/boxes")).into_iter().flatten().count();
+        let layers = fs::read_dir(dir.join("data/cardboard/layers")).into_iter().flatten().count();
+        (boxes, layers)
+    };
+    // What the command writes to its output is all there is on it, and its exit code is the program's.
+    let o = run(&["--of", folder, "--", "sh", "-c", "cat said; echo aside >&2; echo new > made; exit 7"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str(), o.status.code()), ("from the folder\n", "aside\n", Some(7)));
+    assert!(!repo.join("made").exists());
+    assert_eq!(left(), (0, 0));
+
+    // With --take the folder gets all of it when the command ended well, and nothing when it did not.
+    let change = "rm said; echo new > made";
+    let o = run(&["--take", "--of", folder, "--", "sh", "-c", &format!("{change}; exit 1")]);
+    assert!(o.status.code() == Some(1) && err(&o).contains("nothing was written into the folder"), "{}", err(&o));
+    assert!(repo.join("said").exists() && !repo.join("made").exists());
+    let o = run(&["--take", "--of", folder, "--", "sh", "-c", change]);
+    assert!(
+        o.status.code() == Some(0) && err(&o).contains("1 file written, 1 deleted") && out(&o).is_empty(),
+        "{}",
+        err(&o)
+    );
+    assert!(!repo.join("said").exists() && fs::read_to_string(repo.join("made")).unwrap() == "new\n");
+    // Where it can't be written, nothing is lost.
+    let closed = |mode: &str| assert!(Command::new("chmod").args([mode, folder]).status().unwrap().success());
+    closed("555");
+    let o = run(&["--take", "--of", folder, "--", "sh", "-c", "chmod u+w . && echo x > more"]);
+    closed("755");
+    assert!(o.status.code() == Some(4) && !repo.join("more").exists(), "{:?} {}", o.status.code(), err(&o));
+    let kept = err(&o).split("`cardboard take ").nth(1).unwrap().split('`').next().unwrap().to_string();
+    assert!(cardboard(&dir, &["take", &kept]).status.success());
+    assert_eq!(fs::read_to_string(repo.join("more")).unwrap(), "x\n");
+    assert!(cardboard(&dir, &["drop", &kept]).status.success());
+    assert_eq!(left(), (0, 0));
+
+    // A command that takes too long is told to end, and what it ends with then does not count as having ended well.
+    let began = std::time::Instant::now();
+    let slow = "trap 'echo told; exit 0' TERM; echo late > late; sleep 30 & wait";
+    let o = run(&["--take", "--seconds", "1", "--of", folder, "--", "sh", "-c", slow]);
+    assert!(began.elapsed().as_secs() < 8, "{:?}", began.elapsed());
+    assert_eq!((out(&o).as_str(), o.status.code()), ("told\n", Some(124)));
+    assert!(err(&o).contains(" went over its 1 second\n") && !repo.join("late").exists(), "{}", err(&o));
+    // The same in a box that stays, where the record says so. One that ends in time is not kept waiting.
+    assert!(cardboard(&dir, &["make", "a", "--seconds", "1"]).status.success());
+    assert_eq!(inside(&dir, "a", &[], &["sleep", "30"]).1, Some(124));
+    assert_eq!(inside(&dir, "a", &["--seconds", "30"], &["echo", "soon"]), ("soon".to_string(), Some(0)));
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    assert!(record.contains("ended with 124") && record.contains("stopped for going over its time"), "{record}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+
+    // What a program that was killed left behind goes with the next run, and what is there of others stays.
+    let long = &mut Command::new(&built().0);
+    long.args(["run", "--", "sleep", "60"]).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut killed = long.spawn().unwrap();
+    until("the box to be up", || {
+        let boxes = fs::read_dir(dir.join("data/cardboard/boxes")).into_iter().flatten().flatten();
+        boxes.into_iter().any(|one| one.path().join("cgroup").exists())
+    });
+    assert_eq!(run(&["--", "true"]).status.code(), Some(0));
+    assert_eq!(left().0, 1, "a box whose program runs is not another's to take apart");
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    assert_eq!(run(&["--", "true"]).status.code(), Some(0));
+    assert_eq!(left(), (0, 0));
+
+    for (words, why) in [
+        (&["--take", "--", "true"][..], "name that with --of"),
+        (&["a", "--", "true"], "put `--` before the command"),
+        (&["--"], "no command after `--`"),
+        (&["--seconds", "0", "--", "true"], "give a whole number above 0"),
+    ] {
+        let o = run(words);
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{words:?}: {}", err(&o));
+    }
+}

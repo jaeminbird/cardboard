@@ -103,7 +103,7 @@ pub fn held(folder: &Path) -> Result<Option<fs::File>, String> {
 
 /// Deletes a folder that may hold what its owner gave no write bit, and what an overlay left unreadable.
 pub fn remove(dir: &Path) {
-    if fs::remove_dir_all(dir).is_err() {
+    if fs::remove_dir_all(dir).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound || dir.symlink_metadata().is_ok()) {
         let _ = std::process::Command::new("chmod").args(["-R", "u+rwX", "--"]).arg(dir).output();
         let _ = fs::remove_dir_all(dir);
     }
