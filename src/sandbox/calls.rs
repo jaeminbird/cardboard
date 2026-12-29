@@ -225,6 +225,12 @@ fn answered(waits: Waits, pid: u32, number: i32, args: &[u64; 6], held: &Held) -
 /// as a process that is not there, which is what a sandbox with a namespace for processes would be told.
 fn ours(pid: u64, held: &Held) -> Result<Outcome, i32> {
     let pid = pid as u32 as i32;
+    // Never this program itself, in whatever role: a warden over another command of the box is this program, and
+    // so is whoever holds the box. A command with no warden of its own is not told apart from them otherwise.
+    let this = std::env::current_exe().ok();
+    if this.is_some() && fs::read_link(format!("/proc/{pid}/exe")).ok() == this {
+        return Err(libc::ESRCH);
+    }
     // With a warden over the command, the command's processes are those below the warden, and nothing else is:
     // not the warden, whose limits would otherwise be the command's to lower until the kernel ends it, and not
     // what another command of the box started, which this one can't signal either.
