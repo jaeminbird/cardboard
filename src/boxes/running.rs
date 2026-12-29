@@ -207,7 +207,7 @@ pub(super) fn running_already(name: &str) -> String {
 const CALLED: &str = "CARDBOARD_CALLED";
 
 /// A file of a command that was started under a name of its own: what it `said`, the `pid` of the program that runs it,
-/// `up`, which says so once it runs beside others, and `lock`, which whoever starts it holds meanwhile.
+/// `up`, which holds something until it runs beside others, and `lock`, which whoever starts it holds meanwhile.
 fn of_called(dir: &Path, called: &str, file: &str) -> PathBuf {
     dir.join("called").join(format!("{called}.{file}"))
 }
@@ -244,7 +244,7 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
         if runs_called(&found.dir, called).is_some() {
             return Err(format!("{name} runs a command called {called} already: `cardboard stop {name} {called}` ends it"));
         }
-        fs::write(of_called(&found.dir, called, "up"), "").map_err(|e| format!("{called}: {e}"))?;
+        fs::write(of_called(&found.dir, called, "up"), "not yet").map_err(|e| format!("{called}: {e}"))?;
     } else if runs(&found.dir).is_some() {
         return Err(running_already(name));
     }
@@ -276,7 +276,7 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
         unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
         return Err(format!("{}: {e}", found.dir.display()));
     }
-    let joins = || called.is_some_and(|called| fs::read(of_called(&found.dir, called, "up")).is_ok_and(|up| !up.is_empty()));
+    let joins = || called.is_some_and(|called| fs::read(of_called(&found.dir, called, "up")).is_ok_and(|up| up.is_empty()));
     let held_by_it = || fs::read_to_string(found.dir.join("pid")).is_ok_and(|pid| pid.trim() == its);
     loop {
         let up = joins();
@@ -463,11 +463,11 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             if std::env::var_os(STARTED).is_some() {
                 return Err(running_already(name));
             }
-            let begun = begins(&dir, name, room, None, command, true, false)?;
             let up = std::env::var(CALLED)
                 .ok()
                 .map(|called| fs::OpenOptions::new().write(true).open(of_called(&dir, &called, "up")));
             let up = up.transpose().map_err(|e| format!("{name}: {e}"))?;
+            let begun = begins(&dir, name, room, None, command, true, false)?;
             let start = made.start();
             let joined = match alone {
                 false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command, room.seconds, up),

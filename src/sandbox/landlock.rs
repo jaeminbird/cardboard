@@ -557,8 +557,8 @@ pub fn join(
         }
     }
     noted(&ours);
-    if let Some(mut up) = up {
-        let _ = std::io::Write::write_all(&mut up, b"up");
+    if let Some(up) = up {
+        let _ = up.set_len(0);
     }
     match proxy::take(&ours) {
         Ok(listener) => {

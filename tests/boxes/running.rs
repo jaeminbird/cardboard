@@ -1071,6 +1071,14 @@ fn several_commands_are_started_in_one_box_under_names_of_their_own() {
         assert_eq!(started("brief", "echo no; exit 7"), ("no".to_string(), Some(7)));
         let (text, code) = all(&["start", name, "--called", "lost", "--", "no-such-program"]);
         assert!(code == Some(127) && text.contains("no-such-program"), "{code:?}: {text}");
+        // What a shell had started is given its time too, once the shell itself is over.
+        let ends_slowly = "import signal, time, sys\ndef end(*_):\n    time.sleep(0.8); print('closed', flush=True); sys.exit()\n\
+                           signal.signal(signal.SIGTERM, end)\nprint('open', flush=True)\ntime.sleep(300)";
+        let line = format!("python3 -c \"{ends_slowly}\"; echo over");
+        assert_eq!(started("slow", &line).1, Some(0));
+        until("it to be open", || all(&["said", name, "slow"]).0 == "open");
+        assert_eq!(all(&["stop", name, "slow"]).1, Some(0));
+        assert!(all(&["said", name, "slow"]).0.contains("closed"), "{}", all(&["said", name, "slow"]).0);
         // Of two that are started at once under one name, one runs.
         let both = std::thread::scope(|at_once| {
             let one = || at_once.spawn(|| started("twin", "sleep 300").1);

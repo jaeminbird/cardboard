@@ -333,9 +333,9 @@ pub fn join(
         }
     };
     time(child.id(), seconds);
-    if let Some(mut up) = up.as_ref() {
+    if let Some(up) = &up {
         JOINED.store(-(child.id() as i32), Ordering::Relaxed);
-        let _ = std::io::Write::write_all(&mut up, b"up");
+        let _ = up.set_len(0);
     }
     let handler = pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
     // SAFETY: the handler only sends a signal to a process by its number.
@@ -353,6 +353,15 @@ pub fn join(
             status => break status,
         }
     };
+    if up.is_some() {
+        let told = || STOPS.load(Ordering::Relaxed) > 0 || OVER_TIME.load(Ordering::Relaxed);
+        let (began, most) = (Instant::now(), Duration::from_millis(super::TO_END as u64));
+        // SAFETY: asks whether anything is left in the group that this process's own child began.
+        let left = || unsafe { libc::kill(-(child.id() as libc::pid_t), 0) } == 0;
+        while told() && STOPS.load(Ordering::Relaxed) < 2 && left() && began.elapsed() < most {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     let over_time = timed();
     if up.is_some() {
         // SAFETY: a signal to the group that this process's own child began, which is its number until the last of it ends.
