@@ -19,6 +19,7 @@ src/boxes/asked.rs     what a box asks for and how it is answered, from this sid
 src/together.rs    several layers written out as the one layer that reads the same, for a box with many marks
 src/changed.rs     what a box changed: layers read as an overlay reads them, the files that differ, a patch,
                    and the same written into a folder
+src/changed/git.rs what of a box's work is git's: taken, left out, kept as the folder has it, or refused
 src/mcp.rs         `cardboard mcp`: the commands as tools, in both eras of the Model Context Protocol
 src/asking.rs      asking from inside: what a box asks for, the desk it waits on, the answer and what it changes
 src/image.rs       images: taken in from a folder or an archive, or fetched; the parts kept by checksum, what a
@@ -37,7 +38,8 @@ src/sandbox/bwrap.rs   the bubblewrap command line, the bubblewrap that is used 
 src/sandbox/inside.rs  the first program in a sandbox, which is this program: who the command is, the filter, exec
 src/sandbox/filter.rs  the filter on calls, written out as BPF for x86-64, ARM64 and 32-bit x86
 src/sandbox/places.rs  every place a box mounts something, made real in the box's top before a command
-src/sandbox/cgroup.rs  the limits, in a cgroup of the user's systemd, and a folder that stands in where no cgroup is
+src/sandbox/cgroup.rs  the limits, in a cgroup of the user's systemd, and what a box uses
+src/sandbox/cgroup/stand.rs  the folder that stands in where no cgroup is: what is the box's, its limits, its end
 src/sandbox/scope.rs   asking the user's systemd for that cgroup, over its socket
 src/sandbox/proxy.rs   the list of hosts, for programs that ask a proxy
 src/sandbox/direct.rs  the list of hosts, for programs that do not: names answered inside, sockets held outside
