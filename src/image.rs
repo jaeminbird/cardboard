@@ -96,6 +96,14 @@ pub fn home(name: &str) -> Result<Vec<PathBuf>, String> {
     }
 }
 
+/// The folders of the store that an image is made of, without those of the image it lies over.
+pub fn made_of(image: &Image) -> Result<Vec<PathBuf>, String> {
+    let layers = store::home()?.join("layers");
+    let parts = image.parts.iter().map(|hex| part(hex)).collect::<Result<Vec<_>, _>>()?;
+    let sealed = image.sealed.iter().map(|id| layers.join(id));
+    Ok([at(&image.name)?].into_iter().chain(parts).chain(sealed).collect())
+}
+
 /// What the layers of the box that an image was made of hold of one part of a box.
 fn of_the_box(image: &Image, part: &str) -> Result<Vec<PathBuf>, String> {
     let layers = store::home()?.join("layers");
