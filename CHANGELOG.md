@@ -177,6 +177,8 @@ has been a repository of its own since 2026-12-28.
   comes from and no other host. Another agent is described by a file, which `--agent FILE` takes.
 - What `--agent` installed is kept as an image, and the next box for the same agent has it at once. `--fresh`
   installs it anew. Nothing of yours, no folder and no variable, is in the box while an agent is installed.
+- A file that describes an agent can go on from another with `"on"`: from `claude`, or from a file beside it. A
+  project checks one in, and everybody who works on it has the same box with `cardboard make NAME --agent FILE`.
 - `cardboard image add NAME --from-box BOX [--with-home]`: an image of what a box's system holds, which stands on
   the layers the box sealed. Nothing is copied. The box's work is not in it, and its home folder only when asked.
 - `cardboard make` takes every option of `cardboard in`, and the box is then entered with them by every command:

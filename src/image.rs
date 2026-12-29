@@ -144,11 +144,19 @@ pub fn installed(how: &str) -> Result<Option<Image>, String> {
     Ok(all()?.into_iter().filter(same).max_by_key(|image| image.agent.as_ref().map(|agent| agent.when)))
 }
 
-/// Removes the images in which an agent was installed in the same way before, but for those something stands on.
+/// Removes the images in which an agent was installed in the same way before, and what was installed over those,
+/// which is over the later one from now on. Those that a box stands on stay.
 pub fn supersedes(agent: &Installed) -> Result<(), String> {
-    for image in all()? {
-        if image.agent.is_some_and(|other| other.how == agent.how && other.when < agent.when) {
-            let _ = drop(&image.name);
+    fn with_what_is_over_it(name: &str, images: &[Image]) {
+        for over in images.iter().filter(|image| image.agent.is_some() && image.over.as_deref() == Some(name)) {
+            with_what_is_over_it(&over.name, images);
+        }
+        let _ = drop(name);
+    }
+    let images = all()?;
+    for image in &images {
+        if image.agent.as_ref().is_some_and(|other| other.how == agent.how && other.when < agent.when) {
+            with_what_is_over_it(&image.name, &images);
         }
     }
     Ok(())

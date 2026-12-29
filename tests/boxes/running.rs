@@ -556,6 +556,27 @@ fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
     }
     assert!(!said(&["list"]).0.contains("installing-"), "{}", said(&["list"]).0);
     assert_eq!(said(&["drop", "one", "two"]).1, Some(0));
+    // A file that goes on from another: what the other installs is there already, and what this one adds is an image
+    // of its own over that.
+    let more = dir.join("more.json");
+    let described = r#"{"on": "helper.json", "with": ["--env", "MORE=2"], "steps": [
+        {"what": "a compiler", "as_root": true, "run": ["/bin/probe", "write", "/usr/bin/gcc", "gcc"]}]}"#;
+    fs::write(&more, described).unwrap();
+    let (text, code) = said(&["make", "both", "--agent", more.to_str().unwrap()]);
+    assert!(code == Some(0) && text.contains("both: helper as it was installed on"), "{text}");
+    assert!(text.contains("both: a compiler") && text.contains("cardboard in both -- helper"), "{text}");
+    let both = |words: &[&str]| inside(&dir, "both", &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert_eq!((both(&["read", "/usr/bin/helper"]), both(&["read", "/usr/bin/gcc"])), ("at once".into(), "gcc".into()));
+    assert_eq!((both(&["env", "AGENT"]), both(&["env", "MORE"])), ("helper".into(), "2".into()));
+    assert_eq!(both(&["read", "/home/user/settings"]), "as the user");
+    let (text, _) = said(&["make", "again", "--agent", more.to_str().unwrap()]);
+    assert!(text.contains("again: more as it was installed on") && !text.contains("a compiler"), "{text}");
+    assert_eq!(said(&["drop", "both", "again"]).1, Some(0));
+    let kept = || said(&["image", "list"]).0.lines().filter(|line| line.contains("from the agent")).count();
+    let before = kept();
+    assert_eq!(said(&["make", "both", "--agent", more.to_str().unwrap(), "--fresh"]).1, Some(0));
+    assert_eq!(kept(), before, "both were installed anew, and both of before are gone: {}", said(&["image", "list"]).0);
+    assert_eq!(said(&["drop", "both"]).1, Some(0));
     // What can't be is said before anything is installed.
     let (text, code) = said(&["make", "c", "--agent", file, "--fresh", "--of", "/no/such/folder"]);
     assert!(code == Some(4) && text.contains("--of /no/such/folder") && !text.contains("the helper itself"), "{text}");

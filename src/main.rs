@@ -369,7 +369,7 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
         with.extend(author(folder)?);
     }
     let (flags, boundary) = ((same_path, frozen), boundary.map(String::as_str));
-    let Some((called, agent)) = agent else {
+    let Some(agent) = agent else {
         if fresh {
             return Err("--fresh installs an agent anew: name it with --agent".into());
         }
@@ -378,31 +378,39 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
         return Ok(PutUp { name: name.clone(), then: String::new(), take });
     };
     let with = kept(&[agent.with.clone(), with].concat(), how)?;
-    let steps = agent.steps.iter().map(|step| {
-        let mut words: Vec<String> = step.from.iter().flat_map(|host| ["--allow".to_string(), host.clone()]).collect();
-        words.extend(step.as_root.then(|| "--as-root".to_string()));
-        let mut read = Entered::default();
-        entered(&mut read, &words).and_then(|()| room(read)).map(|room| (step, room))
-    });
-    let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {called}: {why}"))?;
+    let mut lots = vec![];
+    for lot in agent.lots.iter().filter(|lot| !lot.steps.is_empty()) {
+        let steps = lot.steps.iter().map(|step| {
+            let mut words: Vec<String> = step.from.iter().flat_map(|host| ["--allow".to_string(), host.clone()]).collect();
+            words.extend(step.as_root.then(|| "--as-root".to_string()));
+            let mut read = Entered::default();
+            entered(&mut read, &words).and_then(|()| room(read)).map(|room| (step, room))
+        });
+        let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {}: {why}", lot.called))?;
+        lots.push((lot, steps));
+    }
     let base = image.map_or(agent.image.as_str(), String::as_str);
     boxes::askable(name, Some(base), folder, flags, boundary, &with)?;
     if image.is_none() && image::of_somebody(base) {
         return Err(format!(
-            "--agent {called}: it names your image {base}, which has the home folder of a box in it. A file does not say \
-             that: name the image yourself, with --image {base}"
+            "--agent: it names your image {base}, which has the home folder of a box in it. A file does not say that: \
+             name the image yourself, with --image {base}"
         ));
     }
-    if steps.is_empty() {
-        boxes::make(name, Some(base), folder, flags, boundary, &with)?;
-    } else {
-        let how = serde_json::json!({"image": base, "steps": agent.steps}).to_string();
+    let (mut on, mut standing, mut installed) = (base.to_string(), vec![], vec![]);
+    for (lot, steps) in &lots {
+        let how = serde_json::json!({"image": on, "steps": lot.steps}).to_string();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        let installed = image::Installed { called, how, when: now.as_millis() as u64 };
-        let (on, standing) = with_agent(name, base, &installed, &steps, fresh)?;
-        boxes::make(name, Some(&on), folder, flags, boundary, &with)?;
-        drop(standing);
-        image::supersedes(&installed)?;
+        let agent = image::Installed { called: lot.called.clone(), how, when: now.as_millis() as u64 };
+        let (image, held) = with_agent(name, &on, &agent, steps, fresh)?;
+        on = image;
+        standing.push(held);
+        installed.push(agent);
+    }
+    boxes::make(name, Some(&on), folder, flags, boundary, &with)?;
+    drop(standing);
+    for agent in installed.iter().rev() {
+        image::supersedes(agent)?;
     }
     Ok(PutUp { name: name.clone(), then: agent.then, take })
 }

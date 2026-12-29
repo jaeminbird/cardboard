@@ -54,6 +54,28 @@ Another agent is described by a file, and `--agent ./mine.json` takes it:
 }
 ```
 
+A file can go on from another, with `on`: from an agent that is known, or from a file beside it. A project that has
+such a file checked in gives everybody who works on it the same box, with one command:
+
+```json
+{
+  "on": "claude",
+  "with": ["--allow", "registry.npmjs.org", "--memory", "8192"],
+  "steps": [
+    {"what": "a compiler", "from": ["deb.debian.org"], "as_root": true,
+     "run": ["sh", "-c", "apt-get update -qq && apt-get install -y -qq gcc make"]}
+  ]
+}
+```
+
+```console
+$ cardboard make fix --agent ./cardboard.json --of .
+```
+
+The box has what both install and is entered with what both say. The image is the first file's unless the second
+names one, and so is the line that says how to start the agent. What each installs is kept by itself, so that a
+second project on Claude Code installs its own part alone.
+
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
 of yours: a file that says `--tool`, `--secret` or `--offer`, or that names an image of yours with a box's home
 folder in it, is refused, and you give those with `cardboard make`.
