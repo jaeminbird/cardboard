@@ -1,7 +1,8 @@
 //! What a box changed between two moments: the files that were added, changed and deleted, and for its work the
 //! same as a patch.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
@@ -23,39 +24,78 @@ fn deleted(is: &fs::Metadata) -> bool {
     is.file_type().is_char_device() && is.rdev() == 0
 }
 
-fn says(layer: &Path, path: &Path) -> Says {
-    let (mut at, mut anew) = (layer.to_path_buf(), false);
-    let mut parts = path.components().peekable();
-    if parts.peek().is_none() {
-        return at.symlink_metadata().map_or(Says::Nothing, |is| Says::Has(Box::new((at, is)), false));
-    }
-    while let Some(part) = parts.next() {
-        at.push(part);
-        let Ok(is) = at.symlink_metadata() else { return if anew { Says::Gone } else { Says::Nothing } };
-        if deleted(&is) {
-            return Says::Gone;
-        }
-        let starts_anew = is.is_dir() && crate::boxes::made_anew(&at);
-        if parts.peek().is_none() {
-            return Says::Has(Box::new((at, is)), anew || starts_anew);
-        }
-        if !is.is_dir() {
-            return Says::Gone;
-        }
-        anew |= starts_anew;
-    }
-    Says::Nothing
+/// What one layer says of whatever lies in a folder.
+#[derive(Clone, Copy)]
+enum Within {
+    /// The folder is there, and whether it or one above it starts anew.
+    Folder(bool),
+    Nothing,
+    Gone,
 }
 
-/// Layers as one tree, the highest first.
-pub struct Stack<'a>(pub &'a [PathBuf]);
+/// Layers as one tree, the highest first, with what was found out of their folders: for one reading of layers that
+/// nobody writes to meanwhile.
+pub struct Stack<'a> {
+    layers: &'a [PathBuf],
+    folders: Vec<RefCell<HashMap<PathBuf, Within>>>,
+}
+
+impl<'a> Stack<'a> {
+    pub fn of(layers: &'a [PathBuf]) -> Stack<'a> {
+        Stack { layers, folders: layers.iter().map(|_| RefCell::default()).collect() }
+    }
+}
 
 impl Stack<'_> {
+    fn within(&self, layer: usize, folder: &Path) -> Within {
+        let Some(above) = folder.parent() else { return Within::Folder(false) };
+        if let Some(known) = self.folders[layer].borrow().get(folder) {
+            return *known;
+        }
+        let is = match self.says(layer, folder, above) {
+            Says::Nothing => Within::Nothing,
+            Says::Has(found, anew) if found.1.is_dir() => Within::Folder(anew),
+            Says::Gone | Says::Has(..) => Within::Gone,
+        };
+        self.folders[layer].borrow_mut().insert(folder.to_path_buf(), is);
+        is
+    }
+
+    /// What a layer says of a path in the folder `above`.
+    fn says(&self, layer: usize, path: &Path, above: &Path) -> Says {
+        let anew = match self.within(layer, above) {
+            Within::Folder(anew) => anew,
+            Within::Nothing => return Says::Nothing,
+            Within::Gone => return Says::Gone,
+        };
+        let at = self.layers[layer].join(path);
+        match at.symlink_metadata() {
+            Err(_) if anew => Says::Gone,
+            Err(_) => Says::Nothing,
+            Ok(is) if deleted(&is) => Says::Gone,
+            Ok(is) => {
+                let anew = anew || is.is_dir() && crate::boxes::made_anew(&at);
+                Says::Has(Box::new((at, is)), anew)
+            }
+        }
+    }
+
+    /// What each layer says of a path, the highest first.
+    fn all_say(&self, path: &Path) -> impl Iterator<Item = Says> {
+        (0..self.layers.len()).map(move |layer| match path.parent() {
+            Some(above) => self.says(layer, path, above),
+            None => {
+                let at = self.layers[layer].clone();
+                at.symlink_metadata().map_or(Says::Nothing, |is| Says::Has(Box::new((at, is)), false))
+            }
+        })
+    }
+
     /// What lies at a path: the file, link or folder of the highest layer that has one there, unless a layer above
     /// says it is gone.
     pub fn find(&self, path: &Path) -> Option<(PathBuf, fs::Metadata)> {
-        for layer in self.0 {
-            match says(layer, path) {
+        for says in self.all_say(path) {
+            match says {
                 Says::Nothing => {}
                 Says::Gone => return None,
                 Says::Has(found, _) => return Some(*found),
@@ -67,8 +107,8 @@ impl Stack<'_> {
     /// The names in a folder, through all layers.
     pub fn names(&self, folder: &Path) -> BTreeSet<OsString> {
         let (mut names, mut hidden) = (BTreeSet::new(), BTreeSet::new());
-        for layer in self.0 {
-            match says(layer, folder) {
+        for says in self.all_say(folder) {
+            match says {
                 Says::Nothing => {}
                 Says::Gone => break,
                 Says::Has(found, anew) => {
@@ -167,7 +207,10 @@ pub fn of_git<'c>(changes: &'c [Change], goes: &Goes) -> Vec<(&'c Change, OfGit)
     let mut all: Vec<(&Change, OfGit)> = vec![];
     for change in changes {
         let mut top = PathBuf::new();
-        let of = sorted(change, goes.into, &gone, &mut top);
+        let mut of = sorted(change, goes.into, &gone, &mut top);
+        if matches!(of, OfGit::Torn(_)) && is_there_already(change, goes.into) {
+            of = OfGit::Taken;
+        }
         if of == OfGit::Taken && !top.as_os_str().is_empty() && change.path != top && !gone.contains(top.as_path()) {
             tops.insert(top);
         }
@@ -182,7 +225,29 @@ pub fn of_git<'c>(changes: &'c [Change], goes: &Goes) -> Vec<(&'c Change, OfGit)
             found.1 = of;
         }
     }
+    let of_git = |change: &Change| in_a_repository(&change.path).is_some();
+    let made = changes.iter().filter(|change| change.how != How::Deleted && change.path.ends_with(".git/HEAD"));
+    for new in made.filter_map(|change| change.path.parent()?.parent()) {
+        let there = |of: &(&Change, OfGit)| of.0.path.starts_with(new) && of_git(of.0);
+        let is_new = !new.as_os_str().is_empty() && goes.into.join(new).join(".git").symlink_metadata().is_err();
+        if is_new && all.iter().any(|of| there(of) && matches!(of.1, OfGit::Torn(_))) {
+            all.iter_mut().filter(|of| there(of)).for_each(|of| of.1 = OfGit::Left);
+        }
+    }
     all
+}
+
+/// Whether the folder holds already what a change would write there.
+fn is_there_already(change: &Change, into: &Path) -> bool {
+    let at = |path: PathBuf| path.symlink_metadata().ok().map(|is| (path, is));
+    let (here, new) = (at(into.join(&change.path)), change.after.clone().and_then(at));
+    here.zip(new).is_some_and(|(here, new)| same(&here, &new))
+}
+
+/// How a path that was left out is named: the whole `.git` where the folder has none of it.
+pub fn left_as(path: &Path, into: &Path) -> PathBuf {
+    let whole = in_a_repository(path).map(|(top, _)| top).filter(|top| into.join(top).symlink_metadata().is_err());
+    whole.unwrap_or_else(|| path.to_path_buf())
 }
 
 /// What a plain file holds, as text: nothing of a link or of what would have to be waited for.
@@ -444,7 +509,7 @@ fn written(layer: &Path, at: &Path, lower: &Stack, all: &mut BTreeSet<PathBuf>) 
 /// The files and links that differ between two moments of one tree.
 pub fn between(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
     let both: Vec<PathBuf> = upper.iter().chain(lower).cloned().collect();
-    let (was, now) = (Stack(lower), Stack(&both));
+    let (was, now) = (Stack::of(lower), Stack::of(&both));
     let mut paths = BTreeSet::new();
     for layer in upper {
         written(layer, Path::new(""), &was, &mut paths);
@@ -778,7 +843,7 @@ pub fn folders(upper: &[PathBuf], lower: &[PathBuf]) -> Vec<Change> {
         }
     }
     let both: Vec<PathBuf> = upper.iter().chain(lower).cloned().collect();
-    let (was, now) = (Stack(lower), Stack(&both));
+    let (was, now) = (Stack::of(lower), Stack::of(&both));
     let mut paths = BTreeSet::new();
     for layer in upper {
         walk(layer, Path::new(""), &was, &mut paths);
@@ -1152,7 +1217,11 @@ fn made_in(into: &Path, path: &Path) -> PathBuf {
 /// Holds changes against the folder they are to be written into, before anything in it is touched: what lies in the
 /// way of a file or a folder, and whether each folder in which something is made or removed can be written to.
 fn could_be_taken(changes: &[Change], into: &Path, deleted: &BTreeSet<&Path>) -> Result<(), String> {
-    let kind = |path: &Path| into.join(path).symlink_metadata().ok().map(|is| is.is_dir());
+    let known = RefCell::new(HashMap::<PathBuf, Option<bool>>::new());
+    let kind = |path: &Path| {
+        let look = || into.join(path).symlink_metadata().ok().map(|is| is.is_dir());
+        *known.borrow_mut().entry(path.to_path_buf()).or_insert_with(look)
+    };
     let mut folders = BTreeSet::new();
     for change in changes.iter().filter(|change| change.how != How::Deleted && change.after.is_some()) {
         let mut above: Vec<&Path> = change.path.ancestors().skip(1).filter(|path| !path.as_os_str().is_empty()).collect();
@@ -1256,6 +1325,8 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
     could_be_taken(changes, into, &going)?;
     Ready::clear(into);
     let (mut ready, mut laid) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+    let (top_on, top_takes) = (mount_of(into)?, writable(into).is_ok());
+    let mut mounts: HashMap<PathBuf, _> = HashMap::new();
     for (n, change) in changes.iter().enumerate().filter(|(_, change)| change.how != How::Deleted && !change.folder) {
         let Some(after) = &change.after else { continue };
         let is = after.symlink_metadata().map_err(|e| format!("{}: {e}", after.display()))?;
@@ -1263,8 +1334,11 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
             continue;
         }
         let mut folder = made_in(into, &change.path);
-        let on = mount_of(&folder)?;
-        if mount_of(into)? == on && writable(into).is_ok() {
+        let on = match mounts.get(&folder) {
+            Some(on) => *on,
+            None => *mounts.entry(folder.clone()).or_insert(mount_of(&folder)?),
+        };
+        if top_on == on && top_takes {
             folder = into.to_path_buf();
         }
         if let std::collections::btree_map::Entry::Vacant(none) = ready.entry(on) {
@@ -1858,7 +1932,7 @@ mod tests {
         write(two.join("new/deep/file"), "new");
 
         let layers = [two.clone(), one.clone(), folder.clone()];
-        let (lower, upper) = (Stack(&layers[1..]), Stack(&layers));
+        let (lower, upper) = (Stack::of(&layers[1..]), Stack::of(&layers));
         let text = |stack: &Stack, path: &str| stack.find(Path::new(path)).and_then(|(at, _)| fs::read_to_string(at).ok());
         assert_eq!(text(&lower, "src/main.rs").as_deref(), Some("fn main() { run() }"));
         assert_eq!(
@@ -1918,7 +1992,7 @@ mod tests {
         anew(upper.join("a"));
         write(upper.join("a/b/above"), "above");
         let both = [upper, lower];
-        assert_eq!(names(&Stack(&both), "a/b"), ["above"]);
+        assert_eq!(names(&Stack::of(&both), "a/b"), ["above"]);
         assert_eq!(short(&both[..1], &both[1..]), ["Added a/b/above", "Deleted a/b/below"]);
         fs::remove_dir_all(dir).unwrap();
     }

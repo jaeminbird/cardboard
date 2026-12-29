@@ -189,7 +189,7 @@ pub fn lay(layers: &[PathBuf], below: &[PathBuf], into: &Path) -> Result<(), Str
     for layer in layers {
         over(layer, into, &mut from_below).map_err(|e| format!("{} over {}: {e}", layer.display(), into.display()))?;
     }
-    hides_nothing(into, Path::new(""), Some(&Stack(below)), false, &from_below)
+    hides_nothing(into, Path::new(""), Some(&Stack::of(below)), false, &from_below)
         .map_err(|e| format!("{}: {e}", into.display()))
 }
 
@@ -280,7 +280,7 @@ mod tests {
             }
         }
         let mut all = BTreeSet::new();
-        walk(&Stack(layers), Path::new(""), &mut all);
+        walk(&Stack::of(layers), Path::new(""), &mut all);
         all
     }
 

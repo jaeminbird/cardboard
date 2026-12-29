@@ -274,6 +274,8 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   git-annex, any link or `.git` file that leads git elsewhere, and, with a mark or with `--to`, a folder that never had
   the commits the box went on from. A rebase can be finished in the box and taken then. The others can be undone there,
   or the work brought over without its commits, by `cardboard diff`.
+- **A repository that the box fetched into a folder of the work holds nothing up.** Where git would need more of it than is
+  taken, as with submodules of its own, its files are taken and its `.git` is left out and named.
 - **What you committed meanwhile is not written over.** Where you committed, stashed or moved a branch in the folder and
   the box did not know of it, a take that would move that branch writes nothing and says so. The box knows of a commit
   when it is in the box's own reflog, so without reflogs it refuses more often. To have both, bring the box's work over

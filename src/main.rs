@@ -583,7 +583,8 @@ fn taken_out(
             }
         }
         let (written, deleted) = cardboard::changed::take(&work, &into)?;
-        let told: Vec<_> = left.iter().filter(|path| path.extension().is_none_or(|kind| kind != "sample")).collect();
+        let told = left.iter().filter(|path| path.extension().is_none_or(|kind| kind != "sample"));
+        let told: std::collections::BTreeSet<_> = told.map(|path| cardboard::changed::left_as(path, &into)).collect();
         if !told.is_empty() {
             let shown: Vec<String> =
                 told.iter().take(5).map(|path| cardboard::record::as_typed(&[path.display().to_string()])).collect();

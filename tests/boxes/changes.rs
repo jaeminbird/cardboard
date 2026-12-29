@@ -601,3 +601,50 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
         }
     });
 }
+
+/// A repository that was fetched into a folder of the work, with submodules, does not hold up the rest: its files come
+/// out and what git keeps of it does not. What was taken with it once is no trouble afterwards.
+#[test]
+fn a_repository_fetched_into_the_work_does_not_hold_up_the_rest() {
+    let dir = base("git-fetched");
+    let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com
+               export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com GIT_ALLOW_PROTOCOL=file\n";
+    let sh = |at: &Path, words: &str| {
+        let o = Command::new("sh").args(["-c", &format!("{who}{words}")]).current_dir(at).output().unwrap();
+        assert!(o.status.success(), "{words}: {}", err(&o));
+        out(&o).trim().to_string()
+    };
+    for (kind, more) in [("plain", None), ("frozen", Some("--frozen"))] {
+        let repo = dir.join(kind).join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        sh(
+            &repo,
+            "git init -q -b main .; echo build > .gitignore; git add .; git commit -qm first
+                   mkdir from; cd from; git init -q -b main part; cd part; echo p > p; git add .; git commit -qm p; cd ..
+                   git init -q -b main dep; cd dep; echo d > d; git add .
+                   git submodule --quiet add \"file://$PWD/../part\" sub; git commit -qm d",
+        );
+        let mut words = vec!["make", kind, "--of", repo.to_str().unwrap(), "--same-path"];
+        words.extend(more);
+        assert!(cardboard(&dir, &words).status.success());
+        let inside = |words: &str| {
+            let o = cardboard(&dir, &["in", kind, "--", "sh", "-c", &format!("{who}{words}")]);
+            assert!(o.status.success(), "{words}: {}", err(&o));
+        };
+        inside(
+            "git clone -q --recurse-submodules \"file://$PWD/from/dep\" build/dep; echo x > x; git add x; git commit -qm box",
+        );
+        let o = cardboard(&dir, &["take", kind]);
+        assert!(o.status.success(), "{kind}: {}", err(&o));
+        assert!(err(&o).contains("build/dep/.git build/dep/sub/.git".replace(' ', ", ").as_str()), "{}", err(&o));
+        assert_eq!(sh(&repo, "git log --format=%s main | tr '\\n' ' '; cat build/dep/d build/dep/sub/p"), "box first d\np");
+        assert!(!repo.join("build/dep/.git").exists() && !repo.join("build/dep/sub/.git").exists());
+
+        assert!(cardboard(&dir, &["take", kind, "--git-settings"]).status.success());
+        assert_eq!(sh(&repo.join("build/dep"), "git submodule status | cut -c1; git status --porcelain"), "");
+        inside("echo y > y; git add y; git commit -qm later");
+        let o = cardboard(&dir, &["take", kind]);
+        assert!(o.status.success(), "{kind}, once it was taken: {}", err(&o));
+        assert_eq!(sh(&repo, "git log -1 --format=%s main"), "later");
+    }
+}
