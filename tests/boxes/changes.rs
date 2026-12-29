@@ -610,13 +610,51 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 inside(&name, &commit("one"));
                 assert!(cardboard(dir, &["mark", &name]).status.success());
                 inside(&name, "git tag v1; git branch -D old");
-                take(&[&name, "1"], Some("names a commit that your folder would not have"));
+                take(&[&name, "1"], Some("goes on from a commit that your folder does not have"));
                 take(&[&name], None);
                 sh(&repo, "git gc -q --prune=now");
                 inside(&name, "git tag v2");
                 take(&[&name, "1"], None);
                 assert_eq!(sh(&repo, "git tag | tr '\\n' ' '"), "v1 v2", "{kind}");
                 whole(&repo);
+
+                let (name, repo) = put_up("said-tag");
+                inside(&name, &commit("one"));
+                assert!(cardboard(dir, &["mark", &name]).status.success());
+                inside(&name, "git tag -a v1 -m said");
+                take(&[&name, "1"], Some("goes on from a commit that your folder does not have"));
+                take(&[&name, "0", "1"], None);
+                take(&[&name, "1"], None);
+                assert_eq!(sh(&repo, "git log -1 --format=%s v1"), "one", "{kind}");
+                let (name, repo) = put_up("files-alone");
+                inside(&name, &commit("one"));
+                assert!(cardboard(dir, &["mark", &name]).status.success());
+                inside(&name, "echo x > x; git status > /dev/null; git add x; git branch -D old");
+                take(&[&name, "1"], None);
+                assert_eq!(sh(&repo, "cat x; git status --porcelain; git branch"), "x\n?? x\n* main", "{kind}");
+                let (name, repo) = put_up("files-and-own");
+                inside(&name, &commit("one"));
+                assert!(cardboard(dir, &["mark", &name]).status.success());
+                inside(&name, "echo x > x; git branch -D old");
+                sh(&repo, &format!("git checkout -q old; {}; git checkout -q main", commit("own")));
+                take(&[&name, "1"], Some(gone));
+                whole(&repo);
+
+                let (name, repo) = put_up("merging");
+                sh(&repo, "git checkout -q old; echo x > a; git commit -qam x; git checkout -q main; echo y > a; git commit -qam y");
+                let other = format!("{name}-2");
+                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                words.extend(&more);
+                assert!(cardboard(dir, &words).status.success());
+                inside(&other, "git merge -q old || true; test -e .git/MERGE_HEAD");
+                take(&[&other], None);
+                if kind == "frozen" {
+                    sh(&repo, "echo mine > a; git add a");
+                    inside(&other, "git merge --abort");
+                    take(&[&other], None);
+                    sh(&repo, "git commit -qm merged");
+                    assert_eq!(sh(&repo, "git log -1 --format=%P | wc -w; cat a"), "2\nmine");
+                }
 
                 let (name, repo) = put_up("stands-on");
                 inside(&name, "git branch topic");
@@ -771,9 +809,9 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
             out(&o).trim().to_string()
         };
         fs::create_dir_all(&repo).unwrap();
-        sh("echo f > f; echo h > h; echo m > m; ln -s f l; git init -q -b main .");
+        sh("echo f > f; echo h > h; echo m > m; ln -s f l; mkdir b; echo a > b/a; git init -q -b main .");
         let mut words = vec!["make", kind, "--of", repo.to_str().unwrap()];
-        words.extend(more);
+        words.extend(&more);
         assert!(cardboard(&dir, &words).status.success());
         let step = |does: &str| {
             let o = cardboard(&dir, &["in", kind, "--", "sh", "-c", does]);
@@ -805,6 +843,11 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
             step("rm -r m; echo m > m; chmod 644 m");
             assert_eq!(sh("cat m/mine"), "mine");
             sh("rm -rf m; echo m > m; chmod 644 m");
+            step("rm -r b; echo b > b");
+            sh("echo mine > b");
+            step("rm b; mkdir b; echo a > b/a; echo z > z");
+            assert_eq!(sh("cat b z"), "mine\nz", "a folder that became a file, which somebody edited");
+            sh("rm b; mkdir b; echo a > b/a");
             // A repository that the box made and deleted, which somebody went on with in the folder.
             let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com
                        export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com";
@@ -845,5 +888,29 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
         }
         step("true");
         assert!(cardboard(&dir, &["drop", kind]).status.success());
+
+        let back = format!("{kind}-back");
+        let plain = dir.join(&back);
+        fs::create_dir_all(&plain).unwrap();
+        fs::write(plain.join("f"), "f\n").unwrap();
+        let mut words = vec!["make", &back, "--of", plain.to_str().unwrap()];
+        words.extend(&more);
+        let all = [
+            &words[..],
+            &["in", &back, "--", "sh", "-c", "echo m > m"],
+            &["mark", &back],
+            &["in", &back, "--", "sh", "-c", "echo n > f; echo g > g"],
+            &["take", &back],
+            &["back", &back, "1"],
+            &["take", &back],
+        ];
+        for words in all {
+            let o = cardboard(&dir, words);
+            assert!(o.status.success(), "{words:?}: {}", err(&o));
+        }
+        if kind == "frozen" {
+            assert_eq!(fs::read_to_string(plain.join("f")).unwrap(), "f\n", "gone back to the mark");
+            assert!(plain.join("m").exists() && !plain.join("g").exists());
+        }
     }
 }
