@@ -31,6 +31,9 @@ pub const LANDLOCK: &str = "landlock";
 /// In the folder of a box that is held by it: what its copy of the folder held when it was made.
 const BEGAN: &str = "began";
 
+/// A file in a box's folder that holds nothing: it was written when the box and its folder last knew the same.
+const AGREED: &str = "agreed";
+
 /// What is said of a box that is held by Landlock when it is asked for what such a box does not have yet.
 fn not_alone(name: &str, what: &str) -> String {
     format!(

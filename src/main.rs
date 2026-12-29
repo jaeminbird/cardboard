@@ -565,16 +565,19 @@ fn taken_out(
             return Err(format!("{} is no folder; make it first, and the box's work is written into it", into.display()));
         }
         let elsewhere = changes.into_another(&into)?;
-        let (mut left, mut work) = (vec![], vec![]);
-        for (change, of) in cardboard::changed::of_git(elsewhere.as_ref().unwrap_or(&changes.work), &into) {
+        let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
+        for (change, of) in cardboard::changed::of_git(elsewhere.as_ref().unwrap_or(&changes.work), &changes.goes(&into)) {
             match of {
                 cardboard::changed::OfGit::Torn(why) if !git_settings => {
                     let path = cardboard::record::as_typed(&[change.path.display().to_string()]);
                     return Err(format!(
-                        "nothing was written, since the repository would be left in pieces: {path} {why}. Finish or undo \
-                         that in the box, or look at it and take all of it with `cardboard take {name} --git-settings`"
+                        "nothing was written, since your repository would lose something or be left in pieces: {path} \
+                         {why}. Finish or undo that in the box, or bring the work over without its commits: `cardboard \
+                         diff {name}` writes it as a patch. `cardboard take {name} --git-settings` takes all of it as \
+                         it is, so look at it first"
                     ));
                 }
+                cardboard::changed::OfGit::Kept => kept.push(change.path.clone()),
                 cardboard::changed::OfGit::Left if !git_settings => left.push(change.path.clone()),
                 _ => work.push(change.clone()),
             }
@@ -586,7 +589,7 @@ fn taken_out(
                 told.iter().take(5).map(|path| cardboard::record::as_typed(&[path.display().to_string()])).collect();
             let more = if told.len() > 5 { format!(" and {} more", told.len() - 5) } else { String::new() };
             eprintln!(
-                "left out, since git may run it or be set by it: {}{more}. With --git-settings it is taken too",
+                "left out, since git may run it or be set by it: {}{more}. With --git-settings it would be taken too",
                 shown.join(", ")
             );
         }
@@ -598,7 +601,7 @@ fn taken_out(
             }
         }
         if elsewhere.is_none() {
-            changes.taken(&left)?;
+            changes.taken(&into, &[left, kept].concat())?;
         }
         Ok((into, written, deleted))
     })

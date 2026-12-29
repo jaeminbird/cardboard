@@ -10,6 +10,7 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     for (file, text) in [("src/a", "one\ntwo\nthree\n"), ("src/b", "to be deleted\n"), ("kept", "as it was\n")] {
         fs::write(repo.join(file), text).unwrap();
     }
+    assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status().unwrap().success());
     let said = |words: &[&str]| {
         let o = cardboard(&dir, words);
         (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
@@ -387,19 +388,21 @@ fn git_says_the_same_outside_as_in_the_box() {
         ("git worktree add -q ../tree side", "git worktree prune; git commit -q --allow-empty -m w"),
     ];
     let torn = [
-        ("git rebase side || true", "is of a rebase"),
-        ("git cherry-pick side HEAD~1 || true", "is of a rebase"),
-        ("git refs migrate --ref-format=reftable", "is kept in another format"),
-        ("git submodule --quiet add \"file://$PWD\" again", "submodule or a worktree"),
-        ("git worktree add -q tree side", "submodule or a worktree"),
-        ("mkdir evil; mv .git/refs evil/refs; ln -s ../evil/refs .git/refs", "is a link in what git keeps"),
-        ("ln -s ../evil .git/modules/objects", "is a link in what git keeps"),
-        ("mkdir sub; echo 'gitdir: ../evil' > sub/.git", "leads git to a repository elsewhere"),
+        ("true", "git rebase side || true", "is of a rebase"),
+        ("true", "git cherry-pick side HEAD~1 || true", "is of a rebase"),
+        ("true", "git refs migrate --ref-format=reftable", "is kept in another way"),
+        ("true", "git submodule --quiet add \"file://$PWD\" again", "submodule or a worktree"),
+        ("true", "git worktree add -q tree side", "submodule or a worktree"),
+        ("true", "mkdir evil; mv .git/refs evil/refs; ln -s ../evil/refs .git/refs", "is a link in what git keeps"),
+        ("true", "ln -s ../evil .git/modules/objects", "is a link in what git keeps"),
+        ("true", "mkdir sub; echo 'gitdir: ../evil' > sub/.git", "leads git to a repository elsewhere"),
+        ("git refs migrate --ref-format=reftable", "git refs migrate --ref-format=files", "is kept in another way"),
+        ("true", "rm -rf .git", "a repository that the box deleted"),
     ];
     let cases = taken
         .iter()
         .map(|(before, does)| (*before, *does, None))
-        .chain(torn.iter().map(|(does, why)| ("true", *does, Some(*why))));
+        .chain(torn.iter().map(|(before, does, why)| (*before, *does, Some(*why))));
     let cases: Vec<_> = cases.enumerate().collect();
     let (dir, begin, look) = (&dir, &begin, &look);
     std::thread::scope(|all| {
@@ -437,6 +440,153 @@ fn git_says_the_same_outside_as_in_the_box() {
                         }
                     }
                     assert!(cardboard(dir, &["drop", &name]).status.success());
+                }
+            });
+        }
+    });
+}
+
+/// What somebody commits, stages or stashes in the folder while a box works is still there after a take, or nothing
+/// was taken and it says why; and a box that knows of it takes its work out.
+#[test]
+fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
+    let dir = base("git-meanwhile");
+    let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com GIT_EDITOR=true
+               export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com\n";
+    let commit = |file: &str| format!("echo {file} > {file}; git add {file}; git commit -qm {file}");
+    let sh = |at: &Path, words: &str| {
+        let o = Command::new("sh").args(["-c", &format!("{who}{words}")]).current_dir(at).output().unwrap();
+        assert!(o.status.success(), "{words}: {}", err(&o));
+        out(&o).trim().to_string()
+    };
+    let gone = "would take a branch off a commit that the box does not know";
+    let half = "goes on from a commit that your folder never had";
+    let into_empty = "a repository that your folder does not have";
+    std::thread::scope(|all| {
+        for (kind, more) in [
+            ("plain", vec!["--same-path"]),
+            ("frozen", vec!["--same-path", "--frozen"]),
+            ("landlock", vec!["--boundary", "landlock"]),
+        ] {
+            let (dir, sh, commit) = (&dir, &sh, &commit);
+            all.spawn(move || {
+                let put_up = |case: &str| {
+                    let (name, repo) = (format!("{kind}-{case}"), dir.join(format!("{kind}-{case}")).join("repo"));
+                    fs::create_dir_all(&repo).unwrap();
+                    sh(&repo, &format!("git init -q -b main .; {}; {}; git branch old", commit("a"), commit("b")));
+                    let mut words = vec!["make", &name, "--of", repo.to_str().unwrap()];
+                    words.extend(&more);
+                    assert!(cardboard(dir, &words).status.success());
+                    (name, repo)
+                };
+                let inside = |name: &str, words: &str| {
+                    let o = cardboard(dir, &["in", name, "--", "sh", "-c", &format!("{who}{words}")]);
+                    assert!(o.status.success(), "{kind}: {words}: {}", err(&o));
+                };
+                let take = |words: &[&str], why: Option<&str>| {
+                    let o = cardboard(dir, &[&["take"], words].concat());
+                    match why {
+                        None => assert!(o.status.success(), "{kind}: take {words:?}: {}", err(&o)),
+                        Some(why) => {
+                            assert!(o.status.code() == Some(4) && err(&o).contains(why), "{kind}: {words:?}: {}", err(&o))
+                        }
+                    }
+                };
+                let whole = |repo: &Path| {
+                    let said = sh(repo, "git fsck --strict 2>&1; git log --oneline --all | wc -l");
+                    assert!(!said.contains("missing") && !said.contains("broken"), "{kind}: {said}");
+                };
+
+                let (name, repo) = put_up("gc");
+                inside(&name, "git gc -q --prune=now");
+                sh(&repo, &commit("own"));
+                let own = sh(&repo, "git rev-parse main");
+                take(&[&name], Some(gone));
+                assert_eq!(sh(&repo, "git rev-parse main"), own);
+                take(&[&name, "--git-settings"], None);
+                whole(&repo);
+                assert_eq!(sh(&repo, "git cat-file -t $0 || true".replace("$0", &own).as_str()), "commit");
+
+                let (name, repo) = put_up("turns");
+                inside(&name, &commit("one"));
+                take(&[&name], None);
+                inside(&name, &format!("{}; git branch -D old", commit("two")));
+                take(&[&name], None);
+                assert_eq!(sh(&repo, "git log --format=%s main | tr '\\n' ' '"), "two one b a");
+                sh(&repo, &commit("own"));
+                take(&[&name], (kind != "landlock").then_some(gone));
+                inside(&name, &commit("three"));
+                take(&[&name], Some(gone));
+                assert_eq!(sh(&repo, "git log -1 --format=%s main"), "own");
+                whole(&repo);
+
+                let (name, repo) = put_up("between");
+                sh(&repo, &commit("own"));
+                inside(&name, "echo box > new");
+                take(&[&name], None);
+                inside(&name, &commit("one"));
+                take(&[&name], (kind != "plain").then_some(gone));
+                assert!(sh(&repo, "git log --format=%s main").contains("own"), "{kind}");
+
+                let (name, repo) = put_up("marked");
+                inside(&name, "echo box > new");
+                assert!(cardboard(dir, &["mark", &name]).status.success());
+                inside(&name, &commit("one"));
+                sh(&repo, &commit("own"));
+                if kind != "landlock" {
+                    take(&[&name, "0", "1"], None);
+                }
+                take(&[&name], Some(gone));
+
+                let (name, repo) = put_up("stash");
+                sh(&repo, "echo own > a; git stash -q");
+                inside(&name, "echo box > b; git stash -q; echo x > c; git stash -q -u");
+                take(&[&name], (kind != "plain").then_some(gone));
+                assert!(sh(&repo, "git stash list").contains("WIP"));
+
+                let (name, repo) = put_up("status");
+                inside(&name, "touch a; git status > /dev/null; echo box > new");
+                sh(&repo, "sleep 0.05; echo own > own; git add own");
+                take(&[&name], None);
+                assert_eq!(sh(&repo, "git status --porcelain"), "A  own\n?? new", "{kind}");
+
+                let (name, repo) = put_up("tree");
+                sh(&repo, "git worktree add -q ../tree old; cd ../tree; echo staged > staged; git add staged");
+                let other = format!("{name}-2");
+                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                words.extend(&more);
+                assert!(cardboard(dir, &words).status.success());
+                inside(&other, &format!("{}; git worktree prune; git gc -q --prune=now", commit("one")));
+                take(&[&other], None);
+                assert_eq!(sh(&repo.join("../tree"), "git status --porcelain"), "A  staged", "{kind}");
+                assert_eq!(sh(&repo, "git log -1 --format=%s main"), "one");
+                whole(&repo);
+
+                let (name, repo) = put_up("half");
+                let (empty, clone) = (repo.join("../empty"), repo.join("../clone"));
+                fs::create_dir(&empty).unwrap();
+                sh(&repo, "git branch first HEAD~1; git clone -q --single-branch -b first \"file://$PWD\" ../clone");
+                inside(&name, &commit("one"));
+                assert!(cardboard(dir, &["mark", &name]).status.success());
+                inside(&name, &commit("two"));
+                take(&[&name, "1"], Some(half));
+                take(&[&name, "--to", empty.to_str().unwrap()], Some(into_empty));
+                if kind != "landlock" {
+                    take(&[&name, "--to", clone.to_str().unwrap()], Some(half));
+                }
+                take(&[&name, "0", "1"], None);
+                take(&[&name, "1"], None);
+                assert_eq!(sh(&repo, "git log -1 --format=%s main"), "two");
+                whole(&repo);
+                assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+
+                let (name, repo) = put_up("builds-on");
+                if kind == "plain" {
+                    sh(&repo, &commit("own"));
+                    inside(&name, &format!("{}; git commit -q --amend -m again", commit("one")));
+                    take(&[&name], None);
+                    assert_eq!(sh(&repo, "git log --format=%s main | tr '\\n' ' '"), "again own b a");
+                    whole(&repo);
                 }
             });
         }

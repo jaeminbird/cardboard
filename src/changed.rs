@@ -1,7 +1,7 @@
 //! What a box changed between two moments: the files that were added, changed and deleted, and for its work the
 //! same as a patch.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
@@ -144,18 +144,144 @@ pub enum OfGit {
     Taken,
     /// Git may run it or be set by it, or it is not known, and a repository is whole without it.
     Left,
-    /// It would lead git elsewhere, or the repository would be in two minds without the rest of it: this is why.
+    /// What the folder has stays: a repository is whole with it, and it may hold what the box never saw.
+    Kept,
+    /// It would lead git elsewhere, lose commits, or leave the repository in two minds: this is why.
     Torn(&'static str),
 }
 
-/// Sorts what a box changed, as it is about to be written into the folder `into`.
-pub fn of_git<'c>(changes: &'c [Change], into: &Path) -> Vec<(&'c Change, OfGit)> {
-    let heads = changes.iter().filter(|change| change.how == How::Deleted && change.path.ends_with("HEAD"));
-    let gone: BTreeSet<&Path> = heads.filter_map(|change| change.path.parent()).collect();
-    changes.iter().map(|change| (change, sorted(change, into, &gone))).collect()
+/// The folder a box's work goes into, and what is known of it beside the box.
+pub struct Goes<'g> {
+    pub into: &'g Path,
+    /// That the changes are told by the folder as it is now, and not by a moment that was kept.
+    pub live: bool,
+    /// When the folder last held what the box knew of it: when the box was made, or its work last taken.
+    pub since: Option<std::time::SystemTime>,
 }
 
-fn sorted(change: &Change, into: &Path, gone: &BTreeSet<&Path>) -> OfGit {
+/// Sorts what a box changed, as it is about to be written into a folder.
+pub fn of_git<'c>(changes: &'c [Change], goes: &Goes) -> Vec<(&'c Change, OfGit)> {
+    let heads = changes.iter().filter(|change| change.how == How::Deleted && change.path.ends_with("HEAD"));
+    let gone: BTreeSet<&Path> = heads.filter_map(|change| change.path.parent()).collect();
+    let mut tops = BTreeSet::new();
+    let mut all: Vec<(&Change, OfGit)> = vec![];
+    for change in changes {
+        let mut top = PathBuf::new();
+        let of = sorted(change, goes.into, &gone, &mut top);
+        if of == OfGit::Taken && !top.as_os_str().is_empty() && change.path != top && !gone.contains(top.as_path()) {
+            tops.insert(top);
+        }
+        all.push((change, of));
+    }
+    let files: BTreeMap<&Path, &Change> =
+        changes.iter().filter(|change| !change.folder).map(|change| (change.path.as_path(), change)).collect();
+    for top in &tops {
+        if let Some((path, of)) = held_against(top, &files, goes)
+            && let Some(found) = all.iter_mut().find(|(change, _)| change.path == path && !change.folder)
+        {
+            found.1 = of;
+        }
+    }
+    all
+}
+
+/// What a plain file holds, as text: nothing of a link or of what would have to be waited for.
+fn text(at: &Path) -> Option<String> {
+    at.symlink_metadata().ok().filter(fs::Metadata::is_file)?;
+    fs::read(at).ok().map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+}
+
+/// What in one repository can't be written as the box has it, for what the folder holds by now.
+fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Option<(PathBuf, OfGit)> {
+    let here = |path: &Path| text(&goes.into.join(path));
+    let after = |path: &Path| match files.get(path) {
+        Some(change) => change.after.as_deref().and_then(text),
+        None => here(path),
+    };
+    let before = |path: &Path| match files.get(path) {
+        Some(change) => change.before.as_deref().and_then(text),
+        None => here(path),
+    };
+    let untouched = |path: &Path| {
+        let is = goes.into.join(path).symlink_metadata();
+        goes.since.is_some_and(|since| is.is_ok_and(|is| changed_at(&is) <= since))
+    };
+    let below = |folder: &str| {
+        let folder = top.join(folder);
+        files.keys().filter(move |path| path.starts_with(&folder)).copied()
+    };
+    let within = || files.values().filter(|change| change.path.starts_with(top));
+    let (head, packed, tables) = (top.join("HEAD"), top.join("packed-refs"), top.join("reftable/tables.list"));
+    if after(&head).is_none()
+        && let Some(change) = within().find(|change| change.how != How::Deleted)
+    {
+        return Some((change.path.clone(), OfGit::Torn("is of a repository that your folder does not have")));
+    }
+
+    let logs = || files.values().filter(|c| c.path.starts_with(top) && c.path.iter().any(|part| part == "logs"));
+    let mut seen = BTreeSet::new();
+    for log in logs() {
+        let was = log.before.as_deref().and_then(text).filter(|_| !goes.live).unwrap_or_default();
+        let was: BTreeSet<&str> = was.lines().collect();
+        for line in log.after.as_deref().and_then(text).unwrap_or_default().lines().filter(|line| !was.contains(line)) {
+            seen.extend(line.split(' ').take(2).map(String::from));
+        }
+    }
+    let log = top.join("logs/HEAD");
+    if !goes.live && files.contains_key(log.as_path()) {
+        let was = before(&log).unwrap_or_default();
+        let stood = was.lines().last().and_then(|line| line.split(' ').nth(1));
+        if stood.is_some_and(|commit| !here(&log).unwrap_or_default().contains(commit)) {
+            return Some((log, OfGit::Torn("goes on from a commit that your folder never had")));
+        }
+    }
+
+    let refs = |text: Option<String>| -> BTreeMap<String, String> {
+        let text = text.unwrap_or_default();
+        let lines = text.lines().filter(|line| !line.starts_with(['#', '^']));
+        lines.filter_map(|line| line.split_once(' ')).map(|(at, name)| (name.to_string(), at.to_string())).collect()
+    };
+    let (ours, theirs, first) = (refs(here(&packed)), refs(after(&packed)), refs(before(&packed)));
+    let mut names: BTreeSet<PathBuf> = below("refs").map(Path::to_path_buf).collect();
+    names.insert(head.clone());
+    if files.contains_key(packed.as_path()) {
+        names.extend(ours.keys().map(|name| top.join(name)));
+    }
+    for path in &names {
+        let name = path.strip_prefix(top).unwrap_or(path).display().to_string();
+        let (loose, held) = (here(path), if here(path).is_some() { path } else { &packed });
+        let Some(is) = loose.or(ours.get(&name).cloned()).filter(|is| !is.starts_with("ref:")) else { continue };
+        let known = after(path).or(theirs.get(&name).cloned()).as_ref() == Some(&is)
+            || !goes.live && before(path).or(first.get(&name).cloned()).as_ref() == Some(&is)
+            || seen.contains(&is)
+            || untouched(held);
+        if !known {
+            let at = if files.contains_key(path.as_path()) { path } else { &packed };
+            return Some((at.clone(), OfGit::Torn("would take a branch off a commit that the box does not know")));
+        }
+    }
+    let known = !files.contains_key(tables.as_path())
+        || here(&tables).is_none()
+        || !goes.live && before(&tables) == here(&tables)
+        || untouched(&tables);
+    if !known {
+        return Some((tables, OfGit::Torn("would take a branch off a commit that the box does not know")));
+    }
+
+    let index = top.join("index");
+    let moves = |c: &&&Change| [&head, &packed, &tables].contains(&&c.path) || c.path.starts_with(top.join("refs"));
+    let (own, new) = (goes.into.join(&index).symlink_metadata(), files.get(index.as_path())?.after.as_ref()?);
+    let newer = own.and_then(|own| own.modified()).ok()? > new.symlink_metadata().and_then(|is| is.modified()).ok()?;
+    (newer && !untouched(&index) && within().filter(moves).count() == 0).then_some((index, OfGit::Kept))
+}
+
+/// When the kernel last saw a file change, which no program sets.
+fn changed_at(is: &fs::Metadata) -> std::time::SystemTime {
+    use std::os::unix::fs::MetadataExt;
+    std::time::UNIX_EPOCH + std::time::Duration::new(is.ctime().max(0) as u64, is.ctime_nsec().max(0) as u32)
+}
+
+fn sorted(change: &Change, into: &Path, gone: &BTreeSet<&Path>, top: &mut PathBuf) -> OfGit {
     const HOLD: [&str; 5] = ["objects", "refs", "logs", "reftable", "lfs"];
     const FILES: [&str; 17] = [
         "HEAD",
@@ -179,13 +305,14 @@ fn sorted(change: &Change, into: &Path, gone: &BTreeSet<&Path>) -> OfGit {
     let git = |part: &std::ffi::OsStr| part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case("git~1");
     let parts: Vec<&std::ffi::OsStr> = change.path.iter().collect();
     let Some(at) = parts.iter().position(|part| git(part)) else { return OfGit::Taken };
-    let (mut top, mut within): (PathBuf, _) = (parts[..=at].iter().collect(), &parts[at + 1..]);
+    let mut within = &parts[at + 1..];
+    *top = parts[..=at].iter().collect();
     let deleted = change.how == How::Deleted;
     let is_link = |at: &PathBuf| at.symlink_metadata().is_ok_and(|is| is.file_type().is_symlink());
     if within.is_empty() && !deleted && !change.folder {
         return OfGit::Torn("leads git to a repository elsewhere");
     }
-    if !deleted && change.after.as_ref().is_some_and(is_link) {
+    if !deleted && within.first().is_none_or(|part| *part != "hooks") && change.after.as_ref().is_some_and(is_link) {
         return OfGit::Torn("is a link in what git keeps");
     }
     if within.iter().any(|part| git(part)) {
@@ -193,16 +320,21 @@ fn sorted(change: &Change, into: &Path, gone: &BTreeSet<&Path>) -> OfGit {
     }
     loop {
         if deleted && gone.contains(top.as_path()) {
-            return OfGit::Taken;
+            return match () {
+                () if top.as_path() == Path::new(".git") => OfGit::Torn("is of a repository that the box deleted"),
+                () if top.parent().is_some_and(|within| within.ends_with(".git/worktrees")) => OfGit::Kept,
+                () => OfGit::Taken,
+            };
         }
         let first = within.first().and_then(|part| part.to_str()).unwrap_or_default();
         let alone = within.len() < 2;
         return match first {
             _ if within.is_empty() => OfGit::Taken,
+            "worktrees" if alone && change.folder && deleted => OfGit::Kept,
             "modules" | "worktrees" if alone && change.folder => OfGit::Taken,
             "modules" | "worktrees" if !alone => {
                 let real = |n: &usize| {
-                    let head = into.join(&top).join(within[..*n].iter().collect::<PathBuf>()).join("HEAD");
+                    let head = into.join(top.as_path()).join(within[..*n].iter().collect::<PathBuf>()).join("HEAD");
                     head.symlink_metadata().is_ok_and(|is| is.is_file())
                 };
                 match (2..=within.len()).find(real) {
@@ -215,6 +347,8 @@ fn sorted(change: &Change, into: &Path, gone: &BTreeSet<&Path>) -> OfGit {
                     None => OfGit::Torn("is of a submodule or a worktree that your folder does not have"),
                 }
             }
+            "objects" | "lfs" if deleted => OfGit::Kept,
+            "objects" if within[1..] == ["info", "alternates"] => OfGit::Torn("names a place elsewhere where commits lie"),
             name if HOLD.contains(&name) && (!alone || change.folder) => OfGit::Taken,
             name if alone && (FILES.contains(&name) || name.ends_with("_EDITMSG")) => OfGit::Taken,
             name if alone && (name.starts_with("BISECT_") || name.starts_with("sharedindex.")) => OfGit::Taken,
@@ -226,11 +360,10 @@ fn sorted(change: &Change, into: &Path, gone: &BTreeSet<&Path>) -> OfGit {
             "gitdir" | "commondir" if !deleted => OfGit::Torn("leads git to a repository elsewhere"),
             "annex" if !deleted => OfGit::Torn("is git-annex's, which is settings and content in one"),
             "config" if alone && !deleted => {
-                let of = |at: Option<PathBuf>| at.and_then(|at| fs::read_to_string(at).ok()).map(|text| format(&text));
-                let now = of(change.after.clone()).unwrap_or_default();
-                match now.is_empty() || of(Some(into.join(&top).join("config"))) == Some(now) {
+                let of = |at: Option<&Path>| at.and_then(text).map(|text| format(&text)).unwrap_or_default();
+                match of(change.after.as_deref()) == of(Some(&into.join(top.as_path()).join("config"))) {
                     true => OfGit::Left,
-                    false => OfGit::Torn("says that the repository is kept in another format"),
+                    false => OfGit::Torn("says that the repository is kept in another way than yours"),
                 }
             }
             _ => OfGit::Left,
@@ -238,14 +371,18 @@ fn sorted(change: &Change, into: &Path, gone: &BTreeSet<&Path>) -> OfGit {
     }
 }
 
-/// What a configuration of git says of the format a repository is kept in, without which its files can't be read.
+/// What a configuration of git says of how a repository is kept and where the rest of it is, without which its files
+/// can't be read.
 fn format(config: &str) -> Vec<String> {
     let mut section = String::new();
     let mut said = vec![];
     for line in config.lines().map(|line| line.trim().to_ascii_lowercase()) {
-        if line.starts_with('[') {
-            section = line;
-        } else if section == "[extensions]" && ["objectformat", "refstorage"].iter().any(|name| line.starts_with(name)) {
+        let mut line = line.as_str();
+        if let Some((name, rest)) = line.strip_prefix('[').and_then(|line| line.split_once(']')) {
+            (section, line) = (name.trim().to_string(), rest.trim());
+        }
+        let of_format = ["objectformat", "refstorage", "partialclone"].iter().any(|name| line.starts_with(name));
+        if section == "extensions" && of_format || section.starts_with("remote") && line.starts_with("promisor") {
             said.push(line.split_whitespace().collect());
         }
     }
@@ -455,7 +592,7 @@ fn below(root: &Path, path: &Path, all: &mut Vec<(PathBuf, fs::Metadata)>) -> Re
 
 /// Where a copy holds something, and whether that is a folder. Asked of the copy by its path, what lay in a folder
 /// would seem to be there still where the box has put a link in the folder's place that leads to its like.
-fn lying(now: &[(PathBuf, fs::Metadata)]) -> std::collections::BTreeMap<&Path, bool> {
+fn lying(now: &[(PathBuf, fs::Metadata)]) -> BTreeMap<&Path, bool> {
     now.iter().map(|(path, is)| (path.as_path(), is.is_dir())).collect()
 }
 
@@ -1401,17 +1538,24 @@ mod tests {
         for head in ["modules/sub", "modules/libs/info", "modules/config", "worktrees/one"] {
             write(into.join(".git").join(head).join("HEAD"), "ref: refs/heads/main");
         }
+        for head in [".git/HEAD", "below/.git/HEAD"] {
+            write(into.join(head), "ref: refs/heads/main");
+        }
         write(into.join(".git/config"), "[core]\n\tbare = false\n");
+        write(copy.join("one-line"), "[extensions] refStorage = reftable\n");
+        write(copy.join("partial"), "[remote \"origin\"]\n\tpromisor = true\n");
         write(copy.join("sha256"), "[core]\n\tbare = false\n[extensions]\n\tobjectFormat = sha256\n");
         write(copy.join("sparse"), "[extensions]\n\tworktreeConfig = true\n");
         write(copy.join("plain"), "x");
         std::os::unix::fs::symlink("plain", copy.join("link")).unwrap();
+        let goes = Goes { into: &into, live: true, since: None };
         let sort = |path: &str, how: How, after: &str| {
             let after = (how != How::Deleted).then(|| copy.join(after));
             let change = Change { how, folder: false, path: path.into(), before: None, after };
-            match of_git(&[change], &into).remove(0).1 {
+            match of_git(&[change], &goes).remove(0).1 {
                 OfGit::Taken => "taken",
                 OfGit::Left => "left",
+                OfGit::Kept => "kept",
                 OfGit::Torn(_) => "torn",
             }
         };
@@ -1440,12 +1584,22 @@ mod tests {
                 assert_eq!(sort(path, How::Added, "plain"), sorted, "{path}");
             }
         }
-        assert_eq!(sort(".git/config", How::Changed, "sha256"), "torn");
+        for way in ["sha256", "one-line", "partial"] {
+            assert_eq!(sort(".git/config", How::Changed, way), "torn", "{way}");
+        }
+        assert_eq!(sort(".git/objects/info/alternates", How::Added, "plain"), "torn");
         assert_eq!(sort(".git/config", How::Changed, "sparse"), "left");
-        for path in [".git/objects/ab", ".git/HEAD", ".git/hooks/x", ".git/modules/objects", ".git/modules/sub/refs"] {
+        for path in [".git/objects/ab", ".git/HEAD", ".git/modules/objects", ".git/modules/sub/refs"] {
             assert_eq!(sort(path, How::Added, "link"), "torn", "{path} as a link");
         }
         assert_eq!(sort("src/link", How::Added, "link"), "taken");
+        assert_eq!(sort(".git/hooks/pre-commit", How::Added, "link"), "left");
+        for path in [".git/objects/ab/cd", ".git/worktrees/one/HEAD", ".git/modules/sub/objects/pack/x"] {
+            assert_eq!(sort(path, How::Deleted, ""), "kept", "{path}");
+        }
+        assert_eq!(sort(".git/HEAD", How::Deleted, ""), "torn");
+        write(into.join(".git/config"), "[extensions]\n\trefStorage = reftable\n");
+        assert_eq!(sort(".git/config", How::Changed, "plain"), "torn", "back to the format git has by itself");
         for path in [".git/rebase-merge/done", ".git/BISECT_LOG", ".git/worktrees/two/gitdir", "sub/.git"] {
             assert_eq!(sort(path, How::Deleted, ""), "taken", "{path}");
         }
@@ -1459,7 +1613,7 @@ mod tests {
             before: None,
             after: None,
         });
-        assert!(of_git(&gone, &into).iter().all(|(_, of)| *of == OfGit::Taken), "all of a repository was deleted");
+        assert!(of_git(&gone, &goes).iter().all(|(_, of)| *of == OfGit::Taken), "all of a repository was deleted");
         fs::remove_dir_all(dir).unwrap();
     }
 

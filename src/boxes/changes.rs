@@ -10,6 +10,12 @@ pub struct Changes {
     pub work_at: PathBuf,
     pub system: Vec<crate::changed::Change>,
     pub work: Vec<crate::changed::Change>,
+    /// The box's own folder of what is kept of it.
+    pub(super) dir: PathBuf,
+    /// That they are told from how the box began, up to what it holds now, and by its folder as that is now.
+    pub(super) from_first: bool,
+    pub(super) till_now: bool,
+    pub(super) live: bool,
     /// For a box that is held by Landlock: what its changes were told by.
     pub(super) record: Option<CopyOf>,
 }
@@ -42,19 +48,36 @@ impl Changes {
     /// folder they go into: none of them for any other box, whose changes are the same wherever they go.
     pub fn into_another(&self, folder: &Path) -> Result<Option<Vec<crate::changed::Change>>, String> {
         match &self.record {
-            Some(told)
-                if told.into
-                    && self.of.as_ref().and_then(|of| fs::canonicalize(of).ok()) != fs::canonicalize(folder).ok() =>
-            {
+            Some(told) if told.into && !self.is_own(folder) => {
                 work_of_a_copy(&told.record, Some(folder), &told.copy).map(Some)
             }
             _ => Ok(None),
         }
     }
 
-    /// Called once the work was written into the box's own folder: the copy as it is now is what the folder was
-    /// given, so it is written down anew, but for the paths in `left`, which were not written.
-    pub fn taken(&self, left: &[PathBuf]) -> Result<(), String> {
+    /// What the changes are held against as they go into a folder.
+    pub fn goes<'g>(&self, into: &'g Path) -> crate::changed::Goes<'g> {
+        let own = self.is_own(into);
+        let agreed = || fs::metadata(self.dir.join(AGREED)).and_then(|is| is.modified()).ok();
+        let live = self.live && (own || self.record.is_some());
+        crate::changed::Goes { into, live, since: agreed().filter(|_| own && self.from_first) }
+    }
+
+    fn is_own(&self, folder: &Path) -> bool {
+        let own = self.of.as_ref().and_then(|of| fs::canonicalize(of).ok());
+        own.is_some() && own == fs::canonicalize(folder).ok()
+    }
+
+    /// Called once the work was written into `into`: when that is the box's own folder, the copy as it is now is what
+    /// the folder was given, so it is written down anew, but for the paths in `left`, which were not written.
+    pub fn taken(&self, into: &Path, left: &[PathBuf]) -> Result<(), String> {
+        if !self.is_own(into) {
+            return Ok(());
+        }
+        let sees_the_folder = self.live && self.till_now && self.record.is_none();
+        if sees_the_folder && !left.iter().any(|path| path.ends_with("index")) {
+            agree(&self.dir)?;
+        }
         let Some(told) = self.record.as_ref().filter(|told| told.whole) else { return Ok(()) };
         let stays = |was: &crate::changed::Was| left.contains(&was.path());
         let mut now = crate::changed::began(&told.copy)?;
@@ -62,6 +85,11 @@ impl Changes {
         now.extend(crate::changed::kept(&told.record)?.into_iter().filter(stays));
         crate::changed::keep(&now, &told.record)
     }
+}
+
+/// Writes down that a box and its folder know the same of each other now.
+pub(super) fn agree(dir: &Path) -> Result<(), String> {
+    fs::write(dir.join(AGREED), "").map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 /// What a box changed from mark `from`, or from what it stood on at first for 0, to mark `to`, or to what it holds
@@ -120,7 +148,18 @@ pub fn changes<T>(
         let work = work_of_a_copy(&record, before.as_deref(), &copy)?;
         let record = CopyOf { record, copy, into, whole: from == 0 && to.is_none() };
         let (of, work_at) = (made.of.clone(), made.work().to_path_buf());
-        return then(&Changes { of, work_at, system: vec![], work, record: Some(record) });
+        let (dir, from_first, till_now) = (found.dir.clone(), from == 0, to.is_none());
+        return then(&Changes {
+            of,
+            work_at,
+            system: vec![],
+            work,
+            dir,
+            from_first,
+            till_now,
+            live: from_first,
+            record: Some(record),
+        });
     }
     let mut layers: [(Vec<PathBuf>, Vec<PathBuf>); 2] = Default::default();
     let [of_system, of_work] = &mut layers;
@@ -161,5 +200,7 @@ pub fn changes<T>(
     std::mem::drop(reading);
     let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
     work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
-    then(&Changes { of: made.of.clone(), work_at: made.work().to_path_buf(), system, work, record: None })
+    let (of, work_at, dir) = (made.of.clone(), made.work().to_path_buf(), found.dir.clone());
+    let live = from == 0 && made.frozen.is_none();
+    then(&Changes { of, work_at, system, work, dir, from_first: from == 0, till_now: to.is_none(), live, record: None })
 }
