@@ -136,6 +136,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard back NAME N
       the box holds what it held at mark N again, or what it stood on at first for 0. What it wrote since
       its last mark is sealed first, so nothing is lost
+  cardboard forget NAME N
+      give up every mark but N and those that came from it, and delete what only they held. What led up to
+      N is laid together as one layer first, so the box holds what it held, and still goes back to N
   cardboard history NAME [--json]
       the marks of a box. * is the one its top lies over, | those under that one
   cardboard changed NAME [FROM [TO]] [--json]
@@ -922,6 +925,13 @@ fn run(words: &[String]) -> Result<i32, String> {
             let n =
                 rest[1].parse().map_err(|_| format!("`{}` is not the number of a mark: cardboard back NAME N", rest[1]))?;
             say(&boxes::back(&rest[0], n)?);
+            Ok(0)
+        }
+        "forget" if rest.len() == 2 => {
+            let n = rest[1]
+                .parse()
+                .map_err(|_| format!("`{}` is not the number of a mark: cardboard forget NAME N", rest[1]))?;
+            say(&boxes::forget(&rest[0], n)?);
             Ok(0)
         }
         "history" if rest.len() == 2 && rest.contains(&"--json".to_string()) => {

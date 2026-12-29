@@ -301,6 +301,10 @@ pub fn told(kept: &str) -> String {
             let home = if line["home"] == true { ", with its home folder" } else { "" };
             format!("made the image {} of what it held at {}{home}", text("image").unwrap_or("?"), mark(number("mark")))
         }
+        Some("forgot") => {
+            let marks = crate::count::of(number("marks").unwrap_or(0) as usize, "mark");
+            format!("{marks} given up, all but {} and what came from it", mark(number("up_to")))
+        }
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
         _ => return safe(kept),
     };
@@ -421,6 +425,10 @@ mod tests {
         assert_eq!(
             line(json!({"what": "image", "image": "ready", "mark": 2, "home": true})),
             "2026-12-28 13:03:22  made the image ready of what it held at mark 2, with its home folder"
+        );
+        assert_eq!(
+            line(json!({"what": "forgot", "up_to": 3, "marks": 2})),
+            "2026-12-28 13:03:22  2 marks given up, all but mark 3 and what came from it"
         );
         assert_eq!(line(json!({"what": "forked", "to": "b", "mark": 4})), "2026-12-28 13:03:22  forked to b at mark 4");
         let sly = line(json!({"what": "command", "id": "c4", "words": ["printf", "\u{1b}[2J\u{7}"]}));

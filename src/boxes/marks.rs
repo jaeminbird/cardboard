@@ -332,6 +332,41 @@ pub fn back(name: &str, n: u32) -> Result<String, String> {
     })
 }
 
+/// `cardboard forget NAME N`: the box keeps mark N, with what led up to it laid together as one layer, and the marks
+/// that came from it. The others are given up, and what only they stood on is deleted.
+pub fn forget(name: &str, n: u32) -> Result<String, String> {
+    let (mut found, _held) = idle(name, "give up marks of it")?;
+    let marks = found.made.marks.clone();
+    if !marks.iter().any(|mark| mark.n == n) {
+        return Err(format!("{name} has no mark {n}; `cardboard history {name}` lists its marks"));
+    }
+    let came_from = |mark: &Mark| found.made.up_to(Some(mark.n)).iter().any(|above| above.n == n);
+    let kept: Vec<u32> = marks.iter().filter(|mark| came_from(mark)).map(|mark| mark.n).collect();
+    if !found.made.at.is_some_and(|at| kept.contains(&at)) {
+        return Err(format!(
+            "{name} holds what did not come from mark {n}, so it can't give up all else: go back to a mark that did \
+             first, with `cardboard back {name} {n}`, or name an earlier one"
+        ));
+    }
+    let given_up = marks.len() - kept.len();
+    if given_up == 0 {
+        return Ok(format!("{name} has no mark but {n} and those that came from it"));
+    }
+    if !found.made.alone() && found.made.up_to(Some(n)).len() > 1 {
+        lay_up_to(&mut found, n)?;
+    }
+    found.made.marks.retain(|mark| kept.contains(&mark.n));
+    if let Some(mark) = found.made.marks.iter_mut().find(|mark| mark.n == n) {
+        mark.layer = mark.whole.take().unwrap_or(mark.layer.clone());
+        mark.parent = None;
+    }
+    save(&found.dir, &found.made)?;
+    keep(&found.dir, name, "forgot", json!({"up_to": n, "marks": given_up}));
+    clear_layers()?;
+    let marks = crate::count::of(given_up, "mark");
+    Ok(format!("{name} gave up {marks}, and keeps mark {n} and what came from it"))
+}
+
 /// The marks of a box as a program reads them: each with the mark it lies over, and whether the box's tops lie over
 /// it (`here`) or over one that came from it (`under`).
 pub fn marks(name: &str) -> Result<Vec<serde_json::Value>, String> {

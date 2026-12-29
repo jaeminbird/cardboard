@@ -379,7 +379,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
-| `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
+| `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names |
 | `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking |
 | `box_diff`, `box_take` | the box's work as a patch, and written into its folder |
 | `box_answer` | `cardboard answer`: `name`, `asking`, `yes`, `always` |

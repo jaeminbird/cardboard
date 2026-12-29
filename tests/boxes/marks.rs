@@ -310,3 +310,57 @@ fn a_mark_that_was_stopped_midway_has_what_it_moved_put_back_and_kept_until_then
     assert_eq!(inside(&dir, "b", &[], &["cat", "/work/kept"]).0, "written");
     assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
 }
+
+#[test]
+fn a_box_gives_up_old_marks_and_what_only_they_held() {
+    let dir = base("forget");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &["--as-root"], &[&["/bin/probe"][..], words].concat()).0;
+    assert_eq!(said(&["image", "add", "small", "--from", linux.to_str().unwrap()]).1, Some(0));
+    assert_eq!(said(&["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).1, Some(0));
+    // Four marks one after the other, a branch from the second, and something since.
+    for n in ["1", "2", "3", "4"] {
+        probe("a", &["write", "/usr/bin/tool", n]);
+        probe("a", &["write", &format!("/work/of-{n}"), &format!("only here {n}")]);
+        probe("a", &["write", "/home/user/kept", n]);
+        assert_eq!(said(&["mark", "a"]).0, format!("a@{n}"));
+    }
+    assert_eq!(said(&["fork", "a", "b"]).1, Some(0));
+    assert_eq!(said(&["back", "a", "2"]).1, Some(0));
+    probe("a", &["write", "/work/branch", "a branch"]);
+    assert_eq!(said(&["mark", "a"]).0, "a@5");
+    let (text, code) = said(&["forget", "a", "3"]);
+    assert!(code == Some(4) && text.contains("holds what did not come from mark 3"), "{text}");
+    assert_eq!(said(&["back", "a", "4"]).1, Some(0));
+    probe("a", &["write", "/work/of-3", "written over"]);
+
+    assert_eq!(said(&["forget", "a", "3"]).0, "a gave up 3 marks, and keeps mark 3 and what came from it");
+    let holds = |name: &str| ["of-1", "of-2", "of-3", "of-4"].map(|file| probe(name, &["read", &format!("/work/{file}")]));
+    assert_eq!(holds("a"), ["only here 1", "only here 2", "written over", "only here 4"]);
+    assert_eq!((probe("a", &["read", "/usr/bin/tool"]), probe("a", &["read", "/home/user/kept"])), ("4".into(), "4".into()));
+    assert_eq!(out(&cardboard(&dir, &["history", "a", "--json"])).lines().count(), 2);
+    assert!(said(&["log", "a"]).0.contains("3 marks given up, all but mark 3"));
+    // It goes back to what it kept and to its beginning, what it changed is told as before, and the fork has all.
+    assert_eq!(said(&["back", "a", "3"]).1, Some(0));
+    assert_eq!((probe("a", &["read", "/usr/bin/tool"]), probe("a", &["there", "/work/of-4"])), ("3".into(), "false".into()));
+    let all = "added    /usr/bin/tool\nadded    /work/of-1\nadded    /work/of-2\nadded    /work/of-3";
+    assert_eq!(said(&["changed", "a"]).0, all);
+    let (text, code) = said(&["back", "a", "2"]);
+    assert!(code == Some(4) && text.contains("a has no mark 2"), "{text}");
+    assert_eq!(said(&["back", "b", "1"]).1, Some(0));
+    assert_eq!((probe("b", &["read", "/usr/bin/tool"]), probe("b", &["there", "/work/of-2"])), ("1".into(), "false".into()));
+    // What only the marks of before held is on the disk no more once nothing else stands on it.
+    assert_eq!(said(&["drop", "b"]).1, Some(0));
+    let layers = dir.join("data/cardboard/layers");
+    let left = |text: &str| Command::new("grep").args(["-rlq", "--", text]).arg(&layers).status().unwrap().success();
+    assert!(!left("a branch") && left("only here 1"));
+    assert_eq!(said(&["back", "a", "0"]).1, Some(0));
+    assert_eq!(probe("a", &["there", "/work/of-1"]), "false");
+    assert!(said(&["forget", "a", "9"]).0.contains("a has no mark 9"));
+    assert_eq!(said(&["drop", "a"]).1, Some(0));
+    assert_eq!(fs::read_dir(&layers).unwrap().count(), 0);
+}

@@ -204,7 +204,7 @@ the version.
 | Put a box up and take it apart | `cardboard make`, `cardboard list`, `cardboard drop` |
 | Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |
 | Run in a box | `cardboard in`, and `cardboard start`, `said`, `stop` and `port` for what is not waited for |
-| Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history` |
+| Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history`, and `forget` for marks that are not needed any more |
 | See and take a box's work | `cardboard changed`, `diff`, `take` |
 | Answer what a box asks for | `cardboard asked`, `answer`, and `--answer` beforehand |
 | Read what a box did | `cardboard log` |

@@ -162,9 +162,16 @@ pub(super) fn put_back(dir: &Path, made: &Made) -> Result<(), String> {
 /// last mark it holds, which it gives. Nothing where they are together already.
 pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<Option<u32>, String> {
     let chain: Vec<Mark> = found.made.under().into_iter().cloned().collect();
-    let Some(last) = chain.len().checked_sub(apart + 1).filter(|last| chain[*last].whole.is_none()) else {
-        return Ok(None);
-    };
+    match chain.len().checked_sub(apart + 1).filter(|last| chain[*last].whole.is_none()) {
+        Some(last) => lay_up_to(found, chain[last].n).map(|()| Some(chain[last].n)),
+        None => Ok(None),
+    }
+}
+
+/// Lays a mark and every mark that leads up to it together as one layer, and notes that layer on the mark.
+pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
+    let chain: Vec<Mark> = found.made.up_to(Some(n)).into_iter().cloned().collect();
+    let Some(last) = chain.len().checked_sub(1).filter(|last| chain[*last].whole.is_none()) else { return Ok(()) };
     let whole = chain[..last].iter().rposition(|mark| mark.whole.is_some());
     let apart = chain[whole.map_or(0, |at| at + 1)..=last].iter().map(|mark| mark.layer.clone());
     let ids: Vec<String> = whole.and_then(|at| chain[at].whole.clone()).into_iter().chain(apart).collect();
@@ -193,7 +200,6 @@ pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<Option<u32
         store::remove(&new);
         return Err(format!("{}: {e}", kept.display()));
     }
-    let n = chain[last].n;
     let mut before = None;
     if let Some(mark) = found.made.marks.iter_mut().find(|mark| mark.n == n) {
         before = mark.whole.replace(id.clone());
@@ -206,7 +212,7 @@ pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<Option<u32
         return Err(e);
     }
     keep(&found.dir, &found.name, "laid_together", json!({"up_to": n, "layers": ids.len(), "layer": id}));
-    Ok(Some(n))
+    Ok(())
 }
 
 /// A file in which a box or an image is written down and that can't be read, or a folder of them that can't be

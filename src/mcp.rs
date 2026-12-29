@@ -87,7 +87,7 @@ macro_rules! runs {
     };
 }
 
-static TOOLS: [Tool; 21] = [
+static TOOLS: [Tool; 22] = [
     Tool {
         name: "box_make",
         title: "Put a box up",
@@ -213,6 +213,14 @@ static TOOLS: [Tool; 21] = [
         says: "Makes the box hold what it held at a mark again, or what it stood on at first for 0. What it wrote since \
                its last mark is sealed first, so nothing is lost.",
         takes: &[NAME, Takes("mark", "integer", "The mark to go back to, or 0.")],
+        needs: &["name", "mark"],
+    },
+    Tool {
+        name: "box_forget",
+        title: "Give up old marks",
+        says: "Gives up every mark of a box but one and those that came from it, and deletes what only they held. The box \
+               holds what it held, and still goes back to the mark that is kept.",
+        takes: &[NAME, Takes("mark", "integer", "The mark to keep, with all that came from it.")],
         needs: &["name", "mark"],
     },
     Tool {
@@ -488,6 +496,10 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             words.extend(text("label")?);
         }
         "box_fork" => words.extend(["fork".to_string(), named("name")?, named("new")?]),
+        "box_forget" => {
+            let n = number("mark")?.ok_or("`mark` is the mark to keep")?;
+            words.extend(["forget".to_string(), named("name")?, n.to_string()]);
+        }
         "box_back" => words.extend(["back".to_string(), named("name")?, number("mark")?.unwrap_or(0).to_string()]),
         "box_drop" => {
             let names = list("names")?;
@@ -901,6 +913,7 @@ mod tests {
         );
         assert_eq!(said("box_mark", json!({"name": "a", "label": "set up"})), Ok("mark a set up".to_string()));
         assert_eq!(said("box_fork", json!({"name": "a", "new": "b"})), Ok("fork a b".to_string()));
+        assert_eq!(said("box_forget", json!({"name": "a", "mark": 2})), Ok("forget a 2".to_string()));
         assert_eq!(said("box_back", json!({"name": "a", "mark": 2})), Ok("back a 2".to_string()));
         assert_eq!(said("box_drop", json!({"names": ["a", "b"]})), Ok("drop a b".to_string()));
         assert_eq!(said("box_changed", json!({"name": "a"})), Ok("changed a --json".to_string()));
