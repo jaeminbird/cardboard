@@ -21,6 +21,25 @@ pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>,
     }
 }
 
+/// Hands on each asking of a box once, as soon as it waits, until the box runs no command or `each` or `still` says no.
+pub fn asked_on(
+    name: &str,
+    each: &mut dyn FnMut(&serde_json::Value) -> bool,
+    still: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let found = found(name)?;
+    let mut before: Vec<serde_json::Value> = vec![];
+    loop {
+        let running = runs(&found.dir).is_some();
+        let now = asking::waiting(&found.dir);
+        if !now.iter().filter(|asking| !before.contains(asking)).all(&mut *each) || !running || !still() {
+            return Ok(());
+        }
+        before = now;
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
 /// Answers the asking of a box that has this number.
 pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Option<Result<(), String>>), String> {
     let dir = found(name)?.dir;

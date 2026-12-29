@@ -737,3 +737,52 @@ fn a_request_that_was_answered_beforehand_is_given_with_nobody_asked_and_no_othe
     assert!(record.contains(&given) && record.contains("refused, as was said beforehand"), "{record}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+/// A program that drives a box is told of each asking and of each line of the record as it comes, and need not look
+/// again and again. Whoever stops reading leaves nothing running.
+#[test]
+fn askings_and_the_record_are_followed_as_they_come() {
+    use std::io::{BufRead, BufReader};
+    let dir = base("followed");
+    let follows = |words: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let mut child = c.stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines().map(|line| line.unwrap());
+        (child, lines)
+    };
+    let what = |line: Option<String>| -> serde_json::Value { serde_json::from_str(&line.expect("a line more")).unwrap() };
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let (mut log, mut lines) = follows(&["log", "a", "--json", "--follow"]);
+    assert_eq!(what(lines.next())["what"], "made");
+    let asks = "for host in one two; do cardboard ask host $host.example.com; done; sleep 1";
+    let mut runs = started(&dir, "a", &["--ask"], &["sh", "-c", asks]);
+    assert_eq!(what(lines.next())["what"], "command");
+    until("the command to run", || dir.join("data/cardboard/boxes/a/cgroup").exists());
+    let (mut asked, mut askings) = follows(&["asked", "a", "--json", "--follow"]);
+    for (n, host, answer) in [("1", "one.example.com", "no"), ("2", "two.example.com", "yes")] {
+        let asking = what(askings.next());
+        assert_eq!((asking["n"].to_string().as_str(), asking["host"].as_str()), (n, Some(host)));
+        assert!(cardboard(&dir, &["answer", "a", n, answer]).status.success());
+        let line = what(lines.next());
+        assert_eq!((line["what"].as_str(), line["answer"].as_str()), (Some("asked"), Some(answer)));
+    }
+    // The askings end with the command, and the record with the box.
+    assert_eq!(what(lines.next())["what"], "ended");
+    runs.wait().unwrap();
+    assert!(askings.next().is_none() && asked.wait().unwrap().success());
+    let o = cardboard(&dir, &["asked", "a", "--follow"]);
+    assert!(o.status.success() && out(&o).is_empty(), "nothing runs that could ask");
+    let (mut unread, some) = follows(&["log", "a", "--follow"]);
+    drop(some);
+    assert!(unread.wait().unwrap().success(), "nobody reads it");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(lines.next().is_none() && log.wait().unwrap().success());
+    for (words, why) in [
+        (["log", "a", "--follow", "--check"], "goes without --follow"),
+        (["asked", "a", "--follow", "--wait=1"], "don't know `--wait=1`"),
+    ] {
+        let o = cardboard(&dir, &words);
+        assert!(!o.status.success() && (err(&o).contains(why) || err(&o).contains("no box called a")), "{}", err(&o));
+    }
+}
