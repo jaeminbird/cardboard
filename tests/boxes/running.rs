@@ -1083,6 +1083,13 @@ fn several_commands_are_started_in_one_box_under_names_of_their_own() {
         until("it to be open", || all(&["said", name, "slow"]).0 == "open");
         assert_eq!(all(&["stop", name, "slow"]).1, Some(0));
         assert!(all(&["said", name, "slow"]).0.contains("closed"), "{}", all(&["said", name, "slow"]).0);
+        // A command that is stopped while its time runs out did not go over it.
+        let slowly = "trap 'sleep 2.5; exit 0' TERM; echo up; while :; do sleep 0.05; done";
+        assert_eq!(all(&["start", name, "--called", "late", "--seconds", "3", "--", "sh", "-c", slowly]).1, Some(0));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert_eq!(all(&["stop", name, "late"]).1, Some(0));
+        let record = all(&["log", name, "--json"]).0;
+        assert!(!record.contains(r#""code":124"#) && !record.contains(r#""over":["time"]"#), "{record}");
         // Of two that are started at once under one name, one runs.
         let both = std::thread::scope(|at_once| {
             let one = || at_once.spawn(|| started("twin", "sleep 300").1);
@@ -1182,6 +1189,12 @@ fn a_folder_that_can_not_be_read_for_an_instant_does_not_end_a_command() {
     let (text, code) = run(&["--disk", "30"], "chmod 000 x; sleep 20");
     assert!(code == Some(137) && text.contains("has a folder that can't be read"), "{code:?}: {text}");
     assert_eq!(run(&[], "chmod 700 x").1, Some(0));
+    let (text, code) = run(&["--disk", "30"], "mkdir /tmp/x; chmod 000 /tmp/x; sleep 20");
+    assert!(code == Some(137) && text.contains("has a folder that can't be read"), "{code:?}: {text}");
+    // What can be read is counted all the same.
+    let (text, code) = run(&["--disk", "3"], "mkdir /tmp/x; chmod 000 /tmp/x; head -c 9000000 /dev/zero > big; sleep 20");
+    assert!(code == Some(137) && text.contains("went over its 3 MB of disk"), "{code:?}: {text}");
+    assert_eq!(run(&[], "rm big").1, Some(0));
     let (text, code) = run(&["--disk", "3"], "head -c 9000000 /dev/zero > big; sleep 20");
     assert!(code == Some(137) && text.contains("went over its 3 MB of disk"), "{code:?}: {text}");
 }

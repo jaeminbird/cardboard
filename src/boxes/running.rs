@@ -682,9 +682,9 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
         eprintln!("{name} went over its {}", crate::count::of(processes as usize, "process"));
     }
     if let Some(mb) = disk_now().filter(|_| done.over_disk) {
-        match sandbox::held(&["files", "home", "system/top"].map(|part| dir.join(part))) {
-            Some(_) => eprintln!("{name} went over its {mb} MB of disk"),
-            None => eprintln!(
+        match done.hides {
+            false => eprintln!("{name} went over its {mb} MB of disk"),
+            true => eprintln!(
                 "{name} has a folder that can't be read, so nobody can say whether it keeps to its {mb} MB of disk; \
                  make it readable with a command that is given no --disk"
             ),

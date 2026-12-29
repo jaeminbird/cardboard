@@ -504,7 +504,8 @@ extern "C" fn passes_on(signal: libc::c_int) {
     let command = TOLD_FIRST.swap(0, std::sync::atomic::Ordering::Relaxed);
     if command > 0 && signal != super::cgroup::IT_IS_OVER {
         let again = passes_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
-        // SAFETY: calls that are allowed in a signal's handler, to a process that has not been waited for yet.
+        // SAFETY: calls that are allowed in a signal's handler. The command is its warden's to wait for, which ends right
+        // after it, so that its number is another's only if it is given out again within that moment.
         unsafe {
             libc::signal(libc::SIGALRM, again);
             libc::kill(command, libc::SIGTERM);
