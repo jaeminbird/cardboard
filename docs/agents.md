@@ -346,9 +346,10 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, and `with` for what the box is entered with by every command |
+| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, and `with` for what the box is entered with by every command |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
+| `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
 | `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking |
@@ -357,7 +358,9 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 - **A tool is the command.** Each call starts cardboard again with the words you would type, so a tool does what
   the command does and nothing more, and the record of a box has it as it has any command.
-- **`box_run` gives what the command wrote and how it ended:** as text, and as `code`, `out`, `err` and
+- **`box_once` is for one command and `box_run` for several.** The first puts a box up, runs the command and takes the
+  box apart, with `take` for all that it changed or none. The second goes on in a box from `box_make`.
+- **Both give what the command wrote and how it ended:** as text, and as `code`, `out`, `err` and
   `stopped_for_time`. A command that ends with another code than 0 is no error of the tool. No more than the last
   100 kB of each output is handed back. After `seconds`, 600 unless given, the command is stopped as a stop
   stops it.

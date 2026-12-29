@@ -17,7 +17,7 @@ const CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER: &str = "io.modelcontextprotocol/serverInfo";
 
 /// What a client is told this server is for.
-const INSTRUCTIONS: &str = "Boxes for coding agents. Put a box up on an image and a folder with box_make, run commands \
+const INSTRUCTIONS: &str = "Boxes for coding agents. For one command, box_once puts a box up and takes it apart. For more, put a box up on an image and a folder with box_make, run commands \
     in it with box_run, seal what it wrote with box_mark, try another way with box_fork or box_back, read what it \
     changed with box_changed and box_diff, write its work into the folder with box_take, and take it apart with \
     box_drop. A box has no network unless box_run is given one, and what a box writes never reaches the folder \
@@ -25,6 +25,10 @@ const INSTRUCTIONS: &str = "Boxes for coding agents. Put a box up on an image an
 
 /// No more of what a command wrote is handed back than this, from its end, for each of its two outputs.
 const MOST: usize = 100 << 10;
+
+/// So many seconds more than its command may take has a call that puts a box up for it, which may have to fetch an
+/// image, and takes the box apart.
+const PUTTING_UP: u64 = 900;
 
 /// One thing a tool takes: its name, what kind of value it is, and what it means.
 struct Takes(&'static str, &'static str, &'static str);
@@ -41,11 +45,11 @@ const NAME: Takes = Takes("name", "string", "The box's name.");
 const FROM: Takes = Takes("from", "integer", "The mark to start from. Without it, from when the box was put up.");
 const TO: Takes = Takes("to", "integer", "The mark to end at. Without it, what the box holds now.");
 
-/// What a command in a box is given, for the tool that waits for it and for the one that does not.
+/// What a command in a box is given, for the tools that run one: what each takes first, and what it takes besides.
 macro_rules! runs {
-    ($($more:expr,)*) => {
+    ($($first:expr),*; $($more:expr),*) => {
         &[
-            NAME,
+            $($first,)*
             Takes("command", "strings", "The command and its arguments, one word each."),
             Takes("as_root", "boolean", "Run as root in the box, to install packages. Needs a box with an image."),
             Takes("network", "boolean", "A way out to the whole network."),
@@ -78,12 +82,12 @@ macro_rules! runs {
             Takes("env", "map", "Variables for the command."),
             Takes("memory_mb", "integer", "The memory it may hold. 1024 unless given."),
             Takes("processes", "integer", "The processes it may have. 256 unless given."),
-            $($more,)*
+            $($more),*
         ]
     };
 }
 
-static TOOLS: [Tool; 20] = [
+static TOOLS: [Tool; 21] = [
     Tool {
         name: "box_make",
         title: "Put a box up",
@@ -128,10 +132,31 @@ static TOOLS: [Tool; 20] = [
         says: "Runs a command in a box and waits for it. Gives what it wrote and its exit code. The box has no \
                network unless `network` or `allow` gives it one.",
         takes: runs![
+            NAME;
             Takes("input", "string", "What the command reads on its standard input."),
-            Takes("seconds", "integer", "How long it may run before it is stopped. 600 unless given."),
+            Takes("seconds", "integer", "How long it may run before it is stopped. 600 unless given.")
         ],
         needs: &["name", "command"],
+    },
+    Tool {
+        name: "box_once",
+        title: "Run one command in a box of its own",
+        says: "Puts a box up for one command, runs it, and takes the box apart. Gives what it wrote and its exit code. With \
+               `take`, what it changed is written into the folder if it ended with 0, and nothing if it did not. For \
+               several commands that go on from each other, use box_make and box_run.",
+        takes: runs![
+            Takes(
+                "image",
+                "string",
+                "An image by its name, such as python:3.13. Without one the command sees this machine's programs, read-only."
+            ),
+            Takes("folder", "string", "A folder of this machine to work on, where the command starts."),
+            Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
+            Takes("take", "boolean", "Write what the command changed into the folder, if it ended with 0. Needs `folder`.");
+            Takes("input", "string", "What the command reads on its standard input."),
+            Takes("seconds", "integer", "How long it may take before it is told to end. 600 unless given.")
+        ],
+        needs: &["command"],
     },
     Tool {
         name: "box_start",
@@ -139,7 +164,7 @@ static TOOLS: [Tool; 20] = [
         says: "Starts a command in a box and does not wait for it: a server, a long build, or `sleep infinity` to keep \
                a box standing. What it says is read with box_said, box_run runs commands beside it, and box_stop ends \
                it. The options are those of box_run.",
-        takes: runs![],
+        takes: runs![NAME;],
         needs: &["name", "command"],
     },
     Tool {
@@ -377,9 +402,26 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             words.extend(list("with")?);
         }
-        "box_run" | "box_start" => {
-            let verb = if tool.name == "box_run" { "in" } else { "start" };
-            words.extend([verb.to_string(), named("name")?]);
+        "box_run" | "box_start" | "box_once" => {
+            let seconds = number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600).min(86_400);
+            match tool.name {
+                "box_run" => words.extend(["in".to_string(), named("name")?]),
+                "box_start" => words.extend(["start".to_string(), named("name")?]),
+                _ => {
+                    words.push("run".into());
+                    for (name, option) in [("image", "--image"), ("folder", "--of")] {
+                        if let Some(value) = text(name)? {
+                            words.extend([option.to_string(), value]);
+                        }
+                    }
+                    for (name, option) in [("same_path", "--same-path"), ("take", "--take")] {
+                        if flag(name)? {
+                            words.push(option.into());
+                        }
+                    }
+                    words.extend(["--seconds".to_string(), seconds.to_string()]);
+                }
+            }
             for (name, option) in [("as_root", "--as-root"), ("network", "--network"), ("ask", "--ask")] {
                 if flag(name)? {
                     words.push(option.into());
@@ -419,10 +461,14 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             words.push("--".into());
             words.extend(command);
-            if tool.name == "box_run" {
+            if tool.name != "box_start" {
                 call.input = text("input")?;
-                call.seconds = Some(number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600).min(86_400));
             }
+            call.seconds = match tool.name {
+                "box_run" => Some(seconds),
+                "box_once" => Some(seconds + PUTTING_UP),
+                _ => None,
+            };
         }
         "box_said" => {
             let last = number("last")?.filter(|last| *last > 0).unwrap_or(200);
@@ -595,7 +641,7 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
         let lines: Vec<&str> = out.lines().collect();
         out = lines[lines.len().saturating_sub(last)..].join("\n");
     }
-    if tool.name == "box_run" {
+    if ["box_run", "box_once"].contains(&tool.name) {
         let mut text = out.clone();
         if !err.trim().is_empty() {
             text.push_str(&format!(
@@ -603,11 +649,13 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
                 if text.is_empty() || text.ends_with('\n') { "" } else { "\n" }
             ));
         }
-        let ended = if late {
-            format!("stopped after {} s, with exit code {code}", call.seconds.unwrap_or(0))
-        } else {
-            format!("exit code {code}")
+        let over = tool.name == "box_once" && code == 124;
+        let ended = match (late, over) {
+            (true, _) => format!("stopped after {} s, with exit code {code}", call.seconds.unwrap_or(0)),
+            (_, true) => format!("stopped for the time it took, with exit code {code}"),
+            _ => format!("exit code {code}"),
         };
+        let late = late || over;
         text.push_str(&format!("{}{ended}", if text.is_empty() || text.ends_with('\n') { "" } else { "\n" }));
         let whole = json!({"code": code, "out": out, "err": err, "stopped_for_time": late});
         return json!({"content": [{"type": "text", "text": text}], "structuredContent": whole, "isError": false});
@@ -822,6 +870,14 @@ mod tests {
             words(tool("box_run"), &given(json!({"name": "a", "command": ["cat"], "input": "x", "seconds": 5}))).unwrap();
         assert_eq!((call.input.as_deref(), call.seconds), (Some("x"), Some(5)));
         assert_eq!(words(tool("box_run"), &given(json!({"name": "a", "command": ["true"]}))).unwrap().seconds, Some(600));
+        let once = json!({"image": "python:3.13", "folder": "/home/me/app", "take": true, "command": ["pytest", "-q"],
+            "allow": ["pypi.org"], "seconds": 60, "input": "x"});
+        let call = words(tool("box_once"), &given(once)).unwrap();
+        assert_eq!(
+            call.words.join(" "),
+            "run --image python:3.13 --of /home/me/app --take --seconds 60 --allow pypi.org -- pytest -q"
+        );
+        assert_eq!((call.input.as_deref(), call.seconds), (Some("x"), Some(60 + PUTTING_UP)));
         let start =
             json!({"name": "a", "command": ["npm", "run", "dev"], "allow": ["registry.npmjs.org"], "memory_mb": 2048});
         let call = words(tool("box_start"), &given(start)).unwrap();
