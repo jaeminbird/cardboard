@@ -2,6 +2,7 @@
 
 use ring::digest::{Context, SHA256};
 use serde_json::Value;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -230,8 +231,13 @@ struct Answer {
 
 /// Asks for an address with `curl`, following where it is sent on.
 fn ask(url: &str, kinds: Option<&str>, shown: Option<&str>, into: &Path) -> Result<Answer, String> {
+    asks(url, &["-L".into()], kinds, shown, into)
+}
+
+/// The same, with more that curl is told: what is sent, and how.
+fn asks(url: &str, more: &[OsString], kinds: Option<&str>, shown: Option<&str>, into: &Path) -> Result<Answer, String> {
     let mut c = Command::new("curl");
-    c.args(["-sS", "-L", "--connect-timeout", "20"]).args(AGAIN).args(WEB_ALONE).stdin(Stdio::null());
+    c.args(["-sS", "--connect-timeout", "20"]).args(more).args(AGAIN).args(WEB_ALONE).stdin(Stdio::null());
     c.args(["-D", "-", "-w", "\n%{http_code}", "-o"]).arg(into);
     if let Some(kinds) = kinds {
         c.args(["-H", &format!("Accept: {kinds}")]);
@@ -330,7 +336,12 @@ fn challenge(headers: &str) -> Option<String> {
     let said = line.split_once(':')?.1.trim();
     let said = said.strip_prefix("Bearer ").or_else(|| said.strip_prefix("bearer "))?;
     let (mut realm, mut asks) = (None, vec![]);
-    for part in said.split(',') {
+    let mut quoted = false;
+    let parts = said.split(|c| {
+        quoted ^= c == '"';
+        c == ',' && !quoted
+    });
+    for part in parts {
         let (key, value) = part.trim().split_once('=')?;
         let value = value.trim_matches('"');
         match key {
@@ -369,20 +380,131 @@ pub fn checksum(file: &Path) -> Result<String, String> {
     Ok(format!("sha256:{}", sum.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
+/// Asks for a pass where a registry says they are handed out, with a password or with none: the pass, or the number it
+/// answered with in place of one.
+fn handed_out(folder: &Path, from: &str, password: Option<&str>) -> Result<Result<String, u16>, String> {
+    let handed = folder.join("pass");
+    let got = ask(from, None, password.map(|both| format!("Basic {both}")).as_deref(), &handed)?;
+    let read: Value = fs::read(&handed).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    let _ = fs::remove_file(&handed);
+    let token = read["token"].as_str().or(read["access_token"].as_str()).filter(|token| showable(token));
+    Ok(token.map(|token| format!("Bearer {token}")).ok_or(got.code))
+}
+
+/// A registry that something is sent to, and what it is shown.
+pub struct Sending<'s> {
+    to: &'s Reference,
+    folder: &'s Path,
+    shown: Option<String>,
+    /// Where the pass that is shown was asked for, with what it is good for.
+    from: Option<String>,
+}
+
+impl Sending<'_> {
+    pub fn to<'s>(to: &'s Reference, folder: &'s Path) -> Sending<'s> {
+        Sending { to, folder, shown: None, from: None }
+    }
+
+    /// Asks for something at an address of the registry's own, and once more with a pass when it wants one: also another
+    /// one, since the pass to look whether a part is there is none to send it by.
+    fn ask(&mut self, url: &str, more: &[OsString]) -> Result<Answer, String> {
+        let into = self.folder.join("said");
+        let answer = asks(url, more, None, self.shown.as_deref(), &into)?;
+        let from = challenge(&answer.headers);
+        if answer.code != 401 || self.shown.is_some() && (from.is_none() || from == self.from) {
+            return Ok(answer);
+        }
+        let registry = &self.to.registry;
+        if let Some(place) = from.as_deref().filter(|from| !asked_for_passes(registry, from)) {
+            let place = crate::record::safe(place);
+            return Err(format!(
+                "{registry} says its passes are handed out at `{place}`, which is not reached over TLS, so it was not asked"
+            ));
+        }
+        let both = kept_for(registry);
+        self.shown = match (&from, both) {
+            (Some(from), both) => handed_out(self.folder, from, both.as_deref())?.ok(),
+            (None, both) => both.filter(|_| wants_a_password_each_time(&answer.headers)).map(|both| format!("Basic {both}")),
+        };
+        if self.shown.is_none() {
+            return Err(self.refused());
+        }
+        self.from = from;
+        asks(url, more, None, self.shown.as_deref(), &into)
+    }
+
+    fn refused(&self) -> String {
+        let Reference { registry, repository, .. } = self.to;
+        format!(
+            "{registry} takes nothing for {repository} from you: `docker login {registry}` keeps a name and a password where \
+             cardboard finds them, and that name has to be one that may write there"
+        )
+    }
+
+    /// Sends a file, to be kept under its checksum, unless the registry has it.
+    pub fn part(&mut self, file: &Path, named: &str) -> Result<(), String> {
+        let base = self.to.base();
+        if self.ask(&format!("{base}/blobs/{named}"), &["-L".into(), "--head".into()])?.code == 200 {
+            return Ok(());
+        }
+        let begun =
+            self.ask(&format!("{base}/blobs/uploads/"), &["-X".into(), "POST".into(), "--data".into(), "".into()])?;
+        match begun.code {
+            202 => {}
+            401 | 403 => return Err(self.refused()),
+            code => return Err(format!("{}: the registry answered {code} where a part was to be sent", self.to.registry)),
+        }
+        let at = begun.headers.lines().rev().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("location").then(|| value.trim().to_string())
+        });
+        let own = base.split_once("/v2/").map_or(base.as_str(), |(own, _)| own);
+        let at = match at {
+            Some(at) if at.starts_with('/') && !at.starts_with("//") => format!("{own}{at}"),
+            Some(at) if goes_to(&self.to.registry, &at).is_some() => at,
+            _ => return Err(format!("{} does not say where a part is to be sent", self.to.registry)),
+        };
+        let shown = self.shown.as_deref().filter(|_| goes_to(&self.to.registry, &at) == Some(true));
+        let at = format!("{at}{}digest={named}", if at.contains('?') { '&' } else { '?' });
+        let kind = "Content-Type: application/octet-stream";
+        let more = ["-T".into(), file.as_os_str().to_os_string(), "-H".into(), kind.into()];
+        let into = self.folder.join("said");
+        match asks(&at, &more, None, shown, &into)?.code {
+            201 | 204 => Ok(()),
+            401 | 403 => Err(self.refused()),
+            code => Err(format!("{}: the registry answered {code} to a part of the image", self.to.registry)),
+        }
+    }
+
+    /// Sends the list of what an image is made of, by which it is known under its tag from then on.
+    pub fn list(&mut self, file: &Path, kind: &str) -> Result<(), String> {
+        let url = format!("{}/manifests/{}", self.to.base(), self.to.version);
+        let more = ["-T".into(), file.as_os_str().to_os_string(), "-H".into(), format!("Content-Type: {kind}").into()];
+        match self.ask(&url, &more)?.code {
+            200..=204 => Ok(()),
+            401 | 403 => Err(self.refused()),
+            code => Err(format!("{}: the registry answered {code} to the image's list", self.to.registry)),
+        }
+    }
+}
+
+/// Whether an address that a registry named is one of its own, which is shown its pass, or another's, which is not: none
+/// for what is reached neither over TLS nor at a registry on this machine itself.
+fn goes_to(registry: &str, address: &str) -> Option<bool> {
+    let own = host_of(address) == registry;
+    match in_the_clear(registry) {
+        true if address.starts_with("http://") => (own || in_the_clear(host_of(address))).then_some(own),
+        _ => address.starts_with("https://").then_some(own && !in_the_clear(registry)),
+    }
+}
+
 /// Asks a registry what an image is made of.
 pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
     fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let base = image.base();
     let mut shown: Option<String> = None;
     let mut logged_in = false;
-    let handed_out = |from: &str, password: Option<&str>| -> Result<Result<String, u16>, String> {
-        let handed = folder.join("pass");
-        let got = ask(from, None, password.map(|both| format!("Basic {both}")).as_deref(), &handed)?;
-        let read: Value = fs::read(&handed).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-        let _ = fs::remove_file(&handed);
-        let token = read["token"].as_str().or(read["access_token"].as_str()).filter(|token| showable(token));
-        Ok(token.map(|token| format!("Bearer {token}")).ok_or(got.code))
-    };
+    let handed_out = |from: &str, password: Option<&str>| handed_out(folder, from, password);
     let refused = |answer: &Answer| [401, 403].contains(&answer.code);
     let mut get = |url: &str, kinds: Option<&str>, into: &Path| -> Result<(), String> {
         let mut answer = ask(url, kinds, shown.as_deref(), into)?;
@@ -493,6 +615,38 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_registry_wants_is_read_with_a_comma_in_it() {
+        let line = r#"WWW-Authenticate: Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:me/app:pull,push""#;
+        let asks = "https://ghcr.io/token?service=ghcr.io&scope=repository:me/app:pull,push";
+        assert_eq!(challenge(&format!("HTTP/2 401\r\n{line}\r\n")).as_deref(), Some(asks));
+        assert_eq!(
+            challenge("www-authenticate: Bearer realm=\"https://a.example/t?x=1\""),
+            Some("https://a.example/t?x=1".into())
+        );
+        assert_eq!(challenge("www-authenticate: Bearer service=\"a,b\""), None);
+    }
+
+    #[test]
+    fn a_pass_is_shown_to_the_registry_it_is_for_and_to_nobody_it_names() {
+        for (registry, address, goes) in [
+            ("ghcr.io", "https://ghcr.io/v2/me/app/blobs/uploads/1", Some(true)),
+            ("ghcr.io", "https://store.example/put?sig=1", Some(false)),
+            ("ghcr.io", "https://ghcr.io.example/v2/", Some(false)),
+            ("ghcr.io", "https://ghcr.io:8443/v2/", Some(false)),
+            ("ghcr.io", "https://me@ghcr.io/v2/", Some(false)),
+            ("ghcr.io", "http://ghcr.io/v2/", None),
+            ("ghcr.io", "file:///etc/passwd", None),
+            ("ghcr.io", "-K/etc/passwd", None),
+            ("127.0.0.1:5000", "http://127.0.0.1:5000/v2/x", Some(true)),
+            ("127.0.0.1:5000", "http://127.0.0.1:6000/v2/x", Some(false)),
+            ("127.0.0.1:5000", "http://store.example/v2/x", None),
+            ("127.0.0.1:5000", "https://store.example/v2/x", Some(false)),
+        ] {
+            assert_eq!(goes_to(registry, address), goes, "{registry} {address}");
+        }
+    }
 
     #[test]
     fn a_password_is_found_where_it_is_kept_and_shown_to_the_registry_it_is_for() {

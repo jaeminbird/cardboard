@@ -485,3 +485,62 @@ fn a_file_has_the_mode_its_image_gives_it_and_runs_as_nobody_else() {
         assert!(cardboard(&dir, &["image", "drop", name]).status.success());
     }
 }
+
+/// An image goes to a registry and comes back as it was, with what a box had installed in it and what it says of itself.
+/// The password is shown to that registry and not to another place it names.
+#[test]
+fn an_image_is_sent_to_a_registry_and_fetched_from_it_again() {
+    let dir = base("pushed");
+    let (_served, host) = registry(&dir);
+    let settings = dir.join("docker");
+    fs::create_dir_all(&settings).unwrap();
+    let with = |words: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let o = c.env("DOCKER_CONFIG", &settings).env("HOME", &dir).env_remove("XDG_RUNTIME_DIR").output().unwrap();
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let small = format!("{host}/test/small:1");
+    assert_eq!(with(&["make", "a", "--image", &small]).1, Some(0));
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
+    assert_eq!(with(&["image", "add", "tools", "--from-box", "a"]).1, Some(0));
+    let to = format!("{host}/test/pushed:1");
+    // Without a password that the registry takes, nothing is sent, and what is said names the way.
+    let (told, code) = with(&["image", "push", "tools", &to]);
+    assert!(code == Some(4) && told.contains(&format!("`docker login {host}`")), "{told}");
+    assert!(!dir.join("served/sent-list").exists());
+    let keeps = format!(r#"{{"auths": {{"{host}": {{"auth": "dXNlcjp0aGUgcGFzc3dvcmQ="}}}}}}"#);
+    fs::write(settings.join("config.json"), keeps).unwrap();
+    for to in [to.clone(), format!("{host}/test/moved:1")] {
+        let _ = fs::remove_dir_all(dir.join("served/sent"));
+        let (told, code) = with(&["image", "push", "tools", &to]);
+        assert_eq!(code, Some(0), "{told}");
+        let sent = sum(&dir.join("served/sent-list"));
+        assert_eq!(told, format!("pushed: {to}@{sent}"));
+        assert_eq!(fs::read_dir(dir.join("served/sent")).unwrap().count(), 3, "a part, a configuration and the list");
+        // The same again is known there by its checksums, and comes to the same.
+        assert_eq!(with(&["image", "push", "tools", &to]).0, format!("pushed: {to}@{sent}"));
+        assert_eq!(with(&["image", "pull", &to, "--as", "back"]).1, Some(0));
+        assert_eq!(with(&["make", "b", "--image", "back"]).1, Some(0));
+        let read = |file: &str| inside(&dir, "b", &[], &["/bin/probe", "read", file]).0;
+        assert_eq!((read("/usr/bin/tool").as_str(), read("/etc/new").as_str()), ("installed", "the second part's"));
+        assert_ne!(
+            inside(&dir, "b", &[], &["/bin/probe", "read", "/etc/old"]).1,
+            Some(0),
+            "what a part deleted is not sent"
+        );
+        assert_eq!(inside(&dir, "b", &[], &["/bin/probe", "env", "GREETING"]).0, "from the image");
+        assert!(with(&["drop", "b"]).1 == Some(0) && with(&["image", "drop", "back"]).1 == Some(0));
+    }
+    let left: Vec<_> = fs::read_dir(dir.join("data/cardboard")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert!(!left.iter().any(|name| name.to_string_lossy().starts_with(".sending")), "{left:?}");
+    for (to, why) in [
+        ("tools:2".to_string(), "names no registry"),
+        ("me/tools:2".to_string(), "names no registry"),
+        (format!("{host}/test/pushed@sha256:{}", "ab".repeat(32)), "is sent under a tag"),
+    ] {
+        let (told, code) = with(&["image", "push", "tools", &to]);
+        assert!(code == Some(4) && told.contains(why), "{to}: {told}");
+    }
+    assert!(with(&["image", "push", "nope", &to]).0.contains("nope"));
+}

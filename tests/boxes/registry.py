@@ -7,12 +7,17 @@ password `the password`, and as `test/each-time`, which wants that name and pass
 `test/elsewhere` and `test/option` say that their passes are handed out by a file of this machine, and by what
 curl would take for an option.
 
+`test/pushed` takes what is sent to it by `user`, whose pass is `pass-to-write`, and hands it out like the others.
+`test/moved` says that its parts are to be sent to another place, a second server that takes them from anybody and none
+that shows it a pass.
+
 Argument: the folder, with `index.json`, `manifest.json` and `blobs/HEX`. Prints `ready PORT`.
 """
 import hashlib
 import http.server
 import pathlib
 import sys
+import threading
 
 folder = pathlib.Path(sys.argv[1])
 asked = set()
@@ -33,10 +38,55 @@ class Registry(http.server.BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def wants(self, scope):
+        at = f'Bearer realm="http://{self.headers["Host"]}/token",service="test",scope="repository:{scope}"'
+        return self.send(401, b"{}", [("WWW-Authenticate", at)])
+
+    def takes(self, needs_pass=True):
+        shown, body = self.headers.get("Authorization"), self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        name = "/".join(self.path.split("/")[2:4])
+        if needs_pass and shown != "Bearer pass-to-write" and not (shown == "Bearer pass-1" and self.command == "HEAD"):
+            return self.wants(f"{name}:pull,push" if self.command != "HEAD" else f"{name}:pull")
+        if self.command == "HEAD" and "/manifests/" in self.path and (folder / "sent-list").is_file():
+            kind = ("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+            return self.send(200, (folder / "sent-list").read_bytes(), [kind, ("Docker-Content-Digest", named(folder / "sent-list"))])
+        if not needs_pass and shown:
+            return self.send(400, b"a pass was shown where none is for")
+        sent = folder / "sent"
+        sent.mkdir(exist_ok=True)
+        if self.command == "HEAD":
+            return self.send(200 if (sent / self.path.rsplit(":", 1)[-1]).is_file() else 404, b"")
+        if self.command == "POST":
+            place = f"/v2/{name}/blobs/uploads/1?state=a%20b"
+            if name == "test/moved":
+                place = f"http://127.0.0.1:{other.server_address[1]}{place}"
+            return self.send(202, b"", [("Location", place)])
+        named = "sha256:" + hashlib.sha256(body).hexdigest()
+        if "/manifests/" in self.path:
+            (folder / "sent-list").write_bytes(body)
+            (sent / named[7:]).write_bytes(body)
+            return self.send(201, b"")
+        if f"digest={named}" not in self.path or "state=a%20b" not in self.path:
+            return self.send(400, b"not what it is called")
+        (sent / named[7:]).write_bytes(body)
+        self.send(201, b"")
+
+    do_POST = do_PUT = do_HEAD = takes
 
     def do_GET(self):
         shown = self.headers.get("Authorization")
+        if self.path.startswith("/token") and self.path.endswith(":pull,push"):
+            return self.send(200, b'{"token": "pass-to-write"}' if shown == USER else b'{"token": "pass-1"}')
+        if "/test/pushed/" in self.path or "/test/moved/" in self.path:
+            if shown != "Bearer pass-1":
+                return self.wants("test/pushed:pull")
+            if "/manifests/" in self.path:
+                kind = [("Content-Type", "application/vnd.oci.image.manifest.v1+json")]
+                return self.send(200, (folder / "sent-list").read_bytes(), kind)
+            return self.send(200, (folder / "sent" / self.path.rsplit(":", 1)[-1]).read_bytes())
         if self.path.startswith("/token"):
             if shown == USER:
                 return self.send(200, b'{"token": "pass-of-user"}')
@@ -75,6 +125,15 @@ class Registry(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Other(Registry):
+    def takes(self):
+        Registry.takes(self, needs_pass=False)
+
+    do_POST = do_PUT = do_HEAD = takes
+
+
+other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
+threading.Thread(target=other.serve_forever, daemon=True).start()
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Registry)
 print("ready", server.server_address[1], flush=True)
 server.serve_forever()

@@ -107,6 +107,10 @@ $ cardboard make fix --image with-gcc --of ~/code/app
   `--with-home` puts both in, and every box on the image then has them.
 - **What a box may reach is no part of an image.** No host, limit or value goes with it: those are said with each
   box, and a fork of a box has them.
+- **It goes to others through a registry:** `cardboard image push with-gcc ghcr.io/me/with-gcc:1` sends it, and there
+  `cardboard make NAME --image ghcr.io/me/with-gcc:1` stands on it. It goes as one part with all that is in it, so look at
+  what the box left there first. The name and the password that `docker login` keeps are shown to that registry and to no
+  other place it names. Docker and Podman take the image too. A home folder that is part of an image stays here.
 - **It goes to another machine as an archive:** `cardboard image save with-gcc --to with-gcc.tar` writes one, and there
   `cardboard image add with-gcc --from with-gcc.tar` takes it in, or `docker import with-gcc.tar with-gcc`. Every file
   is root's in it, none runs as its owner, and a home folder that was put in is left out, as is what an image says of
