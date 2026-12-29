@@ -58,6 +58,11 @@ fn main() {
         ["where"] => std::env::current_dir().map(|folder| folder.display().to_string()),
         // Asks the proxy a box is told of for a way to a host and port, and says the first line of its answer.
         ["connect", place] => connect(place),
+        // The address a name has, asked as a program asks that knows of no proxy.
+        ["lookup", name] => Ok(match std::net::ToSocketAddrs::to_socket_addrs(&(name.to_string(), 80u16)) {
+            Ok(mut found) => found.next().map_or("no address".to_string(), |at| at.ip().to_string()),
+            Err(_) => "no address".to_string(),
+        }),
         ["wait", seconds] => {
             std::thread::sleep(std::time::Duration::from_secs(seconds.parse().unwrap_or(0)));
             Ok("waited".to_string())

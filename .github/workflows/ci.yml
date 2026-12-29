@@ -137,25 +137,34 @@ jobs:
           "$cardboard" drop agent
       # A box with no way out, in which pip finds out what it needs: it is refused, asks for the two hosts, is
       # given them from out here, and fetches a package. Then the record says what was asked and who decided.
-      - name: A command asks from inside for the hosts pip needs, and is given them
+      # pip knows nothing of asking. The host it looks a package up at is asked for by the command, in words. The
+      # host the file lies at is asked for by nobody: pip tries it and is refused, that is shown out here by
+      # itself, and once it is given, pip's next try gets the file.
+      - name: A command asks from inside for a host pip needs, and the other is given when pip has tried it
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
           "$cardboard" make asks --image python:3.13-slim
           "$cardboard" in asks --ask -- sh -c '
             if pip download --retries 0 --no-deps --dest /tmp/got six > /tmp/refused 2>&1; then echo "pip got out of a box with no way out"; exit 1; fi
             grep -o "403 Forbidden" /tmp/refused | head -1
-            cardboard ask host pypi.org --why "pip looks the package up there" &&
-            cardboard ask host files.pythonhosted.org --why "and fetches it from there" &&
-            pip download --retries 2 --no-deps --dest /tmp/got six > /dev/null && ls /tmp/got' &
+            cardboard ask host pypi.org --why "pip looks the package up there" || exit 1
+            for again in $(seq 1 120); do
+              if pip download --retries 0 --no-deps --dest /tmp/got six > /dev/null 2>&1; then break; fi
+              sleep 0.5
+            done
+            ls /tmp/got' &
           running=$!
-          for n in 1 2; do
-            # Until it asks. Should the command have ended without asking, there is nothing to wait for.
-            until "$cardboard" asked asks 2> /dev/null | grep -q "^$n "; do kill -0 "$running"; sleep 0.1; done
+          # Answers the asking whose line has these words, once it is listed. Should the command have ended
+          # without it, there is nothing to wait for.
+          answer() {
+            until line=$("$cardboard" asked asks 2> /dev/null | grep -- "$1"); do kill -0 "$running"; sleep 0.1; done
             "$cardboard" asked asks
-            "$cardboard" answer asks "$n" yes
-          done
+            "$cardboard" answer asks "${line%% *}" yes
+          }
+          answer "pip looks the package up there"
+          answer "files.pythonhosted.org  (tried, and not asked for)"
           wait "$running"
-          "$cardboard" log asks | grep "asked for"
+          "$cardboard" log asks | grep -E "asked for|tried to reach"
           test "$("$cardboard" log asks --json | grep -c '"answer":"yes"')" = 2
           "$cardboard" drop asks
       # An image of several parts is a stack of them: each kept once under its checksum, the later over the earlier.

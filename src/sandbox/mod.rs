@@ -340,6 +340,10 @@ pub struct Means<'a> {
     /// Who answers when a program in the sandbox asks this side a question, as `cardboard ask` does. Without one,
     /// a program that asks is told that nobody is there.
     pub asked: Option<&'a Asked<'a>>,
+    /// Who is told of a host that a program in the sandbox tried to reach and was refused, where it can ask for
+    /// more. It is told in a thread of its own, and may wait there for as long as the sandbox runs, and no
+    /// longer.
+    pub tried: Option<&'a Tried<'a>>,
     /// A stop that is sent to this program (Ctrl-C, `kill`, a terminal that goes) is passed on to the command, which
     /// then has ten seconds to end by itself. After that, or at a second stop, everything in the sandbox is ended.
     /// Without this a stop ends everything at once. One sandbox of a process at a time is stopped this way; a
@@ -353,6 +357,10 @@ pub struct Means<'a> {
 /// anyone still waits for the answer, and leave off when not: the program that asked has gone, or the sandbox has
 /// ended.
 pub type Asked<'a> = dyn Fn(&[String], &dyn Fn() -> bool) -> (i32, String) + Sync + 'a;
+
+/// Told of a place a program in a sandbox tried to reach and was refused: a name, or a host and its port. It can
+/// ask whether the sandbox still runs.
+pub type Tried<'a> = dyn Fn(&str, &dyn Fn() -> bool) + Sync + 'a;
 
 /// Where a sandbox that stays finds the socket for its questions, and the program that asks them.
 pub const ASK: &str = "/run/ask/s";
@@ -722,6 +730,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let over = calls::Over { set: &ended, woken: woken.as_ref().map(|woken| woken.as_raw_fd()) };
     // The process of the command itself, where that is the one that is started here.
     let started = std::sync::atomic::AtomicU32::new(0);
+    // How many hosts that were tried are being told to whoever answers, each in a thread of its own.
+    let handed = std::sync::atomic::AtomicUsize::new(0);
     let status = std::thread::scope(|scope| {
         let (done, wait) = std::sync::mpsc::channel::<()>();
         if let Some(asked) = means.asked {
@@ -729,6 +739,29 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             scope.spawn(move || {
                 if let Err(e) = answer(ask, asked, ended) {
                     eprintln!("nothing in the sandbox can ask this side a question: {e}");
+                }
+            });
+        }
+        // What was tried and refused is handed on, each in a thread of its own: whoever is told may wait there
+        // for a person, for as long as the sandbox runs. No more of them at once than a command has such
+        // askings and a few: a place that finds no room is in what the command was refused all the same.
+        if let (Some(tried), Some(allow)) = (means.tried, means.allow) {
+            let (ended, handed) = (&ended, &handed);
+            scope.spawn(move || {
+                while let Some(places) = allow.tried(Duration::from_secs(1)) {
+                    for place in places {
+                        if ended.load(Ordering::Relaxed) || handed.fetch_add(1, Ordering::Relaxed) >= 32 {
+                            handed.fetch_sub(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        let one = move || {
+                            tried(&place, &|| !ended.load(Ordering::Relaxed));
+                            handed.fetch_sub(1, Ordering::Relaxed);
+                        };
+                        if std::thread::Builder::new().spawn_scoped(scope, one).is_err() {
+                            handed.fetch_sub(1, Ordering::Relaxed);
+                        }
+                    }
                 }
             });
         }
@@ -855,6 +888,9 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         drop(terminal);
         let _ = done.send(());
         ended.store(true, Ordering::Relaxed);
+        if let Some(allow) = means.allow {
+            allow.over();
+        }
         drop(wake.take());
         if let Some((_, tell)) = &told {
             use std::io::Write;

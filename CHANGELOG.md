@@ -37,10 +37,19 @@ has been a repository of its own since 2026-12-28.
   `cardboard ask host HOST[:PORT] [--why WORDS] [--wait SECONDS]`, and waits. `cardboard asked NAME [--json]`
   lists what is asked and `cardboard answer NAME N yes|no` answers it. A yes adds the host for as long as the
   box's command runs. No answer is a no, and every asking is in the record.
+- In a box that is entered with `--ask`, a host that a program tried to reach and was refused is asked for by
+  that alone: `cardboard asked` lists it with a number, as tried and not asked for, and a yes or an `always`
+  opens it for the next try. Nobody in the box waits for it. So a program that knows nothing of asking, and one
+  that asks for a name's address without a proxy, is seen out here while it runs and not only in the record
+  afterwards.
 - `cardboard answer NAME N always`: a yes that holds for the box. What was asked for, a host, a request or a
   higher limit, is added to what the box is entered with by every command from then on, as `cardboard with NAME`
   says. The use of a value is given to one command alone, and `always` is refused for it. `box_answer` of the MCP
-  server takes `always`.
+  server takes `always`. What is kept is written down by the program that runs the box's command and held
+  against what a command takes first, and `cardboard answer` says how that went.
+- `cardboard answer` refuses an asking that a command left which is over: nobody is there to be given anything.
+- A list of hosts takes no name that begins with a dash, and nothing with a colon in it that is no address.
+  `cardboard with` and `cardboard list` print what a box is entered with as it would be typed again in a shell.
 - `cardboard changed NAME [FROM [TO]]` lists the files a box added, changed and deleted, since it was put up or
   between two marks, and `cardboard diff NAME [FROM [TO]]` writes the same for its work as a patch that
   `git apply` and `patch -p1` take in your folder.
