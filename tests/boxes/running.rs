@@ -1111,3 +1111,57 @@ fn several_commands_are_started_in_one_box_under_names_of_their_own() {
         assert!(cardboard(&dir, &["drop", name]).status.success());
     }
 }
+
+/// A program that is replaced while it runs says so when it next starts a box. A server of tools goes on with the new one.
+#[test]
+fn a_program_that_is_replaced_while_it_runs_says_what_to_do() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let dir = base("replaced");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    let (own, next, agent) = (dir.join("own"), dir.join("next"), dir.join("slow.json"));
+    let copied = |to: &Path| fs::copy(&built().0, to).unwrap();
+    copied(&own);
+    let begun = |words: &[&str]| {
+        let mut c = Command::new(&own);
+        c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+    };
+    let steps = r#"{"image": "small", "steps": [{"what": "the first", "run": ["/bin/probe", "wait", "2"]},
+        {"what": "the second", "run": ["/bin/probe", "wait", "0"]}]}"#;
+    fs::write(&agent, steps).unwrap();
+    let mut made = begun(&["make", "a", "--agent", agent.to_str().unwrap()]);
+    let mut said = BufReader::new(made.stderr.take().unwrap());
+    let mut line = String::new();
+    while !line.contains("the first") {
+        line.clear();
+        assert!(said.read_line(&mut line).unwrap() > 0, "it ended before its first step");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    copied(&next);
+    fs::rename(&next, &own).unwrap();
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut said, &mut rest).unwrap();
+    assert_eq!(made.wait().unwrap().code(), Some(4), "{rest}");
+    assert!(rest.contains("replaced or deleted while it ran; run the same command again"), "{rest}");
+    assert!(!out(&cardboard(&dir, &["list"])).contains('a'), "no box is made");
+
+    let mut server = begun(&["mcp"]);
+    let (mut to, mut from) = (server.stdin.take().unwrap(), BufReader::new(server.stdout.take().unwrap()));
+    let mut asks = |message: &str| {
+        writeln!(to, "{message}").unwrap();
+        let mut line = String::new();
+        from.read_line(&mut line).unwrap();
+        line
+    };
+    let hello = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"a test","version":"0"}}}"#;
+    assert!(asks(hello).contains("cardboard"));
+    copied(&next);
+    fs::rename(&next, &own).unwrap();
+    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"box_make","arguments":{"name":"b","image":"small"}}}"#;
+    let answered = asks(call);
+    assert!(answered.contains("made: b"), "{answered}");
+    drop(to);
+    assert_eq!(server.wait().unwrap().code(), Some(0));
+}

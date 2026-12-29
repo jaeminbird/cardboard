@@ -122,7 +122,7 @@ impl Cgroups {
             {
                 return Ok(taken);
             }
-            let exe = std::env::current_exe().map_err(during("finding this program"))?;
+            let exe = super::this_program()?;
             let mut c = Command::new("systemd-run");
             c.args(["--user", "--scope", "--quiet", "--property", "Delegate=yes", "--"]).arg(exe);
             let words: Vec<_> = std::env::args_os().skip(1).collect();

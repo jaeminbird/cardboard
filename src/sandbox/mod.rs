@@ -72,6 +72,15 @@ impl Default for Limits {
 }
 
 /// For `map_err`: the error with what was being done, or the file it was done to, in front.
+/// The file of this program, to be started again or shown in a sandbox: the build that runs now, and no other.
+pub fn this_program() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(during("finding this program"))?;
+    match exe.exists() {
+        true => Ok(exe),
+        false => Err("the program's own file was replaced or deleted while it ran; run the same command again".to_string()),
+    }
+}
+
 fn during<E: std::fmt::Display>(what: impl std::fmt::Display) -> impl FnOnce(E) -> String {
     move |e| format!("{what}: {e}")
 }
@@ -192,7 +201,7 @@ pub fn run(
     scratch: &Path,
 ) -> Result<Run, String> {
     let t = Instant::now();
-    let exe = std::env::current_exe().map_err(during("finding this program"))?;
+    let exe = this_program()?;
     let group = cg.child(limits)?;
     let id = group.0.file_name().unwrap_or_default().to_string_lossy();
     let file = scratch.join(format!("{id}.tmp{}", std::process::id()));
@@ -444,7 +453,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         return Ok(Stayed { code: 137, over_disk: true, ..Stayed::default() });
     }
     let terminal = if means.log.is_none() { tty::Terminal::open() } else { None };
-    let exe = std::env::current_exe().map_err(during("finding this program"))?;
+    let exe = this_program()?;
     let ask = keep.join("ask");
     let _ = fs::remove_dir_all(&ask);
     fs::create_dir_all(&ask).map_err(during(ask.display()))?;
