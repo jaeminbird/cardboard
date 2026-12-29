@@ -80,9 +80,10 @@ for address in ['169.254.169.254', '169.254.170.2', '168.63.129.16', '100.100.10
     try: s.connect((address, 80)); print(address, 'reached')
     except OSError as e: print(address, errno.errorcode.get(e.errno, e))
 ";
-    let (said, code) = inside(&dir, "a", &["--network"], &["python3", "-c", script]);
+    let o = cardboard(&dir, &["in", "a", "--network", "--", "python3", "-c", script]);
+    let (said, code) = (out(&o), o.status.code());
     let closed = |line: &str| ["EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL"].iter().any(|why| line.ends_with(why));
-    assert!(code == Some(0) && said.lines().count() == 5 && said.lines().all(closed), "{said}");
+    assert!(code == Some(0) && said.lines().count() == 5 && said.lines().all(closed), "{code:?}: {said}{}", err(&o));
     assert!(said.starts_with("169.254.169.254 EHOSTUNREACH"), "{said}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
