@@ -40,6 +40,7 @@ src/sandbox/cgroup.rs  the limits, through `systemd-run --user`, and a folder th
 src/sandbox/proxy.rs   the list of hosts, for programs that ask a proxy
 src/sandbox/direct.rs  the list of hosts, for programs that do not: names answered inside, sockets held outside
 src/sandbox/secret.rs  values that stay outside and requests that are named: the box's TLS ended outside it
+src/sandbox/secret/hidden.rs  a test: requests made at random, which no careless server may read as other requests
 src/sandbox/join.rs    a second command in a running sandbox
 src/sandbox/landlock.rs  a sandbox in no namespace, for where they are forbidden: Landlock's rules, its command
 src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a file's mode, owner, times, watches

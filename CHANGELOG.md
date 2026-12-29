@@ -188,6 +188,15 @@ has been a repository of its own since 2026-12-28.
   it writes nowhere.
 - A command that joins a box in the moment the box's own command starts waits until that one runs, always. It could
   take a process that was becoming another program for one that had, and then ran with no way out.
+- Under `--request`, and to a host that a value is for, a request is read more strictly. A second request could be
+  hidden from the rules behind a line feed among the lines after a body in pieces, and be read by a server that ends
+  lines there. Signs that some servers take for a space are refused in every line, and so are a body in pieces in
+  HTTP/1.0, a piece that does not end where it says, and lines such as `X-HTTP-Method-Override`.
+- A rule with several `*` in its path is held against a path in one pass. A box could keep a processor outside its
+  limits busy for hours with one long path.
+- A name on a list of hosts that leads to an address of this machine on its network is refused, as one that leads to
+  its loopback is, and so are the addresses at which Azure, Alibaba, Oracle and, in IPv6, Amazon and Google tell a
+  machine its secrets. A host that is open by `--answer 'yes host *'` alone is not followed into a private network.
 - A command in a box entered with `--ask` is over when it ends, and not up to a fifth of a second later.
 - A box that is written down as running while nobody holds it has what is left of its sandbox ended by whoever
   next asks after it.

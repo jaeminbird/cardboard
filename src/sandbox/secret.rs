@@ -181,13 +181,35 @@ impl PartialEq for Rules {
 
 impl Eq for Rules {}
 
-/// Whether a text is what a pattern describes, in which `*` stands for any run of characters, none included.
+/// Whether a text is what a pattern describes, in which `*` stands for any run of characters, none included. What
+/// stands between two `*` is taken where it first fits: a later place would leave less for what follows.
 fn fits(pattern: &[u8], text: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some((b'*', rest)) => (0..=text.len()).any(|skipped| fits(rest, &text[skipped..])),
-        Some((first, rest)) => text.first() == Some(first) && fits(rest, &text[1..]),
+    let parts: Vec<&[u8]> = pattern.split(|b| *b == b'*').collect();
+    let [first, between @ .., last] = &parts[..] else { return pattern == text };
+    let Some(mut rest) = text.strip_prefix(*first).and_then(|rest| rest.strip_suffix(*last)) else { return false };
+    for part in between.iter().filter(|part| !part.is_empty()) {
+        let Some(at) = rest.windows(part.len()).position(|w| w == *part) else { return false };
+        rest = &rest[at + part.len()..];
     }
+    true
+}
+
+/// Whether a line of a request has nothing in it that one server takes for a space, or for the end of the line, and
+/// another does not: no sign that only moves a printer, but for a tab where one may stand.
+fn even(line: &[u8], tab: bool) -> bool {
+    line.iter().all(|b| (*b >= b' ' && *b != 0x7f) || (tab && *b == b'\t'))
+}
+
+/// Whether a word is one that the protocol takes for a method or for the name of a line.
+fn a_name(word: &[u8]) -> bool {
+    !word.is_empty() && word.iter().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(b))
+}
+
+/// The value of a line, without the spaces and tabs around it.
+fn trimmed(value: &[u8]) -> &[u8] {
+    let space = |b: &u8| matches!(b, b' ' | b'\t');
+    let from = value.iter().position(|b| !space(b)).unwrap_or(value.len());
+    &value[from..value.iter().rposition(|b| !space(b)).map_or(from, |at| at + 1)]
 }
 
 impl Rules {
@@ -294,8 +316,9 @@ impl Rules {
         }
         let path = target.split('?').next().unwrap_or_default();
         let lower = path.to_ascii_lowercase();
-        let two_ways = ["..", "\\", "%2e", "%2f", "%5c", "%25"].iter().any(|odd| lower.contains(odd));
-        if !path.starts_with('/') || two_ways {
+        let two_ways =
+            ["..", "\\", "#", "%2e", "%2f", "%5c", "%25", "%0", "%1", "%7f"].iter().any(|odd| lower.contains(odd));
+        if !path.starts_with('/') || two_ways || !path.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(bad(
                 "the request's path could mean another path than the one it is written as, so it is held against no rule and not passed on",
             ));
@@ -419,6 +442,10 @@ fn changed(text: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The lines by which some servers take a request for one with another method, or for another path.
+const MEANS_ANOTHER: [&str; 6] =
+    ["x-http-method-override", "x-http-method", "x-method-override", "x-original-url", "x-original-uri", "x-rewrite-url"];
+
 /// Reads the first lines of a request that is for `host`, puts the values in where their stand-ins are, and says
 /// what follows.
 fn first_lines(
@@ -432,7 +459,7 @@ fn first_lines(
     let text = raw.strip_suffix(b"\r\n\r\n").map(|text| &raw[..=text.len()]).ok_or_else(|| bad("the request has no end"))?;
     let mut lines = text.split(|b| *b == b'\n').map(|l| l.strip_suffix(b"\r"));
     let first = lines.next().flatten().ok_or_else(|| bad("a line of the request does not end as lines of a request do"))?;
-    if first.contains(&b'\r') {
+    if !even(first, false) {
         return Err(bad("the first line of the request can't be read"));
     }
     let words: Vec<&[u8]> = first.split(|b| *b == b' ').collect();
@@ -441,6 +468,9 @@ fn first_lines(
     };
     if ![&b"HTTP/1.1"[..], b"HTTP/1.0"].contains(&version) {
         return Err(bad("only HTTP/1.1 is read here"));
+    }
+    if !a_name(method) || target.is_empty() {
+        return Err(bad("the first line of the request is not a method, a path and a version"));
     }
     if method == b"CONNECT" {
         return Err(bad("a connection through this host to another is not passed on"));
@@ -457,15 +487,19 @@ fn first_lines(
     });
     out.extend_from_slice(b"\r\n");
     let (mut lengths, mut chunked, mut hosts, mut another) = (vec![], 0, vec![], false);
+    let ruled = rules.cover(host, port);
     for line in lines {
         let line = line.ok_or_else(|| bad("a line of the request does not end as lines of a request do"))?;
         let colon = line.iter().position(|b| *b == b':').ok_or_else(|| bad("a line of the request has no name"))?;
         let (name, value) = (&line[..colon], &line[colon + 1..]);
-        if name.is_empty() || line.contains(&b'\r') || !name.iter().all(|b| b.is_ascii_graphic()) {
+        if !a_name(name) {
             return Err(bad("a line of the request has a name no line of a request has"));
         }
+        if !even(value, true) {
+            return Err(bad("a line of the request has a sign in it that no line of a request has"));
+        }
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
-        let said = String::from_utf8_lossy(value).trim().to_string();
+        let said = String::from_utf8_lossy(trimmed(value)).to_string();
         match name.as_str() {
             "content-length" => lengths.push(said.clone()),
             "transfer-encoding" => {
@@ -476,6 +510,13 @@ fn first_lines(
             }
             "host" => hosts.push(said.to_ascii_lowercase()),
             "upgrade" => another = true,
+            says if ruled && MEANS_ANOTHER.contains(&says) => {
+                let why = format!(
+                    "the request has a line, {says}, by which some servers take it for another request than the one it \
+                     is written as: to a host whose requests are under rules it is not passed on"
+                );
+                return Err(refused("403 Forbidden", why));
+            }
             _ => {}
         }
         let mut line = line.to_vec();
@@ -508,10 +549,13 @@ fn first_lines(
         let why = format!("the request names another host than {host}, which is the one this connection is to");
         return Err(refused("421 Misdirected Request", why));
     }
-    if another && rules.cover(host, port) {
+    if another && ruled {
         let why = "the request asks for another protocol on its connection, after which nothing is read: to a host whose \
                    requests are under rules it is not passed on";
         return Err(refused("403 Forbidden", why.to_string()));
+    }
+    if chunked > 0 && version == b"HTTP/1.0" {
+        return Err(bad("the request's body is sent in pieces, which the version it names does not have"));
     }
     lengths.dedup();
     let next = match (&lengths[..], chunked, another) {
@@ -536,8 +580,10 @@ enum At {
     Body(u64),
     /// The line that says how long the next piece of a body in pieces is.
     Piece,
-    /// So many bytes of a piece, with the end of line after it.
+    /// So many bytes of a piece.
     InPiece(u64),
+    /// The end of line after a piece.
+    AfterPiece,
     /// The lines after the last piece, up to an empty one.
     Last,
     Unread,
@@ -606,9 +652,20 @@ impl Requests {
                     self.at = match (&self.at, left) {
                         (At::Body(_), 0) => At::FirstLines,
                         (At::Body(_), left) => At::Body(left),
-                        (_, 0) => At::Piece,
+                        (_, 0) => At::AfterPiece,
                         (_, left) => At::InPiece(left),
                     };
+                }
+                At::AfterPiece => {
+                    if rest < 2 {
+                        break;
+                    }
+                    if &self.held[at..at + 2] != b"\r\n" {
+                        return Err(bad("a piece of the request's body does not end where it says it does"));
+                    }
+                    out.extend_from_slice(b"\r\n");
+                    at += 2;
+                    self.at = At::Piece;
                 }
                 At::Piece | At::Last => {
                     let Some(end) = line(&self.held, at) else {
@@ -618,6 +675,9 @@ impl Requests {
                         break;
                     };
                     let text = &self.held[at..end - 2];
+                    if !even(text, true) {
+                        return Err(bad("a line between the pieces of the request's body has a sign in it that none has"));
+                    }
                     out.extend_from_slice(&self.held[at..end]);
                     at = end;
                     if self.at == At::Last {
@@ -627,11 +687,12 @@ impl Requests {
                         continue;
                     }
                     let length = text.split(|b| *b == b';').next().unwrap_or_default();
-                    let length = std::str::from_utf8(length).ok().filter(|l| !l.is_empty() && l.len() <= 15);
+                    let digits = |l: &&str| (1..=15).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_hexdigit());
+                    let length = std::str::from_utf8(length).ok().filter(digits);
                     let length = length.and_then(|l| u64::from_str_radix(l, 16).ok());
                     self.at = match length.ok_or_else(|| bad("a piece of the request's body does not say how long it is"))? {
                         0 => At::Last,
-                        n => At::InPiece(n + 2),
+                        n => At::InPiece(n),
                     };
                 }
             }
@@ -1213,6 +1274,9 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
 }
 
 #[cfg(test)]
+mod hidden;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1317,6 +1381,9 @@ mod tests {
             "/repos/me/..%5cother",
             "/repos/me\\..\\other",
             "/repos/me/%252e%252e/other",
+            "/repos/me#/other",
+            "/repos/me/%00/other",
+            "/repos/me/\u{a0}other",
             "http://other.example.com/repos/me/app",
             "*",
         ] {
@@ -1327,12 +1394,33 @@ mod tests {
         assert_eq!(held("elsewhere.example.com", 443, "DELETE", "/"), Ok(()));
         let why = all.hold("api.example.com", 443, "DELETE", "/repos/me/app?x=1").unwrap_err().why;
         assert!(why.contains("DELETE api.example.com/repos/me/app is not among the requests this box may make"), "{why}");
+        let began = std::time::Instant::now();
+        assert!(!fits(b"/r/*/*/*/*/pulls", "/r/".chars().chain("/x".repeat(30_000).chars()).collect::<String>().as_bytes()));
+        assert!(!fits("*a".repeat(20_000).as_bytes(), "a".repeat(19_999).as_bytes()));
+        assert!(began.elapsed().as_secs() < 20, "a path the box chose kept this side busy for {:?}", began.elapsed());
+        for (pattern, path, want) in [
+            ("/a*b*c", "/abbcbc", true),
+            ("/a*b*c", "/abbcb", false),
+            ("**", "", true),
+            ("", "", true),
+            ("", "/", false),
+            ("*/x", "/x/x/y", false),
+        ] {
+            assert_eq!(fits(pattern.as_bytes(), path.as_bytes()), want, "{pattern} {path}");
+        }
         assert!(fits(b"/a/*/c", b"/a/b/c") && fits(b"*", b"") && fits(b"/a*", b"/a") && !fits(b"/a/*/c", b"/a/b/d"));
         let upgrade = |host: &str| format!("GET /repos/me/app HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n\r\n");
         let read = |host: &str| first_lines(upgrade(host).as_bytes(), host, 443, &[], &all, &mut |_| {});
         let refused = read("api.example.com").unwrap_err();
         assert!(refused.status == "403 Forbidden" && refused.why.contains("asks for another protocol"), "{}", refused.why);
         assert_eq!(read("elsewhere.example.com").unwrap().1, Next::Unread);
+        let other = |host: &str, line: &str| {
+            let request = format!("GET /repos/me/app HTTP/1.1\r\nHost: {host}\r\n{line}: DELETE\r\n\r\n");
+            first_lines(request.as_bytes(), host, 443, &[], &all, &mut |_| {}).err().map(|refused| refused.status)
+        };
+        assert_eq!(other("api.example.com", "X-HTTP-Method-Override"), Some("403 Forbidden"));
+        assert_eq!(other("api.example.com", "x-original-url"), Some("403 Forbidden"));
+        assert_eq!(other("elsewhere.example.com", "X-HTTP-Method-Override"), None);
         let written = |rule: &str| rules(&[rule]).unwrap().written().join(" ");
         assert_eq!(written("GET [2001:db8::1]:8443/x"), "GET [2001:db8::1]:8443/x");
         assert_eq!(written("GET [2001:db8::1]/x"), "GET [2001:db8::1]/x");
@@ -1401,6 +1489,12 @@ mod tests {
             (format!("GET / HTTP/1.1\r\n{host}X-A : 1\r\n\r\n"), "400 Bad Request"),
             (format!("GET / HTTP/1.1\r\n{host}X-A: 1\r\n  and more\r\n\r\n"), "400 Bad Request"),
             (format!("GET /a b HTTP/1.1\r\n{host}\r\n"), "400 Bad Request"),
+            (format!("GET /a\tb HTTP/1.1\r\n{host}\r\n"), "400 Bad Request"),
+            (format!("G\"T /a HTTP/1.1\r\n{host}\r\n"), "400 Bad Request"),
+            (format!("POST / HTTP/1.1\r\n{host}Transfer-Encoding:\u{b}chunked\r\n\r\n"), "400 Bad Request"),
+            (format!("POST / HTTP/1.1\r\n{host}Transfer-Encoding: \u{a0}chunked\r\n\r\n"), "400 Bad Request"),
+            (format!("POST / HTTP/1.0\r\n{host}Transfer-Encoding: chunked\r\n\r\n"), "400 Bad Request"),
+            (format!("GET / HTTP/1.1\r\n{host}X-A: \u{0}\r\n\r\n"), "400 Bad Request"),
             (format!("GET / HTTP/2\r\n{host}\r\n"), "400 Bad Request"),
             (format!("CONNECT other.example.com:443 HTTP/1.1\r\n{host}\r\n"), "400 Bad Request"),
         ] {
@@ -1439,8 +1533,11 @@ mod tests {
         let long = vec![b'a'; MOST + 2];
         let mut first = |raw: &[u8]| first_lines(raw, "api.example.com", 443, &keys, &Rules::default(), &mut |_| {});
         assert_eq!(requests.take(&long, &mut vec![], &mut first).unwrap_err().status, "431 Request Header Fields Too Large");
-        let mut requests = Requests::new();
-        let odd = format!("POST / HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\n\r\nzz\r\n");
-        assert_eq!(requests.take(odd.as_bytes(), &mut vec![], &mut first).unwrap_err().status, "400 Bad Request");
+        for body in ["zz\r\n", "+5\r\n", "5 \r\n", "5;a\nb\r\n", "5\r\nhelloab", "0\r\nX-After: 1\n\nGET /d HTTP/1.1\r\n"] {
+            let mut requests = Requests::new();
+            let odd = format!("POST / HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\n\r\n{body}");
+            let said = requests.take(odd.as_bytes(), &mut vec![], &mut first).map_err(|refused| refused.status);
+            assert_eq!(said, Err("400 Bad Request"), "{body:?}");
+        }
     }
 }
