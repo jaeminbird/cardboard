@@ -223,6 +223,9 @@ pub struct Was {
     /// Which file it is on its disk, and when the kernel last saw it change in any way: a time that no program sets.
     file: u64,
     changed: (i64, i64),
+    /// When it was last written, as a program may set it: part of what a file is, and of what a mark keeps.
+    #[serde(default)]
+    written: (i64, i64),
     /// The checksum of what a file holds or of where a link leads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sum: Option<String>,
@@ -233,6 +236,9 @@ enum Kind {
     Folder,
     Link,
     File,
+    /// A pipe by a name, which a copy carries as a pipe of its own.
+    Pipe,
+    /// A socket or a device, which no copy carries.
     Other,
 }
 
@@ -255,6 +261,7 @@ impl Was {
             kind if kind.is_dir() => Kind::Folder,
             kind if kind.is_symlink() => Kind::Link,
             kind if kind.is_file() => Kind::File,
+            kind if kind.is_fifo() => Kind::Pipe,
             _ => Kind::Other,
         };
         let sum = match kind {
@@ -273,6 +280,7 @@ impl Was {
             size: is.len(),
             file: is.ino(),
             changed: (is.ctime(), is.ctime_nsec()),
+            written: (is.mtime(), is.mtime_nsec()),
             sum,
         }
     }
@@ -353,6 +361,54 @@ pub fn kept(at: &Path) -> Result<Vec<Was>, String> {
     lines.lines().map(|line| serde_json::from_str(line).map_err(|e| format!("{}: {e}", at.display()))).collect()
 }
 
+/// What a copy holds that it did not when it was written down, and what it held then and no longer does: paths
+/// from its top, each with whether it is a folder. Nothing in either list says that the copy is as it was, to
+/// what a mark keeps of it: a file's bytes, its mode and when it was written, where a link leads, a folder's
+/// mode, a pipe's. Sockets and devices are in no copy, and are passed over. A file that the kernel has not seen
+/// change since is not read.
+pub type Since = (Vec<(PathBuf, bool)>, Vec<(PathBuf, bool)>);
+
+pub fn since(was: &[Was], copy: &Path) -> Result<Since, String> {
+    use std::collections::BTreeMap;
+    let then: BTreeMap<PathBuf, &Was> = was.iter().map(|was| (was.path(), was)).collect();
+    let mut now = vec![];
+    below(copy, Path::new(""), &mut now)?;
+    let (mut written, mut gone) = (vec![], vec![]);
+    for (path, is) in &now {
+        let old = then.get(path).copied().filter(|old| old.kind != Kind::Other);
+        let untouched = |old: &Was| (old.file, old.changed, old.size) == (is.ino(), (is.ctime(), is.ctime_nsec()), is.len());
+        let as_it_was = match old {
+            Some(old) if untouched(old) => true,
+            _ => {
+                let new = Was::of(path, &copy.join(path), is);
+                if new.kind == Kind::Other {
+                    continue;
+                }
+                old.is_some_and(|old| {
+                    let held = match new.kind {
+                        Kind::File => new.sum.is_some() && new.sum == old.sum && new.written == old.written,
+                        Kind::Link => new.sum.is_some() && new.sum == old.sum,
+                        _ => true,
+                    };
+                    (new.kind, new.mode) == (old.kind, old.mode) && held
+                })
+            }
+        };
+        if !as_it_was {
+            written.push((path.clone(), is.is_dir()));
+        }
+    }
+    for old in was.iter().filter(|old| old.kind != Kind::Other) {
+        let (path, folder) = (old.path(), old.kind == Kind::Folder);
+        match copy.join(&path).symlink_metadata() {
+            Ok(is) if is.is_dir() == folder => {}
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {}
+            _ => gone.push((path, folder)),
+        }
+    }
+    Ok((written, gone))
+}
+
 /// What a box changed in its copy since the copy was made, as [`between`] and [`folders`] give it for layers.
 /// `was` is the copy as it was written down then, `copy` where it lies, and `folder` the folder it was made of, or
 /// none for a box that began with an empty one.
@@ -395,7 +451,9 @@ pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Chan
         if let Some(old) = old.filter(|old| old.kind != Kind::Folder) {
             let untouched = (old.file, old.changed, old.size) == (is.ino(), (is.ctime(), is.ctime_nsec()), is.len());
             let Some(new) = (!untouched).then(|| Was::of(path, &at, is)) else { continue };
-            let holds_the_same = (new.kind, &new.sum) == (old.kind, &old.sum) && new.sum.is_some();
+            // A pipe holds nothing, and is the same pipe wherever it was made anew.
+            let holds_the_same =
+                (new.kind, &new.sum) == (old.kind, &old.sum) && (new.sum.is_some() || new.kind == Kind::Pipe);
             if holds_the_same && new.mode == old.mode {
                 continue;
             }

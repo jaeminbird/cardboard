@@ -35,7 +35,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --boundary landlock  for a machine that forbids namespaces, such as the inside of most containers: the
                       box is held by Landlock and a filter on calls, and nothing is mounted. It runs this
                       machine's programs, works on a whole copy of DIR at the path where the box is kept,
-                      and has no network, no marks and no asking yet. `cardboard machine` says whether
+                      and has no network and no asking yet. A mark of it is a whole copy too. `cardboard machine` says whether
                       this machine can hold such a box
     OPTIONS           any option of `cardboard in`, such as --allow HOST or --memory MB: the box is entered
                       with them by every command, so that `cardboard in NAME -- COMMAND` is all it takes
@@ -667,10 +667,7 @@ fn run(words: &[String]) -> Result<i32, String> {
         "history" if rest.len() == 1 => {
             let lines = boxes::history(&rest[0])?;
             if lines.is_empty() {
-                match boxes::all()?.iter().any(|b| b.name == rest[0] && b.made.alone()) {
-                    true => eprintln!("{} is held by Landlock, and such a box has no marks yet", rest[0]),
-                    false => eprintln!("{} has no marks yet: `cardboard mark {}` makes one", rest[0], rest[0]),
-                }
+                eprintln!("{} has no marks yet: `cardboard mark {}` makes one", rest[0], rest[0]);
             }
             for line in lines {
                 say(&line);

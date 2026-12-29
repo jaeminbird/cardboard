@@ -159,7 +159,7 @@ own is too old or missing.
 
 A machine of its own for code you do not trust at all. And the boundary for machines that forbid namespaces is
 begun and not whole: `cardboard make NAME --of DIR --boundary landlock` puts up a box that is held by Landlock,
-also inside a container, with no network and no marks yet, see
+also inside a container, with no network yet, see
 [`docs/boundary.md`](docs/boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock).
 [`docs/design.md`](docs/design.md) says in which stage each comes.
 
