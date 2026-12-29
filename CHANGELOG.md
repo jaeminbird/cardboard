@@ -5,6 +5,10 @@
 What is there, none of it released yet. cardboard began on 2026-12-27 as a crate in shaketable's repository and
 has been a repository of its own since 2026-12-28.
 
+- Each line of a box's record has the checksum of the line before. `cardboard log NAME --check` holds them against each
+  other and prints the last, and `--check SUM` says whether everything up to a checksum that was kept is as it was.
+- `cardboard drop NAME --records DIR` keeps the record of a box that is taken apart, and `cardboard log --file FILE`
+  reads it.
 - Where a box can't be held by namespaces, `cardboard make` says so and puts none up, in place of the first command in
   it, names `--boundary landlock` where that would do, and ends with 3.
 - `cardboard help COMMAND`, or `--help` after a command, prints what that one takes, and `cardboard` alone the few

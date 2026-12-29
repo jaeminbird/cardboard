@@ -118,6 +118,18 @@ fn a_box_keeps_one_record_of_what_it_did() {
     assert!(told[9].ends_with("mark 1 \"set up\", over the start: 2 files written, 1 deleted"), "{}", told[9]);
     assert!(told[13].ends_with("; asked for and refused: pypi.org:443"), "{}", told[13]);
     assert!(told[19].ends_with("back to the start"), "{}", told[19]);
+    // Each line holds the one before it, also those of commands beside each other, and one that is changed is found.
+    let (sum, code) = said(&["log", "a", "--check"]);
+    assert!(code == Some(0) && sum.len() == 64, "{sum}");
+    assert_eq!(probe("a", &["there", "/work/one"]).1, Some(0));
+    let (n, all) = (lines.len(), lines.len() + 2);
+    assert_eq!(said(&["log", "a", "--check", &sum]), (format!("a: as it was up to line {n} of {all}"), Some(0)));
+    let kept = dir.join("data/cardboard/boxes/a/record.jsonl");
+    let text = fs::read_to_string(&kept).unwrap();
+    fs::write(&kept, text.replace("/usr/bin/tool", "/usr/bin/fool")).unwrap();
+    let (why, code) = said(&["log", "a", "--check", &sum]);
+    assert!(code == Some(4) && why.contains("the record of a is not whole: line 4 is not the one that line 5"), "{why}");
+    fs::write(&kept, text).unwrap();
     // It is out here, where nothing in the box reaches it, and a command that could not be written into it is not
     // run.
     let record = dir.join("data/cardboard/boxes/a/record.jsonl");
@@ -135,9 +147,27 @@ fn a_box_keeps_one_record_of_what_it_did() {
         (vec!["log", "nope"], "no box called nope"),
         (vec!["log", "a", "--yaml"], "don't know `--yaml`"),
         (vec!["log", "--json"], "name the box"),
+        (vec!["log", "a", "--file", "x"], "name a box or a file, not both"),
+        (vec!["log", "a", "--json", "--check"], "goes without --json"),
+        (vec!["drop", "--records", "x"], "name the boxes"),
+        (vec!["drop", "a", "b", "--records", "/no/such/folder"], "so nothing was taken apart"),
     ] {
         let (text, code) = said(&words);
         assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
     }
-    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
+    // A record outlives its box where a folder for it is named, and is laid over nothing that is there.
+    let (sum, records) = (said(&["log", "a", "--check"]).0, dir.join("records"));
+    fs::create_dir(&records).unwrap();
+    fs::write(records.join("b.jsonl"), "somebody's").unwrap();
+    let records = records.to_str().unwrap();
+    let (text, code) = said(&["drop", "a", "b", "--records", records]);
+    assert!(code == Some(4) && text.contains("b.jsonl: ") && text.contains("nothing was taken apart"), "{text}");
+    assert!(!Path::new(records).join("a.jsonl").exists() && said(&["log", "b"]).1 == Some(0));
+    fs::remove_file(Path::new(records).join("b.jsonl")).unwrap();
+    let told = said(&["log", "a"]).0;
+    assert_eq!(said(&["drop", "a", "b", "--records", records]).1, Some(0));
+    let kept = format!("{records}/a.jsonl");
+    assert_eq!(said(&["log", "--file", &kept]).0, told);
+    assert_eq!(said(&["log", "--file", &kept, "--check"]).0, sum);
+    assert!(said(&["log", "a"]).0.contains("no box called a"));
 }
