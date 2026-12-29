@@ -116,7 +116,7 @@ pub fn answer(listener: &OwnedFd, held: &Held, over: &Over, first: u32) {
             return;
         }
         if looked.elapsed() > Duration::from_secs(1) {
-            let_go(first, held);
+            let_go(first, |pid| ours(pid.into(), held).is_ok());
             looked = Instant::now();
         }
         if !called {
@@ -148,22 +148,22 @@ pub fn minds(held: &Held, over: &Over, first: u32) {
     let mut looked = Instant::now();
     while !over.waits(None).1 {
         if looked.elapsed() > Duration::from_millis(250) {
-            let_go(first, held);
+            let_go(first, |pid| ours(pid.into(), held).is_ok());
             looked = Instant::now();
         }
     }
 }
 
-/// Lets go of the sandbox's processes that ended and became this process's to wait for: those in the sandbox's
-/// cgroup, other than `first`.
-fn let_go(first: u32, held: &Held) {
+/// Lets go of the sandbox's processes that ended and became this process's to wait for: those that `theirs` says are
+/// the sandbox's, other than `first`.
+fn let_go(first: u32, theirs: impl Fn(u32) -> bool) {
     let Ok(threads) = fs::read_dir("/proc/self/task") else { return };
     for thread in threads.flatten() {
         let Ok(children) = fs::read_to_string(thread.path().join("children")) else { continue };
         for pid in children.split_whitespace().filter_map(|pid| pid.parse::<u32>().ok()).filter(|pid| *pid != first) {
             let state = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
             let ended = state.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z'));
-            if ended && ours(pid.into(), held).is_ok() {
+            if ended && theirs(pid) {
                 // SAFETY: a process that has ended, and that nobody else here waits for.
                 unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG) };
             }
@@ -593,10 +593,11 @@ mod tests {
         while !ended() && began.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let_go(child.id(), &held);
-        let_go(0, &other);
+        let of = |held: &Held, pid: u32| pid == child.id() && ours(pid.into(), held).is_ok();
+        let_go(child.id(), |pid| of(&held, pid));
+        let_go(0, |pid| of(&other, pid));
         assert!(ended(), "the command was let go of, or another sandbox's process was");
-        let_go(0, &held);
+        let_go(0, |pid| of(&held, pid));
         assert!(!Path::new(&format!("/proc/{}", child.id())).exists(), "what ended was not let go of");
         assert!(child.wait().is_err());
         fs::remove_dir_all(dir).unwrap();
