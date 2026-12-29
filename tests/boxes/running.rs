@@ -967,6 +967,7 @@ fn a_box_in_namespaces_needs_no_cgroup() {
     for options in [&[][..], &["--network"]] {
         let mut holds = quiet(&mut with(&[&["in", "a"][..], options, &["--", "sleep", held]].concat()));
         until("the command to run", || running.exists() && asleep(held) == 1);
+        std::thread::sleep(std::time::Duration::from_millis(600));
         let keeper = PathBuf::from(fs::read_to_string(&running).unwrap()).join("keeper");
         let keeper = fs::read_to_string(keeper).unwrap().split(' ').next().unwrap().to_string();
         assert_eq!(fs::read_to_string(format!("/proc/{keeper}/comm")).unwrap(), "box-keeper\n");

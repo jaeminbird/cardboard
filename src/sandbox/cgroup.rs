@@ -310,14 +310,16 @@ impl Stand {
     /// again and again, and all of it is ended once it has more. Until `over` says that it has ended by itself.
     pub fn watch(dir: &Path, over: &std::sync::mpsc::Receiver<()>) {
         let number = |file: &str| fs::read_to_string(dir.join(file)).ok().and_then(|n| n.trim().parse::<u64>().ok());
-        let mut pause = LOOKS;
+        let (mut pause, mut soon, mut inner) = (LOOKS / 32, LOOKS / 32, String::new());
         while over.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
             let began = Instant::now();
             let all = Stand::processes(dir);
-            if dir.join("keeper").exists() && !dir.join("inner").exists() {
-                let inner: Vec<String> =
-                    all.iter().filter(|pid| first_of_its_own(**pid)).map(|pid| Stand::known(*pid)).collect();
-                let _ = fs::write(dir.join("inner"), inner.join("\n"));
+            if dir.join("keeper").exists() {
+                let firsts = all.iter().filter(|pid| first_of_its_own(**pid)).map(|pid| format!("{}\n", Stand::known(*pid)));
+                let now: String = firsts.collect();
+                if now != inner && fs::write(dir.join("inner"), &now).is_ok() {
+                    inner = now;
+                }
             }
             let has_more = |most: &str, has: u64| number(most).is_some_and(|most| has > most);
             let event = if has_more("pids.max", all.len() as u64) {
@@ -332,7 +334,8 @@ impl Stand {
                 Stand::end(dir);
                 return;
             }
-            pause = (began.elapsed() * 20).max(LOOKS);
+            soon = (soon * 2).min(LOOKS);
+            pause = (began.elapsed() * 20).max(soon);
         }
     }
 
@@ -647,6 +650,9 @@ impl Stand {
                     break;
                 }
                 left.into_iter().for_each(|pid| end(pid, signal));
+                if began.elapsed() > Duration::from_secs(1) {
+                    Stand::joiners(dir).into_iter().for_each(|pid| end(pid, libc::SIGKILL));
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
