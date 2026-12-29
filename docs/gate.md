@@ -249,6 +249,25 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   box is never left with options it can't be entered with.
 - **An asking is answered while its command runs.** One that a command left which is over is nobody's, and
   `cardboard answer` says so.
+- **An answer can be given beforehand,** with `--answer`, so that nobody has to be there:
+
+  ```console
+  $ cardboard in a1 --ask --answer 'yes host *.npmjs.org' --answer 'yes memory 8192' --answer 'no host' -- agent "Fix the build"
+  ```
+
+  A host under `npmjs.org` is open as soon as a program asks for it or tries it, memory is raised up to
+  8,192 MB when it is asked for, and every other host is refused at once: no notice, nothing to answer, and a
+  program that asks is told that you said so beforehand. What is written after `--answer`: `yes host HOST` or
+  `no host HOST`, with a host as `--allow` takes one, or `*` for every host; `yes memory MB`, and so for
+  `processes`, `disk` and `cpus`, for up to so much; `no host`, `no memory`, `no request`, `no value` for all
+  of a kind; and `no` for everything. They are read in the order they were given and the first that names what
+  is asked for holds, so a `no` at the end makes a box that never waits for anybody. What none of them names
+  is asked of you, as without them. No request and no value is given this way: those are given from the start,
+  with `--request` and `--secret`. What is fixed stays fixed: this machine and a host under rules are refused
+  whatever was said. A host that is given this way is not on the box's list until it is asked for or tried, and
+  each time that happens is in the record with `beforehand` for who decided, which is what tells it from
+  `--allow`. A box keeps its answers as it keeps what else it is entered with: `cardboard make` and
+  `cardboard with` take them.
 - **What is fixed is not asked about.** A host whose requests are under rules is not opened as a whole, and is
   refused at once: more of it is asked for as a request. So is a host that was refused twice while this command
   ran, a limit or a request that was, and every asking after the fiftieth.
@@ -275,6 +294,6 @@ WSL 2, with a build that is not optimised). It has not been held against the ask
 
 ## What is not there yet
 
-Asking for a value that was not offered beforehand, and an answer given by a rule. Both are stage 4 of
-[the design](design.md). Every request to a host that is read has a line in
+Asking for a value that was not offered beforehand, and an answer beforehand for a request. Both are stage 4
+of [the design](design.md). Every request to a host that is read has a line in
 [the record of what a box did](record.md).

@@ -260,6 +260,8 @@ pub fn told(kept: &str) -> String {
         Some("asked") => {
             let why = text("why").map_or(String::new(), |why| format!(" (in its own words: {why})"));
             let how = match (text("answer"), text("by")) {
+                (Some("yes"), Some("beforehand")) => "given, as was said beforehand",
+                (Some("no"), Some("beforehand")) => "refused, as was said beforehand",
                 (Some("yes"), _) => "given",
                 (Some("no"), Some("rule")) => "refused without anyone being asked",
                 (Some("no"), _) => "refused",

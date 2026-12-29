@@ -78,6 +78,12 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       refused is asked for by that alone, and nobody waits. Not together with --network
     --offer NAME@HOST   a value as with --secret, which is put in only once a command in the box has asked
                       for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask
+    --answer ANSWER   your answer beforehand, so that nobody is asked: `yes host HOST` or `no host HOST`,
+                      with a host as --allow takes one or * for every host, for one that is asked for or
+                      tried; `yes memory MB`, and so for processes, disk and cpus, for up to so much; `no
+                      memory`, `no host`, `no request`, `no value` for all of a kind; and `no` for all the
+                      rest. The first that names what is asked for holds. What none names is asked of you.
+                      Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
     option of its own but --env. It ends when the first command does
   cardboard start NAME [OPTIONS] [-- COMMAND [ARG]...]
@@ -351,8 +357,19 @@ const HOW_IN: &str = "cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]";
 
 /// The options of `cardboard in` that take a value, and those that take none. A box can be put up with any of
 /// them, and is then entered with them by every command.
-const WITH_A_VALUE: [&str; 10] =
-    ["--secret", "--offer", "--request", "--disk", "--cpus", "--tool", "--allow", "--memory", "--processes", "--env"];
+const WITH_A_VALUE: [&str; 11] = [
+    "--secret",
+    "--offer",
+    "--request",
+    "--disk",
+    "--cpus",
+    "--tool",
+    "--allow",
+    "--memory",
+    "--processes",
+    "--env",
+    "--answer",
+];
 const WITHOUT: [&str; 3] = ["--as-root", "--ask", "--network"];
 
 /// What the words before a command say of how a box is entered, as far as they were read.
@@ -364,6 +381,7 @@ struct Entered {
     secrets: Vec<String>,
     requests: Vec<String>,
     offers: Vec<String>,
+    answers: Vec<String>,
 }
 
 /// Reads words into what was read so far: a list grows, and of a limit that is given twice the later one holds.
@@ -379,6 +397,7 @@ fn entered(read: &mut Entered, words: &[String]) -> Result<(), String> {
         match w.as_str() {
             "--secret" => read.secrets.push(value(&mut before, w)?.clone()),
             "--offer" => read.offers.push(value(&mut before, w)?.clone()),
+            "--answer" => read.answers.push(value(&mut before, w)?.clone()),
             "--request" => read.requests.push(value(&mut before, w)?.clone()),
             "--disk" => room.disk_mb = Some(whole(value(&mut before, w)?)?),
             "--cpus" => {
@@ -412,7 +431,7 @@ fn entered(read: &mut Entered, words: &[String]) -> Result<(), String> {
 
 /// What all that was read comes to: the hosts as a list, and the values and the rules read from where they are.
 fn room(read: Entered) -> Result<boxes::Room, String> {
-    let Entered { mut room, allow, secrets, requests, offers, .. } = read;
+    let Entered { mut room, allow, secrets, requests, offers, answers, .. } = read;
     if room.network && !allow.is_empty() {
         return Err("the network is open to every host, or to the hosts that are named: give one of the two".into());
     }
@@ -424,6 +443,10 @@ fn room(read: Entered) -> Result<boxes::Room, String> {
             "a value that is offered is given when a command in the box asks for it: enter the box with --ask as well"
                 .into(),
         );
+    }
+    room.answers = cardboard::asking::Answers::read(&answers)?;
+    if !room.answers.is_empty() && !room.ask {
+        return Err("an answer is given to a command that asks, or tries a host: enter the box with --ask as well".into());
     }
     let here = |variable: &str| std::env::var(variable).ok();
     room.secrets = Secrets::read(&secrets, here)?.and(Secrets::offered(&offers, here)?)?;

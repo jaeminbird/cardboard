@@ -74,6 +74,11 @@ macro_rules! runs {
                 "Values as with `secrets`, put in only once a command in the box has asked for their use. Needs `ask`.",
             ),
             Takes(
+                "answers",
+                "strings",
+                "Answers given beforehand, so that nobody is asked: `yes host HOST`, `no host HOST`, `yes memory MB`, `no`. Needs `ask`.",
+            ),
+            Takes(
                 "ask",
                 "boolean",
                 "Let a command in the box ask for a host, a request or a higher limit, to be answered with box_answer.",
@@ -387,7 +392,13 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                     words.push(option.into());
                 }
             }
-            let lists = [("allow", "--allow"), ("requests", "--request"), ("secrets", "--secret"), ("offers", "--offer")];
+            let lists = [
+                ("allow", "--allow"),
+                ("requests", "--request"),
+                ("secrets", "--secret"),
+                ("offers", "--offer"),
+                ("answers", "--answer"),
+            ];
             for (name, option) in lists {
                 for value in list(name)? {
                     words.extend([option.to_string(), value]);

@@ -42,6 +42,12 @@ has been a repository of its own since 2026-12-28.
   opens it for the next try. Nobody in the box waits for it. So a program that knows nothing of asking, and one
   that asks for a name's address without a proxy, is seen out here while it runs and not only in the record
   afterwards.
+- `--answer ANSWER`, on `cardboard in`, `make` and `with`: an answer given beforehand, so that nobody is asked.
+  `yes host HOST` and `no host HOST`, with a host as `--allow` takes one or `*` for every host, answer a host
+  that is asked for or tried; `yes memory MB`, and so for processes, disk and cpus, gives up to so much; `no
+  host`, `no memory`, `no request` and `no value` refuse all of a kind, and `no` everything. The first that
+  names what is asked for holds, and what none names is asked as before. The record says `beforehand` for who
+  decided. `box_run` and `box_start` of the MCP server take `answers`.
 - `cardboard answer NAME N always`: a yes that holds for the box. What was asked for, a host, a request or a
   higher limit, is added to what the box is entered with by every command from then on, as `cardboard with NAME`
   says. The use of a value is given to one command alone, and `always` is refused for it. `box_answer` of the MCP
