@@ -338,6 +338,42 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
     assert_eq!(probe("b", &["read", "/usr/bin/second"]), "two");
     assert_eq!(probe("c", &["read", "/home/user/token"]), "a login");
 
+    // Written out as an archive it is an image on another machine, or here under another name: with what was deleted
+    // left out, and with nothing of the home folder.
+    let archive = dir.join("whole.tar");
+    // With a file in it that the box closed to reading. Where the system's bubblewrap may not read it, what to write is
+    // said, and does it.
+    let mode = |mode: u32| {
+        let layers = fs::read_dir(dir.join("data/cardboard/layers")).unwrap().flatten();
+        let files = layers.map(|layer| layer.path().join("system/usr/bin/second")).filter(|file| file.exists());
+        let set = |file| fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        assert!(files.map(set).count() > 0);
+    };
+    mode(0o000);
+    let to = archive.to_str().unwrap();
+    let (text, code) = said(&["image", "save", "whole", "--to", to]);
+    if code != Some(0) {
+        let opens = text.split("`chmod").nth(1).unwrap().split('`').next().unwrap();
+        assert!(Command::new("sh").args(["-c", &format!("chmod{opens}")]).status().unwrap().success(), "{text}");
+    }
+    let told = fine(&["image", "save", "whole", "--to", to]);
+    assert!(told.contains("saved: whole, to ") && told.contains("home folder is not in the archive"), "{told}");
+    fine(&["image", "add", "moved", "--from", to]);
+    fine(&["make", "g", "--image", "moved"]);
+    assert_eq!(
+        (probe("g", &["read", "/usr/bin/second"]), probe("g", &["read", "/etc/os"])),
+        ("two".into(), "the box's own".into())
+    );
+    let holds_none = !String::from_utf8_lossy(&fs::read(&archive).unwrap()).contains("a login");
+    assert!(holds_none && probe("g", &["there", "/work/private"]) == "false");
+    let piped = cardboard(&dir, &["image", "save", "whole", "--to", "-"]).stdout;
+    assert_eq!(piped, fs::read(&archive).unwrap());
+    mode(0o755);
+    let (text, code) = said(&["image", "save", "whole", "--to", "/no/such/folder/x.tar"]);
+    assert!(code == Some(4) && text.contains("/no/such/folder/x.tar: "), "{text}");
+    fine(&["drop", "g"]);
+    fine(&["image", "drop", "moved"]);
+
     // A box marks and goes back over it, and an image is made of a box that stands on such an image.
     probe("b", &["write", "/usr/bin/second", "three"]);
     fine(&["image", "add", "again", "--from-box", "b"]);
@@ -377,7 +413,7 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
     };
     let images = dir.join("data/cardboard/images");
     let (text, code) = locked(images.join(".lock").to_str().unwrap(), &["image", "drop", "clean"]);
-    assert!(code == Some(4) && text.contains("a box is being put up on an image at this moment"), "{text}");
+    assert!(code == Some(4) && text.contains("a box is being put up on an image or an image is written out"), "{text}");
     fs::create_dir(images.join("claimed")).unwrap();
     let (text, code) = locked(images.join("claimed").to_str().unwrap(), &["image", "add", "claimed", "--from-box", "e"]);
     assert!(code == Some(4) && text.contains("an image called claimed is being taken in at this moment"), "{text}");
@@ -416,6 +452,12 @@ fn a_file_has_the_mode_its_image_gives_it_and_runs_as_nobody_else() {
     let modes =
         [("tmp", 0o1777), ("etc/shared", 0o664), ("usr/bin/su", 0o4755), ("usr/mail", 0o2775), ("etc/closed", 0o400)];
     let _ = Command::new("chmod").args(["-R", "u+w", "--"]).arg(&linux).status();
+    // A folder that is called as the one of devices is, and is another.
+    fs::create_dir_all(linux.join("usr/lib/dev/deep")).unwrap();
+    fs::create_dir(linux.join("dev")).unwrap();
+    for file in ["usr/lib/dev/index.js", "usr/lib/dev/deep/x", "dev/device"] {
+        fs::write(linux.join(file), "x").unwrap();
+    }
     for (place, mode) in modes {
         match ["tmp", "usr/mail"].contains(&place) {
             true => fs::create_dir(linux.join(place)).unwrap(),
@@ -425,7 +467,11 @@ fn a_file_has_the_mode_its_image_gives_it_and_runs_as_nobody_else() {
     }
     let archive = dir.join("linux.tar");
     assert!(Command::new("tar").arg("-cf").arg(&archive).arg("-C").arg(&linux).arg(".").status().unwrap().success());
-    for (name, from) in [("of-a-folder", &linux), ("of-an-archive", &archive)] {
+    let absolute = dir.join("absolute.tar");
+    let mut tar = Command::new("tar");
+    tar.args(["-cPf"]).arg(&absolute).args(["--transform", "s,^[.]/,/,", "-C"]).arg(&linux).arg(".");
+    assert!(tar.status().unwrap().success());
+    for (name, from) in [("of-a-folder", &linux), ("of-an-archive", &archive), ("of-absolute-names", &absolute)] {
         // Whatever this user takes off every file it makes is taken off nothing here.
         let mut c = Command::new("sh");
         c.args(["-c", "umask 077; exec \"$@\"", "sh"]).arg(&built().0).args(["image", "add", name, "--from"]).arg(from);
@@ -434,6 +480,8 @@ fn a_file_has_the_mode_its_image_gives_it_and_runs_as_nobody_else() {
         let files = dir.join("data/cardboard/images").join(name).join("files");
         let has = modes.map(|(place, _)| files.join(place).symlink_metadata().unwrap().permissions().mode() & 0o7777);
         assert_eq!(has.map(|mode| format!("{mode:o}")), ["1777", "664", "755", "775", "600"], "{name}");
+        assert!(files.join("usr/lib/dev/index.js").exists() && files.join("usr/lib/dev/deep/x").exists(), "{name}");
+        assert_eq!(files.join("dev/device").exists(), name == "of-a-folder", "what lies in /dev of an archive stays there");
         assert!(cardboard(&dir, &["image", "drop", name]).status.success());
     }
 }

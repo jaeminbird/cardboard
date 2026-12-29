@@ -187,6 +187,15 @@ pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
         return Err(format!("{} is not there, and the box stands on it", away.display()));
     }
     let laid = (|| {
+        let all = ids.iter().map(|id| layer(id)).collect::<Result<Vec<_>, _>>()?;
+        let shared = layers_read(false)?;
+        let _reading = match crate::changed::closed(&all, true) {
+            None => shared,
+            Some(_) => {
+                std::mem::drop(shared);
+                layers_read(true)?
+            }
+        };
         for (part, below) in [("system", &system), ("work", &work), ("home", &home)] {
             let mut parts = vec![];
             for id in &ids {

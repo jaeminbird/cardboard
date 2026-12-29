@@ -47,9 +47,15 @@ pub struct Installed {
     pub when: u64,
 }
 
-/// Where a part is kept, by the letters and digits of its checksum.
-fn part(hex: &str) -> Result<PathBuf, String> {
-    Ok(store::home()?.join("parts").join(hex))
+/// Where a part is kept, by the name it has here.
+fn part(name: &str) -> Result<PathBuf, String> {
+    Ok(store::home()?.join("parts").join(name))
+}
+
+/// What a part is called here: the letters and digits of its checksum, and which way of unpacking it was. One that was
+/// unpacked another way before holds something else, and stays for the images that are made of it.
+fn part_named(of: &crate::fetch::Part) -> String {
+    format!("{}-2", of.named.trim_start_matches("sha256:"))
 }
 
 /// What an image says of itself.
@@ -217,12 +223,70 @@ pub fn add(name: &str, from: &str) -> Result<(), String> {
                 "-" => Stdio::inherit(),
                 file => fs::File::open(file).map_err(|e| format!("{file}: {e}"))?.into(),
             };
-            let o =
-                within(files)?.args(UNPACK).args(["-f", "-"]).stdin(archive).output().map_err(|e| format!("bwrap: {e}"))?;
+            let o = within(files)?
+                .args(unpack())
+                .args(["-f", "-"])
+                .stdin(archive)
+                .output()
+                .map_err(|e| format!("bwrap: {e}"))?;
             said(&o, "unpacking")?;
         }
         Ok((None, Default::default()))
     })
+}
+
+/// Writes an image out as one archive of a whole Linux, as `docker export` does: to a file, whole or not at all, or to
+/// standard output for `-`. The kernel lays its parts together and `tar` reads them, in a sandbox with nothing else.
+pub fn save(name: &str, to: &str) -> Result<(), String> {
+    let _standing = standing()?;
+    let layers = layers(name)?;
+    let mut c = Command::new(&sandbox::maker()?.program);
+    c.args([
+        "--cap-add",
+        "CAP_DAC_READ_SEARCH",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+    ]);
+    c.args(["--tmpfs", "/tmp", "--dir", "/tmp/image"]);
+    match &layers[..] {
+        [one] => c.arg("--ro-bind").arg(one).arg("/tmp/image"),
+        several => {
+            for layer in several {
+                c.arg("--overlay-src").arg(layer);
+            }
+            c.args(["--ro-overlay", "/tmp/image"])
+        }
+    };
+    c.args(["--", "tar", "-c", "--owner=0", "--group=0", "--numeric-owner", "-C", "/tmp/image", "."]);
+    let place = fs::canonicalize(to).unwrap_or(PathBuf::from(to));
+    let straight = to == "-" || place.metadata().is_ok_and(|is| !is.is_file());
+    let new = PathBuf::from(format!("{}.{}", place.display(), std::process::id()));
+    let during = |e: std::io::Error| format!("{to}: {e}");
+    let out: Stdio = match (to, straight) {
+        ("-", _) => Stdio::inherit(),
+        (_, true) => fs::OpenOptions::new().write(true).open(&place).map_err(during)?.into(),
+        _ => fs::File::create(&new).map_err(during)?.into(),
+    };
+    c.env("LC_ALL", "C").stdin(Stdio::null()).stdout(out).stderr(Stdio::piped());
+    let written = c.output().map_err(|e| format!("bwrap: {e}")).and_then(|o| {
+        let said = String::from_utf8_lossy(&o.stderr);
+        let why = said.lines().find(|line| !line.ends_with("socket ignored")).unwrap_or("it failed");
+        match crate::changed::closed(&layers, true).filter(|_| why.contains("Permission denied")) {
+            _ if o.status.success() => Ok(()),
+            Some((top, at)) => Err(crate::changed::open_it(&top, &at)),
+            None => Err(format!("writing the image out: {}", crate::record::safe(why))),
+        }
+    });
+    if straight {
+        return written;
+    }
+    written.and_then(|()| fs::rename(&new, &place).map_err(during)).inspect_err(|_| drop_file(&new))
 }
 
 /// Fetches an image by its name from its registry.
@@ -249,7 +313,7 @@ pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> 
         if let Some(e) = wrong.into_inner().unwrap_or_else(|e| e.into_inner()) {
             return Err(e);
         }
-        let parts: Vec<String> = listed.parts.iter().map(|p| p.named.trim_start_matches("sha256:").to_string()).collect();
+        let parts: Vec<String> = listed.parts.iter().map(part_named).collect();
         let holds =
             |name: &str| parts.iter().any(|hex| part(hex).is_ok_and(|kept| kept.join(name).symlink_metadata().is_ok()));
         if !holds("usr") && !holds("bin") {
@@ -330,8 +394,8 @@ fn drop_file(at: &Path) {
 /// Takes one part of an image into the store, unless it is there: streamed from the registry into a `tar` that
 /// stands in a sandbox which can write to the part's folder alone, held against its checksum as it goes by.
 fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(), String> {
-    let hex = of.named.trim_start_matches("sha256:");
-    let kept = part(hex)?;
+    let hex = part_named(of);
+    let kept = part(&hex)?;
     if kept.is_dir() {
         return Ok(());
     }
@@ -343,7 +407,7 @@ fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(
         let complaints = store.join(format!(".said-{hex}-{}", std::process::id()));
         let said = fs::File::create(&complaints).map_err(|e| format!("{}: {e}", complaints.display()))?;
         let mut tar = within(&new)?;
-        tar.args(UNPACK);
+        tar.args(unpack());
         match of.packed {
             crate::fetch::Packed::Gzip => tar.arg("-z"),
             crate::fetch::Packed::Zstd => tar.arg("--zstd"),
@@ -436,7 +500,22 @@ fn writable(files: &Path) -> Result<(), String> {
 }
 
 /// How an archive of a whole Linux is unpacked into the folder a command stands in.
-const UNPACK: [&str; 6] = ["tar", "-x", "--no-same-owner", "-p", "--exclude=dev/*", "--exclude=./dev/*"];
+const UNPACK: [&str; 7] = ["tar", "-x", "--no-same-owner", "-p", "--exclude=dev/*", "--exclude=./dev/*", "--exclude=/dev/*"];
+
+/// The same, where the patterns are of the archive's top alone: GNU's `tar` holds them against every folder unless
+/// it is told so, and another one does not know the word.
+fn unpack() -> Vec<&'static str> {
+    static GNU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let gnu = GNU.get_or_init(|| {
+        let says = Command::new("tar").arg("--version").stdin(Stdio::null()).output();
+        says.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("GNU"))
+    });
+    let mut words = UNPACK.to_vec();
+    if *gnu {
+        words.insert(2, "--anchored");
+    }
+    words
+}
 
 /// A command in a sandbox that can write to the one folder and to nothing else, with no network, standing in that
 /// folder: an archive from somewhere else can name paths that lead out of the folder it is unpacked into.
@@ -460,7 +539,7 @@ pub fn all() -> Result<Vec<Image>, String> {
 pub fn drop(name: &str) -> Result<(), String> {
     found(name)?;
     let Some(_alone) = locked("images", true)? else {
-        return Err("a box is being put up on an image at this moment, so none was removed; try again once it is up".into());
+        return Err("a box is being put up on an image or an image is written out at this moment, so none was removed; try again after it".into());
     };
     let boxes = crate::boxes::all()?.into_iter().filter(|b| b.made.image.as_deref() == Some(name)).map(|b| b.name);
     let images = all()?.into_iter().filter(|image| image.over.as_deref() == Some(name)).map(|image| image.name);

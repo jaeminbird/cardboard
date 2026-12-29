@@ -181,7 +181,17 @@ fn layer(id: &str) -> Result<PathBuf, String> {
 /// Held from the moment a layer gets the name it is known by until a box has written down that it stands on it, by
 /// everyone who does that at once, and alone by whoever clears the layers no box knows.
 fn layers_held(alone: bool) -> Result<fs::File, String> {
-    let at = store::home()?.join("layers.lock");
+    held_by("layers.lock", alone)
+}
+
+/// Held while what layers hold is read, by everyone who does that at once, and alone while some are laid together in
+/// which a box closed something to reading: it is open for as long as that takes, and closed again after it.
+fn layers_read(alone: bool) -> Result<fs::File, String> {
+    held_by("layers-read.lock", alone)
+}
+
+fn held_by(lock: &str, alone: bool) -> Result<fs::File, String> {
+    let at = store::home()?.join(lock);
     let during = |e: std::io::Error| format!("{}: {e}", at.display());
     let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&at).map_err(during)?;
     let how = if alone { libc::LOCK_EX } else { libc::LOCK_SH };

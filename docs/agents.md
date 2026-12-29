@@ -107,7 +107,10 @@ $ cardboard make fix --image with-gcc --of ~/code/app
   `--with-home` puts both in, and every box on the image then has them.
 - **What a box may reach is no part of an image.** No host, limit or value goes with it: those are said with each
   box, and a fork of a box has them.
-- **It stays on this machine.** An image made this way is not written out as an archive and not sent to a registry.
+- **It goes to another machine as an archive:** `cardboard image save with-gcc --to with-gcc.tar` writes one, and there
+  `cardboard image add with-gcc --from with-gcc.tar` takes it in, or `docker import with-gcc.tar with-gcc`. Every file
+  is root's in it, none runs as its owner, and a home folder that was put in is left out, as is what an image says of
+  itself: its variables, its command, its folder. It is sent to no registry.
 
 ## One command, and nothing left
 
@@ -255,7 +258,8 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   no command is running.
 - **`cardboard take NAME [FROM [TO]] [--to DIR]`** writes the box's work into its folder, or into `DIR`: every
   file `changed` lists of the work is written there as the box has it or deleted there, with its mode, and a link
-  as the link it is. It carries what a patch does not. Nothing is written through a link in the folder, and where
+  as the link it is. A file or a folder that the box closed to reading is not left out: nothing is written, and the
+  command that opens it is said. Of a mark that is so in every fork that shares it. It carries what a patch does not. Nothing is written through a link in the folder, and where
   the box has a file and the folder still has a folder with files in it, nothing is thrown away and it says so.
   A folder that is left empty stays. It needs a box in which no command is running.
 - **What a patch does not carry is said on standard error:** a file that is not text, a folder that holds nothing, and

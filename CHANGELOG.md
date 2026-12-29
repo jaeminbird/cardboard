@@ -200,16 +200,24 @@ has been a repository of its own since 2026-12-28.
   that one and any that is part of it. `no host HOST` refuses requests to that host too.
 - `cardboard forget NAME N` gives up every mark of a box but N and those that came from it, and deletes what only they
   held. A box that lived for days kept everything it had ever sealed.
+- `cardboard image save NAME --to FILE|-` writes an image out as an archive, also one that was made of a box, for
+  `cardboard image add` on another machine or for `docker import`.
 - **A way out of a box is closed.** A file or a folder that the program which starts `cardboard` had open, and had not
   marked as its own, was open in the box: through a folder, a command could read and write what is outside. Nothing but
   the command's input and its two outputs is handed on now. Boxes with `--network` and boxes held by Landlock were not
   affected.
-- An image's files have the modes the image gives them: `/tmp` is open to all. Write bits for the group and for others
+- An image that is fetched from now on has the modes the image gives its files: `/tmp` is open to all. Write bits for the group and for others
   were taken off, as this user's own habit for new files has it. What an image would have run as its owner does not.
 - A box whose older marks were laid together could list a file that was not there: something that had been deleted, in
   a folder of which nothing lay below.
-- `cardboard changed`, `diff` and `take` read what a box closed to reading. What was in such a folder was left out without
-  a word.
+- `cardboard changed`, `diff` and `take` say that something of the box's work can't be read, where the box closed it, and
+  what opens it. What was in such a folder was left out without a word.
+- What a box deleted from your folder stays deleted when its marks are laid together while your folder does not have the
+  folder it was in, as on another branch.
+- An image has what lies in its folders called `dev`, other than the one at its top. All of it was left out when an
+  image was fetched or taken in from an archive. An image that is here already stays as it is, and so
+  does every box on it: `image pull NAME --as ANOTHER` fetches it anew, and one from an archive is taken in again under
+  another name. The two share nothing on the disk.
 - `cardboard diff` writes a patch as git does: with files that hold nothing, with links, and with whether a file may be
   run. A folder that had become a file could not be patched where an empty file was in it.
 - `cardboard take` from a box held by Landlock takes a folder out that the box replaced by a file or a link: it was

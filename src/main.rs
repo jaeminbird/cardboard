@@ -38,6 +38,10 @@ cardboard: boxes for coding agents, quick to put up and take apart
       an image of what a box's system holds, for other boxes to stand on: what was installed in one is then
       in all of them. The box's work is not in it, and neither is its home folder, where
       programs keep their logins, unless --with-home puts it there
+  cardboard image save NAME --to FILE|-
+      write an image out as an archive of a whole Linux, also one that was made of a box: `image add NAME
+      --from FILE` takes it in on another machine, and `docker import FILE NAME`. A box's home folder is not
+      in it, and neither is what an image says of itself, such as its variables
   cardboard image list [--json]
   cardboard image drop NAME
 
@@ -279,6 +283,15 @@ fn images(words: &[String]) -> Result<i32, String> {
                 eprintln!("what {of} holds in its home folder is not in the image; --with-home puts it there");
             }
         }
+        [verb, name, flag, to] if verb == "save" && flag == "--to" => {
+            image::save(name, to)?;
+            if !image::home(name)?.is_empty() {
+                eprintln!("what {name} has of a box's home folder is not in the archive");
+            }
+            if to != "-" && Path::new(to).is_file() {
+                say(&format!("saved: {name}, to {to}"));
+            }
+        }
         [verb, image, rest @ ..] if verb == "pull" && (rest.is_empty() || (rest.len() == 2 && rest[0] == "--as")) => {
             let reference = cardboard::fetch::Reference::read(image)?;
             let fits = cardboard::store::named("an image", image).is_ok();
@@ -300,7 +313,7 @@ fn images(words: &[String]) -> Result<i32, String> {
         }
         [verb, name] if verb == "drop" => image::drop(name)?,
         _ => {
-            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image add NAME --from-box BOX [--with-home], image list [--json], or image drop NAME";
+            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image add NAME --from-box BOX [--with-home], image save NAME --to FILE|-, image list [--json], or image drop NAME";
             return Err(how.into());
         }
     }
@@ -717,18 +730,6 @@ fn enter(words: &[String], passing: bool) -> Result<boxes::Ended, String> {
     boxes::run(&name, &room, command)
 }
 
-/// Words as they would be typed again in a shell, and as they can be printed: anything but letters, digits and a
-/// few signs between quotes, and nothing in them that moves a terminal.
-fn as_typed(words: &[String]) -> String {
-    let plain =
-        |word: &String| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
-    let typed = |word: &String| match plain(word) {
-        true => word.clone(),
-        false => format!("'{}'", word.replace('\'', "'\\''")),
-    };
-    cardboard::record::safe(&words.iter().map(typed).collect::<Vec<_>>().join(" "))
-}
-
 /// Whether a box can be entered with these options and nothing besides: what an answer gives a box for good is held
 /// against this before it is kept.
 fn fits(enters: &[String]) -> Result<(), String> {
@@ -745,12 +746,12 @@ fn with(words: &[String]) -> Result<i32, String> {
     if options.is_empty() {
         match boxes::enters(name)?.as_slice() {
             [] => say(&format!("{name} is entered with nothing but what each command is given")),
-            kept => say(&format!("{name} is entered with: {}", as_typed(kept))),
+            kept => say(&format!("{name} is entered with: {}", cardboard::record::as_typed(kept))),
         }
         return Ok(0);
     }
     boxes::enter_with(name, &kept(options, how)?)?;
-    say(&format!("{name} is entered with: {}", as_typed(&boxes::enters(name)?)));
+    say(&format!("{name} is entered with: {}", cardboard::record::as_typed(&boxes::enters(name)?)));
     Ok(0)
 }
 
@@ -918,7 +919,7 @@ fn run(words: &[String]) -> Result<i32, String> {
                 let with = if b.made.enters.is_empty() {
                     String::new()
                 } else {
-                    format!(", entered with {}", as_typed(&b.made.enters))
+                    format!(", entered with {}", cardboard::record::as_typed(&b.made.enters))
                 };
                 let work =
                     b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));
@@ -1291,7 +1292,7 @@ mod tests {
     fn one_command_is_told_by_itself_and_all_of_it() {
         let run = usage_of("run").unwrap();
         assert!(run.starts_with("  cardboard run ") && run.contains("--take") && !run.contains("cardboard with"), "{run}");
-        assert_eq!(usage_of("image").unwrap().matches("  cardboard image ").count(), 5);
+        assert_eq!(usage_of("image").unwrap().matches("  cardboard image ").count(), 6);
         assert!(usage_of("in").unwrap().contains("--seconds N"));
         assert!(usage_of("nothing").is_none() && usage_of("").is_none());
         let commands: Vec<&str> =
