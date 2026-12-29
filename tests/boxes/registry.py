@@ -57,6 +57,8 @@ class Registry(http.server.BaseHTTPRequestHandler):
             return self.send(400, b"a pass was shown where none is for")
         sent = folder / "sent"
         sent.mkdir(exist_ok=True)
+        if self.command == "HEAD" and name == "test/moved" and (sent / self.path.rsplit(":", 1)[-1]).is_file():
+            return self.send(307, b"", [("Location", f"http://127.0.0.1:{other.server_address[1]}/asks")])
         if self.command == "HEAD":
             return self.send(200 if (sent / self.path.rsplit(":", 1)[-1]).is_file() else 404, b"")
         if self.command == "POST":
@@ -78,8 +80,15 @@ class Registry(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         shown = self.headers.get("Authorization")
+        if self.path.startswith("/token"):
+            (folder / "passes").open("a").write(f"{shown} {self.path}\n")
         if self.path.startswith("/token") and self.path.endswith(":pull,push"):
             return self.send(200, b'{"token": "pass-to-write"}' if shown == USER else b'{"token": "pass-1"}')
+        if "/test/lured/" in self.path:
+            return self.send(307, b"", [("Location", f"http://127.0.0.1:{other.server_address[1]}/lured")])
+        if self.path == "/lured":
+            at = f'Bearer realm="http://127.0.0.1:{server.server_address[1]}/token",scope="a:pull,push"'
+            return self.send(401, b"{}", [("WWW-Authenticate", at)])
         if "/test/pushed/" in self.path or "/test/moved/" in self.path:
             if shown != "Bearer pass-1":
                 return self.wants("test/pushed:pull")
@@ -127,6 +136,7 @@ class Registry(http.server.BaseHTTPRequestHandler):
 
 class Other(Registry):
     def takes(self):
+        (folder / "told-another").open("a").write(f"{self.command} {self.path} {self.headers.get('Authorization')}\n")
         Registry.takes(self, needs_pass=False)
 
     do_POST = do_PUT = do_HEAD = takes

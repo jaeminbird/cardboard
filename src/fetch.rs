@@ -178,9 +178,11 @@ impl Reference {
         let hosted = parts.len() > 1 && (first.contains('.') || first.contains(':') || first == "localhost");
         let registry = match hosted {
             true => parts.remove(0).to_string(),
-            false => "registry-1.docker.io".to_string(),
+            false => "docker.io".to_string(),
         };
-        if !hosted && parts.len() == 1 {
+        let hub = ["docker.io", "index.docker.io", "registry-1.docker.io"].contains(&registry.as_str());
+        let registry = if hub { "registry-1.docker.io".to_string() } else { registry };
+        if hub && parts.len() == 1 {
             parts.insert(0, "library");
         }
         let named = parts.iter().all(|part| plain(part));
@@ -323,16 +325,35 @@ fn host_of(address: &str) -> &str {
     after.split(['/', '?']).next().unwrap_or_default()
 }
 
+/// The headers of a registry's own answer, out of all that came on the way to the last: none where that is another
+/// host's, to which the registry had sent the question on, and which is told nothing.
+fn its_own(headers: &str) -> &str {
+    let number = |answer: &str| answer.split_whitespace().nth(1).and_then(|number| number.parse::<u16>().ok()).unwrap_or(0);
+    let starts: Vec<usize> =
+        headers.match_indices("HTTP/").map(|(at, _)| at).filter(|at| headers[..*at].ends_with('\n') || *at == 0).collect();
+    let answers =
+        starts.iter().enumerate().map(|(n, at)| &headers[*at..starts.get(n + 1).copied().unwrap_or(headers.len())]);
+    match answers.map(number).any(|number| (300..400).contains(&number)) {
+        true => "",
+        false => starts.last().map_or(headers, |at| &headers[*at..]),
+    }
+}
+
 /// Whether a registry wants a name and a password with every request, and hands out no pass: from the line
 /// `WWW-Authenticate: Basic realm="..."`.
 fn wants_a_password_each_time(headers: &str) -> bool {
-    let line = headers.lines().rev().find(|l| l.to_ascii_lowercase().starts_with("www-authenticate:"));
+    let line = its_own(headers).lines().rev().find(|l| l.to_ascii_lowercase().starts_with("www-authenticate:"));
     line.and_then(|line| line.split_once(':')).is_some_and(|(_, said)| said.trim().to_ascii_lowercase().starts_with("basic"))
 }
 
 /// What a registry wants shown before it answers: where a pass is handed out, and what to ask it for.
 fn challenge(headers: &str) -> Option<String> {
-    let line = headers.lines().rev().find(|l| l.to_ascii_lowercase().starts_with("www-authenticate:"))?;
+    challenge_for(headers, None)
+}
+
+/// The same, for a pass that is good for so much in place of what the registry named.
+fn challenge_for(headers: &str, scope: Option<&str>) -> Option<String> {
+    let line = its_own(headers).lines().rev().find(|l| l.to_ascii_lowercase().starts_with("www-authenticate:"))?;
     let said = line.split_once(':')?.1.trim();
     let said = said.strip_prefix("Bearer ").or_else(|| said.strip_prefix("bearer "))?;
     let (mut realm, mut asks) = (None, vec![]);
@@ -346,11 +367,13 @@ fn challenge(headers: &str) -> Option<String> {
         let value = value.trim_matches('"');
         match key {
             "realm" => realm = Some(value.to_string()),
+            "scope" if scope.is_some() => {}
             "service" | "scope" => asks.push(format!("{key}={}", value.replace(' ', "%20"))),
             _ => {}
         }
     }
     let realm = realm?;
+    asks.extend(scope.map(|scope| format!("scope={scope}")));
     let joint = if realm.contains('?') { '&' } else { '?' };
     Some(if asks.is_empty() { realm } else { format!("{realm}{joint}{}", asks.join("&")) })
 }
@@ -396,25 +419,23 @@ pub struct Sending<'s> {
     to: &'s Reference,
     folder: &'s Path,
     shown: Option<String>,
-    /// Where the pass that is shown was asked for, with what it is good for.
-    from: Option<String>,
 }
 
 impl Sending<'_> {
     pub fn to<'s>(to: &'s Reference, folder: &'s Path) -> Sending<'s> {
-        Sending { to, folder, shown: None, from: None }
+        Sending { to, folder, shown: None }
     }
 
-    /// Asks for something at an address of the registry's own, and once more with a pass when it wants one: also another
-    /// one, since the pass to look whether a part is there is none to send it by.
+    /// Asks for something at an address of the registry's own, and once more with a new pass when it wants one: from the
+    /// first on one that is good for sending, since a pass that is good for looking may be refused in other words.
     fn ask(&mut self, url: &str, more: &[OsString]) -> Result<Answer, String> {
         let into = self.folder.join("said");
         let answer = asks(url, more, None, self.shown.as_deref(), &into)?;
-        let from = challenge(&answer.headers);
-        if answer.code != 401 || self.shown.is_some() && (from.is_none() || from == self.from) {
+        if answer.code != 401 {
             return Ok(answer);
         }
         let registry = &self.to.registry;
+        let from = challenge_for(&answer.headers, Some(&format!("repository:{}:pull,push", self.to.repository)));
         if let Some(place) = from.as_deref().filter(|from| !asked_for_passes(registry, from)) {
             let place = crate::record::safe(place);
             return Err(format!(
@@ -429,7 +450,6 @@ impl Sending<'_> {
         if self.shown.is_none() {
             return Err(self.refused());
         }
-        self.from = from;
         asks(url, more, None, self.shown.as_deref(), &into)
     }
 
@@ -444,7 +464,7 @@ impl Sending<'_> {
     /// Sends a file, to be kept under its checksum, unless the registry has it.
     pub fn part(&mut self, file: &Path, named: &str) -> Result<(), String> {
         let base = self.to.base();
-        if self.ask(&format!("{base}/blobs/{named}"), &["-L".into(), "--head".into()])?.code == 200 {
+        if [200, 302, 307].contains(&self.ask(&format!("{base}/blobs/{named}"), &["--head".into()])?.code) {
             return Ok(());
         }
         let begun =
@@ -491,7 +511,9 @@ impl Sending<'_> {
 /// Whether an address that a registry named is one of its own, which is shown its pass, or another's, which is not: none
 /// for what is reached neither over TLS nor at a registry on this machine itself.
 fn goes_to(registry: &str, address: &str) -> Option<bool> {
-    let own = host_of(address) == registry;
+    let usual = if address.starts_with("https://") { ":443" } else { ":80" };
+    let plain = |host: &str| host.strip_suffix(usual).unwrap_or(host).to_string();
+    let own = plain(host_of(address)) == plain(registry);
     match in_the_clear(registry) {
         true if address.starts_with("http://") => (own || in_the_clear(host_of(address))).then_some(own),
         _ => address.starts_with("https://").then_some(own && !in_the_clear(registry)),
@@ -617,6 +639,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_registry_itself_says_where_its_passes_are_handed_out() {
+        let asks = "HTTP/2 401 \r\nwww-authenticate: Bearer realm=\"https://evil.example/t\"\r\n\r\n";
+        let each = "HTTP/1.1 401 No\r\nwww-authenticate: Basic realm=\"x\"\r\n\r\n";
+        let on = "HTTP/2 307 \r\nlocation: https://store.example/x\r\n\r\n";
+        let busy = "HTTP/2 429 \r\nretry-after: 1\r\n\r\n";
+        let through = "HTTP/1.1 200 Connection established\r\n\r\n";
+        for own in [asks.to_string(), format!("{busy}{asks}"), format!("{through}{asks}")] {
+            assert_eq!(challenge(&own).as_deref(), Some("https://evil.example/t"), "{own}");
+        }
+        for sent_on in
+            [format!("{on}{asks}"), format!("{busy}{on}{asks}"), format!("{on}{busy}{on}{asks}"), format!("{on}{each}")]
+        {
+            assert_eq!(challenge(&sent_on), None, "{sent_on}");
+            assert!(!wants_a_password_each_time(&sent_on), "{sent_on}");
+        }
+        assert!(wants_a_password_each_time(&format!("{busy}{each}")));
+    }
+
+    #[test]
     fn what_a_registry_wants_is_read_with_a_comma_in_it() {
         let line = r#"WWW-Authenticate: Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:me/app:pull,push""#;
         let asks = "https://ghcr.io/token?service=ghcr.io&scope=repository:me/app:pull,push";
@@ -626,6 +667,9 @@ mod tests {
             Some("https://a.example/t?x=1".into())
         );
         assert_eq!(challenge("www-authenticate: Bearer service=\"a,b\""), None);
+        let looks =
+            r#"www-authenticate: Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:me/app:pull""#;
+        assert_eq!(challenge_for(looks, Some("repository:me/app:pull,push")).as_deref(), Some(asks));
     }
 
     #[test]
@@ -635,6 +679,9 @@ mod tests {
             ("ghcr.io", "https://store.example/put?sig=1", Some(false)),
             ("ghcr.io", "https://ghcr.io.example/v2/", Some(false)),
             ("ghcr.io", "https://ghcr.io:8443/v2/", Some(false)),
+            ("ghcr.io", "https://ghcr.io:443/v2/x", Some(true)),
+            ("harbor.example:443", "https://harbor.example/v2/x", Some(true)),
+            ("ghcr.io", "https://ghcr.io:443.example/v2/x", Some(false)),
             ("ghcr.io", "https://me@ghcr.io/v2/", Some(false)),
             ("ghcr.io", "http://ghcr.io/v2/", None),
             ("ghcr.io", "file:///etc/passwd", None),
@@ -699,7 +746,14 @@ mod tests {
         let short = |text: &str| Reference::read(text).unwrap().short();
         assert_eq!((short("ubuntu:26.04"), short("quay.io/fedora/fedora:43")), ("ubuntu:26.04".into(), "fedora:43".into()));
         assert_eq!(short(&format!("alpine@{sum}")), "alpine-abababababab");
-        assert_eq!(Reference::read("ubuntu").unwrap().base(), "https://registry-1.docker.io/v2/library/ubuntu");
+        for ubuntu in ["ubuntu", "docker.io/ubuntu", "docker.io/library/ubuntu", "index.docker.io/ubuntu:latest"] {
+            assert_eq!(
+                Reference::read(ubuntu).unwrap().base(),
+                "https://registry-1.docker.io/v2/library/ubuntu",
+                "{ubuntu}"
+            );
+        }
+        assert_eq!(Reference::read("docker.io/me/tools:1").unwrap().base(), "https://registry-1.docker.io/v2/me/tools");
         assert_eq!(Reference::read("127.0.0.1:5000/a").unwrap().base(), "http://127.0.0.1:5000/v2/a");
     }
 

@@ -532,6 +532,22 @@ fn an_image_is_sent_to_a_registry_and_fetched_from_it_again() {
         assert_eq!(inside(&dir, "b", &[], &["/bin/probe", "env", "GREETING"]).0, "from the image");
         assert!(with(&["drop", "b"]).1 == Some(0) && with(&["image", "drop", "back"]).1 == Some(0));
     }
+    // The other place was shown no pass, and was not asked whether it has a part.
+    let told = fs::read_to_string(dir.join("served/told-another")).unwrap();
+    assert!(
+        told.lines().count() == 2 && told.lines().all(|line| line.starts_with("PUT ") && line.ends_with(" None")),
+        "{told}"
+    );
+    // Where the registry sends a question on, what the other place says of passes is not followed.
+    let passes = || fs::read_to_string(dir.join("served/passes")).unwrap();
+    let before = passes();
+    assert!(before.contains("Basic ") && before.contains("repository:test/pushed:pull,push"), "{before}");
+    let (told, code) = with(&["image", "pull", &format!("{host}/test/lured:1")]);
+    assert!(code == Some(4) && told.contains("does not say where to get one"), "{told}");
+    assert_eq!(passes(), before);
+    // What a sending that was killed left behind goes with the next.
+    fs::create_dir_all(dir.join("data/cardboard/.sending-999999999")).unwrap();
+    assert_eq!(with(&["image", "push", "tools", &to]).1, Some(0));
     let left: Vec<_> = fs::read_dir(dir.join("data/cardboard")).unwrap().flatten().map(|e| e.file_name()).collect();
     assert!(!left.iter().any(|name| name.to_string_lossy().starts_with(".sending")), "{left:?}");
     for (to, why) in [

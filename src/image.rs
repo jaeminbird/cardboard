@@ -295,8 +295,9 @@ pub fn push(name: &str, to: &crate::fetch::Reference) -> Result<String, String> 
     if to.version.starts_with("sha256:") {
         return Err("an image is sent under a tag, and its checksum is what comes of it: write HOST/PATH:TAG".into());
     }
-    let settings = settings(name);
-    let room = Room(store::home()?.join(format!(".sending-{}", std::process::id())));
+    let settings = found(name)?.settings;
+    clear_rooms()?;
+    let room = Room(store::home()?.join(format!("{SENDING}{}", std::process::id())));
     fs::create_dir_all(&room.0).map_err(|e| format!("{}: {e}", room.0.display()))?;
     let during = |e: std::io::Error| format!("{}: {e}", room.0.display());
     let (whole, packed) = (room.0.join("whole"), room.0.join("packed"));
@@ -339,6 +340,21 @@ pub fn push(name: &str, to: &crate::fetch::Reference) -> Result<String, String> 
     }
     sending.list(&listed, KIND)?;
     crate::fetch::checksum(&listed)
+}
+
+/// How the folder is called in which an image is made ready to be sent, before the number of the process whose it is.
+const SENDING: &str = ".sending-";
+
+/// Clears away such folders of processes that are gone.
+fn clear_rooms() -> Result<(), String> {
+    for left in fs::read_dir(store::home()?).into_iter().flatten().flatten() {
+        let name = left.file_name().to_string_lossy().into_owned();
+        let whose = name.strip_prefix(SENDING).and_then(|pid| pid.parse::<u32>().ok());
+        if whose.is_some_and(|pid| !Path::new("/proc").join(pid.to_string()).exists()) {
+            store::remove(&left.path());
+        }
+    }
+    Ok(())
 }
 
 /// A folder that is gone when this is.
@@ -426,6 +442,7 @@ fn locked(of: &str, alone: bool) -> Result<Option<fs::File>, String> {
 
 /// Clears away the parts that no image is made of, and what a fetching that did not end left behind.
 fn sweep() -> Result<(), String> {
+    clear_rooms()?;
     let Some(_alone) = locked("parts", true)? else { return Ok(()) };
     let known: Vec<String> = all()?.into_iter().flat_map(|image| image.parts).collect();
     let parts = store::home()?.join("parts");
