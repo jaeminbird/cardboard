@@ -110,6 +110,9 @@ jobs:
           if test -n "$podman"; then podman pull -q "$image" > /dev/null; else echo "Podman is not on this runner"; fi
           docker pull -q "$image" > /dev/null
           rounds=20
+          echo "== $rounds commands one after the other, each in a box put up for it and taken apart: cardboard run, then the rest below"
+          ( time ( for n in $(seq $rounds); do "$cardboard" run --image python:3.13-slim --of "$PWD" --same-path -- true; done ) ) 2>&1 | grep real
+          test "$("$cardboard" list | wc -l)" = 1
           echo "== $rounds commands one after the other, each in a sandbox of its own: cardboard, Docker, Podman"
           ( time ( for n in $(seq $rounds); do "$cardboard" in agent -- true; done ) ) 2>&1 | grep real
           ( time ( for n in $(seq $rounds); do docker run --rm -v "$PWD:$PWD" -w "$PWD" "$image" true; done ) ) 2>&1 | grep real
