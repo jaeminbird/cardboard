@@ -963,6 +963,17 @@ fn a_box_in_namespaces_needs_no_cgroup() {
         assert_eq!(sh("cat made"), ("by the box".to_string(), Some(0)), "{options:?}");
         assert_eq!(asleep(held), 0, "{options:?}: something was left of the box when the next command ran");
     }
+    // So does whatever keeps it, when that is ended itself: the box is not idle before all of it is gone.
+    for options in [&[][..], &["--network"]] {
+        let mut holds = quiet(&mut with(&[&["in", "a"][..], options, &["--", "sleep", held]].concat()));
+        until("the command to run", || running.exists() && asleep(held) == 1);
+        let keeper = PathBuf::from(fs::read_to_string(&running).unwrap()).join("keeper");
+        let keeper = fs::read_to_string(keeper).unwrap().split(' ').next().unwrap().to_string();
+        assert_eq!(fs::read_to_string(format!("/proc/{keeper}/comm")).unwrap(), "box-keeper\n");
+        assert!(Command::new("kill").args(["-KILL", &keeper]).status().unwrap().success());
+        assert_eq!(holds.wait().unwrap().code(), Some(137), "{options:?}");
+        assert_eq!(asleep(held), 0, "{options:?}: something was left of the box when its holder was over");
+    }
     assert_eq!(asleep(theirs), 3);
     assert!(Command::new("pkill").args(["-f", &format!("^sleep {theirs}")]).status().unwrap().success());
 

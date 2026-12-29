@@ -246,7 +246,7 @@ jobs:
               test "$(left)" = 0
               cardboard drop a
               # And where its boxes would lie over the container itself, it says what to do.
-              XDG_DATA_HOME=/tmp/boxes cardboard make a 2>&1 | tee /dev/stderr | grep -q "a folder on a volume"'
+              XDG_DATA_HOME=/tmp/boxes cardboard make b --of /held 2>&1 | tee /dev/stderr | grep -q "a folder on a volume"'
   # The oldest Rust that Cargo.toml promises to build with.
   oldest-rust:
     runs-on: ubuntu-26.04

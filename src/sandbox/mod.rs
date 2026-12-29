@@ -813,7 +813,11 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             }
             drop(theirs);
             if !alone && !cg.real() {
-                Stand::kept(&group.0, child.id());
+                if let Err(e) = Stand::kept(&group.0, child.id()) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e);
+                }
                 warded = true;
             }
             if stopped() {

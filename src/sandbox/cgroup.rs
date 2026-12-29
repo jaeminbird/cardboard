@@ -250,6 +250,9 @@ pub(super) struct Cgroup(pub(super) PathBuf);
 /// for that sandbox's.
 static STANDS: AtomicBool = AtomicBool::new(false);
 
+/// The thread that hears when such a sandbox is to be ended.
+static HEARS: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
 /// One process, by what the kernel says of it: its number, its parent's, and when it began.
 struct One {
     pid: u32,
@@ -293,12 +296,13 @@ impl Stand {
         let mut heard =
             fs::OpenOptions::new().read(true).write(true).open(dir.join("cgroup.kill")).map_err(during("cgroup.kill"))?;
         let dir = dir.to_path_buf();
-        std::thread::spawn(move || {
+        let hears = std::thread::spawn(move || {
             let mut word = [0u8; 1];
             while heard.read(&mut word).is_ok_and(|n| n == 1) && word[0] != b'q' {
                 Stand::end(&dir);
             }
         });
+        *HEARS.lock().unwrap_or_else(|e| e.into_inner()) = Some(hears);
         Ok(())
     }
 
@@ -310,6 +314,11 @@ impl Stand {
         while over.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
             let began = Instant::now();
             let all = Stand::processes(dir);
+            if dir.join("keeper").exists() && !dir.join("inner").exists() {
+                let inner: Vec<String> =
+                    all.iter().filter(|pid| first_of_its_own(**pid)).map(|pid| Stand::known(*pid)).collect();
+                let _ = fs::write(dir.join("inner"), inner.join("\n"));
+            }
             let has_more = |most: &str, has: u64| number(most).is_some_and(|most| has > most);
             let event = if has_more("pids.max", all.len() as u64) {
                 Some(("pids.events", "max 1"))
@@ -350,10 +359,29 @@ impl Stand {
     }
 
     /// Says which process keeps a sandbox in namespaces, so that it is told to end it, and found by whoever comes after.
-    pub fn kept(dir: &Path, keeper: u32) {
-        let began = Stand::everybody().into_iter().find(|one| one.pid == keeper).map_or(0, |one| one.began);
-        let _ = fs::write(dir.join("keeper"), format!("{keeper} {began}"));
-        Stand::warded(dir, keeper);
+    pub fn kept(dir: &Path, keeper: u32) -> std::io::Result<()> {
+        fs::write(dir.join("keeper"), Stand::known(keeper))?;
+        match Stand::warded(dir, keeper) {
+            true => Ok(()),
+            false => Err(std::io::Error::other("what keeps the box can't be told to end it")),
+        }
+    }
+
+    /// A process as it is known again: its number, and when it began.
+    fn known(pid: u32) -> String {
+        let began = Stand::everybody().into_iter().find(|one| one.pid == pid).map_or(0, |one| one.began);
+        format!("{pid} {began}")
+    }
+
+    /// Which of the processes that were written down in a file have not ended.
+    fn still(dir: &Path, file: &str) -> Vec<u32> {
+        let known = fs::read_to_string(dir.join(file)).unwrap_or_default();
+        let known: Vec<&str> = known.lines().collect();
+        if known.is_empty() {
+            return vec![];
+        }
+        let all = Stand::everybody().into_iter().filter(|one| one.lives);
+        all.filter(|one| known.contains(&format!("{} {}", one.pid, one.began).as_str())).map(|one| one.pid).collect()
     }
 
     /// `inside --keeps DIR -- COMMAND`: starts a sandbox and stays its parent, and the parent of whatever loses its own
@@ -361,9 +389,11 @@ impl Stand {
     /// gone. So a sandbox is what lies below this process, and nothing else is.
     pub fn keeps(dir: &Path, command: &[String]) -> i32 {
         let Some((program, args)) = command.split_first() else { return 127 };
-        // SAFETY: sets of signals that live here, and flags of this process.
+        // SAFETY: sets of signals that live here, a name that ends in a zero, and flags of this process.
         let (wanted, before) = unsafe {
             let (mut wanted, mut before) = (std::mem::zeroed::<libc::sigset_t>(), std::mem::zeroed::<libc::sigset_t>());
+            libc::prctl(libc::PR_SET_NAME, c"box-keeper".as_ptr(), 0, 0, 0);
+            libc::signal(libc::SIGCHLD, libc::SIG_DFL);
             libc::sigemptyset(&raw mut wanted);
             for signal in [libc::SIGTERM, libc::SIGCHLD, libc::SIGINT, libc::SIGHUP] {
                 libc::sigaddset(&raw mut wanted, signal);
@@ -373,6 +403,10 @@ impl Stand {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             (wanted, before)
         };
+        // SAFETY: getppid can't fail.
+        if Stand::number(dir, "holder") != Some(unsafe { libc::getppid() } as u32) {
+            return 128 + libc::SIGKILL;
+        }
         let mut c = Command::new(program);
         c.args(args);
         // SAFETY: two calls that are allowed between fork and exec, on a set that was copied into the closure.
@@ -390,6 +424,7 @@ impl Stand {
                 return 127;
             }
         };
+        let _ = fs::write(dir.join("first"), Stand::known(first as u32));
         let (mut code, mut left) = (None, true);
         let reap = |code: &mut Option<i32>| loop {
             let mut status = 0;
@@ -435,14 +470,16 @@ impl Stand {
 
     /// Says that a warden stands over the sandbox's command: `warden`, which this process started and has not
     /// waited for yet.
-    pub fn warded(dir: &Path, warden: u32) {
+    pub fn warded(dir: &Path, warden: u32) -> bool {
         // SAFETY: a call on a number. What comes back is an open file or an error.
         let held = unsafe { libc::syscall(libc::SYS_pidfd_open, warden as libc::pid_t, 0) } as i32;
         if warden > 0 && held >= 0 {
             WARDEN.store(held, Ordering::Relaxed);
             let _ = fs::write(dir.join("warden"), warden.to_string());
             let _ = fs::write(dir.join("warded"), "");
+            return true;
         }
+        false
     }
 
     /// Says that the warden ended without having done its work: it was ended itself.
@@ -537,16 +574,19 @@ impl Stand {
 
     /// Whether a process is one of a sandbox's: whether its parents lead to one of the sandbox's heads.
     pub fn has(dir: &Path, pid: u32) -> bool {
-        Stand::below(&Stand::heads(dir), pid)
+        Stand::below(&Stand::heads(dir), &Stand::before(dir), pid)
     }
 
     /// Whether a process was started by one of `heads`, or by what such a process started, and so on.
-    pub fn below(heads: &[u32], pid: u32) -> bool {
+    pub fn below(heads: &[u32], besides: &[(u32, u64)], pid: u32) -> bool {
         let mut at = pid;
         for _ in 0..4096 {
             let stat = fs::read_to_string(format!("/proc/{at}/stat")).unwrap_or_default();
-            let parent = stat.rsplit_once(") ").and_then(|(_, after)| after.split(' ').nth(1)?.parse::<u32>().ok());
+            let after: Vec<&str> = stat.rsplit_once(") ").map_or(vec![], |(_, after)| after.split(' ').collect());
+            let parent = after.get(1).and_then(|parent| parent.parse::<u32>().ok());
+            let began = after.get(19).and_then(|began| began.parse::<u64>().ok()).unwrap_or(0);
             match parent {
+                _ if besides.contains(&(at, began)) => return false,
                 Some(parent) if heads.contains(&parent) => return true,
                 Some(parent) if parent > 1 => at = parent,
                 _ => return false,
@@ -584,22 +624,31 @@ impl Stand {
             // SAFETY: a signal to a program that is written down as having joined and still holds its lock.
             unsafe { libc::kill(joiner as libc::pid_t, libc::SIGTERM) };
         }
-        if !warded && !dir.join("keeper").exists() {
-            Stand::end_all(&Stand::heads(dir), &Stand::before(dir));
+        match dir.join("keeper").exists() {
+            true if !warded => Stand::end_the_keeper(dir),
+            false if !warded => Stand::end_all(&Stand::heads(dir), &Stand::before(dir)),
+            _ => {}
         }
     }
 
     /// Tells the keeper of a sandbox whose holder is gone to end it, should it not be about that already, and waits.
     fn end_the_keeper(dir: &Path) {
-        let kept = fs::read_to_string(dir.join("keeper")).unwrap_or_default();
-        let Some((pid, began)) = kept.split_once(' ') else { return };
-        let (Ok(pid), Ok(its)) = (pid.parse::<u32>(), began.trim().parse::<u64>()) else { return };
-        let lives = || Stand::everybody().iter().any(|one| one.pid == pid && one.began == its && one.lives);
         let began = Instant::now();
-        while lives() && began.elapsed() < Duration::from_secs(10) {
-            // SAFETY: a signal to a process that was found a moment ago to be the one that is meant.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-            std::thread::sleep(Duration::from_millis(5));
+        let end = |pid: u32, signal: libc::c_int| {
+            // SAFETY: a signal to a process that was found a moment ago to be one that is meant.
+            unsafe { libc::kill(pid as libc::pid_t, signal) };
+        };
+        for (file, signal, most) in
+            [("keeper", libc::SIGTERM, 10), ("first", libc::SIGKILL, 15), ("inner", libc::SIGKILL, 20)]
+        {
+            loop {
+                let left = Stand::still(dir, file);
+                if left.is_empty() || began.elapsed() > Duration::from_secs(most) {
+                    break;
+                }
+                left.into_iter().for_each(|pid| end(pid, signal));
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
     }
 
@@ -661,6 +710,13 @@ fn holds(pid: u32) -> u64 {
     shared().or_else(|| of("status", "RssAnon:")).unwrap_or(0) << 10
 }
 
+/// Whether a process is the first in a namespace of its own for processes, with which all in that ends.
+fn first_of_its_own(pid: u32) -> bool {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    let numbers = status.lines().find_map(|line| line.strip_prefix("NSpid:")).unwrap_or_default();
+    numbers.split_whitespace().skip(1).last() == Some("1")
+}
+
 /// The processes in a sandbox's group, by their numbers out here.
 pub fn processes(group: &Path) -> Result<Vec<u32>, String> {
     if !real(group) {
@@ -707,6 +763,8 @@ impl Drop for Cgroup {
             let pipe = fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(self.0.join("cgroup.kill"));
             if let Ok(mut pipe) = pipe {
                 let _ = std::io::Write::write_all(&mut pipe, b"q");
+                let hears = HEARS.lock().unwrap_or_else(|e| e.into_inner()).take();
+                let _ = hears.map(std::thread::JoinHandle::join);
             }
             let _ = fs::remove_dir_all(&self.0);
             STANDS.store(false, Ordering::SeqCst);

@@ -204,7 +204,7 @@ fn ours(pid: u64, held: &Held) -> Result<Outcome, i32> {
         return Err(libc::ESRCH);
     }
     if held.warden > 0 {
-        return match pid > 0 && super::Stand::below(&[held.warden], pid as u32) {
+        return match pid > 0 && super::Stand::below(&[held.warden], &[], pid as u32) {
             true => Ok(Outcome::GoesOn),
             false => Err(libc::ESRCH),
         };
