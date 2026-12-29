@@ -808,11 +808,32 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
             // A repository that the box made and deleted, which somebody went on with in the folder.
             let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com
                        export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com";
-            for part in ["part", "other"] {
+            for part in ["part", "other", "switched", "looked"] {
                 step(&format!("{who}; git init -q -b main {part}; cd {part}; echo p > p; git add p; git commit -qm p"));
             }
             sh(&format!("{who}; cd part; echo own > own; git add own; git commit -qm own"));
-            step("rm -rf part other");
+            sh(&format!("{who}; cd switched; git switch -q -c mine; echo own > own; git add own; git commit -qm own"));
+            sh("cd looked; git checkout -q --detach");
+            step("rm -rf part other switched looked");
+            let module =
+                "git init -q --separate-git-dir .git/modules/held held; cd held; echo p > p; git add p; git commit -qm p";
+            let does = format!("{who}; mkdir -p .git/modules; {module}; rm .git");
+            assert!(cardboard(&dir, &["in", kind, "--", "sh", "-c", &does]).status.success());
+            assert!(cardboard(&dir, &["take", kind, "--git-settings"]).status.success());
+            sh(&format!("{who}; export GIT_DIR=.git/modules/held; git commit -q --allow-empty -m own"));
+            step("rm -rf .git/modules/held held");
+            assert_eq!(
+                sh(
+                    "git --git-dir=.git/modules/held log --format=%s; git --git-dir=.git/modules/held fsck 2>&1 | grep -c missing; true"
+                ),
+                "own\np\n0"
+            );
+            for at in ["switched", "looked"] {
+                assert_eq!(
+                    sh(&format!("cd {at}; git log --format=%s main; git fsck 2>&1 | grep -c missing; cat p")),
+                    "p\n0\np"
+                );
+            }
             assert_eq!(
                 sh("cd part; git log --format=%s; git fsck 2>&1 | grep -c missing; git status --porcelain; ls"),
                 "own\np\n0\nown\np"

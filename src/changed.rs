@@ -355,10 +355,12 @@ pub fn put_back(gave: &BTreeMap<PathBuf, String>, work: &[Change], copy: &Path, 
         let after = (how != How::Deleted).then_some(first);
         back.push(Change { how, folder: false, path: path.clone(), before, after });
     }
-    let heads = back.iter().filter(|change| change.how == How::Deleted && change.path.ends_with("HEAD"));
-    let gone_on_with: Vec<PathBuf> = heads
-        .filter_map(|change| change.path.parent())
-        .filter(|top| !top.ends_with("logs") && stands_elsewhere(into, top, gave))
+    let within = |at: &&Path| in_a_repository(at).is_some() && !at.ends_with("logs");
+    let tops: BTreeSet<&Path> = back.iter().flat_map(|change| change.path.ancestors().skip(1)).filter(within).collect();
+    let is_there = |top: &Path, below: &Path| top.join(below).join("HEAD").symlink_metadata().is_ok();
+    let gone_on_with: Vec<PathBuf> = tops
+        .into_iter()
+        .filter(|top| is_there(into, top) && !is_there(copy, top) && stands_elsewhere(into, top, gave))
         .map(|top| if top.ends_with(".git") { top.parent().unwrap_or(top) } else { top }.to_path_buf())
         .collect();
     back.retain(|change| !gone_on_with.iter().any(|top| change.path.starts_with(top)));
