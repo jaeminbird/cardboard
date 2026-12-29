@@ -2642,6 +2642,35 @@ fn a_box_keeps_what_it_is_entered_with_and_a_command_brings_the_rest() {
     assert!(record.contains("entered from here on with: --env KEPT=later"), "{record}");
     let (text, code) = said(&["with", "a", "--speed", "9"]);
     assert!(code == Some(4) && text.contains("don't know `--speed`: cardboard with NAME [OPTIONS]"), "{text}");
+
+    // Who git takes you for in the folder is given to a box that is asked to carry it: the name and the address,
+    // for whoever writes a commit and for whoever makes it, and nothing else.
+    let git =
+        |words: &[&str]| assert!(Command::new("git").arg("-C").arg(&repo).args(words).output().unwrap().status.success());
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "A Tester"]);
+    git(&["config", "user.email", "tester@example.org"]);
+    assert_eq!(said(&["make", "c", "--image", "small", "--of", folder, "--git-author", "--env", "MINE=1"]).1, Some(0));
+    let kept = "--env MINE=1 --env GIT_AUTHOR_NAME=A Tester --env GIT_AUTHOR_EMAIL=tester@example.org \
+                --env GIT_COMMITTER_NAME=A Tester --env GIT_COMMITTER_EMAIL=tester@example.org";
+    assert_eq!(said(&["with", "c"]).0, format!("c is entered with: {kept}"));
+    assert_eq!(probe("c", &[], &["env", "GIT_AUTHOR_NAME"]), "A Tester");
+    assert_eq!(probe("c", &[], &["env", "GIT_COMMITTER_EMAIL"]), "tester@example.org");
+    // Where git has none for you, that is said, with what to write, and no box is made.
+    let mut nobody = Command::new(&built().0);
+    nobody.args(["make", "d", "--image", "small", "--git-author"]);
+    nobody
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null");
+    let o = nobody.current_dir(&dir).output().unwrap();
+    assert!(
+        o.status.code() == Some(4) && err(&o).contains("--git-author: git has no user.name for you here"),
+        "{}",
+        err(&o)
+    );
+    assert!(!dir.join("data/cardboard/boxes/d").exists());
+    assert_eq!(said(&["drop", "c"]).1, Some(0));
     assert_eq!(said(&["drop", "a", "b"]).1, Some(0));
 }
 

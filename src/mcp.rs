@@ -802,6 +802,8 @@ mod tests {
             said("box_make", json!({"name": "a", "folder": "/home/me/app", "frozen": true})),
             Ok("make a --of /home/me/app --frozen".to_string())
         );
+        let entered = json!({"name": "a", "agent": "claude", "with": ["--allow", "example.org", "--memory", "2048"]});
+        assert_eq!(said("box_make", entered), Ok("make a --agent claude --allow example.org --memory 2048".to_string()));
         let run = json!({"name": "a", "command": ["sh", "-c", "echo a b"], "as_root": true, "allow": ["pypi.org", "example.org:8080"],
             "env": {"CI": "1"}, "memory_mb": 2048, "ask": true, "secrets": ["KEY@api.example.com"]});
         assert_eq!(

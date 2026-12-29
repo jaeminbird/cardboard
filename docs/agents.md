@@ -31,9 +31,10 @@ which is Claude Code.
   and sealed as a mark, so that the box can go back to having the agent and nothing more.
 - **You sign in yourself,** in the box, the first time you start the agent. What it is given lies in the box's
   home folder, which is the box's own and goes with its marks and forks.
-- **Who you are to git is not in the box.** An agent that commits needs a name and an address:
-  `--env GIT_AUTHOR_NAME=... --env GIT_AUTHOR_EMAIL=... --env GIT_COMMITTER_NAME=... --env GIT_COMMITTER_EMAIL=...`
-  when the box is put up gives them to every command.
+- **Who you are to git is not in the box unless you say so.** An agent that commits needs a name and an address,
+  and `--git-author` gives the box yours: the two that git has for you in the folder, as variables for every
+  command, and nothing else of what git is set up with. No key, no token and no other setting goes with them.
+  Without it the box knows nothing of who you are, and an agent makes something up or fails to commit.
 
 Another agent is described by a file, and `--agent ./mine.json` takes it:
 
