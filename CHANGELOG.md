@@ -5,6 +5,10 @@
 What is there, none of it released yet. cardboard began on 2026-12-27 as a crate in shaketable's repository and
 has been a repository of its own since 2026-12-28.
 
+- Where a box can't be held by namespaces, `cardboard make` says so and puts none up, in place of the first command in
+  it, names `--boundary landlock` where that would do, and ends with 3.
+- `cardboard help COMMAND`, or `--help` after a command, prints what that one takes, and `cardboard` alone the few
+  commands to begin with.
 - `cardboard --help` prints what every command takes, and `cardboard --version` the version.
 - `cardboard image pull IMAGE [--as NAME]`, `image add NAME --from DIR|ARCHIVE|-`, `image list`, `image drop`. An image is
   fetched by its name from its registry. Its parts are fetched and unpacked at the same time, each in a sandbox
@@ -177,6 +181,8 @@ has been a repository of its own since 2026-12-28.
   comes from and no other host. Another agent is described by a file, which `--agent FILE` takes.
 - What `--agent` installed is kept as an image, and the next box for the same agent has it at once. `--fresh`
   installs it anew. Nothing of yours, no folder and no variable, is in the box while an agent is installed.
+- A file that describes an agent can go on from another with `"on"`: from `claude`, or from a file beside it. A
+  project checks one in, and everybody who works on it has the same box with `cardboard make NAME --agent FILE`.
 - `cardboard image add NAME --from-box BOX [--with-home]`: an image of what a box's system holds, which stands on
   the layers the box sealed. Nothing is copied. The box's work is not in it, and its home folder only when asked.
 - `cardboard make` takes every option of `cardboard in`, and the box is then entered with them by every command:
@@ -188,6 +194,26 @@ has been a repository of its own since 2026-12-28.
   it writes nowhere.
 - A command that joins a box in the moment the box's own command starts waits until that one runs, always. It could
   take a process that was becoming another program for one that had, and then ran with no way out.
+- With `--network` a box reaches all that this machine does but the addresses at which a cloud tells a machine its
+  secrets (`169.254.169.254` and its like): an agent on a hosted machine could take that machine's own credentials.
+- `cardboard take` lays every file ready in the folder before any is put in its place, so that what can't be written
+  leaves the folder as it was. It deleted and wrote one file after the other before.
+- `cardboard run [--take] [OPTIONS] -- COMMAND`: one command in a box that is put up for it and taken apart after it.
+  With `--take`, what it changed is written into the folder when it ended with 0, and nothing when it did not. The
+  MCP server has it as `box_once`.
+- `--seconds N`: how long a command may take. It is told to end then, has ten seconds to, and `cardboard` ends with 124.
+- A command in a box starts and ends in a fifth of the time it took. cardboard asks the user's systemd for a cgroup
+  over its socket, where it started `systemd-run` and was then started again by it, and it starts bubblewrap to
+  learn its version once and not with every command. Where the socket gives no answer, `systemd-run` is used.
+- Under `--request`, and to a host that a value is for, a request is read more strictly. A second request could be
+  hidden from the rules behind a line feed among the lines after a body in pieces, and be read by a server that ends
+  lines there. Signs that some servers take for a space are refused in every line, and so are a body in pieces in
+  HTTP/1.0, a piece that does not end where it says, and lines such as `X-HTTP-Method-Override`.
+- A rule with several `*` in its path is held against a path in one pass. A box could keep a processor outside its
+  limits busy for hours with one long path.
+- A name on a list of hosts that leads to an address of this machine on its network is refused, as one that leads to
+  its loopback is, and so are the addresses at which Azure, Alibaba, Oracle and, in IPv6, Amazon and Google tell a
+  machine its secrets. A host that is open by `--answer 'yes host *'` alone is not followed into a private network.
 - A command in a box entered with `--ask` is over when it ends, and not up to a fifth of a second later.
 - A box that is written down as running while nobody holds it has what is left of its sandbox ended by whoever
   next asks after it.

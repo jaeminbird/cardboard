@@ -254,6 +254,71 @@ pub fn record(name: &str) -> Result<Vec<String>, String> {
     Ok(record::kept(&found(name)?.dir))
 }
 
+/// The number of the process a box was put up for that is gone with it, by its name: `run-` for one command and
+/// `installing-` for an agent's image, then when, in thousandths of a second, then the number.
+pub fn passing(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("run-").or(name.strip_prefix("installing-"))?;
+    let (when, pid) = rest.split_once('-')?;
+    let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+    (when.len() >= 13 && digits(when) && digits(pid)).then(|| pid.parse().ok())?
+}
+
+/// How long ago such a box was put up, by its name.
+fn passed(name: &str) -> std::time::Duration {
+    let when = name.split('-').nth(1).and_then(|when| when.parse::<u64>().ok()).unwrap_or(u64::MAX);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    now.saturating_sub(std::time::Duration::from_millis(when))
+}
+
+/// Refuses a name that such boxes have, for a box that is to stay.
+pub fn stays(name: &str) -> Result<(), String> {
+    match passing(name) {
+        None => Ok(()),
+        Some(_) => Err(format!("`{name}` is how a box is called that is put up for one command: give it another name")),
+    }
+}
+
+/// Takes apart the boxes that were put up for a process which is gone, and after an hour also those it did not finish
+/// making or taking apart. A process in another container that shares this store looks as if it were gone: its box is
+/// held while its command runs, and has a second before that.
+pub fn clear_passing() {
+    let Ok(boxes) = store::home().map(|home| home.join("boxes")) else { return };
+    for name in store::folders(&boxes) {
+        if passing(&name).is_none_or(|pid| Path::new("/proc").join(pid.to_string()).exists()) {
+            continue;
+        }
+        let dir = boxes.join(&name);
+        let whole = dir.join("box.json").exists();
+        if passed(&name) < std::time::Duration::from_secs(if whole { 1 } else { 3600 }) {
+            continue;
+        }
+        if whole {
+            let _ = drop(&[name]);
+        } else if fs::File::open(dir.join("lock")).map_or(true, |lock| taken(&lock)) {
+            store::remove(&dir);
+        }
+    }
+}
+
+/// Gives a box that nothing runs in another name.
+pub fn rename(name: &str, new: &str) -> Result<(), String> {
+    let into = at(new)?;
+    if into.exists() {
+        return Err(format!("there is a box called {new} already"));
+    }
+    let (mut found, _held) = idle(name, "give it another name")?;
+    let shown = found.made.shown.clone();
+    if found.made.alone() {
+        found.made.shown = Some(into.join("files"));
+        save(&found.dir, &found.made)?;
+    }
+    fs::rename(&found.dir, &into).map_err(|e| {
+        found.made.shown = shown;
+        let _ = save(&found.dir, &found.made);
+        format!("{}: {e}", into.display())
+    })
+}
+
 /// The boxes that are up, by name.
 pub fn all() -> Result<Vec<Found>, String> {
     let dir = store::home()?.join("boxes");
@@ -302,6 +367,23 @@ mod tests {
         fs::write(home.join("boxes/being-made/box.json"), "{}").unwrap();
         assert_eq!(unreadable(&home), Some(home.join("boxes/being-made/box.json")));
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_box_of_somebodys_own_is_never_taken_for_one_that_passes() {
+        assert_eq!(passing("run-1798552211804-4711"), Some(4711));
+        assert_eq!(passing("installing-1798552211804-4711"), Some(4711));
+        for name in [
+            "run-issue-4821",
+            "run-gpt-5",
+            "run-12345-6",
+            "run-1798552211804",
+            "run-1798552211804-x",
+            "kept-1798552211804-1",
+        ] {
+            assert!(passing(name).is_none() && stays(name).is_ok(), "{name}");
+        }
+        assert!(stays("run-1798552211804-4711").is_err());
     }
 
     #[test]

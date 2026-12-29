@@ -556,6 +556,27 @@ fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
     }
     assert!(!said(&["list"]).0.contains("installing-"), "{}", said(&["list"]).0);
     assert_eq!(said(&["drop", "one", "two"]).1, Some(0));
+    // A file that goes on from another: what the other installs is there already, and what this one adds is an image
+    // of its own over that.
+    let more = dir.join("more.json");
+    let described = r#"{"on": "helper.json", "with": ["--env", "MORE=2"], "steps": [
+        {"what": "a compiler", "as_root": true, "run": ["/bin/probe", "write", "/usr/bin/gcc", "gcc"]}]}"#;
+    fs::write(&more, described).unwrap();
+    let (text, code) = said(&["make", "both", "--agent", more.to_str().unwrap()]);
+    assert!(code == Some(0) && text.contains("both: helper as it was installed on"), "{text}");
+    assert!(text.contains("both: a compiler") && text.contains("cardboard in both -- helper"), "{text}");
+    let both = |words: &[&str]| inside(&dir, "both", &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert_eq!((both(&["read", "/usr/bin/helper"]), both(&["read", "/usr/bin/gcc"])), ("at once".into(), "gcc".into()));
+    assert_eq!((both(&["env", "AGENT"]), both(&["env", "MORE"])), ("helper".into(), "2".into()));
+    assert_eq!(both(&["read", "/home/user/settings"]), "as the user");
+    let (text, _) = said(&["make", "again", "--agent", more.to_str().unwrap()]);
+    assert!(text.contains("again: more as it was installed on") && !text.contains("a compiler"), "{text}");
+    assert_eq!(said(&["drop", "both", "again"]).1, Some(0));
+    let kept = || said(&["image", "list"]).0.lines().filter(|line| line.contains("from the agent")).count();
+    let before = kept();
+    assert_eq!(said(&["make", "both", "--agent", more.to_str().unwrap(), "--fresh"]).1, Some(0));
+    assert_eq!(kept(), before, "both were installed anew, and both of before are gone: {}", said(&["image", "list"]).0);
+    assert_eq!(said(&["drop", "both"]).1, Some(0));
     // What can't be is said before anything is installed.
     let (text, code) = said(&["make", "c", "--agent", file, "--fresh", "--of", "/no/such/folder"]);
     assert!(code == Some(4) && text.contains("--of /no/such/folder") && !text.contains("the helper itself"), "{text}");
@@ -579,4 +600,138 @@ fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
     assert!(code == Some(4) && text.contains("--memory lots: give a whole number above 0"), "{text}");
     assert!(!dir.join("data/cardboard/boxes/c").exists());
     assert_eq!(said(&["drop", "a"]).1, Some(0));
+}
+
+#[test]
+fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
+    let dir = base("once");
+    let repo = dir.join("repo");
+    let folder = repo.to_str().unwrap();
+    let run = |words: &[&str]| cardboard(&dir, &[&["run"][..], words].concat());
+    let left = || {
+        let boxes = fs::read_dir(dir.join("data/cardboard/boxes")).into_iter().flatten().count();
+        let layers = fs::read_dir(dir.join("data/cardboard/layers")).into_iter().flatten().count();
+        (boxes, layers)
+    };
+    // What the command writes to its output is all there is on it, and its exit code is the program's.
+    let o = run(&["--of", folder, "--", "sh", "-c", "cat said; echo aside >&2; echo new > made; exit 7"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str(), o.status.code()), ("from the folder\n", "aside\n", Some(7)));
+    assert!(!repo.join("made").exists());
+    assert_eq!(left(), (0, 0));
+
+    // With --take the folder gets all of it when the command ended well, and nothing when it did not.
+    let change = "rm said; echo new > made";
+    let o = run(&["--take", "--of", folder, "--", "sh", "-c", &format!("{change}; exit 1")]);
+    assert!(o.status.code() == Some(1) && err(&o).contains("nothing was written into the folder"), "{}", err(&o));
+    assert!(repo.join("said").exists() && !repo.join("made").exists());
+    let o = run(&["--take", "--of", folder, "--", "sh", "-c", change]);
+    assert!(o.status.code() == Some(0) && err(&o).contains(": 1 file, and 1 deleted") && out(&o).is_empty(), "{}", err(&o));
+    assert!(!repo.join("said").exists() && fs::read_to_string(repo.join("made")).unwrap() == "new\n");
+    // Where it can't be written, nothing is lost.
+    let closed = |mode: &str| assert!(Command::new("chmod").args([mode, folder]).status().unwrap().success());
+    closed("555");
+    let o = run(&["--take", "--of", folder, "--", "sh", "-c", "chmod u+w . && echo x > more"]);
+    closed("755");
+    assert!(o.status.code() == Some(4) && !repo.join("more").exists(), "{:?} {}", o.status.code(), err(&o));
+    let kept = err(&o).split("`cardboard take ").nth(1).unwrap().split('`').next().unwrap().to_string();
+    assert!(cardboard(&dir, &["take", &kept]).status.success());
+    assert_eq!(fs::read_to_string(repo.join("more")).unwrap(), "x\n");
+    assert!(cardboard(&dir, &["drop", &kept]).status.success());
+    assert_eq!(left(), (0, 0));
+
+    // A command that was stopped, or that went over a limit, did not end well, whatever it ended with itself.
+    let o = run(&[
+        "--take",
+        "--memory",
+        "40",
+        "--of",
+        folder,
+        "--",
+        "sh",
+        "-c",
+        "echo x > over; python3 -c 'x = bytearray(200 << 20)'; exit 0",
+    ]);
+    assert!(o.status.code() == Some(125) && err(&o).contains("the command went over a limit"), "{}", err(&o));
+    let mut stopped = Command::new(&built().0);
+    stopped.args([
+        "run",
+        "--take",
+        "--of",
+        folder,
+        "--",
+        "sh",
+        "-c",
+        "trap 'exit 0' TERM; echo x > over; echo up; sleep 30 & wait",
+    ]);
+    stopped.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut stopped = stopped.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut up = [0u8; 3];
+    std::io::Read::read_exact(stopped.stdout.as_mut().unwrap(), &mut up).unwrap();
+    assert!(Command::new("kill").arg(stopped.id().to_string()).status().unwrap().success());
+    let o = stopped.wait_with_output().unwrap();
+    assert!(o.status.code() == Some(125) && err(&o).contains("the command was stopped"), "{:?} {}", o.status, err(&o));
+    assert!(!repo.join("over").exists());
+    assert_eq!(left(), (0, 0));
+
+    // A command that takes too long is told to end, and what it ends with then does not count as having ended well.
+    let began = std::time::Instant::now();
+    let slow = "trap 'echo told; exit 0' TERM; echo late > late; sleep 30 & wait";
+    let o = run(&["--take", "--seconds", "1", "--of", folder, "--", "sh", "-c", slow]);
+    assert!(began.elapsed().as_secs() < 8, "{:?}", began.elapsed());
+    assert_eq!((out(&o).as_str(), o.status.code()), ("told\n", Some(124)));
+    assert!(err(&o).contains(" went over its 1 second\n") && !repo.join("late").exists(), "{}", err(&o));
+    // The same in a box that stays, where the record says so. One that ends in time is not kept waiting.
+    assert!(cardboard(&dir, &["make", "a", "--seconds", "1"]).status.success());
+    assert_eq!(inside(&dir, "a", &[], &["sleep", "30"]).1, Some(124));
+    assert_eq!(inside(&dir, "a", &["--seconds", "30"], &["echo", "soon"]), ("soon".to_string(), Some(0)));
+    let record = out(&cardboard(&dir, &["log", "a"]));
+    assert!(record.contains("ended with 124") && record.contains("stopped for going over its time"), "{record}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+
+    // One that joins has the box's time, or its own.
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let mut first = started(&dir, "a", &[], &["sleep", "60"]);
+    until("the first command to run", || dir.join("data/cardboard/boxes/a/cgroup").exists());
+    assert_eq!(
+        inside(&dir, "a", &["--seconds", "1"], &["sleep", "30"]),
+        ("a went over its 1 second".to_string(), Some(124))
+    );
+    assert_eq!(inside(&dir, "a", &["--seconds", "30"], &["echo", "soon"]), ("soon".to_string(), Some(0)));
+    assert!(first.try_wait().unwrap().is_none(), "the first command runs on");
+    assert!(cardboard(&dir, &["stop", "a"]).status.success());
+    first.wait().unwrap();
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    // A box of somebody's own may be called nearly as such a box is, and is left alone.
+    assert!(cardboard(&dir, &["make", "run-issue-4821"]).status.success());
+    assert_eq!(run(&["--", "true"]).status.code(), Some(0));
+    assert_eq!(inside(&dir, "run-issue-4821", &[], &["echo", "still here"]).0, "still here");
+    assert!(cardboard(&dir, &["drop", "run-issue-4821"]).status.success());
+    let o = cardboard(&dir, &["make", "run-1798552211804-4711"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("give it another name"), "{}", err(&o));
+
+    // What a program that was killed left behind goes with the next run, and what is there of others stays.
+    let long = &mut Command::new(&built().0);
+    long.args(["run", "--", "sleep", "60"]).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut killed = long.spawn().unwrap();
+    until("the box to be up", || {
+        let boxes = fs::read_dir(dir.join("data/cardboard/boxes")).into_iter().flatten().flatten();
+        boxes.into_iter().any(|one| one.path().join("cgroup").exists())
+    });
+    assert_eq!(run(&["--", "true"]).status.code(), Some(0));
+    assert_eq!(left().0, 1, "a box whose program runs is not another's to take apart");
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(run(&["--", "true"]).status.code(), Some(0));
+    assert_eq!(left(), (0, 0));
+
+    for (words, why) in [
+        (&["--take", "--", "true"][..], "name that with --of"),
+        (&["a", "--", "true"], "put `--` before the command"),
+        (&["--"], "no command after `--`"),
+        (&["--seconds", "0", "--", "true"], "give a whole number above 0"),
+    ] {
+        let o = run(words);
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{words:?}: {}", err(&o));
+    }
 }

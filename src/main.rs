@@ -7,6 +7,22 @@ use cardboard::{agents, boxes, image};
 use std::io::Write as _;
 use std::path::Path;
 
+/// What is said to somebody who names no command.
+const SHORT: &str = "\
+cardboard: boxes for coding agents, quick to put up and take apart
+
+  cardboard run --image python:3.13 --of . -- pytest     one command in a box of its own, and nothing left
+  cardboard make NAME --image ubuntu:26.04 --of DIR      a box that stays, over a folder that is not written to
+  cardboard make NAME --agent claude --of DIR            the same with Claude Code in it
+  cardboard in NAME -- COMMAND                           a command in it
+  cardboard changed NAME, diff NAME, take NAME           what it changed, as a patch, written into the folder
+  cardboard mark NAME, fork NAME NEW, back NAME N        a snapshot, a second box from it, going back to one
+  cardboard list, log NAME, drop NAME                    the boxes, what one did, taking it apart
+  cardboard machine                                      what this machine has for boxes and what it lacks
+
+`cardboard help COMMAND` says all that a command takes, and `cardboard help` says it of every command.
+";
+
 const USAGE: &str = "\
 cardboard: boxes for coding agents, quick to put up and take apart
 
@@ -39,8 +55,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --boundary landlock  for a machine that forbids namespaces, such as the inside of most containers: the
                       box is held by Landlock and a filter on calls, and nothing is mounted. It runs this
                       machine's programs, works on a whole copy of DIR at the path where the box is kept,
-                      and has no network and no asking yet. A mark of it is a whole copy too. `cardboard machine` says whether
-                      this machine can hold such a box
+                      and has no network and no asking yet. A mark of it is a whole copy too. `cardboard
+                      machine` says whether this machine can hold such a box
     OPTIONS           any option of `cardboard in`, such as --allow HOST or --memory MB: the box is entered
                       with them by every command, so that `cardboard in NAME -- COMMAND` is all it takes
     --git-author      commits made in the box carry your name and address: the two that git has for you in
@@ -52,6 +68,11 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       that describes another. It says what to write to start the agent. What was installed is
                       kept as an image, and the next box for the same agent has it at once
     --fresh           install the agent anew, for a later version of it, and keep that for the next box
+  cardboard run [--take] [OPTIONS of make] [-- COMMAND [ARG]...]
+      run one command in a box that is put up for it and taken apart after it, and end with its exit code.
+      Every option of `cardboard make` says what the box is, such as --image, --of, --agent and --allow
+    --take            when the command ends with 0, write what it changed of DIR into DIR, as `cardboard take`
+                      does. When it ends otherwise, was stopped or went over a limit, nothing of it reaches DIR
   cardboard with NAME [OPTIONS]
       say what a box is entered with by every command, or with options, set it to those. What a command
       is given besides comes on top: a list grows, and of a limit the command's own holds. A fork is
@@ -74,6 +95,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --processes N     how many processes it may have. 256 unless given
     --cpus N          how many processors' worth of time it may use, such as 2 or 0.5
     --disk MB         what the box may hold on disk: its work, its home folder and /tmp
+    --seconds N       how long the command may take. It is told to end then and has ten seconds to, and
+                      cardboard ends with 124 whatever the command ended with
     --env KEY=VALUE   a variable for the command. It sees no other of this shell's
     --tool DIR        a folder of this machine, shown at the same path and read-only, with its bin on the PATH
     --ask             a command in the box may ask for what it was not given, and waits for your answer:
@@ -93,7 +116,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       all the rest. The first that names what is asked for holds, a command's own before
                       the box's. What none names is asked of you. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
-    option of its own but --env. It ends when the first command does
+    option of its own but --env and --seconds. It ends when the first command does
   cardboard start NAME [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and do not wait for it: a server, a long build, or `sleep infinity` to keep
       a box standing for the commands that join it. The options are those of `in`. It reads nothing, what
@@ -154,11 +177,32 @@ cardboard: boxes for coding agents, quick to put up and take apart
       input and output, until its input ends: an editor or a harness starts it as it starts any such server
 
 With --json, what a command lists is written for a program to read: one JSON object in a line, with what has
-nothing in it left out. `log` and `asked` take it too. --help prints this, and --version the version.
+nothing in it left out. `log` and `asked` take it too. --help prints this, `cardboard help COMMAND` what is said
+of one command, and --version the version.
 
-exit codes: the command's own from `in`; 0 done; 3 this machine lacks something a box needs;
+exit codes: the command's own from `in` and `run`, 124 when it went over its --seconds, and 125 from
+            `run --take` when it ended with 0 and nothing was written all the same; 0 done;
+            3 this machine lacks something a box needs;
             4 the words were not understood or the thing is not there
 ";
+
+/// What the usage text says of one command: each place where it stands at the beginning of a line, with all that is
+/// said below.
+fn usage_of(verb: &str) -> Option<String> {
+    let begins = |line: &str| line.strip_prefix("  cardboard ").map(|rest| rest.split(' ').next() == Some(verb));
+    let (mut said, mut within) = (String::new(), false);
+    for line in USAGE.lines() {
+        within = match begins(line) {
+            Some(its) => its,
+            None => within && !line.is_empty(),
+        };
+        if within {
+            said.push_str(line);
+            said.push('\n');
+        }
+    }
+    (!said.is_empty()).then_some(said)
+}
 
 /// `cardboard port NAME PORT --stay`: the same command without `--stay`, in a session of its own.
 fn staying(name: &str, inside: u16, outside: u16) -> Result<i32, String> {
@@ -259,9 +303,93 @@ fn images(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+/// `cardboard make NAME`: a box that stays.
 fn make(words: &[String]) -> Result<i32, String> {
+    let PutUp { name, then, .. } = put_up(words, None)?;
+    say(&format!("made: {name}"));
+    if !then.is_empty() {
+        eprintln!("{}", then.replace("{name}", &name));
+    }
+    Ok(0)
+}
+
+/// `cardboard run`: one command in a box that is put up for it and taken apart after it.
+fn once(words: &[String]) -> Result<i32, String> {
+    let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
+    let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
+    if dashes < words.len() && command.is_empty() {
+        return Err(format!("no command after `--`: {HOW_RUN}"));
+    }
+    let alone = before.windows(2).any(|two| two[0] == "--boundary" && two[1] == boxes::LANDLOCK);
+    match alone {
+        true => _ = sandbox::Cgroups::or_none(Path::new(""))?,
+        false if sandbox::Cgroups::could_be_had() => _ = sandbox::Cgroups::claim(),
+        false => {}
+    }
+    boxes::clear_passing();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let PutUp { name, take, .. } = put_up(before, Some(format!("run-{now}-{}", std::process::id())))?;
+    let mut entering = vec![name.clone()];
+    if !command.is_empty() {
+        entering.push("--".to_string());
+        entering.extend_from_slice(command);
+    }
+    let ended = enter(&entering, !take);
+    let apart = |name: &String| {
+        if let Err(why) = boxes::drop(std::slice::from_ref(name)) {
+            eprintln!("{name} is still there: {why}. `cardboard drop {name}` takes it apart");
+        }
+    };
+    let why_not = match &ended {
+        _ if !take => None,
+        Err(_) => None,
+        Ok(boxes::Ended { code, .. }) if *code != 0 => Some(format!("the command ended with {code}")),
+        Ok(_) if sandbox::stopped() => Some("the command was stopped".to_string()),
+        Ok(boxes::Ended { over: true, .. }) => Some("the command went over a limit".to_string()),
+        Ok(_) => {
+            let kept = &name.replacen("run-", "kept-", 1);
+            boxes::rename(&name, kept).map_err(|why| {
+                format!("what the command changed was not written: {why}. It is in the box {name} until the next `cardboard run`: `cardboard fork {name} NEW` keeps it")
+            })?;
+            let (into, written, deleted) = taken_out(kept, 0, None, None).map_err(|why| {
+                format!("{why}. What the command changed is kept in the box {kept}: `cardboard take {kept}`")
+            })?;
+            let files = cardboard::count::of(written, "file");
+            eprintln!("written into {}: {files}, and {deleted} deleted", into.display());
+            apart(kept);
+            return Ok(0);
+        }
+    };
+    apart(&name);
+    match (why_not, ended) {
+        (Some(why), Ok(ended)) => {
+            eprintln!("nothing was written into the folder: {why}");
+            Ok(if ended.code == 0 { NOT_TAKEN } else { ended.code })
+        }
+        (_, ended) => ended.map(|ended| ended.code),
+    }
+}
+
+/// What `cardboard run --take` ends with when the command ended with 0 and nothing of it was written all the same.
+const NOT_TAKEN: i32 = 125;
+
+/// A box that was put up.
+struct PutUp {
+    name: String,
+    /// What the agent in it is started with, where there is one.
+    then: String,
+    /// What is done in it is to be taken out of it once it is done.
+    take: bool,
+}
+
+const HOW_RUN: &str = "cardboard run [--take] [OPTIONS of make] [-- COMMAND [ARG]...]";
+
+/// Puts a box up as the words say: under the name among them, or for one command, under the name it is given.
+fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
     let how = "cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
+    let how = if once.is_some() { HOW_RUN } else { how };
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
+    let mut take = false;
     let (mut agent, mut git_author, mut fresh) = (None, false, false);
     let mut with: Vec<String> = vec![];
     let mut words = words.iter();
@@ -277,57 +405,68 @@ fn make(words: &[String]) -> Result<i32, String> {
             "--agent" => agent = Some(agents::read(value(&mut words, w)?)?),
             "--git-author" => git_author = true,
             "--fresh" => fresh = true,
+            "--take" if once.is_some() => take = true,
+            _ if !w.starts_with('-') && once.is_some() => return Err(format!("put `--` before the command: {how}")),
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
     }
-    let name = name.ok_or(format!("name the box: {how}"))?;
+    if let (None, Some(name)) = (&once, name) {
+        boxes::stays(name)?;
+    }
+    let name = &once.or(name.cloned()).ok_or(format!("name the box: {how}"))?;
+    if take && of.is_none() {
+        return Err("--take writes what the command changed into the folder it worked on: name that with --of".into());
+    }
     let folder = of.map(|dir| Path::new(dir.as_str()));
     if git_author {
         with.extend(author(folder)?);
     }
     let (flags, boundary) = ((same_path, frozen), boundary.map(String::as_str));
-    let Some((called, agent)) = agent else {
+    let Some(agent) = agent else {
         if fresh {
             return Err("--fresh installs an agent anew: name it with --agent".into());
         }
         let with = kept(&with, how)?;
         boxes::make(name, image.map(String::as_str), folder, flags, boundary, &with)?;
-        say(&format!("made: {name}"));
-        return Ok(0);
+        return Ok(PutUp { name: name.clone(), then: String::new(), take });
     };
     let with = kept(&[agent.with.clone(), with].concat(), how)?;
-    let steps = agent.steps.iter().map(|step| {
-        let mut words: Vec<String> = step.from.iter().flat_map(|host| ["--allow".to_string(), host.clone()]).collect();
-        words.extend(step.as_root.then(|| "--as-root".to_string()));
-        let mut read = Entered::default();
-        entered(&mut read, &words).and_then(|()| room(read)).map(|room| (step, room))
-    });
-    let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {called}: {why}"))?;
+    let mut lots = vec![];
+    for lot in agent.lots.iter().filter(|lot| !lot.steps.is_empty()) {
+        let steps = lot.steps.iter().map(|step| {
+            let mut words: Vec<String> = step.from.iter().flat_map(|host| ["--allow".to_string(), host.clone()]).collect();
+            words.extend(step.as_root.then(|| "--as-root".to_string()));
+            let mut read = Entered::default();
+            entered(&mut read, &words).and_then(|()| room(read)).map(|room| (step, room))
+        });
+        let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {}: {why}", lot.called))?;
+        lots.push((lot, steps));
+    }
     let base = image.map_or(agent.image.as_str(), String::as_str);
     boxes::askable(name, Some(base), folder, flags, boundary, &with)?;
     if image.is_none() && image::of_somebody(base) {
         return Err(format!(
-            "--agent {called}: it names your image {base}, which has the home folder of a box in it. A file does not say \
-             that: name the image yourself, with --image {base}"
+            "--agent: it names your image {base}, which has the home folder of a box in it. A file does not say that: \
+             name the image yourself, with --image {base}"
         ));
     }
-    if steps.is_empty() {
-        boxes::make(name, Some(base), folder, flags, boundary, &with)?;
-    } else {
-        let how = serde_json::json!({"image": base, "steps": agent.steps}).to_string();
+    let (mut on, mut standing, mut installed) = (base.to_string(), vec![], vec![]);
+    for (lot, steps) in &lots {
+        let how = serde_json::json!({"image": on, "steps": lot.steps}).to_string();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        let installed = image::Installed { called, how, when: now.as_millis() as u64 };
-        let (on, standing) = with_agent(name, base, &installed, &steps, fresh)?;
-        boxes::make(name, Some(&on), folder, flags, boundary, &with)?;
-        drop(standing);
-        image::supersedes(&installed)?;
+        let agent = image::Installed { called: lot.called.clone(), how, when: now.as_millis() as u64 };
+        let (image, held) = with_agent(name, &on, &agent, steps, fresh)?;
+        on = image;
+        standing.push(held);
+        installed.push(agent);
     }
-    say(&format!("made: {name}"));
-    if !agent.then.is_empty() {
-        eprintln!("{}", agent.then.replace("{name}", name));
+    boxes::make(name, Some(&on), folder, flags, boundary, &with)?;
+    drop(standing);
+    for agent in installed.iter().rev() {
+        image::supersedes(agent)?;
     }
-    Ok(0)
+    Ok(PutUp { name: name.clone(), then: agent.then, take })
 }
 
 /// The image an agent is installed in, held so that it stays: the one that is here from the last time it was
@@ -347,13 +486,13 @@ fn with_agent(
     }
     drop(standing);
     sandbox::Cgroups::claim()?;
-    clear_installing();
+    boxes::clear_passing();
     let installing = &format!("installing-{}-{}", agent.when, std::process::id());
     boxes::make(installing, Some(base), None, (false, false), None, &[])?;
     let install = || -> Result<(String, std::fs::File), String> {
         for (step, room) in steps {
             eprintln!("{name}: {}", step.what);
-            let ended = aside(|| boxes::run(installing, room, &step.run));
+            let ended = aside(|| boxes::run(installing, room, &step.run)).map(|ended| ended.code);
             if ended != Ok(0) {
                 let why = ended.map_or_else(|why| why, |code| format!("it ended with {code}"));
                 return Err(format!("{} could not be put into {name}, so no box was made: {why}", step.what));
@@ -371,15 +510,27 @@ fn with_agent(
     installed
 }
 
-/// Takes apart the boxes in which an agent was being installed by a program that is gone: each has the number of its
-/// process at the end of its name.
-fn clear_installing() {
-    for left in boxes::all().unwrap_or_default() {
-        let of = left.name.strip_prefix("installing-").and_then(|rest| rest.split_once('-')).map(|(_, pid)| pid.to_string());
-        if of.is_some_and(|pid| pid.parse::<u32>().is_ok() && !Path::new("/proc").join(pid).exists()) {
-            let _ = boxes::drop(&[left.name]);
+/// Writes the work of a box into its folder, or into `to`: which that was, and how many files were written and deleted.
+fn taken_out(
+    name: &str,
+    from: u32,
+    till: Option<u32>,
+    to: Option<&Path>,
+) -> Result<(std::path::PathBuf, usize, usize), String> {
+    boxes::changes(name, from, till, Some("take its work out"), |changes| {
+        let into = to.map(Path::to_path_buf).or(changes.of.clone()).ok_or(format!(
+            "{name} works on no folder of yours, so say where its work is to go: cardboard take NAME [FROM [TO]] [--to DIR]"
+        ))?;
+        if !into.is_dir() {
+            return Err(format!("{} is no folder; make it first, and the box's work is written into it", into.display()));
         }
-    }
+        let elsewhere = changes.into_another(&into)?;
+        let (written, deleted) = cardboard::changed::take(elsewhere.as_ref().unwrap_or(&changes.work), &into)?;
+        if elsewhere.is_none() {
+            changes.taken()?;
+        }
+        Ok((into, written, deleted))
+    })
 }
 
 /// Who git takes you for, as variables for every command in a box: the name and the address that a commit made in
@@ -426,7 +577,8 @@ fn aside<T>(run: impl FnOnce() -> T) -> T {
 const HOW_IN: &str = "cardboard in NAME [OPTIONS] [-- COMMAND [ARG]...]";
 
 /// The options of `cardboard in` that take a value, and those that take none.
-const WITH_A_VALUE: [&str; 11] = [
+const WITH_A_VALUE: [&str; 12] = [
+    "--seconds",
     "--secret",
     "--offer",
     "--request",
@@ -460,7 +612,7 @@ fn entered(read: &mut Entered, words: &[String]) -> Result<(), String> {
     while let Some(w) = before.next() {
         let whole =
             |v: &String| v.parse::<u64>().ok().filter(|n| *n > 0).ok_or(format!("{w} {v}: give a whole number above 0"));
-        if w.starts_with("--") && w != "--env" {
+        if w.starts_with("--") && w != "--env" && w != "--seconds" {
             room.shaping.push(w.clone());
         }
         match w.as_str() {
@@ -468,6 +620,7 @@ fn entered(read: &mut Entered, words: &[String]) -> Result<(), String> {
             "--offer" => read.offers.push(value(&mut before, w)?.clone()),
             "--answer" => read.answers.push(value(&mut before, w)?.clone()),
             "--request" => read.requests.push(value(&mut before, w)?.clone()),
+            "--seconds" => room.seconds = Some(whole(value(&mut before, w)?)?),
             "--disk" => room.disk_mb = Some(whole(value(&mut before, w)?)?),
             "--cpus" => {
                 let v = value(&mut before, w)?;
@@ -523,7 +676,7 @@ fn room(read: Entered) -> Result<boxes::Room, String> {
     Ok(room)
 }
 
-fn enter(words: &[String]) -> Result<i32, String> {
+fn enter(words: &[String], passing: bool) -> Result<boxes::Ended, String> {
     let how = HOW_IN;
     let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
     let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
@@ -539,7 +692,7 @@ fn enter(words: &[String]) -> Result<i32, String> {
     let of_the_box = all.answers.len();
     entered(&mut all, before)?;
     all.answers.rotate_left(of_the_box);
-    let room = boxes::Room { fits: Some(fits), ..room(all)? };
+    let room = boxes::Room { fits: Some(fits), passing, ..room(all)? };
     boxes::run(&name, &room, command)
 }
 
@@ -706,13 +859,21 @@ fn machine(json: bool) -> i32 {
 
 fn run(words: &[String]) -> Result<i32, String> {
     let Some((verb, rest)) = words.split_first() else {
-        eprint!("{USAGE}");
+        eprint!("{SHORT}");
         return Ok(4);
     };
+    let of_the_program = rest.iter().take_while(|word| *word != "--");
+    if of_the_program.into_iter().any(|word| word == "--help" || word == "-h")
+        && let Some(said) = usage_of(verb)
+    {
+        say(said.trim_end());
+        return Ok(0);
+    }
     match verb.as_str() {
         "image" => images(rest),
         "make" => make(rest),
-        "in" => enter(rest),
+        "in" => enter(rest, false).map(|ended| ended.code),
+        "run" => once(rest),
         "with" if !rest.is_empty() => with(rest),
         "list" if rest.is_empty() || rest == ["--json"] => {
             for b in boxes::all()? {
@@ -752,6 +913,7 @@ fn run(words: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "fork" if rest.len() == 2 => {
+            boxes::stays(&rest[1])?;
             boxes::fork(&rest[0], &rest[1])?;
             say(&format!("made: {}, on what {} holds", rest[1], rest[0]));
             Ok(0)
@@ -841,25 +1003,10 @@ fn run(words: &[String]) -> Result<i32, String> {
             let mark =
                 |word: &&String| word.parse::<u32>().map_err(|_| format!("`{word}` is not the number of a mark: {how}"));
             let (from, till) = (plain.get(1).map(mark).transpose()?, plain.get(2).map(mark).transpose()?);
-            boxes::changes(name, from.unwrap_or(0), till, Some("take its work out"), |changes| {
-                let into = to.clone().or(changes.of.clone());
-                let into =
-                    into.ok_or(format!("{name} works on no folder of yours, so say where its work is to go: {how}"))?;
-                if !into.is_dir() {
-                    return Err(format!(
-                        "{} is no folder; make it first, and the box's work is written into it",
-                        into.display()
-                    ));
-                }
-                let elsewhere = changes.into_another(&into)?;
-                let (written, deleted) = cardboard::changed::take(elsewhere.as_ref().unwrap_or(&changes.work), &into)?;
-                if elsewhere.is_none() {
-                    changes.taken()?;
-                }
-                let files = cardboard::count::of(written, "file");
-                say(&format!("taken out of {name} into {}: {files} written, {deleted} deleted", into.display()));
-                Ok(0)
-            })
+            let (into, written, deleted) = taken_out(name, from.unwrap_or(0), till, to.as_deref())?;
+            let files = cardboard::count::of(written, "file");
+            say(&format!("taken out of {name} into {}: {files} written, {deleted} deleted", into.display()));
+            Ok(0)
         }
         "port" if rest.len() >= 2 && !rest[0].starts_with('-') => {
             let how = "cardboard port NAME PORT [--at PORT] [--stay]";
@@ -1057,6 +1204,13 @@ fn run(words: &[String]) -> Result<i32, String> {
         "drop" if !rest.is_empty() => boxes::drop(rest).map(|()| 0),
         "machine" if rest.is_empty() || rest == ["--json"] => Ok(machine(!rest.is_empty())),
         "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
+        "help" if rest.len() == 1 => {
+            let of = &rest[0];
+            say(usage_of(of)
+                .ok_or(format!("`{of}` is not something cardboard does; `cardboard help` says what is"))?
+                .trim_end());
+            Ok(0)
+        }
         "help" | "--help" | "-h" => {
             say(USAGE.trim_end());
             Ok(0)
@@ -1078,6 +1232,30 @@ fn main() {
     }
     std::process::exit(run(&words).unwrap_or_else(|e| {
         eprintln!("cardboard: {e}");
-        4
+        if boxes::lacked() { 3 } else { 4 }
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_command_is_told_by_itself_and_all_of_it() {
+        let run = usage_of("run").unwrap();
+        assert!(run.starts_with("  cardboard run ") && run.contains("--take") && !run.contains("cardboard with"), "{run}");
+        assert_eq!(usage_of("image").unwrap().matches("  cardboard image ").count(), 5);
+        assert!(usage_of("in").unwrap().contains("--seconds N"));
+        assert!(usage_of("nothing").is_none() && usage_of("").is_none());
+        let commands: Vec<&str> =
+            USAGE.lines().filter_map(|line| line.strip_prefix("  cardboard ")?.split(' ').next()).collect();
+        for verb in &commands {
+            assert!(usage_of(verb).is_some_and(|said| said.lines().count() < 90), "{verb}");
+        }
+        for line in SHORT.lines().filter_map(|line| line.strip_prefix("  cardboard ")) {
+            assert!(commands.contains(&line.split([' ', ',']).next().unwrap()), "{line}");
+        }
+        let long = SHORT.lines().chain(USAGE.lines()).find(|line| line.chars().count() > 112);
+        assert!(SHORT.lines().count() < 20 && long.is_none(), "{long:?}");
+    }
 }

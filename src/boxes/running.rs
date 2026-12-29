@@ -11,6 +11,8 @@ pub struct Room {
     pub cpus: Option<f64>,
     /// How many megabytes the box may hold on disk, when that is limited.
     pub disk_mb: Option<u64>,
+    /// How many seconds a command may take, when that is limited.
+    pub seconds: Option<u64>,
     pub network: bool,
     pub allow: Option<Allow>,
     /// Values the command is to use and never to hold.
@@ -29,7 +31,12 @@ pub struct Room {
     /// What an answer that is to hold for the box is held against before it is kept: whether a command can be
     /// entered with the options the box would then have.
     pub fits: Option<Fits>,
+    /// The box is taken apart as soon as the command is over, and nothing is taken out of it.
+    pub passing: bool,
 }
+
+/// How a command ends that took longer than it may, whatever it ended with itself: as `timeout` has it.
+const OVER_TIME: i32 = 124;
 
 /// The list of hosts a command may reach, with the hosts of its values and of its rules on it: a value is put in,
 /// and a request held against its rules, on the way to its host, so the way has to lead through this program.
@@ -296,8 +303,17 @@ pub fn stop(name: &str) -> Result<bool, String> {
 /// Holds options against what a command takes: whether a box can be entered with them and nothing besides.
 pub type Fits = fn(&[String]) -> Result<(), String>;
 
+/// How a command in a box ended.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ended {
+    /// Its exit code, or 128 and the signal that ended it, or 124 when it went over its time.
+    pub code: i32,
+    /// Something in the box was stopped or refused for going over a limit meanwhile.
+    pub over: bool,
+}
+
 /// Runs a command in a box and waits for it.
-pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
+pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String> {
     let Found { dir, made, .. } = found(name)?;
     if room.as_root && made.image.is_none() {
         return Err(format!(
@@ -323,12 +339,12 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     }
     let cg = match alone {
         true => {
-            sandbox::landlock::there()?;
+            sandbox::landlock::there().map_err(lacking)?;
             Cgroups::or_none(&dir)?
         }
         false => {
-            let cg = Cgroups::claim()?;
-            sandbox::check()?;
+            let cg = Cgroups::claim().map_err(by_landlock)?;
+            sandbox::check().map_err(by_landlock)?;
             cg
         }
     };
@@ -358,7 +374,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             let begun = begins(&dir, name, room, None, command, true, false)?;
             let start = made.start();
             let joined = match alone {
-                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command),
+                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command, room.seconds),
                 true => {
                     let tools: Vec<PathBuf> = fs::read_to_string(dir.join("tools"))
                         .ok()
@@ -369,13 +385,16 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
                         Place { layers: &[], tools, env, root: None, system: None, work, start: None, home: &[], alone };
                     let shell = ["sh".to_string()];
                     let command = if command.is_empty() { &shell[..] } else { command };
-                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command)
-                        .map(|code| sandbox::Joined { code, over_memory: None })
+                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds)
                 }
             }
             .map_err(|e| format!("joining {name}: {e}"));
             let line = match &joined {
-                Ok(joined) => json!({"code": joined.code, "over": joined.over_memory.map(|_| ["memory"])}),
+                Ok(joined) => {
+                    let over = [("memory", joined.over_memory.is_some()), ("time", joined.over_time)];
+                    let over: Vec<&str> = over.into_iter().filter(|(_, went)| *went).map(|(what, _)| what).collect();
+                    json!({"code": if joined.over_time { OVER_TIME } else { joined.code }, "over": over})
+                }
                 Err(e) => json!({"problem": e}),
             };
             ends(name, begun, line);
@@ -383,7 +402,11 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             if let Some(mb) = joined.over_memory {
                 eprintln!("{name} went over its {mb} MB of memory");
             }
-            return Ok(joined.code);
+            if let Some(seconds) = room.seconds.filter(|_| joined.over_time) {
+                eprintln!("{name} went over its {}", crate::count::of(seconds as usize, "second"));
+                return Ok(Ended { code: OVER_TIME, over: true });
+            }
+            return Ok(Ended { code: joined.code, over: joined.over_memory.is_some() });
         }
         if began.elapsed() > std::time::Duration::from_secs(3) {
             return Err(format!("{name} is in use by something that is not a command in it; try again in a moment"));
@@ -521,16 +544,23 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
         asked: held.is_some().then_some(&answers),
         tried: held.is_some().then_some(&tries),
         gently: true,
+        seconds: room.seconds,
+        passing: room.passing,
         each: Some(&each),
     };
     let done = sandbox::stay(&cg, &place, &dir, &means, command);
     let line = match &done {
         Ok(done) => {
-            let over = [("memory", done.over_memory), ("processes", done.over_processes), ("disk", done.over_disk)];
+            let over = [
+                ("memory", done.over_memory),
+                ("processes", done.over_processes),
+                ("disk", done.over_disk),
+                ("time", done.over_time),
+            ];
             let over: Vec<&str> = over.into_iter().filter(|(_, went)| *went).map(|(what, _)| what).collect();
             let counted = &done.counted;
             json!({
-                "code": done.code,
+                "code": if done.over_time { OVER_TIME } else { done.code },
                 "cpu_seconds": done.cpu_ms as f64 / 1000.0,
                 "memory_mb": done.memory_mb,
                 "over": over,
@@ -562,5 +592,9 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     for line in &done.told {
         eprintln!("{name}: {line}");
     }
-    Ok(done.code)
+    if let Some(seconds) = room.seconds.filter(|_| done.over_time) {
+        eprintln!("{name} went over its {}", crate::count::of(seconds as usize, "second"));
+        return Ok(Ended { code: OVER_TIME, over: true });
+    }
+    Ok(Ended { code: done.code, over: done.over_memory || done.over_processes || done.over_disk })
 }

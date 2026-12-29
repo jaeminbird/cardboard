@@ -72,7 +72,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     );
     let listed = old.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() == 20 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
+    assert!(tools.len() == 21 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
     assert!(
         listed["result"].get("resultType").is_none() && tools.iter().all(|tool| tool["inputSchema"]["type"] == "object")
     );
@@ -112,6 +112,22 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     let last: Value = serde_json::from_str(&text(&call(&mut old, "box_log", json!({"name": "a", "last": 1})))).unwrap();
     assert_eq!((last["what"].as_str(), last["label"].as_str()), (Some("mark"), Some("by a tool")));
     // A command that takes longer than it may is stopped, and that is said.
+    // One command in a box of its own, whose change lands in the folder, and nothing is left of the box.
+    let folder = dir.join("repo");
+    let once = |command: &[&str]| json!({"folder": folder.to_str().unwrap(), "take": true, "command": command});
+    let ran = call(&mut old, "box_once", once(&["sh", "-c", "echo said; echo x > by-once"]));
+    assert_eq!(
+        (&ran["result"]["structuredContent"]["code"], &ran["result"]["structuredContent"]["out"]),
+        (&json!(0), &json!("said\n")),
+        "{ran}"
+    );
+    assert!(folder.join("by-once").exists());
+    let failed = call(&mut old, "box_once", once(&["sh", "-c", "rm by-once; exit 5"]));
+    assert!(failed["result"]["structuredContent"]["code"] == 5 && folder.join("by-once").exists(), "{failed}");
+    let mut slow = once(&["sleep", "30"]);
+    slow["seconds"] = json!(1);
+    let slow = call(&mut old, "box_once", slow);
+    assert_eq!(slow["result"]["structuredContent"]["stopped_for_time"], true, "{slow}");
     let late = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "wait", "30"], "seconds": 1}));
     assert_eq!(late["result"]["structuredContent"]["stopped_for_time"], true, "{late}");
     assert!(text(&late).ends_with("stopped after 1 s, with exit code 143"), "{late}");
@@ -160,7 +176,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "cardboard");
     let listed = new.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}));
     let result = &listed["result"];
-    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(20)));
+    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(21)));
     assert!(result["ttlMs"].is_u64() && result["cacheScope"] == "public", "{listed}");
     let dropped = new.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
         {"name": "box_drop", "arguments": {"names": ["a"]}, "_meta": meta}}));

@@ -3,10 +3,10 @@
 use super::direct::Direct;
 use super::during;
 use super::secret::Secure;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -168,6 +168,8 @@ pub struct Listed {
     /// What a program in the sandbox tried to reach and was refused, where it can ask for more, until whoever holds
     /// the list takes these up: a name, or a host and its port.
     tried: Arc<Tried>,
+    /// The hosts on it that nobody named: they were given by an answer beforehand that is for every name.
+    unnamed: Arc<RwLock<BTreeSet<String>>>,
 }
 
 /// The places that were refused and that nobody has taken up yet, whether the sandbox is over, and what wakes
@@ -181,12 +183,12 @@ struct Tried {
 impl Listed {
     /// A list that stays as it is.
     pub fn fixed(allow: Allow) -> Listed {
-        Listed { list: Arc::new(RwLock::new(allow)), asking: false, tried: Arc::default() }
+        Listed { list: Arc::new(RwLock::new(allow)), ..Listed::default() }
     }
 
     /// A list that grows by what is asked for from inside and given.
     pub fn asking(allow: Allow) -> Listed {
-        Listed { list: Arc::new(RwLock::new(allow)), asking: true, tried: Arc::default() }
+        Listed { list: Arc::new(RwLock::new(allow)), asking: true, ..Listed::default() }
     }
 
     /// The list as it is now.
@@ -221,10 +223,25 @@ impl Listed {
         self.tried.more.notify_all();
     }
 
-    /// Adds hosts to it.
+    /// Adds hosts to it that somebody named.
     pub fn add(&self, more: &Allow) {
+        self.unnamed.write().unwrap_or_else(|e| e.into_inner()).retain(|host| !more.names(host));
         let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
         *list = list.and(more);
+    }
+
+    /// Adds hosts that nobody named, and that lead to no private network for that reason.
+    pub fn add_unnamed(&self, more: &Allow) {
+        let named = self.now();
+        let hosts = more.0.iter().map(|(host, _)| host.clone()).filter(|host| !named.names(host));
+        self.unnamed.write().unwrap_or_else(|e| e.into_inner()).extend(hosts);
+        let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
+        *list = list.and(more);
+    }
+
+    /// Connects to a host on the list by its name or address.
+    fn reach(&self, host: &str, port: u16) -> io::Result<TcpStream> {
+        reach(host, port, !self.unnamed.read().unwrap_or_else(|e| e.into_inner()).contains(host))
     }
 }
 
@@ -417,10 +434,10 @@ pub fn serve(
                     && let Some(client) = taken(socket)
                 {
                     let (host, port, log, asked) = (host.clone(), *port, log.clone(), theirs.clone());
-                    let secure = secure.clone();
+                    let (secure, allow) = (secure.clone(), allow.clone());
                     start(Box::new(move || {
                         note(&log, &asked, &address(&host, port), true);
-                        if let Ok(there) = reach(&host, port) {
+                        if let Ok(there) = allow.reach(&host, port) {
                             onward(client, there, &[], &host, port, secure.as_deref());
                         }
                     }));
@@ -448,13 +465,13 @@ fn address(host: &str, port: u16) -> String {
     format!("{}:{port}", address_of(host))
 }
 
-/// Connects to a host by its name or address.
-fn reach(host: &str, port: u16) -> io::Result<TcpStream> {
+/// Connects to a host by its name or address. A name that nobody `named` leads to no private network.
+fn reach(host: &str, port: u16, named: bool) -> io::Result<TcpStream> {
     let written_out = host == "localhost" || host.parse::<IpAddr>().is_ok();
     let mut last = io::Error::other("no address");
     for address in (host, port).to_socket_addrs()? {
-        if !written_out && near(address.ip()) {
-            last = io::Error::other("the name leads to this machine itself, which the list has to say in so many words");
+        if let Some(why) = kept_from(address.ip(), named).filter(|_| !written_out) {
+            last = io::Error::other(why);
             continue;
         }
         match TcpStream::connect_timeout(&address, Duration::from_secs(15)) {
@@ -523,23 +540,89 @@ pub fn this_machine(place: &str) -> bool {
     split(place).is_some_and(|(host, _)| host == "localhost" || host.parse::<IpAddr>().is_ok_and(near))
 }
 
-/// Whether an address is this machine itself or a neighbour on the same wire, such as the address at which a hosted
-/// machine is told its secrets.
-fn near(ip: IpAddr) -> bool {
+/// The addresses, besides those of the wire, at which the large clouds tell a machine its secrets: Azure's, Alibaba's
+/// and Oracle's, and Amazon's two, Google's and Oracle's in IPv6.
+const TOLD_SECRETS: [IpAddr; 7] = [
+    IpAddr::V4(Ipv4Addr::new(168, 63, 129, 16)),
+    IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+    IpAddr::V4(Ipv4Addr::new(192, 0, 0, 192)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x23)),
+    IpAddr::V6(Ipv6Addr::new(0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xc1, 0, 0, 0, 0, 0xa9fe, 0xa9fe)),
+];
+
+/// All of them, with those on the wire: the usual one, and the two of Amazon's containers.
+pub(super) fn tell_secrets() -> impl Iterator<Item = IpAddr> {
+    let on_the_wire = [Ipv4Addr::new(169, 254, 169, 254), Ipv4Addr::new(169, 254, 170, 2), Ipv4Addr::new(169, 254, 170, 23)];
+    on_the_wire.into_iter().map(IpAddr::V4).chain(TOLD_SECRETS)
+}
+
+/// An address as the one it leads to: an IPv4 address that is written as an IPv6 one, also as networks that have
+/// only IPv6 write it (`64:ff9b::/96`).
+fn leads_to(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
-        IpAddr::V4(ip) => ip.is_loopback() || ip.is_unspecified() || ip.is_link_local(),
-        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unspecified() || ip.is_unicast_link_local(),
+        IpAddr::V6(six) if six.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => {
+            let [.., a, b, c, d] = six.octets();
+            Ipv4Addr::new(a, b, c, d).into()
+        }
+        ip => ip,
+    }
+}
+
+/// Whether an address is this machine itself or a neighbour on the same wire, or one at which a hosted machine is
+/// told its secrets.
+fn near(ip: IpAddr) -> bool {
+    let ip = leads_to(ip);
+    TOLD_SECRETS.contains(&ip)
+        || match ip {
+            IpAddr::V4(ip) => ip.is_loopback() || ip.is_unspecified() || ip.is_link_local(),
+            IpAddr::V6(ip) => ip.is_loopback() || ip.is_unspecified() || ip.is_unicast_link_local(),
+        }
+}
+
+/// Whether an address is one of this machine's own, by which it is reached from its network: a socket can be made
+/// there. Where the machine lets one be made at any address, that says nothing.
+fn own(ip: IpAddr) -> bool {
+    let made = |ip: IpAddr| UdpSocket::bind((ip, 0)).is_ok();
+    let nowhere: IpAddr = match ip {
+        IpAddr::V4(_) => Ipv4Addr::new(192, 0, 2, 1).into(),
+        IpAddr::V6(_) => Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into(),
+    };
+    made(ip) && !made(nowhere)
+}
+
+/// Whether an address is on a network of somebody's own, which is not reached from elsewhere.
+fn private(ip: IpAddr) -> bool {
+    match leads_to(ip) {
+        IpAddr::V4(ip) => ip.is_private() || (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64),
+        IpAddr::V6(ip) => ip.is_unique_local(),
+    }
+}
+
+/// Why a name on the list may not lead to this address, where it may not.
+fn kept_from(ip: IpAddr, named: bool) -> Option<&'static str> {
+    match () {
+        () if near(ip) || own(ip.to_canonical()) => {
+            Some("the name leads to this machine itself, which the list has to say in so many words")
+        }
+        () if !named && private(ip) => Some(
+            "the name leads into a private network, and nobody named it: it was given by an answer for every name. \
+             Whoever started the box can name it with --allow",
+        ),
+        () => None,
     }
 }
 
 /// One connection from the copy: read what it asks for, hold it against the list, and pass it on or say no.
 fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secure: Option<&Secure>) -> io::Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(60)))?;
-    let mut head = vec![];
+    let (mut head, mut looked): (Vec<u8>, usize) = (vec![], 0);
     let end = loop {
-        if let Some(at) = head.windows(4).position(|w| w == b"\r\n\r\n") {
-            break at + 4;
+        if let Some(at) = head[looked..].windows(4).position(|w| w == b"\r\n\r\n") {
+            break looked + at + 4;
         }
+        looked = head.len().saturating_sub(3);
         let mut more = [0u8; 4096];
         let n = client.read(&mut more)?;
         if n == 0 || head.len() > 64 << 10 {
@@ -585,7 +668,7 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
             format!("requests to {host} are held against --request, and only encrypted ones can be: ask for https://{host}");
         return reply(&mut client, "403 Forbidden", &why);
     }
-    let mut there = match reach(&host, port) {
+    let mut there = match allow.reach(&host, port) {
         Ok(there) => there,
         Err(e) => return reply(&mut client, "502 Bad Gateway", &format!("{host}:{port} could not be reached: {e}")),
     };
@@ -690,6 +773,7 @@ mod tests {
             ("2606:4700:4700::1111", false),
         ] {
             assert_eq!(near(address.parse().unwrap()), want, "{address}");
+            assert_eq!(kept_from(address.parse().unwrap(), true).is_some(), want, "{address}");
         }
     }
 
@@ -702,6 +786,44 @@ mod tests {
         assert_eq!(split("::1"), Some(("::1".into(), None)));
         assert_eq!(split(":80"), None);
         assert_eq!(split("[::1"), None);
+    }
+
+    #[test]
+    fn a_name_leads_to_no_address_of_this_machine_and_one_that_nobody_named_into_no_private_network() {
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        if socket.connect("192.0.2.1:9").is_ok() {
+            let this = socket.local_addr().unwrap().ip();
+            assert!(kept_from(this, true).is_some_and(|why| why.contains("this machine itself")), "{this}");
+        }
+        for (address, private) in [
+            ("10.255.0.7", true),
+            ("172.31.255.7", true),
+            ("192.168.255.7", true),
+            ("100.64.0.7", true),
+            ("::ffff:10.255.0.7", true),
+            ("64:ff9b::10.255.0.7", true),
+            ("64:ff9b::203.0.113.7", false),
+            ("fd12:3456::7", true),
+            ("100.128.0.7", false),
+            ("172.32.0.7", false),
+            ("203.0.113.7", false),
+            ("2001:db8::7", false),
+        ] {
+            let address: IpAddr = address.parse().unwrap();
+            assert_eq!((kept_from(address, true), kept_from(address, false).is_some()), (None, private), "{address}");
+        }
+        let listed = Listed::asking(list(&["named.example.com"]).unwrap());
+        listed.add_unnamed(&list(&["other.example.com"]).unwrap());
+        assert!(listed.now().allows("other.example.com", 443));
+        let unnamed = listed.unnamed.read().unwrap();
+        assert!(unnamed.contains("other.example.com") && !unnamed.contains("named.example.com"));
+        drop(unnamed);
+        listed.add_unnamed(&list(&["named.example.com:22"]).unwrap());
+        listed.add(&list(&["other.example.com:8080"]).unwrap());
+        assert!(listed.unnamed.read().unwrap().is_empty() && listed.now().allows("named.example.com", 22));
+        for address in ["fd00:ec2::23", "64:ff9b::169.254.169.254", "64:ff9b::127.0.0.1"] {
+            assert!(near(address.parse().unwrap()), "{address}");
+        }
     }
 
     #[test]

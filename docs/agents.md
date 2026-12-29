@@ -54,9 +54,32 @@ Another agent is described by a file, and `--agent ./mine.json` takes it:
 }
 ```
 
+A file can go on from another, with `on`: from an agent that is known, or from a file beside it. A project that has
+such a file checked in gives everybody who works on it the same box, with one command:
+
+```json
+{
+  "on": "claude",
+  "with": ["--allow", "registry.npmjs.org", "--memory", "8192"],
+  "steps": [
+    {"what": "a compiler", "from": ["deb.debian.org"], "as_root": true,
+     "run": ["sh", "-c", "apt-get update -qq && apt-get install -y -qq gcc make"]}
+  ]
+}
+```
+
+```console
+$ cardboard make fix --agent ./cardboard.json --of .
+```
+
+The box has what both install and is entered with what both say. The image is the first file's unless the second
+names one, and so is the line that says how to start the agent. What each installs is kept by itself, so that a
+second project on Claude Code installs its own part alone.
+
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
-of yours: a file that says `--tool`, `--secret` or `--offer`, or that names an image of yours with a box's home
-folder in it, is refused, and you give those with `cardboard make`.
+of yours: a file that says `--tool`, `--secret` or `--offer`, that opens `localhost`, or that names an image of yours
+with a box's home folder in it, is refused, and you give those with `cardboard make`. What it goes on from lies beside
+it or below.
 A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
 installing, and is done. The image of the one before stays until you remove it with `cardboard image drop`.
 
@@ -85,6 +108,26 @@ $ cardboard make fix --image with-gcc --of ~/code/app
 - **What a box may reach is no part of an image.** No host, limit or value goes with it: those are said with each
   box, and a fork of a box has them.
 - **It stays on this machine.** An image made this way is not written out as an archive and not sent to a registry.
+
+## One command, and nothing left
+
+```console
+$ cardboard run --image python:3.13 --of ~/code/app -- pytest
+$ cardboard run --take --of ~/code/app --seconds 600 --allow registry.npmjs.org -- npm update
+written into /home/me/code/app: 2 files, and 0 deleted
+```
+
+`cardboard run` puts a box up for one command, runs it, ends with its exit code and takes the box apart. It takes
+every option of `cardboard make`, and what the command writes to its output is all that is written there.
+
+- **`--take` is all or nothing.** What the command changed is written into the folder when it ended with 0. When it
+  failed, was stopped or went over a limit, the folder is as it was. Every file is laid ready beside the others first
+  and then renamed into place, so a disk that is full, a folder that can't be written to, or a folder in the place of
+  a file leave yours as it was too, and the work is kept in a box and you are told which. Where nothing was written
+  though the command ended with 0, `cardboard` ends with 125. What can still leave it
+  half done is cardboard itself being killed between two renames: the box is there then, and `cardboard take` ends it.
+- **`--seconds N`** ends a command that takes longer: it is told to end, has ten seconds to, and `cardboard` ends
+  with 124. A box can be entered with it too, as with any other limit.
 
 ## What a box is entered with
 
@@ -329,9 +372,10 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, and `with` for what the box is entered with by every command |
+| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, and `with` for what the box is entered with by every command |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_said`, `box_stop` | `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
+| `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_mark`, `box_fork`, `box_back`, `box_drop` | the commands of those names |
 | `box_list`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking |
@@ -340,7 +384,9 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 - **A tool is the command.** Each call starts cardboard again with the words you would type, so a tool does what
   the command does and nothing more, and the record of a box has it as it has any command.
-- **`box_run` gives what the command wrote and how it ended:** as text, and as `code`, `out`, `err` and
+- **`box_once` is for one command and `box_run` for several.** The first puts a box up, runs the command and takes the
+  box apart, with `take` for all that it changed or none. The second goes on in a box from `box_make`.
+- **Both give what the command wrote and how it ended:** as text, and as `code`, `out`, `err` and
   `stopped_for_time`. A command that ends with another code than 0 is no error of the tool. No more than the last
   100 kB of each output is handed back. After `seconds`, 600 unless given, the command is stopped as a stop
   stops it.

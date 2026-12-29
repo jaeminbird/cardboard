@@ -187,6 +187,32 @@ for its checksum. Taken again when a command got a warden over it, which is what
 - Not measured: a file system that shares what two files hold, and any of it on a hosted runner or on ARM64. A
   large folder is in the table of earlier rounds below: 2.26 to 2.66 s to put a box up on 1.5 GB.
 
+## What a command costs, since cardboard asks systemd itself
+
+Taken on 2026-12-29 on the development machine: 20 processors, 15.9 GB, kernel 6.18 in WSL 2, Ubuntu 26.04, Docker
+and Podman with the image there and no network, release builds. "Before" is cardboard as it was the day before, which
+started `systemd-run` for a cgroup and bubblewrap for its version with every command. Not taken on a hosted runner,
+where the other tables are from: those are of cardboard as it was before.
+
+| Twenty, one after the other | Rounds | |
+|---|--:|--:|
+| A command in a box that is there, before | 4 | 0.96 to 1.23 s |
+| A command in a box that is there | 4 | 0.20 s in every round |
+| `cardboard run --image ubuntu -- true`: a box put up, a command in it, the box taken apart | 3 | 0.20 to 0.24 s |
+| `docker run --rm ubuntu:26.04 true` | 3 | 6.51 to 6.62 s |
+| `podman run --rm ubuntu:26.04 true` | 3 | 6.26 to 6.69 s |
+
+| Two hundred boxes on that image at once, three rounds | Before | Now |
+|---|--:|--:|
+| Put up | 0.40 s in every round | 0.14 to 0.15 s |
+| Until all ran | 4.00 to 4.01 s | 3.07 to 3.11 s |
+| Memory the machine had less of while they ran | 333 to 471 MB | 343 to 416 MB |
+| Until all were ended | 0.08 to 0.14 s | 0.09 to 0.21 s |
+
+- **What a box that stays still waits for.** The kernel writes a file system's journal when an overlay on it is
+  taken down, and a box's next command can't begin before that. A command in a box on an image took a median of
+  11 to 16 ms on this machine, and up to 120 ms where that write fell due. `cardboard run` does not wait for it.
+
 ## Boxes, measured as cardboard: earlier rounds
 
 From an image's name to a command in it, with the image not yet fetched, beside `docker run` of the same image

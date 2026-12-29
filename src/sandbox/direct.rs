@@ -5,7 +5,7 @@ use super::proxy::{Allow, hand, take};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -24,29 +24,64 @@ const UDP: u8 = 1;
 
 /// Calls a range of addresses this network's own, on its loopback: a socket can then listen on any of them.
 fn local(address: Ipv4Addr, bits: u8) -> io::Result<()> {
+    let own = [libc::RT_TABLE_LOCAL, libc::RTPROT_BOOT, libc::RT_SCOPE_HOST, libc::RTN_LOCAL];
+    route(address.into(), bits, own, (libc::RTA_OIF, 1), libc::NLM_F_EXCL).or_else(|e| match e.raw_os_error() {
+        Some(libc::EEXIST) => Ok(()),
+        _ => Err(e),
+    })
+}
+
+/// Leads one address nowhere in this network, before any other way to it: whoever connects to it is told at once
+/// that there is none.
+fn closed(address: IpAddr) -> io::Result<()> {
+    let nowhere = [libc::RT_TABLE_MAIN, libc::RTPROT_BOOT, libc::RT_SCOPE_UNIVERSE, libc::RTN_UNREACHABLE];
+    let bits = if address.is_ipv4() { 32 } else { 128 };
+    let first = if address.is_ipv4() { 0 } else { 1 };
+    route(address, bits, nowhere, (libc::RTA_PRIORITY, first), libc::NLM_F_REPLACE)
+}
+
+/// `inside --closes -- COMMAND`: closes the addresses at which clouds tell a machine its secrets in the network this
+/// process is in and has rights over, and becomes the command.
+pub fn closes(command: &[String]) -> i32 {
+    let no_six = !Path::new("/proc/net/if_inet6").exists();
+    for address in super::proxy::tell_secrets().filter(|address| address.is_ipv4() || !no_six) {
+        if let Err(e) = closed(address) {
+            eprintln!("{address}, at which a cloud tells a machine its secrets, could not be closed to the box: {e}");
+            return 125;
+        }
+    }
+    let Some((program, args)) = command.split_first() else { return 127 };
+    eprintln!("{program}: {}", Command::new(program).args(args).exec());
+    127
+}
+
+/// Sets a route in this network: to so many bits of an address, in this table, by this protocol, scope and kind, with
+/// one thing more that is said of it, and made anew or not as `how` says.
+fn route(
+    to: IpAddr,
+    bits: u8,
+    [table, protocol, scope, kind]: [u8; 4],
+    (more, value): (u16, u32),
+    how: libc::c_int,
+) -> io::Result<()> {
+    let (family, octets) = match to {
+        IpAddr::V4(to) => (libc::AF_INET, to.octets().to_vec()),
+        IpAddr::V6(to) => (libc::AF_INET6, to.octets().to_vec()),
+    };
     let mut ask = vec![];
-    ask.extend(44u32.to_ne_bytes());
+    ask.extend((40 + octets.len() as u32).to_ne_bytes());
     ask.extend((libc::RTM_NEWROUTE).to_ne_bytes());
-    ask.extend(((libc::NLM_F_REQUEST | libc::NLM_F_ACK | libc::NLM_F_CREATE | libc::NLM_F_EXCL) as u16).to_ne_bytes());
+    ask.extend(((libc::NLM_F_REQUEST | libc::NLM_F_ACK | libc::NLM_F_CREATE | how) as u16).to_ne_bytes());
     ask.extend(1u32.to_ne_bytes());
     ask.extend(0u32.to_ne_bytes());
-    ask.extend([
-        libc::AF_INET as u8,
-        bits,
-        0,
-        0,
-        libc::RT_TABLE_LOCAL,
-        libc::RTPROT_BOOT,
-        libc::RT_SCOPE_HOST,
-        libc::RTN_LOCAL,
-    ]);
+    ask.extend([family as u8, bits, 0, 0, table, protocol, scope, kind]);
     ask.extend(0u32.to_ne_bytes());
-    ask.extend(8u16.to_ne_bytes());
+    ask.extend((4 + octets.len() as u16).to_ne_bytes());
     ask.extend(libc::RTA_DST.to_ne_bytes());
-    ask.extend(address.octets());
+    ask.extend(octets);
     ask.extend(8u16.to_ne_bytes());
-    ask.extend(libc::RTA_OIF.to_ne_bytes());
-    ask.extend(1u32.to_ne_bytes());
+    ask.extend(more.to_ne_bytes());
+    ask.extend(value.to_ne_bytes());
     let mut said = [0u8; 256];
     // SAFETY: a socket of this function's own, a message that lives through the call, and room for the answer.
     let got = unsafe {
@@ -65,7 +100,6 @@ fn local(address: Ipv4Addr, bits: u8) -> io::Result<()> {
     }
     match i32::from_ne_bytes([said[16], said[17], said[18], said[19]]) {
         0 => Ok(()),
-        error if -error == libc::EEXIST => Ok(()),
         error => Err(io::Error::from_raw_os_error(-error)),
     }
 }

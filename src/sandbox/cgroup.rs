@@ -68,14 +68,28 @@ impl Cgroups {
         }
         // SAFETY: getuid can't fail.
         let session = format!("/run/user/{}/systemd/private", unsafe { libc::getuid() });
-        let asks = |folder: std::path::PathBuf| folder.join("systemd-run").is_file();
-        let asked = Path::new(&session).exists()
-            && std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(asks));
+        let asked = Path::new(&session).exists();
         match Cgroups::take() {
             Ok(taken) => Ok(taken),
             Err(_) if STARTED_AGAIN.load(Ordering::Relaxed) || !asked => Ok(Cgroups { root: keep.join("group") }),
-            Err(_) => Cgroups::claim(),
+            Err(_) => Cgroups::claim().or_else(|_| Ok(Cgroups { root: keep.join("group") })),
         }
+    }
+
+    /// Whether a cgroup can be had here, as far as that can be told without asking for one.
+    pub fn could_be_had() -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        let own = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        let own = own
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .map(|own| Path::new(KERNELS).join(own.trim_start_matches('/')));
+        let ours = own.and_then(|own| std::ffi::CString::new(own.as_os_str().as_bytes()).ok()).is_some_and(|own| {
+            // SAFETY: a string that ends in a zero, which the call only reads.
+            unsafe { libc::access(own.as_ptr(), libc::W_OK) == 0 }
+        });
+        let asks = |folder: PathBuf| folder.join("systemd-run").is_file();
+        ours || super::scope::there() || std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(asks))
     }
 
     /// Whether the groups made of this are cgroups.
@@ -83,12 +97,17 @@ impl Cgroups {
         real(&self.root)
     }
 
-    /// The current cgroup if it can be divided, else a new one from systemd, which starts this program again inside
-    /// it.
+    /// The current cgroup if it can be divided, else a new one from the user's systemd. Where that can't be asked
+    /// here, `systemd-run` asks it, which starts this program again.
     pub fn claim() -> Result<Cgroups, String> {
         Cgroups::take().or_else(|e| {
             if STARTED_AGAIN.load(Ordering::Relaxed) {
                 return Err(format!("can't set limits: {e}"));
+            }
+            if super::scope::enter().is_ok()
+                && let Ok(taken) = Cgroups::take()
+            {
+                return Ok(taken);
             }
             let exe = std::env::current_exe().map_err(during("finding this program"))?;
             let mut c = Command::new("systemd-run");
@@ -442,6 +461,19 @@ impl Cgroup {
 
     pub(super) fn count(&self, file: &str, key: &str) -> u64 {
         self.get(file).lines().find_map(|l| l.strip_prefix(key)?.trim().parse().ok()).unwrap_or(0)
+    }
+}
+
+impl Cgroup {
+    /// Ends what is left in it and leaves the rest to systemd, which clears a scope away once nothing is in it: for a
+    /// sandbox whose files nobody uses again, so that the kernel's taking down of its mounts is waited for by nobody.
+    pub(super) fn let_go(self) {
+        if !real(&self.0) {
+            return;
+        }
+        let _ = self.put("cgroup.kill", "1");
+        let _ = fs::remove_dir(&self.0);
+        std::mem::forget(self);
     }
 }
 

@@ -6,7 +6,7 @@ nothing that runs in the box can change it. There are four ways to give one, fro
 | | A command in the box can |
 |---|---|
 | nothing | reach nothing but itself |
-| `--network` | reach everything this machine can reach, except this machine's own `localhost` |
+| `--network` | reach everything this machine can reach, except this machine's own `localhost` and the addresses at which a cloud tells a machine its secrets |
 | `--allow HOST` | reach the hosts you name, and be told that no other exists |
 | `--request 'METHODS HOST/PATH'` | make the requests you name to a host, and no other request to it |
 | `--secret NAME@HOST` | use a value on a host without ever holding it |
@@ -58,7 +58,8 @@ box or counts against its limits, and every connection is held against the same 
   an allowed host cannot be seen or filtered here, and a server that serves several sites can be asked for another of
   its own. This decides where connections go. It does not read them.
 - **Names are looked up on this machine,** so a name on the list may be one that only this machine knows. A name
-  that leads to this machine itself, or to an address that only its own network wire reaches, is refused all the same:
+  that leads to this machine itself, by its loopback or by any address it has, is refused all the same, and so is one
+  that leads to an address only its own network wire reaches, or at which a cloud tells a machine its secrets:
   whoever answers for the name could point it there. `localhost`, or the address itself, has to be on the list.
 - **The box's own `localhost` stays its own,** and so does its own name. Port 3128 in the box is the proxy's while
   `--allow` is given, and port 53 is where names are asked for.
@@ -91,16 +92,22 @@ you are told which requests were asked for and not passed on.
 - **A request that asks for another protocol is not passed on,** and is answered with 403: one with an `Upgrade`
   line, as a WebSocket begins. After it nothing on the connection would be read as requests, so what followed
   it would be held against no rule. A program that needs such a connection to a host needs the host as a whole.
-- **A path that could mean another path is refused,** with 400: one with `..` in it, a backslash, or an encoded dot,
-  slash, backslash or percent sign. A server may read `/repos/me/app/../../other` as `/repos/other`, and a rule is
-  about what is written.
+- **A path that could mean another path is refused,** with 400: one with `.` or `..` between two slashes, a backslash,
+  a `#`, a letter outside ASCII that is not written by its number, or an encoded dot, backslash, percent sign or
+  control sign. A server may read `/repos/me/app/../../other` as `/repos/other`, and a rule is about what is written.
+  An encoded slash, as in npm's `/@types%2fnode`, is held against the rules both as it is written and as a slash, and
+  has to be allowed as both.
+- **A line that makes it another request is refused,** with 403: `X-HTTP-Method-Override` and its like, by which some
+  servers take a `POST` for a `DELETE`, and `X-Original-URL` and its like, by which some take one path for another,
+  also with underscores for the dashes, and also after a body.
 - **It is read as a `--secret` host is read,** by the same means and with the same limits: a certificate from an
   authority made for the one command, HTTP/1.1, and a program that brings its own list of authorities does not get
   through. See [A value the box uses and never holds](#a-value-the-box-uses-and-never-holds). A host can be
   under rules and have a secret: the value is put into the requests that may be made, and no other is sent.
 - **What it does not stop.** A request that may be made can carry anything in its body. A rule that allows `POST`
   to a path allows whatever is posted there. Name the paths an agent needs, and give `POST`, `PUT` and `DELETE`
-  only where it has to change something.
+  only where it has to change something. A server that finds the method in the address or in the body, as some do
+  under the name `_method`, is asked there for what no rule sees.
 
 ## A value the box uses and never holds
 
@@ -147,6 +154,8 @@ the memory of anything that runs there.
 - **HTTP/1.1.** The requests are read line by line, so the connection is offered in that version alone. A program
   that speaks only HTTP/2 to such a host, as gRPC does, does not get through. A request that could be read in two
   ways (two lengths, a line that servers read differently) is refused, since a second request could hide in it.
+  A test makes requests at random, most of them right and the others nearly, and reads what is passed on as sixteen
+  kinds of careless server would: none may see a request that was not read here.
 - **What it does not stop.** A host that says back what it is sent hands the value to whoever asks it: name a secret
   for the hosts that are its own. And the agent can still do with the token whatever the token allows on those
   hosts. The value cannot leave; what it can do there is the token's own scope.
@@ -270,7 +279,8 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
     unless it names one. So `no host github.com` before `yes host *:*` keeps `github.com:22` closed.
   - **`*` is every name, and no address.** An address is given only by a yes that names that address, as
     `yes host 192.0.2.7:5432` does: nobody reads what `*` opens, and behind an address may be this machine by
-    another of its addresses, or its neighbours. A no refuses addresses with the rest. An address is known by
+    another of its addresses, or its neighbours. For the same reason a name that is open by `*` alone is not
+    followed into a private network (`10.0.0.0/8` and its like): name such a host. A no refuses addresses with the rest. An address is known by
     one spelling: one that is written as a single number, or with numbers to the eight or the sixteen, is no
     host at all, here or on a list of hosts.
   - **What is fixed stays fixed:** this machine by `localhost` and its loopback, and a host under rules, are

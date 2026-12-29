@@ -67,6 +67,10 @@ jobs:
             esac
             time "$cardboard" in "$name" --as-root --network --memory 4096 -- sh -c "$line > /dev/null && git --version"
             "$cardboard" in "$name" -- git --version
+            # With the whole network, all but where a hosted machine is told its secrets, which answers on this one.
+            if test "$name" = ubuntu && "$cardboard" in "$name" --network -- timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80' 2> /dev/null; then
+              echo "a box reached the address at which this machine is told its secrets"; exit 1
+            fi
             # With no command, the one the image names is run: a shell, which reads what it is to do.
             test "$(echo 'echo the image named a shell' | "$cardboard" in "$name")" = "the image named a shell"
             # And the system is closed to a command that is not root.

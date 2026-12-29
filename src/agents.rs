@@ -5,21 +5,43 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// An agent, as a box is put up for it.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 pub struct Agent {
     /// The image the box stands on, unless another is named with the box.
     pub image: String,
     /// What the box is entered with by every command: options of `cardboard in`, as they are written.
-    #[serde(default)]
     pub with: Vec<String>,
-    /// What is installed, in turn.
-    #[serde(default)]
-    pub steps: Vec<Step>,
+    /// What is installed, one lot on top of the other: each is kept as an image, for whoever installs the same again.
+    pub lots: Vec<Lot>,
     /// What to write to start the agent, said once the box is up.
-    #[serde(default)]
     pub then: String,
 }
+
+/// What one file has installed, and what the file is called.
+#[derive(Debug)]
+pub struct Lot {
+    pub called: String,
+    pub steps: Vec<Step>,
+}
+
+/// A file that describes an agent.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Described {
+    /// Another agent that this one goes on from: a name that is known, or a file beside this one.
+    on: Option<String>,
+    /// Needed where it goes on from no other.
+    image: Option<String>,
+    #[serde(default)]
+    with: Vec<String>,
+    #[serde(default)]
+    steps: Vec<Step>,
+    #[serde(default)]
+    then: String,
+}
+
+/// No more files than this go on from each other.
+const DEEPEST: usize = 8;
 
 /// One thing that is installed: a command in the box, with the hosts it fetches from and no other.
 #[derive(Debug, Serialize, Deserialize)]
@@ -37,15 +59,71 @@ pub struct Step {
 /// The agents this program knows, each with its file.
 const KNOWN: [(&str, &str); 1] = [("claude", include_str!("agents/claude.json"))];
 
-/// An agent by the name it is known by, or by the path of a file that describes one, with what to call it.
-pub fn read(named: &str) -> Result<(String, Agent), String> {
-    let read = |what: &str, text: &str| -> Result<Agent, String> {
-        let agent: Agent = serde_json::from_str(text).map_err(|e| format!("--agent {what}: {e}"))?;
+/// An agent by the name it is known by, or by the path of a file that describes one.
+pub fn read(named: &str) -> Result<Agent, String> {
+    going_on(named, 1)
+}
+
+/// The same, for a file that so many files go on from, itself counted.
+fn going_on(named: &str, deep: usize) -> Result<Agent, String> {
+    let (called, described) = described(named)?;
+    let below = match &described.on {
+        None => None,
+        Some(_) if deep >= DEEPEST => {
+            return Err(format!("--agent {named}: more than {DEEPEST} files go on from each other, or in a circle"));
+        }
+        Some(on) if on.contains('/') || on.ends_with(".json") => {
+            use std::path::Component;
+            let below = |part: Component| matches!(part, Component::Normal(_) | Component::CurDir);
+            let beside = Path::new(named).parent().unwrap_or(Path::new("")).join(on);
+            let small = beside.metadata().is_ok_and(|is| is.is_file() && is.len() <= 1 << 20);
+            if !Path::new(on).components().all(below) || !small {
+                return Err(format!(
+                    "--agent {named}: it goes on from {on}, which is no file beside it or below that describes an agent"
+                ));
+            }
+            let beside = Path::new(".").join(beside).display().to_string();
+            Some(going_on(&beside, deep + 1)?)
+        }
+        Some(on) => Some(going_on(on, deep + 1)?),
+    };
+    let Described { image, with, steps, then, .. } = described;
+    let lot = Lot { called, steps };
+    match (below, image) {
+        (None, None) => Err(format!("--agent {named}: it names no `image`, and no agent that it goes on from with `on`")),
+        (None, Some(image)) => Ok(Agent { image, with, lots: vec![lot], then }),
+        (Some(below), image) => Ok(Agent {
+            image: image.unwrap_or(below.image),
+            with: [below.with, with].concat(),
+            lots: below.lots.into_iter().chain([lot]).collect(),
+            then: if then.is_empty() { below.then } else { then },
+        }),
+    }
+}
+
+/// What one file says, with what to call it.
+fn described(named: &str) -> Result<(String, Described), String> {
+    let read = |what: &str, text: &str| -> Result<Described, String> {
+        let agent: Described = serde_json::from_str(text).map_err(|e| format!("--agent {what}: {e}"))?;
         let yours = ["--tool", "--secret", "--offer"];
         if let Some(option) = agent.with.iter().find(|word| yours.contains(&word.as_str())) {
             return Err(format!(
                 "--agent {what}: it is entered with {option}, which gives a box something of yours. A file does not say \
                  that: leave it out there, and give {option} to `cardboard make` yourself"
+            ));
+        }
+        let mut hosts: Vec<&str> = agent.steps.iter().flat_map(|step| step.from.iter().map(String::as_str)).collect();
+        for two in agent.with.windows(2) {
+            match two[0].as_str() {
+                "--allow" => hosts.push(&two[1]),
+                "--request" => hosts.extend(two[1].split_whitespace().nth(1).and_then(|place| place.split('/').next())),
+                _ => {}
+            }
+        }
+        if let Some(host) = hosts.into_iter().find(|host| crate::sandbox::proxy::this_machine(host)) {
+            return Err(format!(
+                "--agent {what}: it opens {host}, which is this machine itself. A file does not say that: leave it out \
+                 there, and give it to `cardboard make` yourself"
             ));
         }
         match agent.steps.iter().find(|step| step.run.is_empty()) {
@@ -76,12 +154,12 @@ mod tests {
     #[test]
     fn every_agent_that_is_known_is_described_in_full() {
         for (name, _) in KNOWN {
-            let (called, agent) = read(name).unwrap();
-            assert_eq!(called, name);
-            assert!(!agent.image.is_empty() && !agent.steps.is_empty(), "{name}");
+            let agent = read(name).unwrap();
+            assert_eq!((agent.lots.len(), agent.lots[0].called.as_str()), (1, name));
+            assert!(!agent.image.is_empty() && !agent.lots[0].steps.is_empty(), "{name}");
             assert!(agent.with.iter().any(|word| word == "--allow"), "{name}");
             assert!(agent.with.first().is_some_and(|word| word.starts_with("--")), "{name}");
-            for step in &agent.steps {
+            for step in &agent.lots[0].steps {
                 assert!(!step.from.is_empty() && step.from.iter().all(|host| !host.contains('*')), "{name}: {}", step.what);
             }
             assert!(agent.then.contains("{name}"), "{name}");
@@ -103,8 +181,38 @@ mod tests {
         std::fs::write(&file, r#"{"image": "small", "with": ["--secret", "KEY@example.org"]}"#).unwrap();
         assert!(read(file.to_str().unwrap()).unwrap_err().contains("gives a box something of yours"));
         std::fs::write(&file, r#"{"image": "small", "with": ["--env", "A=1"]}"#).unwrap();
-        let (called, agent) = read(file.to_str().unwrap()).unwrap();
-        assert_eq!((called.as_str(), agent.image.as_str(), agent.steps.len()), ("mine", "small", 0));
+        let agent = read(file.to_str().unwrap()).unwrap();
+        assert_eq!((agent.lots[0].called.as_str(), agent.image.as_str(), agent.lots[0].steps.len()), ("mine", "small", 0));
+        for with in [r#"["--allow", "localhost:5432"]"#, r#"["--request", "GET 127.0.0.1:80/x"]"#] {
+            std::fs::write(&file, format!(r#"{{"image": "small", "with": {with}}}"#)).unwrap();
+            assert!(read(file.to_str().unwrap()).unwrap_err().contains("this machine itself"), "{with}");
+        }
+        for on in ["/dev/zero", "../mine.json", "./none.json"] {
+            std::fs::write(&file, format!(r#"{{"on": "{on}"}}"#)).unwrap();
+            assert!(read(file.to_str().unwrap()).unwrap_err().contains("is no file beside it or below"), "{on}");
+        }
+        std::fs::write(&file, "{}").unwrap();
+        assert!(read(file.to_str().unwrap()).unwrap_err().contains("names no `image`"));
+
+        let step = |what: &str| format!(r#"{{"what": "{what}", "run": ["true"]}}"#);
+        std::fs::write(&file, format!(r#"{{"on": "claude", "with": ["--env", "A=1"], "steps": [{}]}}"#, step("gcc")))
+            .unwrap();
+        let over = dir.join("over.json");
+        std::fs::write(
+            &over,
+            format!(r#"{{"on": "mine.json", "image": "other", "then": "go", "steps": [{}]}}"#, step("make")),
+        )
+        .unwrap();
+        let (claude, mine, over_it) =
+            (read("claude").unwrap(), read(file.to_str().unwrap()).unwrap(), read(over.to_str().unwrap()).unwrap());
+        assert_eq!((&mine.image, &mine.then), (&claude.image, &claude.then));
+        assert_eq!(mine.with, [claude.with.clone(), vec!["--env".into(), "A=1".into()]].concat());
+        let lots: Vec<&str> = over_it.lots.iter().map(|lot| lot.called.as_str()).collect();
+        assert_eq!((lots, over_it.image.as_str(), over_it.then.as_str()), (vec!["claude", "mine", "over"], "other", "go"));
+        std::fs::write(&file, r#"{"on": "./over.json"}"#).unwrap();
+        assert!(read(over.to_str().unwrap()).unwrap_err().contains("or in a circle"));
+        std::fs::write(&file, r#"{"on": "nobody"}"#).unwrap();
+        assert!(read(file.to_str().unwrap()).unwrap_err().contains("no agent of that name is known"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

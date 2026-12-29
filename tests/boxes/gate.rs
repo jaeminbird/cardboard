@@ -63,3 +63,26 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
     assert!(told.contains(&format!("asked {host} for POST /other: not sent on: 403 Forbidden")), "{told}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+/// Nothing is sent: what is tried has no way in the box's network, which is what this is about.
+#[test]
+fn a_box_with_the_whole_network_does_not_reach_where_a_cloud_tells_a_machine_its_secrets() {
+    let dir = base("metadata");
+    if Command::new("pasta").arg("--version").output().is_err() {
+        eprintln!("this machine has no pasta, so no box with the whole network was put up");
+        return;
+    }
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let script = "
+import errno, socket
+for address in ['169.254.169.254', '169.254.170.2', '168.63.129.16', '100.100.100.200', 'fd00:ec2::254']:
+    s = socket.socket(socket.AF_INET6 if ':' in address else socket.AF_INET); s.settimeout(3)
+    try: s.connect((address, 80)); print(address, 'reached')
+    except OSError as e: print(address, errno.errorcode.get(e.errno, e))
+";
+    let (said, code) = inside(&dir, "a", &["--network"], &["python3", "-c", script]);
+    let closed = |line: &str| ["EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL"].iter().any(|why| line.ends_with(why));
+    assert!(code == Some(0) && said.lines().count() == 5 && said.lines().all(closed), "{said}");
+    assert!(said.starts_with("169.254.169.254 EHOSTUNREACH"), "{said}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}

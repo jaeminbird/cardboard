@@ -508,7 +508,14 @@ extern "C" fn passes_on(_signal: libc::c_int) {
 
 /// Runs a second command beside the one a box is running: under the same boundary, in the same cgroup, so that the
 /// box's limits are its own too.
-pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[String]) -> Result<i32, String> {
+pub fn join(
+    cgroup: &Path,
+    place: &Place,
+    home: &Path,
+    tmp: &Path,
+    command: &[String],
+    seconds: Option<u64>,
+) -> Result<super::Joined, String> {
     use std::os::unix::process::ExitStatusExt;
     let terminal = super::tty::Terminal::open();
     let exe = std::env::current_exe().map_err(during("finding this program"))?;
@@ -536,7 +543,7 @@ pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[St
     calls::adopts();
     let mut child = c.spawn().inspect_err(|_| calls::releases()).map_err(during("starting the command"))?;
     drop(theirs);
-    let (_, warden) = told(&ours).unwrap_or((child.id(), 0));
+    let (its, warden) = told(&ours).unwrap_or((child.id(), 0));
     let takes_in = stands;
     PASSED_AS.store(if warden > 0 { libc::SIGTERM } else { libc::SIGKILL }, std::sync::atomic::Ordering::Relaxed);
     PASSED_ON.store(child.id() as i32, std::sync::atomic::Ordering::Relaxed);
@@ -566,7 +573,9 @@ pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[St
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
     }
+    super::join::time(its, seconds);
     let ended = child.wait();
+    let over_time = super::join::timed();
     PASSED_ON.store(0, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: puts back what a signal does when nothing is said about it.
     unsafe {
@@ -585,5 +594,6 @@ pub fn join(cgroup: &Path, place: &Place, home: &Path, tmp: &Path, command: &[St
         calls::releases();
     }
     drop(terminal);
-    Ok(ended.code().unwrap_or_else(|| 128 + ended.signal().unwrap_or(0)))
+    let code = ended.code().unwrap_or_else(|| 128 + ended.signal().unwrap_or(0));
+    Ok(super::Joined { code, over_memory: None, over_time })
 }

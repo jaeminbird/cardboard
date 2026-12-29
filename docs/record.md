@@ -59,7 +59,8 @@ Of a command:
 - **`seconds`** is from the moment the command was written down to the moment it had ended, with putting the
   sandbox up and taking it away. `cpu_seconds` is the processor time of everything in the box meanwhile, and
   `memory_mb` the most memory it held at one time, where the kernel keeps that.
-- **`over`** names the limits it was stopped for: `memory`, `processes`, `disk`.
+- **`over`** names the limits it was stopped for: `memory`, `processes`, `disk`, `time`. One that went over
+  its time has the `code` 124.
 - **`hosts`** has `allowed` and `refused`: each host and port the command asked for, once, by whether it was on
   its list. That a host is among the allowed says the asking was let through, not that the host answered.
 - **`values`** in the line of the end says which value was put into how many requests to which host:

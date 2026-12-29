@@ -162,8 +162,18 @@ impl Answers {
         self.0.is_empty()
     }
 
+    /// Whether a host that was given beforehand was named, and not given by an answer that is for every name.
+    fn named(&self, wanted: &Wanted) -> bool {
+        !matches!(self.first(wanted), Some((_, Said::Hosts { every: true, .. })))
+    }
+
     /// The answer that was given beforehand to this, if one was.
     fn says(&self, wanted: &Wanted) -> Option<bool> {
+        self.first(wanted).map(|(yes, _)| *yes)
+    }
+
+    /// The first answer that names what is asked for.
+    fn first(&self, wanted: &Wanted) -> Option<&(bool, Said)> {
         let names = |(yes, said): &(bool, Said)| match (said, wanted) {
             (Said::Everything, _) => true,
             (Said::Kind(kind), _) => wanted.kind() == *kind,
@@ -174,7 +184,7 @@ impl Answers {
             (Said::UpTo(of, most), Wanted::More(more, amount)) => word(*of) == word(*more) && amount <= most,
             _ => false,
         };
-        self.0.iter().find(|answer| names(answer)).map(|(yes, _)| *yes)
+        self.0.iter().find(|answer| names(answer))
     }
 }
 
@@ -488,7 +498,10 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
                     return;
                 }
                 *given += 1;
-                held.listed.add(&list);
+                match held.answers.named(&Wanted::Host(host.clone(), list.clone())) {
+                    true => held.listed.add(&list),
+                    false => held.listed.add_unnamed(&list),
+                }
             }
             let line = json!({"id": held.command, "answer": "yes", "by": "beforehand", "for": "host", "host": host,
                 "tried": true});
@@ -721,7 +734,10 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         Answer::Yes | Answer::Always => {
             let done = match wanted {
                 Wanted::Host(host, list) => {
-                    held.listed.add(list);
+                    match said.is_none() || held.answers.named(wanted) {
+                        true => held.listed.add(list),
+                        false => held.listed.add_unnamed(list),
+                    }
                     Ok(format!("given: {host} can be reached from this box for as long as its command runs"))
                 }
                 Wanted::More(of, amount) => (held.raise)(*of, *amount)

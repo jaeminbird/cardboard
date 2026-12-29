@@ -149,6 +149,7 @@ pub fn dispatch(words: &[String]) -> i32 {
             enter(command, &Way::Resolver(resolver), who)
         }
         [flag, held @ ..] if flag == "--held" => super::landlock::enter(held),
+        [flag, dashes, command @ ..] if flag == "--closes" && dashes == "--" => super::direct::closes(command),
         [flag, file] if flag == "--agent" => file.parse().map_or(4, super::direct::agent),
         [flag, file, dashes, command @ ..] if flag == "--proxy" && dashes == "--" => match file.parse() {
             Ok(file) => enter(command, &Way::Proxy(file), who),
