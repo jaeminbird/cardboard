@@ -441,7 +441,7 @@ fn a_box_held_by_landlock_is_marked_forked_and_gone_back_in() {
     fs::write(work("a").join("closed"), "secret\n").unwrap();
     fs::set_permissions(work("a").join("closed"), std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
     let (text, code) = said(&["mark", "a"]);
-    assert!(code == Some(4) && text.contains("can't be read") && text.contains("chmod -R u+rwX"), "{text}");
+    assert!(code == Some(4) && text.contains("can't be read") && text.contains("chmod -R u+rX "), "{text}");
     fs::remove_file(work("a").join("closed")).unwrap();
 
     // A fork begins with what the box holds, in a folder of its own, and knows the marks that led there.

@@ -134,11 +134,12 @@ pub fn changes<T>(
         }
     }
     let [(system_upper, mut system_lower), (work_upper, mut work_lower)] = layers;
-    if let Some(closed) = crate::changed::closed(&[&work_upper[..], &work_lower].concat()) {
-        return Err(crate::changed::open_it(&closed));
+    let reading = layers_read(false)?;
+    if let Some((top, at)) = crate::changed::closed(&[&work_upper[..], &work_lower].concat(), false) {
+        return Err(crate::changed::open_it(&top, &at));
     }
-    if let Some(closed) = crate::changed::closed(&[&system_upper[..], &system_lower].concat()) {
-        eprintln!("what the box changed of its system is not told in full: {}", crate::changed::open_it(&closed));
+    if let Some((top, at)) = crate::changed::closed(&[&system_upper[..], &system_lower].concat(), false) {
+        eprintln!("what the box changed of its system is not told in full: {}", crate::changed::open_it(&top, &at));
     }
     if let Some(image) = &made.image {
         system_lower.extend(image::layers(image)?.into_iter().rev());
@@ -155,6 +156,7 @@ pub fn changes<T>(
     });
     let mut work = crate::changed::between(&work_upper, &work_lower);
     work.extend(crate::changed::folders(&work_upper, &work_lower));
+    std::mem::drop(reading);
     let gone = |change: &crate::changed::Change| change.how != crate::changed::How::Deleted;
     work.sort_by(|one, other| one.path.cmp(&other.path).then(gone(one).cmp(&gone(other))));
     then(&Changes { of: made.of.clone(), work_at: made.work().to_path_buf(), system, work, record: None })

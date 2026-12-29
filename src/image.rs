@@ -47,9 +47,15 @@ pub struct Installed {
     pub when: u64,
 }
 
-/// Where a part is kept, by the letters and digits of its checksum.
-fn part(hex: &str) -> Result<PathBuf, String> {
-    Ok(store::home()?.join("parts").join(hex))
+/// Where a part is kept, by the name it has here.
+fn part(name: &str) -> Result<PathBuf, String> {
+    Ok(store::home()?.join("parts").join(name))
+}
+
+/// What a part is called here: the letters and digits of its checksum, and which way of unpacking it was. One that was
+/// unpacked another way before holds something else, and stays for the images that are made of it.
+fn part_named(of: &crate::fetch::Part) -> String {
+    format!("{}-2", of.named.trim_start_matches("sha256:"))
 }
 
 /// What an image says of itself.
@@ -267,13 +273,15 @@ pub fn save(name: &str, to: &str) -> Result<(), String> {
         (_, true) => fs::OpenOptions::new().write(true).open(&place).map_err(during)?.into(),
         _ => fs::File::create(&new).map_err(during)?.into(),
     };
-    let o = c.stdin(Stdio::null()).stdout(out).stderr(Stdio::piped()).output().map_err(|e| format!("bwrap: {e}"));
-    let written = o.and_then(|o| match o.status.success() {
-        true => Ok(()),
-        false => Err(format!(
-            "writing the image out: {}",
-            String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("it failed")
-        )),
+    c.env("LC_ALL", "C").stdin(Stdio::null()).stdout(out).stderr(Stdio::piped());
+    let written = c.output().map_err(|e| format!("bwrap: {e}")).and_then(|o| {
+        let said = String::from_utf8_lossy(&o.stderr);
+        let why = said.lines().find(|line| !line.ends_with("socket ignored")).unwrap_or("it failed");
+        match crate::changed::closed(&layers, true).filter(|_| why.contains("Permission denied")) {
+            _ if o.status.success() => Ok(()),
+            Some((top, at)) => Err(crate::changed::open_it(&top, &at)),
+            None => Err(format!("writing the image out: {}", crate::record::safe(why))),
+        }
     });
     if straight {
         return written;
@@ -305,7 +313,7 @@ pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> 
         if let Some(e) = wrong.into_inner().unwrap_or_else(|e| e.into_inner()) {
             return Err(e);
         }
-        let parts: Vec<String> = listed.parts.iter().map(|p| p.named.trim_start_matches("sha256:").to_string()).collect();
+        let parts: Vec<String> = listed.parts.iter().map(part_named).collect();
         let holds =
             |name: &str| parts.iter().any(|hex| part(hex).is_ok_and(|kept| kept.join(name).symlink_metadata().is_ok()));
         if !holds("usr") && !holds("bin") {
@@ -386,8 +394,8 @@ fn drop_file(at: &Path) {
 /// Takes one part of an image into the store, unless it is there: streamed from the registry into a `tar` that
 /// stands in a sandbox which can write to the part's folder alone, held against its checksum as it goes by.
 fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(), String> {
-    let hex = of.named.trim_start_matches("sha256:");
-    let kept = part(hex)?;
+    let hex = part_named(of);
+    let kept = part(&hex)?;
     if kept.is_dir() {
         return Ok(());
     }
@@ -492,9 +500,9 @@ fn writable(files: &Path) -> Result<(), String> {
 }
 
 /// How an archive of a whole Linux is unpacked into the folder a command stands in.
-const UNPACK: [&str; 6] = ["tar", "-x", "--no-same-owner", "-p", "--exclude=dev/*", "--exclude=./dev/*"];
+const UNPACK: [&str; 7] = ["tar", "-x", "--no-same-owner", "-p", "--exclude=dev/*", "--exclude=./dev/*", "--exclude=/dev/*"];
 
-/// The same, where the two patterns are of the archive's top alone: GNU's `tar` holds them against every folder unless
+/// The same, where the patterns are of the archive's top alone: GNU's `tar` holds them against every folder unless
 /// it is told so, and another one does not know the word.
 fn unpack() -> Vec<&'static str> {
     static GNU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -531,7 +539,7 @@ pub fn all() -> Result<Vec<Image>, String> {
 pub fn drop(name: &str) -> Result<(), String> {
     found(name)?;
     let Some(_alone) = locked("images", true)? else {
-        return Err("a box is being put up on an image at this moment, so none was removed; try again once it is up".into());
+        return Err("a box is being put up on an image or an image is written out at this moment, so none was removed; try again after it".into());
     };
     let boxes = crate::boxes::all()?.into_iter().filter(|b| b.made.image.as_deref() == Some(name)).map(|b| b.name);
     let images = all()?.into_iter().filter(|image| image.over.as_deref() == Some(name)).map(|image| image.name);

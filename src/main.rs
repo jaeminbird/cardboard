@@ -288,7 +288,7 @@ fn images(words: &[String]) -> Result<i32, String> {
             if !image::home(name)?.is_empty() {
                 eprintln!("what {name} has of a box's home folder is not in the archive");
             }
-            if to != "-" {
+            if Path::new(to).is_file() {
                 say(&format!("saved: {name}, to {to}"));
             }
         }
@@ -730,18 +730,6 @@ fn enter(words: &[String], passing: bool) -> Result<boxes::Ended, String> {
     boxes::run(&name, &room, command)
 }
 
-/// Words as they would be typed again in a shell, and as they can be printed: anything but letters, digits and a
-/// few signs between quotes, and nothing in them that moves a terminal.
-fn as_typed(words: &[String]) -> String {
-    let plain =
-        |word: &String| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
-    let typed = |word: &String| match plain(word) {
-        true => word.clone(),
-        false => format!("'{}'", word.replace('\'', "'\\''")),
-    };
-    cardboard::record::safe(&words.iter().map(typed).collect::<Vec<_>>().join(" "))
-}
-
 /// Whether a box can be entered with these options and nothing besides: what an answer gives a box for good is held
 /// against this before it is kept.
 fn fits(enters: &[String]) -> Result<(), String> {
@@ -758,12 +746,12 @@ fn with(words: &[String]) -> Result<i32, String> {
     if options.is_empty() {
         match boxes::enters(name)?.as_slice() {
             [] => say(&format!("{name} is entered with nothing but what each command is given")),
-            kept => say(&format!("{name} is entered with: {}", as_typed(kept))),
+            kept => say(&format!("{name} is entered with: {}", cardboard::record::as_typed(kept))),
         }
         return Ok(0);
     }
     boxes::enter_with(name, &kept(options, how)?)?;
-    say(&format!("{name} is entered with: {}", as_typed(&boxes::enters(name)?)));
+    say(&format!("{name} is entered with: {}", cardboard::record::as_typed(&boxes::enters(name)?)));
     Ok(0)
 }
 
@@ -931,7 +919,7 @@ fn run(words: &[String]) -> Result<i32, String> {
                 let with = if b.made.enters.is_empty() {
                     String::new()
                 } else {
-                    format!(", entered with {}", as_typed(&b.made.enters))
+                    format!(", entered with {}", cardboard::record::as_typed(&b.made.enters))
                 };
                 let work =
                     b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));

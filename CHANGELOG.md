@@ -210,11 +210,14 @@ has been a repository of its own since 2026-12-28.
   were taken off, as this user's own habit for new files has it. What an image would have run as its owner does not.
 - A box whose older marks were laid together could list a file that was not there: something that had been deleted, in
   a folder of which nothing lay below.
-- `cardboard changed`, `diff` and `take` say which folder of the box's work can't be read, where the box closed one, and
-  what opens it. What was in it was left out without a word.
+- `cardboard changed`, `diff` and `take` say that something of the box's work can't be read, where the box closed it, and
+  what opens it. What was in such a folder was left out without a word.
+- What a box deleted from your folder stays deleted when its marks are laid together while your folder does not have the
+  folder it was in, as on another branch.
 - An image has what lies in its folders called `dev`, other than the one at its top. All of it was left out when an
-  image was fetched or taken in from an archive. An image that is here already is fetched again with `image drop` and
-  `image pull`.
+  image was fetched or taken in from an archive. An image that is here already stays as it is, and so
+  does every box on it: `image pull NAME --as ANOTHER` fetches it anew, and one from an archive is taken in again under
+  another name.
 - `cardboard diff` writes a patch as git does: with files that hold nothing, with links, and with whether a file may be
   run. A folder that had become a file could not be patched where an empty file was in it.
 - `cardboard take` from a box held by Landlock takes a folder out that the box replaced by a file or a link: it was

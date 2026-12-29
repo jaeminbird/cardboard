@@ -311,6 +311,18 @@ pub fn told(kept: &str) -> String {
     safe(&format!("{at}  {said}"))
 }
 
+/// Words as they would be typed again in a shell, and as they can be printed: anything but letters, digits and a
+/// few signs between quotes, and nothing in them that moves a terminal.
+pub fn as_typed(words: &[String]) -> String {
+    let plain =
+        |word: &String| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    let typed = |word: &String| match plain(word) {
+        true => word.clone(),
+        false => format!("'{}'", word.replace('\'', "'\\''")),
+    };
+    safe(&words.iter().map(typed).collect::<Vec<_>>().join(" "))
+}
+
 /// A text with nothing in it that a terminal acts on.
 pub fn safe(text: &str) -> String {
     let turns =

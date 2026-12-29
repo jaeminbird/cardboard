@@ -65,11 +65,11 @@ pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>
     }
     let dir = &found.dir.clone();
     let (system, work, home) = (dir.join("system/top"), dir.join("files"), dir.join("home"));
-    without_the_sandboxes_own(&system, &found.made);
-    without_the_place_of_the_work(&home, [Some(found.made.work()), found.made.start().as_deref()]);
     for top in [&system, &work, &home] {
         opened(top)?;
     }
+    without_the_sandboxes_own(&system, &found.made);
+    without_the_place_of_the_work(&home, [Some(found.made.work()), found.made.start().as_deref()]);
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
     let (has_system, has_work, has_home) = (holds(&system), holds(&work), holds(&home));
     if !has_system && !has_work && !has_home {

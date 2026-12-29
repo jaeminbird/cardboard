@@ -41,6 +41,25 @@ fn starts_anew(at: &Path) -> io::Result<()> {
     }
 }
 
+/// Whether a folder of a layer was there below the layer before the box changed something in it: the kernel notes that
+/// on what it copies up, and not on a folder that the box made.
+fn was_below(at: &Path) -> bool {
+    // SAFETY: two strings that end in a zero, and nothing to write to.
+    named(at).is_ok_and(|at| unsafe {
+        libc::lgetxattr(at.as_ptr(), c"user.overlay.origin".as_ptr(), std::ptr::null_mut(), 0) >= 0
+    })
+}
+
+/// Notes that on a folder as the kernel does where it can't say which folder it was.
+fn note_was_below(at: &Path) -> io::Result<()> {
+    let at = named(at)?;
+    // SAFETY: two strings that end in a zero, and no value.
+    match unsafe { libc::lsetxattr(at.as_ptr(), c"user.overlay.origin".as_ptr(), std::ptr::null(), 0, 0) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 /// Gives a file, a link or a folder the time it was last changed at, as its layer had it: a build decides by it
 /// what is to be built again.
 fn changed_at(at: &Path, is: &fs::Metadata) -> io::Result<()> {
@@ -54,9 +73,8 @@ fn changed_at(at: &Path, is: &fs::Metadata) -> io::Result<()> {
     }
 }
 
-/// Lays what one layer holds in a folder over what `into` holds there so far from the layers below it.
-///
-/// Notes in `from_below` each deletion of something that no layer so far had: it lay in what is below them all.
+/// Lays what one layer holds in a folder over what `into` holds there so far from the layers below it, and notes in
+/// `from_below` each folder that lay below them all: the kernel says so of it, or a deletion in it hides nothing else.
 fn over(layer: &Path, into: &Path, from_below: &mut BTreeSet<PathBuf>) -> io::Result<()> {
     let mut entries: Vec<fs::DirEntry> = fs::read_dir(layer)?.collect::<io::Result<_>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
@@ -64,7 +82,7 @@ fn over(layer: &Path, into: &Path, from_below: &mut BTreeSet<PathBuf>) -> io::Re
         let (from, to) = (entry.path(), into.join(entry.file_name()));
         let (is, there) = (from.symlink_metadata()?, to.symlink_metadata().ok());
         if is.is_dir() {
-            let anew = opened(&from, &is, || Ok(crate::boxes::made_anew(&from)))?;
+            let (anew, below) = opened(&from, &is, || Ok((crate::boxes::made_anew(&from), was_below(&from))))?;
             let over_other = there.as_ref().is_some_and(|there| !there.is_dir());
             if let Some(there) = there.as_ref().filter(|_| anew || over_other) {
                 clear(&to, there)?;
@@ -75,6 +93,9 @@ fn over(layer: &Path, into: &Path, from_below: &mut BTreeSet<PathBuf>) -> io::Re
             fs::set_permissions(&to, fs::Permissions::from_mode(0o700))?;
             if anew || over_other {
                 starts_anew(&to)?;
+                from_below.retain(|folder| !folder.starts_with(&to));
+            } else if there.is_none() && below {
+                from_below.insert(to.clone());
             }
             opened(&from, &is, || over(&from, &to, from_below))?;
             fs::set_permissions(&to, fs::Permissions::from_mode(is.permissions().mode() & 0o7777))?;
@@ -87,7 +108,7 @@ fn over(layer: &Path, into: &Path, from_below: &mut BTreeSet<PathBuf>) -> io::Re
         let kind = is.file_type();
         if deleted(&is) {
             if there.is_none() {
-                from_below.insert(to.clone());
+                from_below.insert(into.to_path_buf());
             }
             let to = named(&to)?;
             // SAFETY: a string that ends in a zero.
@@ -133,25 +154,28 @@ fn opened<T>(at: &Path, is: &fs::Metadata, read: impl FnOnce() -> io::Result<T>)
 }
 
 /// Takes out of a layer each note of something deleted that hides nothing, since the kernel lists such a note as a file
-/// that is then not there: in a folder that starts anew, and in one that `below` does not have, unless what was deleted
-/// lay below once. A folder of the user's may have it again tomorrow, and it is to stay deleted then.
+/// that is then not there: in a folder that starts anew, and in one that never lay below. One that did and is not there
+/// now is in a folder of the user's, who may have it again tomorrow, and what was deleted is to stay deleted then.
 fn hides_nothing(
     into: &Path,
-    path: &Path,
+    folder: &Path,
     below: Option<&Stack>,
     anew: bool,
     from_below: &BTreeSet<PathBuf>,
 ) -> io::Result<()> {
-    for entry in fs::read_dir(into.join(path))?.collect::<io::Result<Vec<_>>>()? {
-        let (at, path, is) = (entry.path(), path.join(entry.file_name()), entry.path().symlink_metadata()?);
+    for entry in fs::read_dir(into.join(folder))?.collect::<io::Result<Vec<_>>>()? {
+        let (at, path, is) = (entry.path(), folder.join(entry.file_name()), entry.path().symlink_metadata()?);
         if is.is_dir() {
             fs::set_permissions(&at, fs::Permissions::from_mode(0o700))?;
             let there = |below: &&Stack| below.find(&path).is_some_and(|(_, is)| is.is_dir());
             let anew = anew || crate::boxes::made_anew(&at);
+            if !anew && from_below.contains(&at) {
+                note_was_below(&at)?;
+            }
             hides_nothing(into, &path, below.filter(there), anew, from_below)?;
             fs::set_permissions(&at, fs::Permissions::from_mode(is.permissions().mode() & 0o7777))?;
             changed_at(&at, &is)?;
-        } else if deleted(&is) && (anew || (below.is_none() && !from_below.contains(&at))) {
+        } else if deleted(&is) && (anew || (below.is_none() && !from_below.contains(&into.join(folder)))) {
             fs::remove_file(&at)?;
         }
     }
@@ -188,16 +212,25 @@ mod tests {
         for file in [folder.join("d/x"), folder.join("anew/x"), one.join("new/x"), one.join("anew/x")] {
             fs::write(file, "x").unwrap();
         }
-        fs::create_dir_all(two.join("away")).unwrap();
-        for gone in ["new/x", "anew/x", "d/x", "d/of another day", "away/x"] {
+        for place in [one.join("left"), two.join("left"), two.join("away")] {
+            fs::create_dir_all(place).unwrap();
+        }
+        note_was_below(&one.join("left")).unwrap();
+        fs::write(one.join("left/x"), "changed before it was deleted").unwrap();
+        for gone in ["new/x", "anew/x", "d/x", "d/of another day", "away/x", "left/x"] {
             let gone = named(&two.join(gone)).unwrap();
             // SAFETY: a string that ends in a zero.
             assert_eq!(unsafe { libc::mknod(gone.as_ptr(), libc::S_IFCHR, 0) }, 0);
         }
         lay(&[one, two.clone()], &[folder], &whole).unwrap();
-        let places = ["new", "new/x", "anew", "anew/x", "d/x", "d/of another day", "away/x"];
+        let places = ["new", "new/x", "anew", "anew/x", "d/x", "d/of another day", "away/x", "left/x"];
         let there = places.map(|path| whole.join(path).symlink_metadata().is_ok());
-        assert_eq!(there, [true, false, true, false, true, true, true], "the last lay in a folder that is away today");
+        assert_eq!(there, [true, false, true, false, true, true, true, true], "the last two folders are away today");
+        let again = dir.join("again");
+        fs::create_dir(&again).unwrap();
+        lay(std::slice::from_ref(&whole), &[], &again).unwrap();
+        let there = ["new/x", "away/x", "left/x"].map(|path| again.join(path).symlink_metadata().is_ok());
+        assert_eq!(there, [false, true, true], "laid together a second time");
         fs::set_permissions(two.join("anew"), fs::Permissions::from_mode(0o000)).unwrap();
         starts_anew(&two.join("new")).unwrap();
         fs::set_permissions(two.join("new"), fs::Permissions::from_mode(0o300)).unwrap();

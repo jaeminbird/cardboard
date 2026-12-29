@@ -309,9 +309,9 @@ fn sum(file: &Path) -> Option<String> {
 /// Every path below a folder with what lies there, a folder before what it holds, in the order of their names.
 fn below(root: &Path, path: &Path, all: &mut Vec<(PathBuf, fs::Metadata)>) -> Result<(), String> {
     let folder = root.join(path);
-    let cant = |at: &Path, e: std::io::Error| {
-        let at = at.display();
-        format!("{at} can't be read ({e}), so what the box changed can't be told: `chmod -R u+rwX {at}` and ask again")
+    let cant = |at: &Path, e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => open_it(root, at),
+        _ => format!("{} can't be read ({e}), so what the box changed can't be told", at.display()),
     };
     let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let which = |at: &Path| at.symlink_metadata().map(|is| (is.is_dir(), is.ino()));
@@ -599,6 +599,9 @@ pub fn patch(
         aside(format!("{safe} is or was neither a file nor a link, which a patch does not carry"));
         return Ok(());
     }
+    if let (Side::File(..), Some(after)) = (&now, &change.after) {
+        fs::File::open(after).map_err(|e| unread(after, &change.path, e))?;
+    }
     let of_two_kinds = matches!((&was, &now), (Side::File(..), Side::Link(_)) | (Side::Link(_), Side::File(..)));
     let entries = match of_two_kinds {
         true => vec![entry(&shown, &was, &Side::Nothing, plain)?, entry(&shown, &Side::Nothing, &now, plain)?],
@@ -705,10 +708,10 @@ fn entry(shown: &str, was: &Side, now: &Side, plain: bool) -> Result<Option<Entr
     Ok(Some(Entry { head: format!("diff --git {} {}\n{kinds}{index}", name("a"), name("b")), lines }))
 }
 
-/// A folder at or below one of these that can't be read, where there is one: what a box wrote there would be left out
-/// without a word.
-pub fn closed(layers: &[PathBuf]) -> Option<PathBuf> {
-    fn walk(at: &Path) -> Option<PathBuf> {
+/// The first folder at or below one of these that can't be read, or with `files` the first file too, after which of
+/// them it is in: what a box wrote there would be left out without a word.
+pub fn closed(layers: &[PathBuf], files: bool) -> Option<(PathBuf, PathBuf)> {
+    fn walk(at: &Path, files: bool) -> Option<PathBuf> {
         let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
         let entries = match fs::read_dir(at) {
             Ok(entries) => entries,
@@ -716,25 +719,40 @@ pub fn closed(layers: &[PathBuf]) -> Option<PathBuf> {
             Err(_) => return Some(at.to_path_buf()),
         };
         for entry in entries.flatten() {
-            match entry.path().symlink_metadata() {
-                Ok(is) if is.is_dir() => {
-                    if let Some(closed) = walk(&entry.path()) {
-                        return Some(closed);
-                    }
-                }
-                Err(e) if !gone(&e) => return Some(at.to_path_buf()),
-                _ => {}
+            let within = match entry.path().symlink_metadata() {
+                Ok(is) if is.is_dir() => walk(&entry.path(), files),
+                Ok(is) if files && is.is_file() && is.mode() & 0o400 == 0 => Some(entry.path()),
+                Err(e) if !gone(&e) => Some(at.to_path_buf()),
+                _ => None,
+            };
+            if within.is_some() {
+                return within;
             }
         }
         None
     }
-    layers.iter().find_map(|layer| walk(layer))
+    layers.iter().find_map(|layer| walk(layer, files).map(|at| (layer.clone(), at)))
 }
 
-/// What to do about something of a box's that can't be read out here, where it is this user's own.
-pub fn open_it(at: &Path) -> String {
-    let at = at.display();
-    format!("{at} can't be read, which is where the box's own is kept: `chmod -R u+rwX '{at}'` and ask again")
+/// What to do about something in one of cardboard's own folders that can't be read out here. The command names that
+/// folder alone: the name of what lies in it is the box's to choose, and is shown last and between quotes.
+pub fn open_it(top: &Path, at: &Path) -> String {
+    let typed = |path: &Path| crate::record::as_typed(&[path.display().to_string()]);
+    format!(
+        "a file or a folder can't be read: write `chmod -R u+rX {}`, which opens all of that folder to you for good, and \
+         ask again. It is {}",
+        typed(top),
+        typed(at)
+    )
+}
+
+/// What went wrong with reading the file at a path of a tree: that it is closed, or something else.
+fn unread(after: &Path, path: &Path, e: std::io::Error) -> String {
+    let top = after.ancestors().nth(path.components().count()).unwrap_or(after);
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => open_it(top, after),
+        _ => format!("{}: {e}", after.display()),
+    }
 }
 
 /// Where a change is written to in a folder: the path in it, once every folder on the way is there and is a real
@@ -955,7 +973,7 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
         if is.file_type().is_symlink() {
             std::os::unix::fs::symlink(fs::read_link(after).map_err(during)?, &new).map_err(during)?;
         } else {
-            fs::File::open(after).map_err(|_| open_it(after))?;
+            fs::File::open(after).map_err(|e| unread(after, &change.path, e))?;
             fs::copy(after, &new).map_err(during)?;
         }
         laid.insert(n, new);
@@ -1243,7 +1261,7 @@ mod tests {
         if !fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0) {
             fs::set_permissions(copy.join("src"), fs::Permissions::from_mode(0o000)).unwrap();
             let said = super::apart(&was, Some(&folder), &copy).unwrap_err();
-            assert!(said.contains("can't be read") && said.contains("chmod -R u+rwX"), "{said}");
+            assert!(said.contains("can't be read") && said.contains("chmod -R u+rX "), "{said}");
             fs::set_permissions(copy.join("src"), fs::Permissions::from_mode(0o755)).unwrap();
         }
         assert_eq!(short(&apart(&[], None)).len(), 9);

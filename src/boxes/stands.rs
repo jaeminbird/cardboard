@@ -187,6 +187,7 @@ pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
         return Err(format!("{} is not there, and the box stands on it", away.display()));
     }
     let laid = (|| {
+        let _alone = layers_read(true)?;
         for (part, below) in [("system", &system), ("work", &work), ("home", &home)] {
             let mut parts = vec![];
             for id in &ids {

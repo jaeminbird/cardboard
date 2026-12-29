@@ -641,17 +641,27 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
 
     // What the box closed to reading, a folder, a file or all of its work, is not left out without a word and is not
     // lost: what to do is said, and does it.
-    for (n, closes) in
-        ["mkdir out; echo x > out/f; chmod 000 out", "echo x > f; chmod 000 f", "echo x > g; chmod 000 ."].iter().enumerate()
-    {
+    // The box chooses the names, and none of them is in the command that a person is told to write.
+    let named = "a'; touch taken-in; echo '`";
+    let hostile = r#"n="a'; touch taken-in; echo '\`"; mkdir "$n"; echo x > "$n/f"; chmod 000 "$n""#;
+    let closing = [
+        ("mkdir out; echo x > out/f; chmod 000 out", "out/f".to_string()),
+        ("echo x > f; chmod 000 f", "f".into()),
+        ("echo x > g; chmod 444 g; chmod 000 .", "g".into()),
+        (hostile, format!("{named}/f")),
+    ];
+    for (closes, file) in closing {
         let o = run(&["--take", "--of", folder, "--", "sh", "-c", closes]);
         let said = err(&o);
         assert!(o.status.code() == Some(125) && said.contains("can't be read"), "{closes}: {:?} {said}", o.status);
         let kept = said.split("`cardboard take ").nth(1).unwrap().split('`').next().unwrap().to_string();
         let opens = said.split("`chmod").nth(1).unwrap().split('`').next().unwrap();
+        assert!(!opens.contains("taken-in") && opens.starts_with(" -R u+rX /"), "{opens}");
         assert!(Command::new("sh").args(["-c", &format!("chmod{opens}")]).status().unwrap().success());
         assert!(cardboard(&dir, &["take", &kept]).status.success(), "{closes}");
-        assert_eq!(fs::read_to_string(repo.join(["out/f", "f", "g"][n])).unwrap(), "x\n");
+        assert_eq!(fs::read_to_string(repo.join(&file)).unwrap(), "x\n");
+        let mode = std::os::unix::fs::PermissionsExt::mode(&repo.join(&file).metadata().unwrap().permissions());
+        assert!(file != "g" || mode & 0o777 == 0o444, "a file that may only be read is taken as one: {mode:o}");
         assert!(cardboard(&dir, &["drop", &kept]).status.success());
     }
     // A box that closed all of its work is marked all the same.

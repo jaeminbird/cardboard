@@ -5,15 +5,21 @@ use super::*;
 /// Copies what a folder holds into another that is there: files with their modes and the times they were written,
 /// links as the links they are, folders, and pipes.
 pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
+    copied_of(from, from, to)
+}
+
+/// The same for a folder at or below `top`, which is the one that is named where something in it can't be read.
+fn copied_of(top: &Path, from: &Path, to: &Path) -> Result<(), String> {
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
-    let entries = fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    let entries = fs::read_dir(from).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => crate::changed::open_it(top, from),
+        _ => format!("{}: {e}", from.display()),
+    })?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
         let (was, at) = (entry.path(), to.join(entry.file_name()));
         let said = |e: std::io::Error| match e.kind() {
-            std::io::ErrorKind::PermissionDenied => {
-                format!("{} can't be read ({e}): `chmod -R u+rwX {}` and ask again", was.display(), from.display())
-            }
+            std::io::ErrorKind::PermissionDenied => crate::changed::open_it(top, &was),
             _ => format!("{}: {e}", was.display()),
         };
         let is = was.symlink_metadata().map_err(said)?;
@@ -22,7 +28,7 @@ pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
         match is.file_type() {
             kind if kind.is_dir() => {
                 fs::create_dir(&at).map_err(said)?;
-                copied(&was, &at)?;
+                copied_of(top, &was, &at)?;
                 fs::set_permissions(&at, mode).map_err(said)?;
                 fs::File::open(&at).and_then(|folder| folder.set_times(written)).map_err(said)?;
             }
