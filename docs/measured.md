@@ -184,8 +184,8 @@ for its checksum. Taken again when a command got a warden over it, which is what
   reading a tree of 3,513 files 0.04, 0.05 and 0.04 s in a box and 0.04 s in every round with none. A box in
   namespaces does not start in such a container. Firejail, Docker and Podman were not tried in one, so this
   stands beside no sandbox alone.
-- Not measured: a folder of a size that takes long to copy, a file system that shares what two files hold, and
-  any of it on a hosted runner or on ARM64.
+- Not measured: a file system that shares what two files hold, and any of it on a hosted runner or on ARM64. A
+  large folder is in the table of earlier rounds below: 2.26 to 2.66 s to put a box up on 1.5 GB.
 
 ## Boxes, measured as cardboard: earlier rounds
 
@@ -239,7 +239,8 @@ entries:
 | A command in a box that lies over 21 marks | 0.041 s |
 | Going back to the first mark | 0.003 s |
 | Two boxes taken apart | 0.032 s |
-| A box put up on a frozen copy of a folder of 1.2 GB in 40,241 files, on ext4, where it is a whole copy: three rounds on another day, with the files in memory already and a build that is not optimised | 0.94 s, 0.95 s, 1.24 s |
+| A box put up on a frozen copy of a folder of 1.5 GB in 47,440 files, on ext4, where it is a whole copy: three rounds on 2026-12-28 on the development machine, with the files in memory already, the copy made by cardboard itself | 1.12 s, 1.24 s, 1.25 s; with a build that is not optimised 1.57 s, 1.32 s, 1.31 s. Made by `cp`, as it was until that day, a folder of 1.2 GB in 40,241 files had taken 0.94 s, 0.95 s, 1.24 s with a build that is not optimised |
+| A box held by Landlock put up on the same folder, which copies it and reads every file once more for its checksum: three rounds, the same day and machine | 2.26 s, 2.28 s, 2.66 s; with a build that is not optimised 2.75 s, 2.77 s, 2.66 s |
 | The same box put up on the folder itself, that day | 0.003 s |
 
 Laying marks together, on the same machine (one round, a build that is not optimised, ext4, the store under a

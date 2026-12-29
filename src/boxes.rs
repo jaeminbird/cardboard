@@ -511,14 +511,8 @@ pub fn make(
             let (new, making) = being_made(&id)?;
             let into = new.join("work");
             fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
-            // `/.` so that the folder's entries land in the copy, hidden ones too.
-            let mut c = std::process::Command::new("cp");
-            c.args(["-a", "--reflink=auto", "--"]).arg(folder.join(".")).arg(&into);
-            let copied = c.output().map_err(|e| format!("cp: {e}")).and_then(|o| match o.status.success() {
-                true => Ok(()),
-                false => Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("cp failed").to_string()),
-            });
-            if let Err(why) = copied {
+            // By this program and not by `cp`, whose options for it are GNU's and not everybody's.
+            if let Err(why) = copied(folder, &into) {
                 store::remove(&new);
                 return Err(format!("--frozen: {} could not be copied: {why}", folder.display()));
             }
