@@ -316,20 +316,26 @@ impl Rules {
         }
         let path = target.split('?').next().unwrap_or_default();
         let lower = path.to_ascii_lowercase();
-        let two_ways =
-            ["..", "\\", "#", "%2e", "%2f", "%5c", "%25", "%0", "%1", "%7f"].iter().any(|odd| lower.contains(odd));
+        let odd =
+            ["\\", "#", "%2e", "%5c", "%25", "%0", "%1", "%7f", "%u", "%c0", "%c1"].iter().any(|odd| lower.contains(odd));
+        let readings = [path.to_string(), path.replace("%2f", "/").replace("%2F", "/")];
+        let dots = |reading: &String| reading.split('/').any(|part| matches!(part.split(';').next(), Some("." | "..")));
+        let two_ways = odd || readings.iter().any(dots);
         if !path.starts_with('/') || two_ways || !path.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(bad(
                 "the request's path could mean another path than the one it is written as, so it is held against no rule and not passed on",
             ));
         }
-        let fitting = |rule: &&Rule| {
-            rule.host == host
-                && rule.port == port
-                && (rule.methods.is_empty() || rule.methods.iter().any(|m| m == method))
-                && fits(rule.path.as_bytes(), path.as_bytes())
+        let all = self.all();
+        let fitting = |reading: &String| {
+            all.iter().any(|rule| {
+                rule.host == host
+                    && rule.port == port
+                    && (rule.methods.is_empty() || rule.methods.iter().any(|m| m == method))
+                    && fits(rule.path.as_bytes(), reading.as_bytes())
+            })
         };
-        if self.all().iter().any(|rule| fitting(&rule)) {
+        if readings.iter().all(fitting) {
             return Ok(());
         }
         let asked = format!("{method} {}{path}", place(host, port));
@@ -442,6 +448,22 @@ fn changed(text: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The lines that say how long a request is and whom it is for: nothing else may name them or be taken for them.
+const SAYS_HOW: [&str; 3] = ["content-length", "transfer-encoding", "host"];
+
+/// The name of a line as servers know it that do not tell a dash from an underscore.
+fn known_as(name: &str) -> String {
+    name.to_ascii_lowercase().replace('_', "-")
+}
+
+/// Whether a line after the last piece of a body is one that may stand there: a name and a value, and no name by which
+/// a server that adds such lines to the first ones would take the request for another.
+fn may_come_last(line: &[u8]) -> bool {
+    let Some(colon) = line.iter().position(|b| *b == b':') else { return false };
+    let name = known_as(&String::from_utf8_lossy(&line[..colon]));
+    a_name(&line[..colon]) && !SAYS_HOW.contains(&name.as_str()) && !MEANS_ANOTHER.contains(&name.as_str())
+}
+
 /// The lines by which some servers take a request for one with another method, or for another path.
 const MEANS_ANOTHER: [&str; 6] =
     ["x-http-method-override", "x-http-method", "x-method-override", "x-original-url", "x-original-uri", "x-rewrite-url"];
@@ -510,7 +532,13 @@ fn first_lines(
             }
             "host" => hosts.push(said.to_ascii_lowercase()),
             "upgrade" => another = true,
-            says if ruled && MEANS_ANOTHER.contains(&says) => {
+            "connection" if said.split(',').any(|named| SAYS_HOW.contains(&known_as(named.trim()).as_str())) => {
+                return Err(bad("the request asks for a line to be left out that says how it is to be read"));
+            }
+            says if says.contains('_') && SAYS_HOW.contains(&known_as(says).as_str()) => {
+                return Err(bad("a line of the request has a name that some servers take for another"));
+            }
+            says if ruled && MEANS_ANOTHER.contains(&known_as(says).as_str()) => {
                 let why = format!(
                     "the request has a line, {says}, by which some servers take it for another request than the one it \
                      is written as: to a host whose requests are under rules it is not passed on"
@@ -541,7 +569,6 @@ fn first_lines(
     out.extend_from_slice(b"\r\n");
     let names = [host.to_string(), format!("{host}:{port}"), format!("[{host}]"), format!("[{host}]:{port}")];
     let for_this_host = match &hosts[..] {
-        [] => version == b"HTTP/1.0",
         [one] => names.contains(one),
         _ => false,
     };
@@ -593,6 +620,8 @@ enum At {
 pub(super) struct Requests {
     at: At,
     held: Vec<u8>,
+    /// How much of what is held was looked through already for the end that is waited for.
+    looked: usize,
 }
 
 /// No longer than this may the first lines of a request be, and half as long a single line between pieces.
@@ -600,7 +629,7 @@ const MOST: usize = 64 << 10;
 
 impl Requests {
     pub(super) fn new() -> Requests {
-        Requests { at: At::FirstLines, held: vec![] }
+        Requests { at: At::FirstLines, held: vec![], looked: 0 }
     }
 
     /// Whether the copy has sent a whole number of requests so far, with nothing begun.
@@ -612,7 +641,11 @@ impl Requests {
     fn take(&mut self, more: &[u8], out: &mut Vec<u8>, first: &mut dyn FnMut(&[u8]) -> Sent) -> Result<(), Refused> {
         self.held.extend_from_slice(more);
         let mut at = 0;
-        let line = |held: &[u8], from: usize| held[from..].windows(2).position(|w| w == b"\r\n").map(|end| from + end + 2);
+        let mut looked = std::mem::take(&mut self.looked);
+        let end_of = |held: &[u8], at: usize, looked: usize, end: &[u8]| {
+            let from = at.max((at + looked).saturating_sub(end.len() - 1));
+            held[from..].windows(end.len()).position(|w| w == end).map(|found| from + found + end.len())
+        };
         loop {
             let rest = self.held.len() - at;
             match self.at {
@@ -622,13 +655,14 @@ impl Requests {
                     break;
                 }
                 At::FirstLines => {
-                    let Some(end) = self.held[at..].windows(4).position(|w| w == b"\r\n\r\n").map(|e| at + e + 4) else {
+                    let Some(end) = end_of(&self.held, at, std::mem::take(&mut looked), b"\r\n\r\n") else {
                         if rest > MOST {
                             return Err(refused(
                                 "431 Request Header Fields Too Large",
                                 "the request's first lines are longer than is read here".into(),
                             ));
                         }
+                        self.looked = rest;
                         break;
                     };
                     let (lines, next) = first(&self.held[at..end])?;
@@ -668,10 +702,11 @@ impl Requests {
                     self.at = At::Piece;
                 }
                 At::Piece | At::Last => {
-                    let Some(end) = line(&self.held, at) else {
+                    let Some(end) = end_of(&self.held, at, std::mem::take(&mut looked), b"\r\n") else {
                         if rest > MOST / 2 {
                             return Err(bad("a line between the pieces of the request's body is longer than is read here"));
                         }
+                        self.looked = rest;
                         break;
                     };
                     let text = &self.held[at..end - 2];
@@ -683,6 +718,8 @@ impl Requests {
                     if self.at == At::Last {
                         if text.is_empty() {
                             self.at = At::FirstLines;
+                        } else if !may_come_last(text) {
+                            return Err(bad("a line after the request's body is one that may not stand there"));
                         }
                         continue;
                     }
@@ -1361,6 +1398,9 @@ mod tests {
             ("GET", "/repos/me/"),
             ("POST", "/gists"),
             ("GET", "/gists?since=1"),
+            ("GET", "/repos/me/app/compare/main...branch"),
+            ("GET", "/repos/me/@types%2fnode"),
+            ("GET", "/repos/me/a%2Fb/c"),
         ] {
             assert_eq!(held("api.example.com", 443, method, target), Ok(()), "{method} {target}");
         }
@@ -1371,6 +1411,7 @@ mod tests {
             ("GET", "/repos/me"),
             ("POST", "/gists/1"),
             ("GET", "/"),
+            ("GET", "/repos%2fme%2fapp"),
         ] {
             assert_eq!(held("api.example.com", 443, method, target), Err("403 Forbidden"), "{method} {target}");
         }
@@ -1383,6 +1424,11 @@ mod tests {
             "/repos/me/%252e%252e/other",
             "/repos/me#/other",
             "/repos/me/%00/other",
+            "/repos/me/./other",
+            "/repos/me/..;a=b/other",
+            "/repos/me/..%2fother",
+            "/repos/me/%u002e%u002e/other",
+            "/repos/me/%c0%ae/other",
             "/repos/me/\u{a0}other",
             "http://other.example.com/repos/me/app",
             "*",
@@ -1420,6 +1466,7 @@ mod tests {
         };
         assert_eq!(other("api.example.com", "X-HTTP-Method-Override"), Some("403 Forbidden"));
         assert_eq!(other("api.example.com", "x-original-url"), Some("403 Forbidden"));
+        assert_eq!(other("api.example.com", "X_HTTP_Method_Override"), Some("403 Forbidden"));
         assert_eq!(other("elsewhere.example.com", "X-HTTP-Method-Override"), None);
         let written = |rule: &str| rules(&[rule]).unwrap().written().join(" ");
         assert_eq!(written("GET [2001:db8::1]:8443/x"), "GET [2001:db8::1]:8443/x");
@@ -1495,6 +1542,9 @@ mod tests {
             (format!("POST / HTTP/1.1\r\n{host}Transfer-Encoding: \u{a0}chunked\r\n\r\n"), "400 Bad Request"),
             (format!("POST / HTTP/1.0\r\n{host}Transfer-Encoding: chunked\r\n\r\n"), "400 Bad Request"),
             (format!("GET / HTTP/1.1\r\n{host}X-A: \u{0}\r\n\r\n"), "400 Bad Request"),
+            (format!("POST / HTTP/1.1\r\n{host}Content_Length: 5\r\n\r\n"), "400 Bad Request"),
+            (format!("POST / HTTP/1.1\r\n{host}Connection: close, Content-Length\r\n\r\n"), "400 Bad Request"),
+            ("GET / HTTP/1.0\r\n\r\n".to_string(), "421 Misdirected Request"),
             (format!("GET / HTTP/2\r\n{host}\r\n"), "400 Bad Request"),
             (format!("CONNECT other.example.com:443 HTTP/1.1\r\n{host}\r\n"), "400 Bad Request"),
         ] {
@@ -1533,7 +1583,16 @@ mod tests {
         let long = vec![b'a'; MOST + 2];
         let mut first = |raw: &[u8]| first_lines(raw, "api.example.com", 443, &keys, &Rules::default(), &mut |_| {});
         assert_eq!(requests.take(&long, &mut vec![], &mut first).unwrap_err().status, "431 Request Header Fields Too Large");
-        for body in ["zz\r\n", "+5\r\n", "5 \r\n", "5;a\nb\r\n", "5\r\nhelloab", "0\r\nX-After: 1\n\nGET /d HTTP/1.1\r\n"] {
+        for body in [
+            "zz\r\n",
+            "+5\r\n",
+            "5 \r\n",
+            "5;a\nb\r\n",
+            "5\r\nhelloab",
+            "0\r\nX-After: 1\n\nGET /d HTTP/1.1\r\n",
+            "0\r\nX-HTTP-Method-Override: DELETE\r\n",
+            "0\r\nno name\r\n",
+        ] {
             let mut requests = Requests::new();
             let odd = format!("POST / HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\n\r\n{body}");
             let said = requests.take(odd.as_bytes(), &mut vec![], &mut first).map_err(|refused| refused.status);

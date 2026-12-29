@@ -254,10 +254,54 @@ pub fn record(name: &str) -> Result<Vec<String>, String> {
     Ok(record::kept(&found(name)?.dir))
 }
 
-/// The names of the boxes that begin with these letters.
-pub fn beginning(letters: &str) -> Vec<String> {
-    let boxes = store::home().map(|home| store::folders(&home.join("boxes"))).unwrap_or_default();
-    boxes.into_iter().filter(|name| name.starts_with(letters)).collect()
+/// The number of the process a box was put up for that is gone with it, by its name: `run-` for one command and
+/// `installing-` for an agent's image, then when, in thousandths of a second, then the number.
+pub fn passing(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("run-").or(name.strip_prefix("installing-"))?;
+    let (when, pid) = rest.split_once('-')?;
+    let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+    (when.len() >= 13 && digits(when) && digits(pid)).then(|| pid.parse().ok())?
+}
+
+/// Refuses a name that such boxes have, for a box that is to stay.
+pub fn stays(name: &str) -> Result<(), String> {
+    match passing(name) {
+        None => Ok(()),
+        Some(_) => Err(format!("`{name}` is how a box is called that is put up for one command: give it another name")),
+    }
+}
+
+/// Takes apart the boxes that were put up for a process which is gone, also those it did not finish making or taking
+/// apart.
+pub fn clear_passing() {
+    let Ok(boxes) = store::home().map(|home| home.join("boxes")) else { return };
+    for name in store::folders(&boxes) {
+        if passing(&name).is_none_or(|pid| Path::new("/proc").join(pid.to_string()).exists()) {
+            continue;
+        }
+        let dir = boxes.join(&name);
+        if dir.join("box.json").exists() {
+            let _ = drop(&[name]);
+        } else if fs::File::open(dir.join("lock")).map_or(true, |lock| taken(&lock)) {
+            store::remove(&dir);
+        }
+    }
+}
+
+/// Gives a box that nothing runs in another name.
+pub fn rename(name: &str, new: &str) -> Result<(), String> {
+    let into = at(new)?;
+    if into.exists() {
+        return Err(format!("there is a box called {new} already"));
+    }
+    let (found, _held) = idle(name, "give it another name")?;
+    fs::rename(&found.dir, &into).map_err(|e| format!("{}: {e}", into.display()))?;
+    let mut made = found.made;
+    if made.alone() {
+        made.shown = Some(into.join("files"));
+        save(&into, &made)?;
+    }
+    Ok(())
 }
 
 /// The boxes that are up, by name.
@@ -308,6 +352,23 @@ mod tests {
         fs::write(home.join("boxes/being-made/box.json"), "{}").unwrap();
         assert_eq!(unreadable(&home), Some(home.join("boxes/being-made/box.json")));
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_box_of_somebodys_own_is_never_taken_for_one_that_passes() {
+        assert_eq!(passing("run-1798552211804-4711"), Some(4711));
+        assert_eq!(passing("installing-1798552211804-4711"), Some(4711));
+        for name in [
+            "run-issue-4821",
+            "run-gpt-5",
+            "run-12345-6",
+            "run-1798552211804",
+            "run-1798552211804-x",
+            "kept-1798552211804-1",
+        ] {
+            assert!(passing(name).is_none() && stays(name).is_ok(), "{name}");
+        }
+        assert!(stays("run-1798552211804-4711").is_err());
     }
 
     #[test]

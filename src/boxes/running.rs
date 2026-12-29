@@ -303,8 +303,17 @@ pub fn stop(name: &str) -> Result<bool, String> {
 /// Holds options against what a command takes: whether a box can be entered with them and nothing besides.
 pub type Fits = fn(&[String]) -> Result<(), String>;
 
+/// How a command in a box ended.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ended {
+    /// Its exit code, or 128 and the signal that ended it, or 124 when it went over its time.
+    pub code: i32,
+    /// Something in the box was stopped or refused for going over a limit meanwhile.
+    pub over: bool,
+}
+
 /// Runs a command in a box and waits for it.
-pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
+pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String> {
     let Found { dir, made, .. } = found(name)?;
     if room.as_root && made.image.is_none() {
         return Err(format!(
@@ -365,7 +374,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             let begun = begins(&dir, name, room, None, command, true, false)?;
             let start = made.start();
             let joined = match alone {
-                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command),
+                false => sandbox::join(&cgroup, start.as_deref().unwrap_or(work), &room.env, command, room.seconds),
                 true => {
                     let tools: Vec<PathBuf> = fs::read_to_string(dir.join("tools"))
                         .ok()
@@ -376,13 +385,16 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
                         Place { layers: &[], tools, env, root: None, system: None, work, start: None, home: &[], alone };
                     let shell = ["sh".to_string()];
                     let command = if command.is_empty() { &shell[..] } else { command };
-                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command)
-                        .map(|code| sandbox::Joined { code, over_memory: None })
+                    sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds)
                 }
             }
             .map_err(|e| format!("joining {name}: {e}"));
             let line = match &joined {
-                Ok(joined) => json!({"code": joined.code, "over": joined.over_memory.map(|_| ["memory"])}),
+                Ok(joined) => {
+                    let over = [("memory", joined.over_memory.is_some()), ("time", joined.over_time)];
+                    let over: Vec<&str> = over.into_iter().filter(|(_, went)| *went).map(|(what, _)| what).collect();
+                    json!({"code": if joined.over_time { OVER_TIME } else { joined.code }, "over": over})
+                }
                 Err(e) => json!({"problem": e}),
             };
             ends(name, begun, line);
@@ -390,7 +402,11 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
             if let Some(mb) = joined.over_memory {
                 eprintln!("{name} went over its {mb} MB of memory");
             }
-            return Ok(joined.code);
+            if let Some(seconds) = room.seconds.filter(|_| joined.over_time) {
+                eprintln!("{name} went over its {}", crate::count::of(seconds as usize, "second"));
+                return Ok(Ended { code: OVER_TIME, over: true });
+            }
+            return Ok(Ended { code: joined.code, over: joined.over_memory.is_some() });
         }
         if began.elapsed() > std::time::Duration::from_secs(3) {
             return Err(format!("{name} is in use by something that is not a command in it; try again in a moment"));
@@ -578,7 +594,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     }
     if let Some(seconds) = room.seconds.filter(|_| done.over_time) {
         eprintln!("{name} went over its {}", crate::count::of(seconds as usize, "second"));
-        return Ok(OVER_TIME);
+        return Ok(Ended { code: OVER_TIME, over: true });
     }
-    Ok(done.code)
+    Ok(Ended { code: done.code, over: done.over_memory || done.over_processes || done.over_disk })
 }

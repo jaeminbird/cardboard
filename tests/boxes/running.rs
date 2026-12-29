@@ -625,11 +625,7 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
     assert!(o.status.code() == Some(1) && err(&o).contains("nothing was written into the folder"), "{}", err(&o));
     assert!(repo.join("said").exists() && !repo.join("made").exists());
     let o = run(&["--take", "--of", folder, "--", "sh", "-c", change]);
-    assert!(
-        o.status.code() == Some(0) && err(&o).contains("1 file written, 1 deleted") && out(&o).is_empty(),
-        "{}",
-        err(&o)
-    );
+    assert!(o.status.code() == Some(0) && err(&o).contains(": 1 file, and 1 deleted") && out(&o).is_empty(), "{}", err(&o));
     assert!(!repo.join("said").exists() && fs::read_to_string(repo.join("made")).unwrap() == "new\n");
     // Where it can't be written, nothing is lost.
     let closed = |mode: &str| assert!(Command::new("chmod").args([mode, folder]).status().unwrap().success());
@@ -641,6 +637,40 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
     assert!(cardboard(&dir, &["take", &kept]).status.success());
     assert_eq!(fs::read_to_string(repo.join("more")).unwrap(), "x\n");
     assert!(cardboard(&dir, &["drop", &kept]).status.success());
+    assert_eq!(left(), (0, 0));
+
+    // A command that was stopped, or that went over a limit, did not end well, whatever it ended with itself.
+    let o = run(&[
+        "--take",
+        "--memory",
+        "40",
+        "--of",
+        folder,
+        "--",
+        "sh",
+        "-c",
+        "echo x > over; python3 -c 'x = bytearray(200 << 20)'; exit 0",
+    ]);
+    assert!(o.status.code() == Some(0) && err(&o).contains("the command went over a limit"), "{}", err(&o));
+    let mut stopped = Command::new(&built().0);
+    stopped.args([
+        "run",
+        "--take",
+        "--of",
+        folder,
+        "--",
+        "sh",
+        "-c",
+        "trap 'exit 0' TERM; echo x > over; echo up; sleep 30 & wait",
+    ]);
+    stopped.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut stopped = stopped.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut up = [0u8; 3];
+    std::io::Read::read_exact(stopped.stdout.as_mut().unwrap(), &mut up).unwrap();
+    assert!(Command::new("kill").arg(stopped.id().to_string()).status().unwrap().success());
+    let o = stopped.wait_with_output().unwrap();
+    assert!(o.status.code() == Some(0) && err(&o).contains("the command was stopped"), "{:?} {}", o.status, err(&o));
+    assert!(!repo.join("over").exists());
     assert_eq!(left(), (0, 0));
 
     // A command that takes too long is told to end, and what it ends with then does not count as having ended well.
@@ -657,6 +687,27 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
     let record = out(&cardboard(&dir, &["log", "a"]));
     assert!(record.contains("ended with 124") && record.contains("stopped for going over its time"), "{record}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
+
+    // One that joins has the box's time, or its own.
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let mut first = started(&dir, "a", &[], &["sleep", "60"]);
+    until("the first command to run", || dir.join("data/cardboard/boxes/a/cgroup").exists());
+    assert_eq!(
+        inside(&dir, "a", &["--seconds", "1"], &["sleep", "30"]),
+        ("a went over its 1 second".to_string(), Some(124))
+    );
+    assert_eq!(inside(&dir, "a", &["--seconds", "30"], &["echo", "soon"]), ("soon".to_string(), Some(0)));
+    assert!(first.try_wait().unwrap().is_none(), "the first command runs on");
+    assert!(cardboard(&dir, &["stop", "a"]).status.success());
+    first.wait().unwrap();
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    // A box of somebody's own may be called nearly as such a box is, and is left alone.
+    assert!(cardboard(&dir, &["make", "run-issue-4821"]).status.success());
+    assert_eq!(run(&["--", "true"]).status.code(), Some(0));
+    assert_eq!(inside(&dir, "run-issue-4821", &[], &["echo", "still here"]).0, "still here");
+    assert!(cardboard(&dir, &["drop", "run-issue-4821"]).status.success());
+    let o = cardboard(&dir, &["make", "run-1798552211804-4711"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("give it another name"), "{}", err(&o));
 
     // What a program that was killed left behind goes with the next run, and what is there of others stays.
     let long = &mut Command::new(&built().0);

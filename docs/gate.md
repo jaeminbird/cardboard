@@ -92,11 +92,14 @@ you are told which requests were asked for and not passed on.
 - **A request that asks for another protocol is not passed on,** and is answered with 403: one with an `Upgrade`
   line, as a WebSocket begins. After it nothing on the connection would be read as requests, so what followed
   it would be held against no rule. A program that needs such a connection to a host needs the host as a whole.
-- **A path that could mean another path is refused,** with 400: one with `..` in it, a backslash, a `#`, a letter
-  that is not written by its number, or an encoded dot, slash, backslash, percent sign or control sign. A server may
-  read `/repos/me/app/../../other` as `/repos/other`, and a rule is about what is written.
+- **A path that could mean another path is refused,** with 400: one with `.` or `..` between two slashes, a backslash,
+  a `#`, a letter outside ASCII that is not written by its number, or an encoded dot, backslash, percent sign or
+  control sign. A server may read `/repos/me/app/../../other` as `/repos/other`, and a rule is about what is written.
+  An encoded slash, as in npm's `/@types%2fnode`, is held against the rules both as it is written and as a slash, and
+  has to be allowed as both.
 - **A line that makes it another request is refused,** with 403: `X-HTTP-Method-Override` and its like, by which some
-  servers take a `POST` for a `DELETE`, and `X-Original-URL` and its like, by which some take one path for another.
+  servers take a `POST` for a `DELETE`, and `X-Original-URL` and its like, by which some take one path for another,
+  also with underscores for the dashes, and also after a body.
 - **It is read as a `--secret` host is read,** by the same means and with the same limits: a certificate from an
   authority made for the one command, HTTP/1.1, and a program that brings its own list of authorities does not get
   through. See [A value the box uses and never holds](#a-value-the-box-uses-and-never-holds). A host can be

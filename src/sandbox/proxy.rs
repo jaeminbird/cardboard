@@ -223,17 +223,20 @@ impl Listed {
         self.tried.more.notify_all();
     }
 
-    /// Adds hosts to it.
+    /// Adds hosts to it that somebody named.
     pub fn add(&self, more: &Allow) {
+        self.unnamed.write().unwrap_or_else(|e| e.into_inner()).retain(|host| !more.names(host));
         let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
         *list = list.and(more);
     }
 
     /// Adds hosts that nobody named, and that lead to no private network for that reason.
     pub fn add_unnamed(&self, more: &Allow) {
-        let hosts = more.0.iter().map(|(host, _)| host.clone());
+        let named = self.now();
+        let hosts = more.0.iter().map(|(host, _)| host.clone()).filter(|host| !named.names(host));
         self.unnamed.write().unwrap_or_else(|e| e.into_inner()).extend(hosts);
-        self.add(more);
+        let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
+        *list = list.and(more);
     }
 
     /// Connects to a host on the list by its name or address.
@@ -538,19 +541,33 @@ pub fn this_machine(place: &str) -> bool {
 }
 
 /// The addresses, besides those of the wire, at which the large clouds tell a machine its secrets: Azure's, Alibaba's
-/// and Oracle's, and Amazon's and Google's in IPv6.
-const TOLD_SECRETS: [IpAddr; 5] = [
+/// and Oracle's, and Amazon's two, Google's and Oracle's in IPv6.
+const TOLD_SECRETS: [IpAddr; 7] = [
     IpAddr::V4(Ipv4Addr::new(168, 63, 129, 16)),
     IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
     IpAddr::V4(Ipv4Addr::new(192, 0, 0, 192)),
     IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x23)),
     IpAddr::V6(Ipv6Addr::new(0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xc1, 0, 0, 0, 0, 0xa9fe, 0xa9fe)),
 ];
+
+/// An address as the one it leads to: an IPv4 address that is written as an IPv6 one, also as networks that have
+/// only IPv6 write it (`64:ff9b::/96`).
+fn leads_to(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(six) if six.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => {
+            let [.., a, b, c, d] = six.octets();
+            Ipv4Addr::new(a, b, c, d).into()
+        }
+        ip => ip,
+    }
+}
 
 /// Whether an address is this machine itself or a neighbour on the same wire, or one at which a hosted machine is
 /// told its secrets.
 fn near(ip: IpAddr) -> bool {
-    let ip = ip.to_canonical();
+    let ip = leads_to(ip);
     TOLD_SECRETS.contains(&ip)
         || match ip {
             IpAddr::V4(ip) => ip.is_loopback() || ip.is_unspecified() || ip.is_link_local(),
@@ -571,7 +588,7 @@ fn own(ip: IpAddr) -> bool {
 
 /// Whether an address is on a network of somebody's own, which is not reached from elsewhere.
 fn private(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
+    match leads_to(ip) {
         IpAddr::V4(ip) => ip.is_private() || (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64),
         IpAddr::V6(ip) => ip.is_unique_local(),
     }
@@ -594,11 +611,12 @@ fn kept_from(ip: IpAddr, named: bool) -> Option<&'static str> {
 /// One connection from the copy: read what it asks for, hold it against the list, and pass it on or say no.
 fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secure: Option<&Secure>) -> io::Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(60)))?;
-    let mut head = vec![];
+    let (mut head, mut looked): (Vec<u8>, usize) = (vec![], 0);
     let end = loop {
-        if let Some(at) = head.windows(4).position(|w| w == b"\r\n\r\n") {
-            break at + 4;
+        if let Some(at) = head[looked..].windows(4).position(|w| w == b"\r\n\r\n") {
+            break looked + at + 4;
         }
+        looked = head.len().saturating_sub(3);
         let mut more = [0u8; 4096];
         let n = client.read(&mut more)?;
         if n == 0 || head.len() > 64 << 10 {
@@ -777,6 +795,8 @@ mod tests {
             ("192.168.255.7", true),
             ("100.64.0.7", true),
             ("::ffff:10.255.0.7", true),
+            ("64:ff9b::10.255.0.7", true),
+            ("64:ff9b::203.0.113.7", false),
             ("fd12:3456::7", true),
             ("100.128.0.7", false),
             ("172.32.0.7", false),
@@ -791,6 +811,13 @@ mod tests {
         assert!(listed.now().allows("other.example.com", 443));
         let unnamed = listed.unnamed.read().unwrap();
         assert!(unnamed.contains("other.example.com") && !unnamed.contains("named.example.com"));
+        drop(unnamed);
+        listed.add_unnamed(&list(&["named.example.com:22"]).unwrap());
+        listed.add(&list(&["other.example.com:8080"]).unwrap());
+        assert!(listed.unnamed.read().unwrap().is_empty() && listed.now().allows("named.example.com", 22));
+        for address in ["fd00:ec2::23", "64:ff9b::169.254.169.254", "64:ff9b::127.0.0.1"] {
+            assert!(near(address.parse().unwrap()), "{address}");
+        }
     }
 
     #[test]

@@ -598,8 +598,99 @@ fn remove_folders(folder: &Path) -> std::io::Result<()> {
     fs::remove_dir(folder)
 }
 
+/// Whether a folder holds a file, at any depth, that is not among those that are deleted: paths from `top`.
+fn keeps_files(top: &Path, below: &Path, deleted: &BTreeSet<&Path>) -> bool {
+    let Ok(mut entries) = fs::read_dir(top.join(below)) else { return true };
+    entries.any(|entry| {
+        let Ok(entry) = entry else { return true };
+        let path = below.join(entry.file_name());
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => keeps_files(top, &path, deleted),
+            _ => !deleted.contains(path.as_path()),
+        }
+    })
+}
+
+/// Holds changes against the folder they are to be written into, before anything in it is touched: what lies in the
+/// way of a file or a folder, and whether each folder that is there can be written to.
+fn could_be_taken(changes: &[Change], into: &Path, deleted: &BTreeSet<&Path>) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let kind = |path: &Path| into.join(path).symlink_metadata().ok().map(|is| is.is_dir());
+    let mut folders = BTreeSet::from([PathBuf::new()]);
+    for change in changes.iter().filter(|change| change.how != How::Deleted && change.after.is_some()) {
+        let mut above: Vec<&Path> = change.path.ancestors().skip(1).filter(|path| !path.as_os_str().is_empty()).collect();
+        above.reverse();
+        for path in above {
+            match kind(path) {
+                Some(true) => _ = folders.insert(path.to_path_buf()),
+                Some(false) if !deleted.contains(path) => {
+                    let at = into.join(path);
+                    return Err(format!(
+                        "{} is no folder, and nothing is written through a link or over a file",
+                        at.display()
+                    ));
+                }
+                _ => break,
+            }
+        }
+        let at = into.join(&change.path);
+        match (change.folder, kind(&change.path)) {
+            (true, Some(false)) if !deleted.contains(change.path.as_path()) => {
+                return Err(format!("{}: something lies there that is no folder, where the box has one", at.display()));
+            }
+            (false, Some(true)) if keeps_files(into, &change.path, deleted) => {
+                return Err(format!(
+                    "{}: a folder lies there that still holds files, where the box has a file",
+                    at.display()
+                ));
+            }
+            _ => {}
+        }
+    }
+    folders.extend(deleted.iter().filter_map(|path| path.parent()).map(Path::to_path_buf));
+    for folder in folders {
+        let at = into.join(folder);
+        let name = std::ffi::CString::new(at.as_os_str().as_bytes()).map_err(|e| format!("{}: {e}", at.display()))?;
+        // SAFETY: a string that ends in a zero, which the call only reads.
+        if unsafe { libc::access(name.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
+            return Err(format!("{}: {}", at.display(), std::io::Error::last_os_error()));
+        }
+    }
+    Ok(())
+}
+
+/// The folder, in the one that is written into, where every file is laid ready before any is put in its place. It is
+/// gone when this is.
+struct Ready(PathBuf);
+
+/// How such a folder is called, before the number of the process whose it is.
+const READY: &str = ".cardboard-taking-";
+
+impl Ready {
+    fn in_folder(into: &Path) -> Result<Ready, String> {
+        for left in fs::read_dir(into).into_iter().flatten().flatten() {
+            let name = left.file_name().to_string_lossy().into_owned();
+            let whose = name.strip_prefix(READY).and_then(|pid| pid.parse::<u32>().ok());
+            if whose.is_some_and(|pid| !Path::new("/proc").join(pid.to_string()).exists()) {
+                let _ = fs::remove_dir_all(left.path());
+            }
+        }
+        let at = into.join(format!("{READY}{}", std::process::id()));
+        let _ = fs::remove_dir_all(&at);
+        fs::create_dir(&at).map_err(|e| format!("{}: {e}", into.display()))?;
+        Ok(Ready(at))
+    }
+}
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Writes changes into a folder: what was deleted is deleted there, and what was added or changed is written there
-/// as it is now, a file with its mode and a link as the link it is.
+/// as it is now, a file with its mode and a link as the link it is. What can be known to fail fails before anything in
+/// the folder is touched: every file is laid ready beside the others first, and then put in its place by a rename.
 pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
     let (mut written, mut deleted) = (0, 0);
     let gone = |at: &Path| match at.symlink_metadata() {
@@ -613,12 +704,30 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
     let behind_a_link = |path: &Path| {
         path.ancestors().skip(1).any(|above| into.join(above).symlink_metadata().is_ok_and(|is| is.file_type().is_symlink()))
     };
-    for change in changes.iter().filter(|change| change.how == How::Deleted && !change.folder) {
-        let at = into.join(&change.path);
-        if !behind_a_link(&change.path) && at.symlink_metadata().is_ok_and(|is| !is.is_dir()) {
-            gone(&at)?;
-            deleted += 1;
+    let goes = |change: &&Change| {
+        let is_file = || into.join(&change.path).symlink_metadata().is_ok_and(|is| !is.is_dir());
+        change.how == How::Deleted && !change.folder && !behind_a_link(&change.path) && is_file()
+    };
+    let going: BTreeSet<&Path> = changes.iter().filter(goes).map(|change| change.path.as_path()).collect();
+    could_be_taken(changes, into, &going)?;
+    let (ready, mut laid) = (Ready::in_folder(into)?, std::collections::BTreeMap::new());
+    for (n, change) in changes.iter().enumerate().filter(|(_, change)| change.how != How::Deleted && !change.folder) {
+        let Some(after) = &change.after else { continue };
+        let is = after.symlink_metadata().map_err(|e| format!("{}: {e}", after.display()))?;
+        let new = ready.0.join(n.to_string());
+        let during = |e: std::io::Error| format!("{}: {e}", into.join(&change.path).display());
+        if is.file_type().is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(after).map_err(during)?, &new).map_err(during)?;
+        } else if is.is_file() {
+            fs::copy(after, &new).map_err(during)?;
+        } else {
+            continue;
         }
+        laid.insert(n, new);
+    }
+    for path in going {
+        gone(&into.join(path))?;
+        deleted += 1;
     }
     for change in changes.iter().filter(|change| change.how == How::Deleted && change.folder) {
         let at = into.join(&change.path);
@@ -626,9 +735,10 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
             let _ = remove_folders(&at);
         }
     }
-    for change in changes.iter().filter(|change| change.how != How::Deleted) {
-        let Some(after) = &change.after else { continue };
-        let is = after.symlink_metadata().map_err(|e| format!("{}: {e}", after.display()))?;
+    for (n, change) in changes.iter().enumerate().filter(|(_, change)| change.how != How::Deleted) {
+        if change.after.is_none() || !(change.folder || laid.contains_key(&n)) {
+            continue;
+        }
         let at = place_in(into, &change.path)?;
         if change.folder {
             match at.symlink_metadata() {
@@ -640,17 +750,13 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
             }
             continue;
         }
-        if !is.file_type().is_symlink() && !is.is_file() {
-            continue;
+        if at.symlink_metadata().is_ok_and(|is| is.is_dir()) {
+            gone(&at)?;
         }
-        gone(&at)?;
-        if is.file_type().is_symlink() {
-            let leads = fs::read_link(after).map_err(|e| format!("{}: {e}", after.display()))?;
-            std::os::unix::fs::symlink(leads, &at).map_err(|e| format!("{}: {e}", at.display()))?;
-        } else {
-            fs::copy(after, &at).map_err(|e| format!("{}: {e}", at.display()))?;
+        if let Some(new) = laid.get(&n) {
+            fs::rename(new, &at).map_err(|e| format!("{}: {e}", at.display()))?;
+            written += 1;
         }
-        written += 1;
     }
     Ok((written, deleted))
 }
@@ -659,6 +765,39 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
 mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn a_folder_is_as_it_was_when_one_change_can_not_be_written_into_it() {
+        let (dir, now) = (scratch("ready"), |dir: &Path| {
+            let mut all: Vec<String> =
+                fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            all.sort();
+            all
+        });
+        let (into, boxed) = (dir.join("into"), dir.join("boxed"));
+        write(into.join("goes"), "old");
+        write(into.join("stays/file"), "mine");
+        write(boxed.join("new"), "new");
+        write(boxed.join("stays"), "a file where the folder has a folder");
+        let one = |path: &str, how: How| Change {
+            path: PathBuf::from(path),
+            after: (how != How::Deleted).then(|| boxed.join(path)),
+            how,
+            before: None,
+            folder: false,
+        };
+        let mut changes = vec![one("goes", How::Deleted), one("new", How::Added), one("stays", How::Changed)];
+        assert!(take(&changes, &into).unwrap_err().contains("still holds files"));
+        assert_eq!(
+            (now(&into), fs::read_to_string(into.join("goes")).unwrap()),
+            (vec!["goes".into(), "stays".into()], "old".into())
+        );
+        fs::create_dir(into.join(format!("{READY}{}", u32::MAX))).unwrap();
+        changes.pop();
+        assert_eq!(take(&changes, &into), Ok((1, 1)));
+        assert_eq!(now(&into), ["new", "stays"], "and what a taking that was stopped had left is gone too");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cardboard-changed-{name}-{}", std::process::id()));

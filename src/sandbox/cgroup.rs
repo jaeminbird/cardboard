@@ -72,7 +72,7 @@ impl Cgroups {
         match Cgroups::take() {
             Ok(taken) => Ok(taken),
             Err(_) if STARTED_AGAIN.load(Ordering::Relaxed) || !asked => Ok(Cgroups { root: keep.join("group") }),
-            Err(_) => Cgroups::claim(),
+            Err(_) => Cgroups::claim().or_else(|_| Ok(Cgroups { root: keep.join("group") })),
         }
     }
 

@@ -200,6 +200,46 @@ pub struct Joined {
     pub code: i32,
     /// The megabytes the sandbox may hold, when something in it was stopped for going over them meanwhile.
     pub over_memory: Option<u64>,
+    /// It was told to end for taking longer than it may.
+    pub over_time: bool,
+}
+
+/// Whether the time of the command this process waits for is over.
+static OVER_TIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The first time the command is told to end, and ten seconds later it is ended.
+extern "C" fn time_is_over(_: libc::c_int) {
+    let command = JOINED.load(Ordering::Relaxed);
+    let again = OVER_TIME.swap(true, Ordering::Relaxed);
+    if command > 0 {
+        // SAFETY: kill and alarm are allowed in a signal handler, and the number is this process's own child's.
+        unsafe {
+            libc::kill(command, if again { libc::SIGKILL } else { libc::SIGTERM });
+            libc::alarm(super::TO_END as libc::c_uint / 1000);
+        }
+    }
+}
+
+/// Gives the command this process has started and waits for so many seconds. A process that has entered another's
+/// namespaces can start no thread, so the kernel's own alarm is what tells it.
+pub(super) fn time(command: u32, seconds: Option<u64>) {
+    JOINED.store(command as i32, Ordering::Relaxed);
+    let handler = time_is_over as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    if let Some(seconds) = seconds {
+        // SAFETY: the handler makes only calls that are allowed in one.
+        unsafe {
+            libc::signal(libc::SIGALRM, handler);
+            libc::alarm(seconds.min(libc::c_uint::MAX as u64) as libc::c_uint);
+        }
+    }
+}
+
+/// The command is over: whether its time was before that.
+pub(super) fn timed() -> bool {
+    // SAFETY: takes back this process's own alarm.
+    unsafe { libc::alarm(0) };
+    JOINED.store(0, Ordering::Relaxed);
+    OVER_TIME.load(Ordering::Relaxed)
 }
 
 /// How often something in a cgroup was stopped for memory.
@@ -220,8 +260,14 @@ fn in_one_read(mut line: impl Read) -> Option<Vec<u8>> {
 }
 
 /// Runs a command in the sandbox whose cgroup this is, with the first command's variables and these on top, and
-/// waits for it.
-pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[String]) -> Result<Joined, String> {
+/// waits for it, for so many seconds at most where that is limited.
+pub fn join(
+    cgroup: &Path,
+    work: &Path,
+    env: &[(String, String)],
+    command: &[String],
+    seconds: Option<u64>,
+) -> Result<Joined, String> {
     let (program, args) = command.split_first().ok_or("no command")?;
     let terminal = super::tty::Terminal::open();
     let pid = command_process(cgroup)?;
@@ -274,10 +320,10 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
         Err(e) => {
             drop(terminal);
             eprintln!("{program}: {e}");
-            return Ok(Joined { code: 127, over_memory: None });
+            return Ok(Joined { code: 127, over_memory: None, over_time: false });
         }
     };
-    JOINED.store(child.id() as i32, Ordering::Relaxed);
+    time(child.id(), seconds);
     let handler = pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
     // SAFETY: the handler only sends a signal to a process by its number.
     unsafe {
@@ -294,10 +340,11 @@ pub fn join(cgroup: &Path, work: &Path, env: &[(String, String)], command: &[Str
             status => break status,
         }
     };
+    let over_time = timed();
     drop(terminal);
     let status = status.map_err(during("waiting for the command"))?;
     let over_memory = limit.filter(|_| stopped_for_memory(&events) > before).map(|bytes| bytes >> 20);
-    Ok(Joined { code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), over_memory })
+    Ok(Joined { code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), over_memory, over_time })
 }
 
 #[cfg(test)]
