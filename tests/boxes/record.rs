@@ -1,0 +1,143 @@
+//! The one record of what a box did.
+
+use super::*;
+
+#[test]
+fn a_box_keeps_one_record_of_what_it_did() {
+    use serde_json::Value;
+    let dir = base("record");
+    let (linux, repo) = (dir.join("linux"), fs::canonicalize(dir.join("repo")).unwrap());
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
+    };
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat());
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+
+    // Work, an install as root, a command that ends badly, and a file of the folder deleted. Then a mark.
+    assert_eq!(probe("a", &["write", "/work/one", "first"]).0, "written");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
+    assert_eq!(probe("a", &["end", "3"]).1, Some(3));
+    assert_eq!(probe("a", &["remove", "/work/said"]).0, "removed");
+    assert_eq!(said(&["mark", "a", "set", "up"]).0, "a@1");
+    // A command with a way out to one address of this machine, which it reaches, and to nothing else, which it
+    // asks for all the same; and with a value that stays out here. Beside it a second command joins.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let here = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let options = ["--allow", here.as_str(), "--secret", "TOKEN@api.example.com", "--env", "PLAIN=seen in the box"];
+    let gated = |command: &[&str]| {
+        let mut c = Command::new(&built().0);
+        c.args([&["in", "a"][..], &options, &["--"], command].concat());
+        let o = c.env("XDG_DATA_HOME", dir.join("data")).env("TOKEN", "the real value").output().unwrap();
+        (out(&o).trim().to_string(), err(&o).trim().to_string())
+    };
+    assert_eq!(gated(&["/bin/probe", "connect", &here]).0, "HTTP/1.1 200 Connection established");
+    let (answer, told) = gated(&["/bin/probe", "connect", "pypi.org:443"]);
+    assert_eq!(
+        answer,
+        "HTTP/1.1 403 Forbidden: cardboard: pypi.org:443 is not among the hosts this box may reach. Whoever started it can add --allow pypi.org"
+    );
+    assert!(told.contains("a asked for hosts it may not reach: pypi.org:443"), "{told}");
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    assert_eq!(probe("a", &["there", "/work/one"]).0, "true");
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
+    assert!(said(&["back", "a", "0"]).0.starts_with("a holds what it stood on at first"));
+
+    // The record, as it is kept: one line for each of those, in the order they happened.
+    let o = cardboard(&dir, &["log", "a", "--json"]);
+    let lines: Vec<Value> = out(&o).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let kinds: Vec<&str> = lines.iter().map(|line| line["what"].as_str().unwrap()).collect();
+    let both = ["command", "ended"];
+    let want = [
+        &["made"][..],
+        &both,
+        &both,
+        &both,
+        &both,
+        &["mark"],
+        &both,
+        &both,
+        &["command"; 2],
+        &["ended"; 2],
+        &["forked", "back"],
+    ];
+    assert_eq!(kinds, want.concat(), "{}", out(&o));
+    assert!(lines.iter().all(|line| line["at"].as_str().is_some_and(|at| at.len() == 24 && at.ends_with('Z'))));
+    assert_eq!((lines[0]["image"].as_str(), lines[0]["of"].as_str()), (Some("small"), repo.to_str()));
+    // A command with its words, who it was and what it could reach, and under the same name how it ended.
+    let (began, ended) = (&lines[1], &lines[2]);
+    assert_eq!(began["words"], serde_json::json!(["/bin/probe", "write", "/work/one", "first"]));
+    assert_eq!((began["as"].as_str(), began["network"].as_str()), (Some("user"), Some("none")));
+    assert_eq!(began["limits"], serde_json::json!({"memory_mb": 1024, "processes": 256}));
+    assert!(began["id"].as_str().is_some_and(|id| id.len() == 8) && began["id"] == ended["id"]);
+    assert!(ended["code"] == 0 && ended["seconds"].as_f64().is_some() && ended["cpu_seconds"].as_f64().is_some());
+    assert_eq!((lines[3]["as"].as_str(), lines[6]["code"].as_i64()), (Some("root"), Some(3)));
+    // The mark, with what it sealed by the paths the box knows: the system's first.
+    let mark = &lines[9];
+    assert_eq!((mark["n"].as_u64(), mark["label"].as_str(), mark.get("over")), (Some(1), Some("set up"), None));
+    assert_eq!((mark["written"].as_u64(), mark["deleted"].as_u64()), (Some(2), Some(1)));
+    assert_eq!(mark["paths"], serde_json::json!({"written": ["/usr/bin/tool", "/work/one"], "deleted": ["/work/said"]}));
+    // What it could reach, what it asked for, and the name of the value: never the value, nor what a variable held.
+    let (began, ended) = (&lines[10], &lines[11]);
+    assert_eq!(began["network"].as_str(), Some("hosts"));
+    assert_eq!(began["allow"], serde_json::json!([here, "api.example.com"]));
+    assert_eq!(
+        (&began["values"], &began["env"]),
+        (&serde_json::json!(["TOKEN@api.example.com"]), &serde_json::json!(["PLAIN"]))
+    );
+    assert_eq!(ended["hosts"], serde_json::json!({"allowed": [here]}));
+    assert_eq!(lines[13]["hosts"], serde_json::json!({"refused": ["pypi.org:443"]}));
+    assert!(!out(&o).contains("the real value") && !out(&o).contains("seen in the box"), "{}", out(&o));
+    // The command that joined says so, and nothing of who it is: that is the first one's. Each ends under its name.
+    let (first, joined) = (&lines[14], &lines[15]);
+    assert!(first.get("joined").is_none() && joined["joined"] == true && joined.get("as").is_none(), "{joined}");
+    let ends: Vec<&Value> = lines[16..18].iter().collect();
+    assert!(ends.iter().any(|end| end["id"] == joined["id"] && end["code"] == 0), "{ends:?}");
+    // It was told to end as this program was, and ended for it: 128 and the number of that signal.
+    assert!(ends.iter().any(|end| end["id"] == first["id"] && end["code"] == 143), "{ends:?}");
+    assert_eq!((lines[18]["to"].as_str(), lines[18]["mark"].as_u64(), lines[19].get("to")), (Some("b"), Some(1), None));
+    // The fork has a record of its own, which begins with where it came from.
+    let o = cardboard(&dir, &["log", "b", "--json"]);
+    let fork: Vec<Value> = out(&o).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(fork.len(), 1);
+    assert_eq!(fork[0]["from"], serde_json::json!({"box": "a", "mark": 1}));
+
+    // The same, for a person: a line for each, with the time first.
+    let told = said(&["log", "a"]).0;
+    let told: Vec<&str> = told.lines().collect();
+    assert_eq!(told.len(), lines.len());
+    assert!(told.iter().all(|line| line.starts_with("20") && &line[19..21] == "  "), "{told:?}");
+    assert!(told[0].ends_with(&format!("put up on the image small, with {} at /work", repo.display())), "{}", told[0]);
+    assert!(told[3].ends_with("began: /bin/probe write /usr/bin/tool installed  (as root)"), "{}", told[3]);
+    assert!(told[9].ends_with("mark 1 \"set up\", over the start: 2 files written, 1 deleted"), "{}", told[9]);
+    assert!(told[13].ends_with("; asked for and refused: pypi.org:443"), "{}", told[13]);
+    assert!(told[19].ends_with("back to the start"), "{}", told[19]);
+    // It is out here, where nothing in the box reaches it, and a command that could not be written into it is not
+    // run.
+    let record = dir.join("data/cardboard/boxes/a/record.jsonl");
+    assert_eq!(probe("a", &["there", record.to_str().unwrap()]).0, "false");
+    let before = fs::read_to_string(&record).unwrap();
+    fs::remove_file(&record).unwrap();
+    fs::create_dir(&record).unwrap();
+    let (why, code) = probe("a", &["write", "/work/unseen", "x"]);
+    assert!(code == Some(4) && why.contains("a keeps a record of its commands, and this one could not be written"), "{why}");
+    fs::remove_dir(&record).unwrap();
+    fs::write(&record, before).unwrap();
+    assert_eq!(probe("a", &["there", "/work/unseen"]).0, "false");
+
+    for (words, why) in [
+        (vec!["log", "nope"], "no box called nope"),
+        (vec!["log", "a", "--yaml"], "don't know `--yaml`"),
+        (vec!["log", "--json"], "name the box"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
+}

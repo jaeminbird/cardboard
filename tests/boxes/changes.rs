@@ -1,0 +1,271 @@
+//! What a box changed, as a list and as a patch, and its work taken into a folder.
+
+use super::*;
+
+#[test]
+fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
+    let dir = base("changed");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    fs::create_dir_all(repo.join("src")).unwrap();
+    for (file, text) in [("src/a", "one\ntwo\nthree\n"), ("src/b", "to be deleted\n"), ("kept", "as it was\n")] {
+        fs::write(repo.join(file), text).unwrap();
+    }
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    assert_eq!(said(&["changed", "a"]), (String::new(), Some(0)));
+
+    // A file changed, one added, one deleted, and something installed. A command that changes nothing adds nothing,
+    // and neither does what the sandbox lays into the box's system for itself.
+    assert_eq!(probe(&["write", "/work/src/a", "one\n2\nthree\n"]), "written");
+    assert_eq!(probe(&["write", "/work/new", "new\n"]), "written");
+    assert_eq!(probe(&["remove", "/work/src/b"]), "removed");
+    assert_eq!(probe(&["read", "/work/kept"]), "as it was");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
+    let first = "added    /usr/bin/tool\nadded    /work/new\nchanged  /work/src/a\ndeleted  /work/src/b";
+    assert_eq!(said(&["changed", "a"]).0, first);
+    let for_a_program = "{\"how\":\"added\",\"path\":\"/usr/bin/tool\"}\n{\"how\":\"added\",\"path\":\"/work/new\"}\n\
+                         {\"how\":\"changed\",\"path\":\"/work/src/a\"}\n{\"how\":\"deleted\",\"path\":\"/work/src/b\"}";
+    assert_eq!(said(&["changed", "a", "--json"]).0, for_a_program);
+    // Sealed by a mark it is the same list. What is written after the mark is told apart from what came before.
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    assert_eq!(said(&["changed", "a"]).0, first);
+    assert_eq!(probe(&["write", "/work/new", "newer\n"]), "written");
+    assert_eq!(probe(&["write", "/work/src/b", "back\n"]), "written");
+    assert_eq!(said(&["changed", "a", "1"]).0, "changed  /work/new\nadded    /work/src/b");
+    assert_eq!(said(&["changed", "a", "0", "1"]).0, first);
+    // Since it was put up: a file that was deleted and written again is one that changed.
+    let all = "added    /usr/bin/tool\nadded    /work/new\nchanged  /work/src/a\nchanged  /work/src/b";
+    assert_eq!(said(&["changed", "a"]).0, all);
+
+    // The work as a patch, which applies to a copy of the folder and makes of it what the box holds. What the
+    // box's system gained is no part of it, and is said beside it.
+    let o = cardboard(&dir, &["diff", "a"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let patch = out(&o);
+    assert!(patch.starts_with("--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+newer\n--- a/src/a\n+++ b/src/a\n"), "{patch}");
+    assert!(err(&o).starts_with("1 file of the box's system changed too"), "{}", err(&o));
+    let copy = dir.join("copy");
+    assert!(Command::new("cp").arg("-r").arg(&repo).arg(&copy).status().unwrap().success());
+    let mut apply = Command::new("git");
+    apply.args(["apply", "-"]).current_dir(&copy).stdin(std::process::Stdio::piped());
+    let mut apply = apply.spawn().expect("the test applies the patch with git");
+    std::io::Write::write_all(&mut apply.stdin.take().unwrap(), patch.as_bytes()).unwrap();
+    assert!(apply.wait().unwrap().success());
+    let holds = |file: &str| fs::read_to_string(copy.join(file)).unwrap();
+    assert_eq!(
+        (holds("src/a"), holds("src/b"), holds("new")),
+        ("one\n2\nthree\n".into(), "back\n".into(), "newer\n".into())
+    );
+    assert_eq!(holds("kept"), "as it was\n");
+    // The patch of what came after the mark alone.
+    let later = out(&cardboard(&dir, &["diff", "a", "1"]));
+    assert!(later.starts_with("--- a/new\n+++ b/new\n@@ -1 +1 @@\n-new\n+newer\n--- /dev/null\n+++ b/src/b\n"), "{later}");
+    // The folder itself was never written to.
+    assert_eq!(fs::read_to_string(repo.join("src/a")).unwrap(), "one\ntwo\nthree\n");
+
+    // Gone back to the mark, what was sealed on the way is on another branch: nothing leads from it to now.
+    assert!(said(&["back", "a", "1"]).0.ends_with("What it held before is mark 2"));
+    assert_eq!(said(&["changed", "a", "1"]), (String::new(), Some(0)));
+    assert_eq!(said(&["changed", "a", "1", "2"]).0, "changed  /work/new\nadded    /work/src/b");
+    for (words, why) in [
+        (vec!["changed", "a", "2"], "mark 2 of a does not lead up to what it holds now"),
+        (vec!["changed", "a", "2", "1"], "mark 2 of a does not lead up to mark 1"),
+        (vec!["changed", "a", "9"], "a has no mark 9"),
+        (vec!["diff", "a", "first"], "is not the number of a mark"),
+        (vec!["diff", "nope"], "no box called nope"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    // A patch is of a box that stands still. What changed can be listed while a command runs.
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    let (text, code) = said(&["diff", "a"]);
+    assert!(code == Some(4) && text.contains("a is running a command; ask for its patch once it has ended"), "{text}");
+    assert_eq!(said(&["changed", "a", "1"]), (String::new(), Some(0)));
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}
+
+#[test]
+fn a_boxes_work_is_taken_into_its_folder_or_into_another() {
+    let dir = base("taken");
+    let (linux, repo, other) = (dir.join("linux"), dir.join("repo"), dir.join("other"));
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/a"), "as it was\n").unwrap();
+    assert!(Command::new("cp").arg("-r").arg(&repo).arg(&other).status().unwrap().success());
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    // Work in the box: a file changed, one made in a new folder, one deleted, and something installed.
+    assert_eq!(probe(&["write", "/work/src/a", "by the box\n"]), "written");
+    assert_eq!(probe(&["write", "/work/new", "new\n"]), "written");
+    assert_eq!(probe(&["remove", "/work/said"]), "removed");
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
+    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    assert_eq!(probe(&["write", "/work/later", "after the mark\n"]), "written");
+
+    // Into another folder, which is then what the box's work is, and the box's own folder is as it was.
+    let holds = |folder: &Path, file: &str| fs::read_to_string(folder.join(file)).ok();
+    let taken = format!("taken out of a into {}: 3 files written, 1 deleted", other.display());
+    assert_eq!(said(&["take", "a", "--to", other.to_str().unwrap()]), (taken, Some(0)));
+    assert_eq!((holds(&other, "src/a").as_deref(), holds(&other, "new").as_deref()), (Some("by the box\n"), Some("new\n")));
+    assert_eq!((holds(&other, "later").as_deref(), holds(&other, "said")), (Some("after the mark\n"), None));
+    assert_eq!(
+        (holds(&repo, "src/a").as_deref(), holds(&repo, "said").as_deref()),
+        (Some("as it was\n"), Some("from the folder\n"))
+    );
+    // What came up to the mark alone, into the box's own folder. Then nothing of that differs any more, the box
+    // still holds what it held, and what came after the mark and what was installed are left.
+    let taken = format!("taken out of a into {}: 2 files written, 1 deleted", repo.display());
+    assert_eq!(said(&["take", "a", "0", "1"]), (taken, Some(0)));
+    assert_eq!(
+        (holds(&repo, "src/a").as_deref(), holds(&repo, "said"), holds(&repo, "later")),
+        (Some("by the box\n"), None, None)
+    );
+    assert_eq!(said(&["changed", "a"]).0, "added    /usr/bin/tool\nadded    /work/later");
+    assert_eq!((probe(&["read", "/work/src/a"]), probe(&["there", "/work/said"])), ("by the box".into(), "false".into()));
+    assert!(!repo.join("usr").exists() && !other.join("usr").exists());
+
+    assert!(cardboard(&dir, &["make", "plain"]).status.success());
+    let running = dir.join("data/cardboard/boxes/a/cgroup");
+    let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || running.exists());
+    for (words, why) in [
+        (vec!["take", "a"], "a is running a command; take its work out once it has ended"),
+        (vec!["take", "plain"], "plain works on no folder of yours, so say where its work is to go"),
+        (vec!["take", "plain", "--to", "/no/such/folder"], "/no/such/folder is no folder; make it first"),
+        (vec!["take", "plain", "--into", "x"], "don't know `--into`"),
+        (vec!["take", "nope"], "no box called nope"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
+    let _ = first.wait();
+    until("the box to be idle", || !running.exists());
+    assert!(cardboard(&dir, &["drop", "a", "plain"]).status.success());
+}
+
+#[test]
+fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
+    let dir = base("frozen");
+    let repo = dir.join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/lib"), "as it was\n").unwrap();
+    fs::write(repo.join(".hidden"), "hidden\n").unwrap();
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    let sees = |name: &str, line: &str| inside(&dir, name, &[], &["sh", "-c", line]).0;
+    let folder = repo.to_str().unwrap();
+    let (_, told, code) = all(&["make", "none", "--frozen"]);
+    assert!(code == Some(4) && told.contains("name the folder with --of"), "{told}");
+    // A folder that holds the store itself would be copied into its own copy, and is not copied at all.
+    let (_, told, code) = all(&["make", "none", "--of", dir.to_str().unwrap(), "--frozen"]);
+    assert!(code == Some(4) && told.contains("holds cardboard's own store"), "{told}");
+    assert!(
+        !dir.join("data/cardboard/layers").exists()
+            || fs::read_dir(dir.join("data/cardboard/layers")).unwrap().next().is_none()
+    );
+    assert_eq!(all(&["make", "a", "--of", folder, "--frozen"]).0, "made: a\n");
+    let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
+    assert_eq!((listed["of"].as_str(), listed["frozen"].as_bool()), (Some(folder), Some(true)));
+    assert!(all(&["list"]).0.contains(&format!("with a copy of {folder} at /work")));
+
+    // The folder goes on changing out here: a file is written again, one is made and one is deleted.
+    fs::write(repo.join("src/lib"), "changed out here\n").unwrap();
+    fs::write(repo.join("new"), "made out here\n").unwrap();
+    fs::remove_file(repo.join("said")).unwrap();
+    // The box holds it as it was when the box was put up, hidden files too.
+    let as_it_was = "as it was\nfrom the folder\nhidden\nnothing new";
+    let reads = "cat /work/src/lib /work/said /work/.hidden; test -e /work/new || echo nothing new";
+    assert_eq!(sees("a", reads), as_it_was);
+    // What the box writes is its own and is listed against the copy, and a fork stands on the same copy.
+    assert_eq!(sees("a", "echo from the box > /work/src/lib && echo made > /work/made && echo done"), "done");
+    assert_eq!(all(&["changed", "a"]).0, "added    /work/made\nchanged  /work/src/lib\n");
+    assert_eq!(all(&["fork", "a", "b"]).2, Some(0));
+    assert_eq!(
+        sees("b", "cat /work/src/lib /work/said; test -e /work/new || echo nothing new"),
+        "from the box\nfrom the folder\nnothing new"
+    );
+    let store = dir.join("data/cardboard/layers");
+    let layers = || fs::read_dir(&store).unwrap().count();
+    // The copy and the mark the fork was made at.
+    assert_eq!(layers(), 2);
+    // Taken out, the box's work is written into the folder as it is now: what the box did not touch stays as it is.
+    assert_eq!(all(&["take", "a"]).2, Some(0));
+    let holds = |file: &str| fs::read_to_string(repo.join(file)).ok();
+    assert_eq!((holds("src/lib").as_deref(), holds("made").as_deref()), (Some("from the box\n"), Some("made\n")));
+    assert_eq!((holds("new").as_deref(), holds("said")), (Some("made out here\n"), None));
+    // The copy stays for as long as a box stands on it, and goes with the last one that does.
+    assert_eq!(all(&["drop", "a"]).2, Some(0));
+    assert_eq!(sees("b", "cat /work/said"), "from the folder");
+    assert!(all(&["log", "b"]).0.contains(&format!("a copy of {folder} at /work, as it was then")));
+    // What was left in the store by a clearing that was cut short, and by a copy whose maker is gone, goes at the
+    // next clearing. A copy that is being made by a program that is still there stays: no box knows it yet.
+    let (gone, dead) = (store.join(".gone-0123456789abcdef"), store.join(".making-0123456789abcdef"));
+    let live = store.join(".making-fedcba9876543210");
+    for left in [&gone, &dead, &live] {
+        fs::create_dir_all(left.join("work")).unwrap();
+        fs::write(left.join("work/file"), "left").unwrap();
+    }
+    // Whoever makes a layer holds its folder for as long as that takes, as this test holds one here.
+    let held = fs::File::open(&live).unwrap();
+    // SAFETY: an open folder of this test's own.
+    assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&held), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    assert_eq!(all(&["drop", "b"]).2, Some(0));
+    assert!(!gone.exists() && !dead.exists() && live.join("work/file").exists());
+    assert_eq!(layers(), 1);
+}
+
+#[test]
+fn a_folder_that_a_box_made_or_removed_is_listed_and_taken_out_with_its_work() {
+    let dir = base("folders");
+    let repo = dir.join("repo");
+    fs::create_dir_all(repo.join("old/deep")).unwrap();
+    fs::write(repo.join("old/deep/file"), "x\n").unwrap();
+    let all = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    assert_eq!(all(&["make", "a", "--of", repo.to_str().unwrap()]).0, "made: a\n");
+    // A folder with nothing in it is made, one with a file in it, and a folder is removed with all it held.
+    let does = "mkdir -p /work/build/out /work/src && echo x > /work/src/new && rm -r /work/old && echo done";
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", does]).0, "done");
+    // The empty folder is named for itself, the removed one too, and the one with a file by its file.
+    let listed = "added    /work/build/out/\ndeleted  /work/old/\ndeleted  /work/old/deep/file\nadded    /work/src/new\n";
+    assert_eq!(all(&["changed", "a"]).0, listed);
+    let for_a_program = all(&["changed", "a", "--json"]).0;
+    assert!(
+        for_a_program.starts_with("{\"how\":\"added\",\"path\":\"/work/build/out/\",\"folder\":true}\n"),
+        "{for_a_program}"
+    );
+    // A patch carries the files, and says which folders it does not carry.
+    let (patch, beside, _) = all(&["diff", "a"]);
+    assert!(patch.contains("+++ b/src/new") && patch.contains("--- a/old/deep/file"), "{patch}");
+    assert!(
+        beside.contains("build/out/ is a folder that was made and holds nothing, which a patch does not carry"),
+        "{beside}"
+    );
+    assert!(beside.contains("old/ is a folder that was removed, which a patch does not carry"), "{beside}");
+    // Sealed by a mark it is the same list, and taken out the folder is what the box holds.
+    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
+    assert_eq!(all(&["changed", "a", "0", "1"]).0, listed);
+    assert_eq!(all(&["take", "a"]).2, Some(0));
+    assert!(repo.join("build/out").is_dir() && !repo.join("old").exists() && repo.join("src/new").is_file());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}

@@ -1,0 +1,65 @@
+//! The gate: a request held against its rules on its way to a host.
+
+use super::*;
+
+#[test]
+fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down() {
+    use serde_json::{Value, json};
+    let dir = base("requests");
+    let (trusted, port, got) = a_host_that_is_read(&dir);
+    let host = format!("127.0.0.1:{port}");
+    // A box on this machine's programs, for its curl.
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let (rule, secret) = (format!("GET {host}/ok/*"), format!("TOKEN@{host}"));
+    // One request that may be made, with a value in it that the box never holds, and one that is on no rule.
+    let line = format!(
+        r#"curl -sS -H "Authorization: Bearer $TOKEN" "https://{host}/ok/1?page=2"
+           curl -sS -o /dev/null -w "%{{http_code}}\n" -X POST "https://{host}/other"
+           echo "in the box: $TOKEN""#
+    );
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--request", &rule, "--secret", &secret, "--", "sh", "-c", &line]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let o = c.env("TOKEN", "the real value").env("SSL_CERT_FILE", &trusted).output().unwrap();
+    let (said, told) = (out(&o), err(&o));
+    assert!(said.starts_with("from a host\n403\nin the box: cardboard-stand-in-"), "{said}\n{told}");
+    // The host got the one request, as the program wrote it but for the value, which was put in on the way.
+    let got = got.lock().unwrap().clone();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].starts_with("GET /ok/1?page=2 HTTP/1.1\r\n") && got[0].contains("Bearer the real value\r\n"), "{got:?}");
+    assert!(told.contains("a: TOKEN was put into 1 request to 127.0.0.1"), "{told}");
+    assert!(told.contains(&format!("1 request was not passed on, being on no --request: POST {host}/other")), "{told}");
+
+    // The record has a line for each: what was asked for, without what follows the `?`, and what was done with it.
+    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let lines: Vec<Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let command = lines.iter().find(|line| line["what"] == "command").unwrap();
+    let requests: Vec<&Value> = lines.iter().filter(|line| line["what"] == "request").collect();
+    assert_eq!(requests.len(), 2, "{record}");
+    let field = |line: &Value, name: &str| line[name].clone();
+    let sent = requests[0];
+    assert_eq!(
+        (field(sent, "method"), field(sent, "host"), field(sent, "path")),
+        (json!("GET"), json!(host), json!("/ok/1"))
+    );
+    assert_eq!(
+        (field(sent, "values"), sent.get("refused"), field(sent, "id")),
+        (json!(["TOKEN"]), None, command["id"].clone())
+    );
+    let held = requests[1];
+    assert_eq!((field(held, "method"), field(held, "path")), (json!("POST"), json!("/other")));
+    assert_eq!((field(held, "refused"), held.get("values")), (json!("403 Forbidden"), None));
+    let ended = lines.iter().find(|line| line["what"] == "ended").unwrap();
+    assert_eq!(ended["values"], json!([{"name": "TOKEN", "host": "127.0.0.1", "requests": 1}]));
+    assert_eq!((ended["kept_back"].as_u64(), &ended["kept_back_named"]), (Some(1), &json!([format!("POST {host}/other")])));
+    // The value is nowhere in it. What followed the `?`, and the line that carried the value, are in no line of a
+    // request: the words of the command are the caller's own, and are kept as they were given.
+    assert!(!record.contains("the real value"), "{record}");
+    let kept: String = requests.iter().map(|line| line.to_string()).collect();
+    assert!(!kept.contains("page=2") && !kept.contains("Bearer") && !kept.contains("stand-in"), "{kept}");
+    // And for a person.
+    let told = out(&cardboard(&dir, &["log", "a"]));
+    assert!(told.contains(&format!("asked {host} for GET /ok/1: sent on, with TOKEN put in")), "{told}");
+    assert!(told.contains(&format!("asked {host} for POST /other: not sent on: 403 Forbidden")), "{told}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+}

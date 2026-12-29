@@ -46,9 +46,11 @@ src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes.rs     real boxes: thirty-three tests, with a registry of their own (tests/boxes/registry.py), a small
-                   static program that is run inside (tests/boxes/probe.rs), a TLS host of their own, and what
-                   is tried from inside a box that Landlock holds (tests/boxes/alone.py)
+tests/boxes/        real boxes, a file for each area (images, running, marks, changes, gate, asking, record,
+                   tools, landlock) and main.rs for what they share: the built program, a folder for each
+                   test, a registry of their own (registry.py), a small static program that is run inside
+                   (probe.rs), a TLS host of their own, and what is tried from inside a box that Landlock
+                   holds (alone.py)
 tests/rules.rs     the rules of this repository that a machine can hold, each with what to do when it fails
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), agents.md (an
                    agent in a box), record.md (what a box did), measured.md
