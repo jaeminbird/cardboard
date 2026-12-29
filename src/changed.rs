@@ -611,18 +611,31 @@ fn keeps_files(top: &Path, below: &Path, deleted: &BTreeSet<&Path>) -> bool {
     })
 }
 
+/// The file system a folder is on.
+fn file_system(folder: &Path) -> Result<u64, String> {
+    use std::os::unix::fs::MetadataExt;
+    folder.symlink_metadata().map(|is| is.dev()).map_err(|e| format!("{}: {e}", folder.display()))
+}
+
+/// The folder that is there already in which something is made for a path: the one it lies in, or the first on the
+/// way to it.
+fn made_in(into: &Path, path: &Path) -> PathBuf {
+    let there = |above: &&Path| into.join(above).symlink_metadata().is_ok_and(|is| is.is_dir());
+    into.join(path.ancestors().skip(1).find(there).unwrap_or(Path::new("")))
+}
+
 /// Holds changes against the folder they are to be written into, before anything in it is touched: what lies in the
-/// way of a file or a folder, and whether each folder that is there can be written to.
+/// way of a file or a folder, and whether each folder in which something is made or removed can be written to.
 fn could_be_taken(changes: &[Change], into: &Path, deleted: &BTreeSet<&Path>) -> Result<(), String> {
     use std::os::unix::ffi::OsStrExt;
     let kind = |path: &Path| into.join(path).symlink_metadata().ok().map(|is| is.is_dir());
-    let mut folders = BTreeSet::from([PathBuf::new()]);
+    let mut folders = BTreeSet::new();
     for change in changes.iter().filter(|change| change.how != How::Deleted && change.after.is_some()) {
         let mut above: Vec<&Path> = change.path.ancestors().skip(1).filter(|path| !path.as_os_str().is_empty()).collect();
         above.reverse();
         for path in above {
             match kind(path) {
-                Some(true) => _ = folders.insert(path.to_path_buf()),
+                Some(true) => {}
                 Some(false) if !deleted.contains(path) => {
                     let at = into.join(path);
                     return Err(format!(
@@ -644,12 +657,16 @@ fn could_be_taken(changes: &[Change], into: &Path, deleted: &BTreeSet<&Path>) ->
                     at.display()
                 ));
             }
+            (false, Some(true)) if file_system(&at)? != file_system(&made_in(into, &change.path))? => {
+                return Err(format!("{}: another file system is mounted there, where the box has a file", at.display()));
+            }
+            (true, Some(true)) => continue,
             _ => {}
         }
+        folders.insert(made_in(into, &change.path));
     }
-    folders.extend(deleted.iter().filter_map(|path| path.parent()).map(Path::to_path_buf));
-    for folder in folders {
-        let at = into.join(folder);
+    folders.extend(deleted.iter().filter_map(|path| path.parent()).map(|folder| into.join(folder)));
+    for at in folders {
         let name = std::ffi::CString::new(at.as_os_str().as_bytes()).map_err(|e| format!("{}: {e}", at.display()))?;
         // SAFETY: a string that ends in a zero, which the call only reads.
         if unsafe { libc::access(name.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
@@ -659,8 +676,8 @@ fn could_be_taken(changes: &[Change], into: &Path, deleted: &BTreeSet<&Path>) ->
     Ok(())
 }
 
-/// The folder, in the one that is written into, where every file is laid ready before any is put in its place. It is
-/// gone when this is.
+/// A folder where files are laid ready before any is put in its place: one on each file system that is written to,
+/// in a folder in which something is made anyway. It is gone when this is.
 struct Ready(PathBuf);
 
 /// How such a folder is called, before the number of the process whose it is.
@@ -693,6 +710,9 @@ impl Drop for Ready {
 /// the folder is touched: every file is laid ready beside the others first, and then put in its place by a rename.
 pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
     let (mut written, mut deleted) = (0, 0);
+    if changes.is_empty() {
+        return Ok((0, 0));
+    }
     let gone = |at: &Path| match at.symlink_metadata() {
         Ok(is) if is.is_dir() => match holds_files(at) {
             true => Err(format!("{}: a folder lies there that still holds files, where the box has a file", at.display())),
@@ -710,18 +730,24 @@ pub fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
     };
     let going: BTreeSet<&Path> = changes.iter().filter(goes).map(|change| change.path.as_path()).collect();
     could_be_taken(changes, into, &going)?;
-    let (ready, mut laid) = (Ready::in_folder(into)?, std::collections::BTreeMap::new());
+    let (mut ready, mut laid) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
     for (n, change) in changes.iter().enumerate().filter(|(_, change)| change.how != How::Deleted && !change.folder) {
         let Some(after) = &change.after else { continue };
         let is = after.symlink_metadata().map_err(|e| format!("{}: {e}", after.display()))?;
-        let new = ready.0.join(n.to_string());
+        if !is.file_type().is_symlink() && !is.is_file() {
+            continue;
+        }
+        let folder = made_in(into, &change.path);
+        let on = file_system(&folder)?;
+        if let std::collections::btree_map::Entry::Vacant(none) = ready.entry(on) {
+            none.insert(Ready::in_folder(&folder)?);
+        }
+        let new = ready[&on].0.join(n.to_string());
         let during = |e: std::io::Error| format!("{}: {e}", into.join(&change.path).display());
         if is.file_type().is_symlink() {
             std::os::unix::fs::symlink(fs::read_link(after).map_err(during)?, &new).map_err(during)?;
-        } else if is.is_file() {
-            fs::copy(after, &new).map_err(during)?;
         } else {
-            continue;
+            fs::copy(after, &new).map_err(during)?;
         }
         laid.insert(n, new);
     }
@@ -778,7 +804,7 @@ mod tests {
         write(into.join("goes"), "old");
         write(into.join("stays/file"), "mine");
         write(boxed.join("new"), "new");
-        write(boxed.join("stays"), "a file where the folder has a folder");
+        write(boxed.join("in-the-way"), "a file where the folder has a folder");
         let one = |path: &str, how: How| Change {
             path: PathBuf::from(path),
             after: (how != How::Deleted).then(|| boxed.join(path)),
@@ -787,15 +813,31 @@ mod tests {
             folder: false,
         };
         let mut changes = vec![one("goes", How::Deleted), one("new", How::Added), one("stays", How::Changed)];
+        changes[2].after = Some(boxed.join("in-the-way"));
         assert!(take(&changes, &into).unwrap_err().contains("still holds files"));
         assert_eq!(
             (now(&into), fs::read_to_string(into.join("goes")).unwrap()),
             (vec!["goes".into(), "stays".into()], "old".into())
         );
         fs::create_dir(into.join(format!("{READY}{}", u32::MAX))).unwrap();
+        assert_eq!(take(&[], &dir.join("not there")), Ok((0, 0)), "nothing to write asks for nothing");
         changes.pop();
         assert_eq!(take(&changes, &into), Ok((1, 1)));
         assert_eq!(now(&into), ["new", "stays"], "and what a taking that was stopped had left is gone too");
+        let closed = |mode: &str| std::process::Command::new("chmod").arg(mode).arg(&into).status().unwrap();
+        write(boxed.join("stays/below/more"), "more");
+        closed("555");
+        let deep = take(&[one("stays/below/more", How::Added)], &into);
+        closed("755");
+        assert_eq!((deep, fs::read_to_string(into.join("stays/below/more")).unwrap()), (Ok((1, 0)), "more".into()));
+        let memory = PathBuf::from("/dev/shm");
+        if memory.is_dir() && file_system(&memory) != file_system(&dir) {
+            let other = memory.join(format!("cardboard-take-{}", std::process::id()));
+            fs::create_dir_all(&other).unwrap();
+            assert_eq!(take(&[one("new", How::Added)], &other), Ok((1, 0)));
+            assert_eq!(now(&other), ["new"]);
+            fs::remove_dir_all(other).unwrap();
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

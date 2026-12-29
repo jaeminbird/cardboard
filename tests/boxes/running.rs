@@ -651,7 +651,7 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
         "-c",
         "echo x > over; python3 -c 'x = bytearray(200 << 20)'; exit 0",
     ]);
-    assert!(o.status.code() == Some(0) && err(&o).contains("the command went over a limit"), "{}", err(&o));
+    assert!(o.status.code() == Some(125) && err(&o).contains("the command went over a limit"), "{}", err(&o));
     let mut stopped = Command::new(&built().0);
     stopped.args([
         "run",
@@ -669,7 +669,7 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
     std::io::Read::read_exact(stopped.stdout.as_mut().unwrap(), &mut up).unwrap();
     assert!(Command::new("kill").arg(stopped.id().to_string()).status().unwrap().success());
     let o = stopped.wait_with_output().unwrap();
-    assert!(o.status.code() == Some(0) && err(&o).contains("the command was stopped"), "{:?} {}", o.status, err(&o));
+    assert!(o.status.code() == Some(125) && err(&o).contains("the command was stopped"), "{:?} {}", o.status, err(&o));
     assert!(!repo.join("over").exists());
     assert_eq!(left(), (0, 0));
 
@@ -721,6 +721,7 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
     assert_eq!(left().0, 1, "a box whose program runs is not another's to take apart");
     killed.kill().unwrap();
     killed.wait().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(run(&["--", "true"]).status.code(), Some(0));
     assert_eq!(left(), (0, 0));
 

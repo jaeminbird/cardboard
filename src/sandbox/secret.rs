@@ -319,7 +319,8 @@ impl Rules {
         let odd =
             ["\\", "#", "%2e", "%5c", "%25", "%0", "%1", "%7f", "%u", "%c0", "%c1"].iter().any(|odd| lower.contains(odd));
         let readings = [path.to_string(), path.replace("%2f", "/").replace("%2F", "/")];
-        let dots = |reading: &String| reading.split('/').any(|part| matches!(part.split(';').next(), Some("." | "..")));
+        let dots =
+            |reading: &String| reading.split('/').any(|part| matches!(part.split([';', '%']).next(), Some("." | "..")));
         let two_ways = odd || readings.iter().any(dots);
         if !path.starts_with('/') || two_ways || !path.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(bad(
@@ -1399,6 +1400,7 @@ mod tests {
             ("POST", "/gists"),
             ("GET", "/gists?since=1"),
             ("GET", "/repos/me/app/compare/main...branch"),
+            ("GET", "/repos/me/.well-known/..x"),
             ("GET", "/repos/me/@types%2fnode"),
             ("GET", "/repos/me/a%2Fb/c"),
         ] {
@@ -1426,6 +1428,8 @@ mod tests {
             "/repos/me/%00/other",
             "/repos/me/./other",
             "/repos/me/..;a=b/other",
+            "/repos/me/..%3bx/other",
+            "/repos/me/..%20/other",
             "/repos/me/..%2fother",
             "/repos/me/%u002e%u002e/other",
             "/repos/me/%c0%ae/other",

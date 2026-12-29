@@ -543,7 +543,7 @@ pub fn join(
     calls::adopts();
     let mut child = c.spawn().inspect_err(|_| calls::releases()).map_err(during("starting the command"))?;
     drop(theirs);
-    let (_, warden) = told(&ours).unwrap_or((child.id(), 0));
+    let (its, warden) = told(&ours).unwrap_or((child.id(), 0));
     let takes_in = stands;
     PASSED_AS.store(if warden > 0 { libc::SIGTERM } else { libc::SIGKILL }, std::sync::atomic::Ordering::Relaxed);
     PASSED_ON.store(child.id() as i32, std::sync::atomic::Ordering::Relaxed);
@@ -573,7 +573,7 @@ pub fn join(
     if let Some(terminal) = &terminal {
         terminal.pass(child.id());
     }
-    super::join::time(child.id(), seconds);
+    super::join::time(its, seconds);
     let ended = child.wait();
     let over_time = super::join::timed();
     PASSED_ON.store(0, std::sync::atomic::Ordering::Relaxed);

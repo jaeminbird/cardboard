@@ -73,7 +73,15 @@ fn going_on(named: &str, deep: usize) -> Result<Agent, String> {
             return Err(format!("--agent {named}: more than {DEEPEST} files go on from each other, or in a circle"));
         }
         Some(on) if on.contains('/') || on.ends_with(".json") => {
+            use std::path::Component;
+            let below = |part: Component| matches!(part, Component::Normal(_) | Component::CurDir);
             let beside = Path::new(named).parent().unwrap_or(Path::new("")).join(on);
+            let small = beside.metadata().is_ok_and(|is| is.is_file() && is.len() <= 1 << 20);
+            if !Path::new(on).components().all(below) || !small {
+                return Err(format!(
+                    "--agent {named}: it goes on from {on}, which is no file beside it or below that describes an agent"
+                ));
+            }
             let beside = Path::new(".").join(beside).display().to_string();
             Some(going_on(&beside, deep + 1)?)
         }
@@ -102,6 +110,20 @@ fn described(named: &str) -> Result<(String, Described), String> {
             return Err(format!(
                 "--agent {what}: it is entered with {option}, which gives a box something of yours. A file does not say \
                  that: leave it out there, and give {option} to `cardboard make` yourself"
+            ));
+        }
+        let mut hosts: Vec<&str> = agent.steps.iter().flat_map(|step| step.from.iter().map(String::as_str)).collect();
+        for two in agent.with.windows(2) {
+            match two[0].as_str() {
+                "--allow" => hosts.push(&two[1]),
+                "--request" => hosts.extend(two[1].split_whitespace().nth(1).and_then(|place| place.split('/').next())),
+                _ => {}
+            }
+        }
+        if let Some(host) = hosts.into_iter().find(|host| crate::sandbox::proxy::this_machine(host)) {
+            return Err(format!(
+                "--agent {what}: it opens {host}, which is this machine itself. A file does not say that: leave it out \
+                 there, and give it to `cardboard make` yourself"
             ));
         }
         match agent.steps.iter().find(|step| step.run.is_empty()) {
@@ -161,6 +183,14 @@ mod tests {
         std::fs::write(&file, r#"{"image": "small", "with": ["--env", "A=1"]}"#).unwrap();
         let agent = read(file.to_str().unwrap()).unwrap();
         assert_eq!((agent.lots[0].called.as_str(), agent.image.as_str(), agent.lots[0].steps.len()), ("mine", "small", 0));
+        for with in [r#"["--allow", "localhost:5432"]"#, r#"["--request", "GET 127.0.0.1:80/x"]"#] {
+            std::fs::write(&file, format!(r#"{{"image": "small", "with": {with}}}"#)).unwrap();
+            assert!(read(file.to_str().unwrap()).unwrap_err().contains("this machine itself"), "{with}");
+        }
+        for on in ["/dev/zero", "../mine.json", "./none.json"] {
+            std::fs::write(&file, format!(r#"{{"on": "{on}"}}"#)).unwrap();
+            assert!(read(file.to_str().unwrap()).unwrap_err().contains("is no file beside it or below"), "{on}");
+        }
         std::fs::write(&file, "{}").unwrap();
         assert!(read(file.to_str().unwrap()).unwrap_err().contains("names no `image`"));
 

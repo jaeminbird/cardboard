@@ -77,8 +77,9 @@ names one, and so is the line that says how to start the agent. What each instal
 second project on Claude Code installs its own part alone.
 
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
-of yours: a file that says `--tool`, `--secret` or `--offer`, or that names an image of yours with a box's home
-folder in it, is refused, and you give those with `cardboard make`.
+of yours: a file that says `--tool`, `--secret` or `--offer`, that opens `localhost`, or that names an image of yours
+with a box's home folder in it, is refused, and you give those with `cardboard make`. What it goes on from lies beside
+it or below.
 A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
 installing, and is done. The image of the one before stays until you remove it with `cardboard image drop`.
 
@@ -122,7 +123,8 @@ every option of `cardboard make`, and what the command writes to its output is a
 - **`--take` is all or nothing.** What the command changed is written into the folder when it ended with 0. When it
   failed, was stopped or went over a limit, the folder is as it was. Every file is laid ready beside the others first
   and then renamed into place, so a disk that is full, a folder that can't be written to, or a folder in the place of
-  a file leave yours as it was too, and the work is kept in a box and you are told which. What can still leave it
+  a file leave yours as it was too, and the work is kept in a box and you are told which. Where nothing was written
+  though the command ended with 0, `cardboard` ends with 125. What can still leave it
   half done is cardboard itself being killed between two renames: the box is there then, and `cardboard take` ends it.
 - **`--seconds N`** ends a command that takes longer: it is told to end, has ten seconds to, and `cardboard` ends
   with 124. A box can be entered with it too, as with any other limit.

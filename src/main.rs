@@ -180,7 +180,8 @@ With --json, what a command lists is written for a program to read: one JSON obj
 nothing in it left out. `log` and `asked` take it too. --help prints this, `cardboard help COMMAND` what is said
 of one command, and --version the version.
 
-exit codes: the command's own from `in` and `run`, and 124 when it went over its --seconds; 0 done;
+exit codes: the command's own from `in` and `run`, 124 when it went over its --seconds, and 125 from
+            `run --take` when it ended with 0 and nothing was written all the same; 0 done;
             3 this machine lacks something a box needs;
             4 the words were not understood or the thing is not there
 ";
@@ -304,9 +305,6 @@ fn images(words: &[String]) -> Result<i32, String> {
 
 /// `cardboard make NAME`: a box that stays.
 fn make(words: &[String]) -> Result<i32, String> {
-    if let Some(name) = words.first().filter(|word| !word.starts_with('-')) {
-        boxes::stays(name)?;
-    }
     let PutUp { name, then, .. } = put_up(words, None)?;
     say(&format!("made: {name}"));
     if !then.is_empty() {
@@ -351,7 +349,7 @@ fn once(words: &[String]) -> Result<i32, String> {
         Ok(_) => {
             let kept = &name.replacen("run-", "kept-", 1);
             boxes::rename(&name, kept).map_err(|why| {
-                format!("what the command changed was not written: {why}. It is in the box {name}: `cardboard fork {name} NEW` keeps it")
+                format!("what the command changed was not written: {why}. It is in the box {name} until the next `cardboard run`: `cardboard fork {name} NEW` keeps it")
             })?;
             let (into, written, deleted) = taken_out(kept, 0, None, None).map_err(|why| {
                 format!("{why}. What the command changed is kept in the box {kept}: `cardboard take {kept}`")
@@ -362,12 +360,18 @@ fn once(words: &[String]) -> Result<i32, String> {
             return Ok(0);
         }
     };
-    if let Some(why) = why_not {
-        eprintln!("nothing was written into the folder: {why}");
-    }
     apart(&name);
-    ended.map(|ended| ended.code)
+    match (why_not, ended) {
+        (Some(why), Ok(ended)) => {
+            eprintln!("nothing was written into the folder: {why}");
+            Ok(if ended.code == 0 { NOT_TAKEN } else { ended.code })
+        }
+        (_, ended) => ended.map(|ended| ended.code),
+    }
 }
+
+/// What `cardboard run --take` ends with when the command ended with 0 and nothing of it was written all the same.
+const NOT_TAKEN: i32 = 125;
 
 /// A box that was put up.
 struct PutUp {
@@ -406,6 +410,9 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ => return Err(format!("don't know `{w}`: {how}")),
         }
+    }
+    if let (None, Some(name)) = (&once, name) {
+        boxes::stays(name)?;
     }
     let name = &once.or(name.cloned()).ok_or(format!("name the box: {how}"))?;
     if take && of.is_none() {
