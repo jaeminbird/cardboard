@@ -2978,13 +2978,21 @@ fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
     assert_eq!(said(&["drop", "a"]).1, Some(0));
 }
 
-/// How many processes of this machine are `sleep` for this many seconds, which is how a test finds its own.
+/// How many processes of this machine are `sleep` for this many seconds, which is how a test finds its own. So
+/// the seconds have to be the test's own, also beside the same test run from another folder at the same time:
+/// see `mine`.
 fn asleep(seconds: &str) -> usize {
     let wanted = format!("sleep\0{seconds}\0");
     let processes = fs::read_dir("/proc").unwrap().flatten();
     processes
         .filter(|process| fs::read(process.path().join("cmdline")).is_ok_and(|words| words == wanted.as_bytes()))
         .count()
+}
+
+/// So many seconds, and a little more that no other run of the tests on this machine adds: a time to sleep by
+/// which a test knows its own processes among all of the machine's.
+fn mine(seconds: &str) -> String {
+    format!("{seconds}{:05}", std::process::id() % 100_000)
 }
 
 #[test]
@@ -3037,7 +3045,7 @@ fn with_no_cgroup(test: &str, warden: bool) {
     }
     // What a command started ends with it, also what left its session and lost its parents on the way. It is
     // seen to run first, or its being gone afterwards would say nothing.
-    let seconds = if warden { "411" } else { "421" };
+    let seconds = &mine(if warden { "411." } else { "421." });
     let script = format!("(setsid sh -c 'sleep {seconds} & sleep {seconds}' > /dev/null 2>&1 &); sleep 1.5");
     let mut leaves = quiet(&mut with(&["in", "a", "--", "sh", "-c", &script]));
     until("what the command starts to run", || asleep(seconds) == 2);
@@ -3045,18 +3053,20 @@ fn with_no_cgroup(test: &str, warden: bool) {
     until("what the command left behind to end", || asleep(seconds) == 0);
     // With a warden, also what starts others faster than anybody could find them one by one.
     if warden {
-        let storm = "(while :; do sleep 0.0416 & done) > /dev/null 2>&1 & sleep 0.6";
-        let mut storms = quiet(&mut with(&["in", "a", "--", "sh", "-c", storm]));
-        until("the storm to begin", || asleep("0.0416") > 0);
+        let brief = &mine("0.04");
+        let storm = format!("(while :; do sleep {brief} & done) > /dev/null 2>&1 & sleep 0.6");
+        let mut storms = quiet(&mut with(&["in", "a", "--", "sh", "-c", &storm]));
+        until("the storm to begin", || asleep(brief) > 0);
         storms.wait().unwrap();
-        until("the storm to be over", || asleep("0.0416") == 0);
+        until("the storm to be over", || asleep(brief) == 0);
         std::thread::sleep(std::time::Duration::from_millis(300));
-        assert_eq!(asleep("0.0416"), 0, "something went on starting processes after its command had ended");
+        assert_eq!(asleep(brief), 0, "something went on starting processes after its command had ended");
     }
 
     // A command that is started is joined, and what the second started ends with the second. A stop ends the rest.
     let running = dir.join("data/cardboard/boxes/a/cgroup");
-    let (first, second, third) = if warden { ("412", "413", "415") } else { ("422", "423", "425") };
+    let (first, second, third) = if warden { ("412.", "413.", "415.") } else { ("422.", "423.", "425.") };
+    let (first, second, third) = (&mine(first), &mine(second), &mine(third));
     let both = format!("sleep {first} & sleep {first}");
     let mut holds = quiet(&mut with(&["in", "a", "--", "sh", "-c", &both]));
     until("the first command to run", || running.exists() && asleep(first) == 2);
@@ -3082,7 +3092,7 @@ fn with_no_cgroup(test: &str, warden: bool) {
     // When the program that holds the box is ended before its command: with a warden, the warden ends everything.
     // Without one, what the command started is still found, by the session it began and the home folder it was
     // given, and is ended by whoever next asks after the box.
-    let fourth = if warden { "414" } else { "424" };
+    let fourth = &mine(if warden { "414." } else { "424." });
     let mut holds = quiet(&mut with(&["in", "a", "--", "sh", "-c", &format!("sleep {fourth} & sleep {fourth}")]));
     until("the first command to run", || running.exists() && asleep(fourth) == 2);
     holds.kill().unwrap();
