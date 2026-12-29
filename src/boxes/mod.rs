@@ -216,12 +216,25 @@ fn keep(dir: &Path, name: &str, what: &str, line: serde_json::Value) {
     }
 }
 
+/// Takes the lock on an open file or folder where nobody holds it, for as long as that stays open.
+fn taken(lock: &fs::File) -> bool {
+    // SAFETY: an open file of the caller's, which is asked for and not waited for.
+    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// Whether nobody holds the lock on an open file: it is taken and let go of at once.
+fn nobody_holds(lock: &fs::File) -> bool {
+    let free = taken(lock);
+    // SAFETY: an open file of the caller's.
+    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
+    free
+}
+
 /// A box that nothing runs in, held for as long as the lock lives.
 fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
     let found = found(name)?;
     let lock = fs::File::create(found.dir.join("lock")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
-    // SAFETY: an open file, which whoever called keeps for as long as the box has to stand still.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if !taken(&lock) {
         return Err(format!("{name} is running a command; {to} once it has ended"));
     }
     let found = self::found(name)?;
@@ -257,8 +270,7 @@ pub fn drop(names: &[String]) -> Result<(), String> {
     for name in names {
         let Found { dir, .. } = found(name)?;
         let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
-        // SAFETY: an open file that is kept until every box is gone.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if !taken(&lock) {
             return Err(format!("{name} is running a command, so nothing was taken apart"));
         }
         ends_what_was_left(&dir);
@@ -287,8 +299,7 @@ pub fn drop(names: &[String]) -> Result<(), String> {
             store::remove(&left.path());
         } else if name.starts_with(BEING_MADE)
             && let Ok(folder) = fs::File::open(left.path())
-            // SAFETY: an open folder, which is held until it is removed.
-            && unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0
+            && taken(&folder)
         {
             store::remove(&left.path());
             std::mem::drop(folder);

@@ -154,8 +154,7 @@ pub(super) fn noted(dir: &Path) -> Option<PathBuf> {
 pub(super) fn runs(dir: &Path) -> Option<PathBuf> {
     let cgroup = noted(dir)?;
     let Ok(lock) = fs::File::open(dir.join("lock")) else { return Some(cgroup) };
-    // SAFETY: an open file of this function's own, which is closed when it returns.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if !taken(&lock) {
         return Some(cgroup);
     }
     ends_what_was_left(dir);
@@ -253,15 +252,7 @@ pub fn said(name: &str) -> Result<PathBuf, String> {
 pub fn stop(name: &str) -> Result<bool, String> {
     let found = found(name)?;
     let lock = fs::File::open(found.dir.join("lock")).ok();
-    let idle = || match &lock {
-        // SAFETY: an open file of this function's own.
-        Some(lock) => unsafe {
-            let free = libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0;
-            libc::flock(lock.as_raw_fd(), libc::LOCK_UN);
-            free
-        },
-        None => true,
-    };
+    let idle = || lock.as_ref().is_none_or(nobody_holds);
     if idle() {
         let _ = runs(&found.dir);
         return Ok(false);
@@ -352,8 +343,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<i32, String> {
     }
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
     let began = std::time::Instant::now();
-    // SAFETY: an open file of this function's own, which is closed when it returns.
-    while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    while !taken(&lock) {
         let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
         if let Some(cgroup) = running {
             if let Some(option) = room.shaping.first() {

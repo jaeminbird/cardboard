@@ -24,19 +24,11 @@ pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>,
 /// Answers the asking of a box that has this number.
 pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Option<Result<(), String>>), String> {
     let dir = found(name)?.dir;
-    if let Ok(lock) = fs::File::open(dir.join("lock")) {
-        // SAFETY: an open file of this function's own, let go of at once.
-        let free = unsafe {
-            let free = libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0;
-            libc::flock(lock.as_raw_fd(), libc::LOCK_UN);
-            free
-        };
-        if free {
-            return Err(format!(
-                "{name} runs no command now, so asking {n} is nobody's any more; `cardboard asked {name}` lists what \
-                 it asks for while a command runs"
-            ));
-        }
+    if fs::File::open(dir.join("lock")).is_ok_and(|lock| nobody_holds(&lock)) {
+        return Err(format!(
+            "{name} runs no command now, so asking {n} is nobody's any more; `cardboard asked {name}` lists what it \
+             asks for while a command runs"
+        ));
     }
     let asked = asking::answer(&dir, name, n, yes, always)?;
     let kept = (yes && always).then(|| asking::kept(&dir, n, std::time::Duration::from_secs(5)));

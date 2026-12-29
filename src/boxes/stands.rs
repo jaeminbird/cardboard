@@ -110,8 +110,7 @@ pub(super) fn being_made(id: &str) -> Result<(PathBuf, fs::File), String> {
     for _ in 0..8 {
         fs::create_dir_all(&new).map_err(during)?;
         let Ok(held) = fs::File::open(&new) else { continue };
-        // SAFETY: an open folder of this function's making.
-        let ours = unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        let ours = taken(&held);
         let same = |one: fs::Metadata, other: fs::Metadata| (one.dev(), one.ino()) == (other.dev(), other.ino());
         if ours && held.metadata().and_then(|one| Ok(same(one, fs::metadata(&new)?))).unwrap_or(false) {
             return Ok((new, held));
