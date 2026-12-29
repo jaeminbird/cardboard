@@ -217,7 +217,7 @@ has been a repository of its own since 2026-12-28.
 - An image has what lies in its folders called `dev`, other than the one at its top. All of it was left out when an
   image was fetched or taken in from an archive. An image that is here already stays as it is, and so
   does every box on it: `image pull NAME --as ANOTHER` fetches it anew, and one from an archive is taken in again under
-  another name.
+  another name. The two share nothing on the disk.
 - `cardboard diff` writes a patch as git does: with files that hold nothing, with links, and with whether a file may be
   run. A folder that had become a file could not be patched where an empty file was in it.
 - `cardboard take` from a box held by Landlock takes a folder out that the box replaced by a file or a link: it was

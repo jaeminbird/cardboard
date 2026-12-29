@@ -664,6 +664,15 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
         assert!(file != "g" || mode & 0o777 == 0o444, "a file that may only be read is taken as one: {mode:o}");
         assert!(cardboard(&dir, &["drop", &kept]).status.success());
     }
+    // From one mark to another the side that is closed may be the older one.
+    assert!(cardboard(&dir, &["make", "o"]).status.success());
+    for writes in ["echo x > h; chmod 000 h", "rm h; echo y > h"] {
+        assert_eq!(inside(&dir, "o", &[], &["sh", "-c", writes]).1, Some(0));
+        assert!(cardboard(&dir, &["mark", "o"]).status.success());
+    }
+    let o = cardboard(&dir, &["diff", "o", "1", "2"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("`chmod -R u+rX /"), "{:?} {}", o.status, err(&o));
+    assert!(cardboard(&dir, &["drop", "o"]).status.success());
     // A box that closed all of its work is marked all the same.
     assert!(cardboard(&dir, &["make", "a"]).status.success());
     assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo x > g; chmod 000 ."]).1, Some(0));

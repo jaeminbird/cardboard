@@ -288,7 +288,7 @@ fn images(words: &[String]) -> Result<i32, String> {
             if !image::home(name)?.is_empty() {
                 eprintln!("what {name} has of a box's home folder is not in the archive");
             }
-            if Path::new(to).is_file() {
+            if to != "-" && Path::new(to).is_file() {
                 say(&format!("saved: {name}, to {to}"));
             }
         }

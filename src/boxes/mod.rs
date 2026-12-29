@@ -184,8 +184,8 @@ fn layers_held(alone: bool) -> Result<fs::File, String> {
     held_by("layers.lock", alone)
 }
 
-/// Held while what layers hold is listed, by everyone who does that at once, and alone while some are laid together:
-/// what a box closed to reading is open for as long as that takes, and closed again after it.
+/// Held while what layers hold is read, by everyone who does that at once, and alone while some are laid together in
+/// which a box closed something to reading: it is open for as long as that takes, and closed again after it.
 fn layers_read(alone: bool) -> Result<fs::File, String> {
     held_by("layers-read.lock", alone)
 }

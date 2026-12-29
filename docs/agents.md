@@ -259,7 +259,7 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
 - **`cardboard take NAME [FROM [TO]] [--to DIR]`** writes the box's work into its folder, or into `DIR`: every
   file `changed` lists of the work is written there as the box has it or deleted there, with its mode, and a link
   as the link it is. A file or a folder that the box closed to reading is not left out: nothing is written, and the
-  command that opens it is said. It carries what a patch does not. Nothing is written through a link in the folder, and where
+  command that opens it is said. Of a mark that is so in every fork that shares it. It carries what a patch does not. Nothing is written through a link in the folder, and where
   the box has a file and the folder still has a folder with files in it, nothing is thrown away and it says so.
   A folder that is left empty stays. It needs a box in which no command is running.
 - **What a patch does not carry is said on standard error:** a file that is not text, a folder that holds nothing, and

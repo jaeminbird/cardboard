@@ -599,8 +599,10 @@ pub fn patch(
         aside(format!("{safe} is or was neither a file nor a link, which a patch does not carry"));
         return Ok(());
     }
-    if let (Side::File(..), Some(after)) = (&now, &change.after) {
-        fs::File::open(after).map_err(|e| unread(after, &change.path, e))?;
+    for side in [(&was, &change.before), (&now, &change.after)] {
+        if let (Side::File(..), Some(at)) = side {
+            fs::File::open(at).map_err(|e| unread(at, &change.path, e))?;
+        }
     }
     let of_two_kinds = matches!((&was, &now), (Side::File(..), Side::Link(_)) | (Side::Link(_), Side::File(..)));
     let entries = match of_two_kinds {
@@ -738,6 +740,13 @@ pub fn closed(layers: &[PathBuf], files: bool) -> Option<(PathBuf, PathBuf)> {
 /// folder alone: the name of what lies in it is the box's to choose, and is shown last and between quotes.
 pub fn open_it(top: &Path, at: &Path) -> String {
     let typed = |path: &Path| crate::record::as_typed(&[path.display().to_string()]);
+    let mine = fs::metadata("/proc/self").map(|me| me.uid()).ok();
+    if at.symlink_metadata().is_ok_and(|is| mine.is_some_and(|mine| mine != is.uid())) {
+        return format!(
+            "a file or a folder can't be read, and is another user's: take it out or have it given to you, and ask again. It is {}",
+            typed(at)
+        );
+    }
     format!(
         "a file or a folder can't be read: write `chmod -R u+rX {}`, which opens all of that folder to you for good, and \
          ask again. It is {}",
@@ -747,11 +756,11 @@ pub fn open_it(top: &Path, at: &Path) -> String {
 }
 
 /// What went wrong with reading the file at a path of a tree: that it is closed, or something else.
-fn unread(after: &Path, path: &Path, e: std::io::Error) -> String {
-    let top = after.ancestors().nth(path.components().count()).unwrap_or(after);
+fn unread(at: &Path, path: &Path, e: std::io::Error) -> String {
+    let top = at.ancestors().nth(path.components().count()).unwrap_or(at);
     match e.kind() {
-        std::io::ErrorKind::PermissionDenied => open_it(top, after),
-        _ => format!("{}: {e}", after.display()),
+        std::io::ErrorKind::PermissionDenied => open_it(top, at),
+        _ => format!("{}: {e}", crate::record::safe(&at.display().to_string())),
     }
 }
 
