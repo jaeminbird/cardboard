@@ -17,7 +17,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard in NAME -- COMMAND                           a command in it
   cardboard changed NAME, diff NAME, take NAME           what it changed, as a patch, written into the folder
   cardboard mark NAME, fork NAME NEW, back NAME N        a snapshot, a second box from it, going back to one
-  cardboard list, log NAME, drop NAME                    the boxes, what one did, taking it apart
+  cardboard list, usage, log NAME, drop NAME             the boxes, what they use, what one did, taking it apart
   cardboard machine                                      what this machine has for boxes and what it lacks
 
 `cardboard help COMMAND` says all that a command takes, and `cardboard help` says it of every command.
@@ -165,23 +165,28 @@ cardboard: boxes for coding agents, quick to put up and take apart
       reach a port of the box from this machine: listens at 127.0.0.1, on a free port or the one named with
       --at, and passes every connection on to that port in the box, for as long as the box's command runs.
       With --stay it says where it listens and is over, and the port stays until the box's command ends
-  cardboard asked NAME [--json] [--wait SECONDS]
+  cardboard asked NAME [--json] [--wait SECONDS | --follow]
       what the command in the box asks for now and waits to be answered, each with its number, and the
       hosts its programs tried and were refused. With --wait
       it comes back as soon as something is asked, or after so many seconds, or when the box's command is
-      over: a program that started a box is told of an asking without looking again and again
+      over. With --follow it goes on with each asking as it comes, until the box's command is over: a
+      program that started a box is told of an asking without looking again and again
   cardboard answer NAME N yes|always|no
       answer the asking that has this number. A yes holds for as long as the command runs. With always,
       the box is entered with what was asked for by every command from now on, as `cardboard with` says
-  cardboard log NAME|--file FILE [--json | --check [SUM]]
+  cardboard log NAME|--file FILE [--json] [--follow | --check [SUM]]
       what the box did, the oldest first: that it was put up, each command with how it ended, what it
       used, the hosts it asked for and the values that were put in, each mark with what it sealed, each
       fork and each going back. Times are UTC. It is kept outside the box, and no command runs that
-      could not be written into it. With --json, the lines as they are kept, each one JSON object.
+      could not be written into it. With --json, the lines as they are kept, each one JSON object. With
+      --follow it goes on with each line as it is written, until the box is dropped.
       Each line has the checksum of what came before: --check holds them against each other and prints the
       last one's, which stands for all. Keep that elsewhere, and --check SUM says later whether everything
       up to it is as it was. --file reads a record that `cardboard drop --records` kept
   cardboard list [--json]
+  cardboard usage [NAME...] [--json]
+      what each box that runs a command uses now: memory and processes, each beside what it may have, the
+      processor time since its command began, and what it holds on disk that no mark has sealed
   cardboard drop NAME... [--records DIR]
       take boxes apart: what they wrote is deleted, and what they stood on is not touched. With --records,
       the record of each is kept in that folder, as NAME.jsonl
@@ -255,6 +260,20 @@ fn staying(name: &str, inside: u16, outside: u16) -> Result<i32, String> {
 /// A line to standard output, for a caller that may have closed it.
 fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// The same, and whether it was taken.
+fn says(line: &str) -> bool {
+    let mut out = std::io::stdout();
+    writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
+}
+
+/// Whether somebody may still read what goes to standard output: a pipe or a socket whose other end is closed says so.
+fn heard() -> bool {
+    let mut out = [libc::pollfd { fd: 1, events: 0, revents: 0 }];
+    // SAFETY: the one entry is this function's own.
+    unsafe { libc::poll(out.as_mut_ptr(), 1, 0) };
+    out[0].revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP) == 0
 }
 
 /// One line for a program that reads what this one lists: an object as JSON, without what has nothing in it.
@@ -980,6 +999,34 @@ fn run(words: &[String]) -> Result<i32, String> {
             }
             Ok(0)
         }
+        "usage" => {
+            let (names, json) = for_a_program(rest);
+            if let Some(odd) = names.iter().find(|name| name.starts_with('-')) {
+                return Err(format!("don't know `{odd}`: cardboard usage [NAME...] [--json]"));
+            }
+            let named: Vec<boxes::Found> = names.iter().map(|name| boxes::found(name)).collect::<Result<_, _>>()?;
+            for found in if names.is_empty() { boxes::all()? } else { named } {
+                match boxes::usage(&found) {
+                    Some(uses) if json => say(&told(uses)),
+                    Some(uses) => {
+                        let of = |what: &str| uses[what].as_u64().map_or(String::new(), |most| format!(" of {most}"));
+                        let disk = uses["disk_mb"].as_u64().map_or("a folder it closed".into(), |mb| format!("{mb} MB"));
+                        say(&format!(
+                            "{}  {} MB{} of memory, {}{} processes, {:.1} s of processor time, {disk} on disk",
+                            found.name,
+                            uses["memory_mb"],
+                            of("of_memory_mb"),
+                            uses["processes"],
+                            of("of_processes"),
+                            uses["cpu_seconds"].as_f64().unwrap_or(0.0)
+                        ));
+                    }
+                    None if names.is_empty() => {}
+                    None => eprintln!("{} runs no command now", found.name),
+                }
+            }
+            Ok(0)
+        }
         "mark" if !rest.is_empty() => {
             let label = (rest.len() > 1).then(|| rest[1..].join(" "));
             say(&boxes::mark(&rest[0], label.as_deref())?);
@@ -1213,12 +1260,13 @@ fn run(words: &[String]) -> Result<i32, String> {
         }
         "ask" => Ok(sandbox::inside::asks(rest)),
         "asked" if !rest.is_empty() => {
-            let how = "cardboard asked NAME [--json] [--wait SECONDS]";
-            let (mut name, mut json, mut wait) = (None, false, None);
+            let how = "cardboard asked NAME [--json] [--wait SECONDS | --follow]";
+            let (mut name, mut json, mut wait, mut follow) = (None, false, None, false);
             let mut words = rest.iter();
             while let Some(w) = words.next() {
                 match w.as_str() {
                     "--json" => json = true,
+                    "--follow" => follow = true,
                     "--wait" => {
                         let seconds = value(&mut words, w)?;
                         let most = seconds.parse::<u64>().ok().filter(|seconds| (1..=3600).contains(seconds));
@@ -1229,6 +1277,18 @@ fn run(words: &[String]) -> Result<i32, String> {
                 }
             }
             let name = name.ok_or(format!("name the box: {how}"))?;
+            let shown = |asking: &serde_json::Value| match json {
+                true => asking.to_string(),
+                false => cardboard::asking::told(asking),
+            };
+            if follow {
+                if wait.is_some() {
+                    return Err(format!(
+                        "--follow waits for as long as the box's command runs, so it goes without --wait: {how}"
+                    ));
+                }
+                return boxes::asked_on(name, &mut |asking| says(&shown(asking)), &heard).map(|()| 0);
+            }
             let waiting = match wait {
                 None => {
                     let waiting = boxes::asked(name)?;
@@ -1250,7 +1310,7 @@ fn run(words: &[String]) -> Result<i32, String> {
                 }
             };
             for asking in waiting {
-                say(&if json { asking.to_string() } else { cardboard::asking::told(&asking) });
+                say(&shown(&asking));
             }
             Ok(0)
         }
@@ -1282,13 +1342,14 @@ fn run(words: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "log" if !rest.is_empty() => {
-            let (mut name, mut json, mut file, mut check) = (None, false, None, None);
-            let how = "cardboard log NAME|--file FILE [--json | --check [SUM]]";
+            let (mut name, mut json, mut file, mut check, mut follow) = (None, false, None, None, false);
+            let how = "cardboard log NAME|--file FILE [--json] [--follow | --check [SUM]]";
             let is_sum = |w: &&String| w.len() == 64 && w.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
             let mut words = rest.iter().peekable();
             while let Some(w) = words.next() {
                 match w.as_str() {
                     "--json" => json = true,
+                    "--follow" => follow = true,
                     "--check" => {
                         check = Some(words.next_if(is_sum));
                         let other = words.peek().filter(|w| (name.is_some() || file.is_some()) && !w.starts_with('-'));
@@ -1308,7 +1369,14 @@ fn run(words: &[String]) -> Result<i32, String> {
                 (Some(_), Some(_)) => return Err(format!("name a box or a file, not both: {how}")),
                 (None, None) => return Err(format!("name the box: {how}")),
             };
+            let shown = |line: &str| if json { line.to_string() } else { cardboard::record::told(line) };
+            if follow && check.is_none() {
+                return cardboard::record::follow(&record, &mut |line| says(&shown(line)), &heard).map(|()| 0);
+            }
             if let Some(wanted) = check {
+                if follow {
+                    return Err(format!("--check looks at the record as it is, so it goes without --follow: {how}"));
+                }
                 if json {
                     return Err(format!("--check prints no lines, so it goes without --json: {how}"));
                 }
@@ -1332,7 +1400,7 @@ fn run(words: &[String]) -> Result<i32, String> {
                 eprintln!("{name} has no record: it was put up by a cardboard that kept none");
             }
             for line in lines {
-                say(&if json { line } else { cardboard::record::told(&line) });
+                say(&shown(&line));
             }
             Ok(0)
         }

@@ -261,6 +261,15 @@ struct One {
     lives: bool,
 }
 
+impl One {
+    fn of(pid: u32) -> Option<One> {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let after: Vec<&str> = stat.rsplit_once(") ")?.1.split(' ').collect();
+        let (parent, began) = (after.get(1)?.parse().ok()?, after.get(19)?.parse().ok()?);
+        Some(One { pid, parent, began, lives: Stand::lives(pid, after[0]) })
+    }
+}
+
 /// A folder that stands in for a sandbox's cgroup.
 pub struct Stand;
 
@@ -292,7 +301,7 @@ impl Stand {
             fs::write(dir.join(file), holds).map_err(during(file))?;
         }
         fs::write(dir.join("holder"), std::process::id().to_string()).map_err(during("holder"))?;
-        fs::write(dir.join("before"), Stand::children(std::process::id())).map_err(during("before"))?;
+        fs::write(dir.join("before"), Stand::own_children()).map_err(during("before"))?;
         let mut heard =
             fs::OpenOptions::new().read(true).write(true).open(dir.join("cgroup.kill")).map_err(during("cgroup.kill"))?;
         let dir = dir.to_path_buf();
@@ -310,21 +319,24 @@ impl Stand {
     /// again and again, and all of it is ended once it has more. Until `over` says that it has ended by itself.
     pub fn watch(dir: &Path, over: &std::sync::mpsc::Receiver<()>) {
         let number = |file: &str| fs::read_to_string(dir.join(file)).ok().and_then(|n| n.trim().parse::<u64>().ok());
-        let (mut pause, mut soon, mut inner) = (LOOKS / 32, LOOKS / 32, String::new());
+        let (mut pause, mut soon, mut inner, mut seen) = (LOOKS / 32, LOOKS / 32, String::new(), vec![]);
         while over.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
             let began = Instant::now();
             let all = Stand::processes(dir);
-            if dir.join("keeper").exists() {
+            if all != seen && dir.join("keeper").exists() {
                 let firsts = all.iter().filter(|pid| first_of_its_own(**pid)).map(|pid| format!("{}\n", Stand::known(*pid)));
-                let now: String = firsts.collect();
-                if now != inner && fs::write(dir.join("inner"), &now).is_ok() {
-                    inner = now;
+                let new: String = firsts.filter(|one| !inner.contains(one.as_str())).collect();
+                if !new.is_empty() {
+                    inner.push_str(&new);
+                    let _ = fs::write(dir.join("inner"), &inner);
                 }
             }
+            let within = number("memory.max")
+                .is_none_or(|most| all.iter().map(|pid| holds_at_most(*pid)).sum::<u64>() <= most / 8 * 7);
             let has_more = |most: &str, has: u64| number(most).is_some_and(|most| has > most);
             let event = if has_more("pids.max", all.len() as u64) {
                 Some(("pids.events", "max 1"))
-            } else if has_more("memory.max", all.iter().map(|pid| holds(*pid)).sum()) {
+            } else if !within && has_more("memory.max", all.iter().map(|pid| holds(*pid)).sum()) {
                 Some(("memory.events", "oom_kill 1"))
             } else {
                 None
@@ -334,6 +346,7 @@ impl Stand {
                 Stand::end(dir);
                 return;
             }
+            seen = all;
             soon = (soon * 2).min(LOOKS);
             pause = (began.elapsed() * 20).max(soon);
         }
@@ -343,13 +356,13 @@ impl Stand {
     pub fn processes(dir: &Path) -> Vec<u32> {
         let first = Stand::number(dir, "warden").or(Stand::number(dir, "holder"));
         let heads: Vec<u32> = first.into_iter().chain(Stand::joiners(dir)).collect();
-        Stand::family(&heads, &Stand::before(dir))
+        Stand::below_now(&heads, &Stand::before(dir))
     }
 
-    /// The children a process has now, one in a line: its number, and when it began, by which it is known again.
-    fn children(of: u32) -> String {
-        let all = Stand::everybody();
-        all.iter().filter(|one| one.parent == of).map(|one| format!("{} {}\n", one.pid, one.began)).collect()
+    /// The children this process has now, one in a line: its number, and when it began, by which it is known again.
+    fn own_children() -> String {
+        let (all, own) = (Stand::everybody(), std::process::id());
+        all.iter().filter(|one| one.parent == own).map(|one| format!("{} {}\n", one.pid, one.began)).collect()
     }
 
     /// What the holder and the commands that joined had started before the sandbox had anything to do with them: a
@@ -372,19 +385,18 @@ impl Stand {
 
     /// A process as it is known again: its number, and when it began.
     fn known(pid: u32) -> String {
-        let began = Stand::everybody().into_iter().find(|one| one.pid == pid).map_or(0, |one| one.began);
+        let began = One::of(pid).map_or(0, |one| one.began);
         format!("{pid} {began}")
     }
 
     /// Which of the processes that were written down in a file have not ended.
     fn still(dir: &Path, file: &str) -> Vec<u32> {
         let known = fs::read_to_string(dir.join(file)).unwrap_or_default();
-        let known: Vec<&str> = known.lines().collect();
-        if known.is_empty() {
-            return vec![];
-        }
-        let all = Stand::everybody().into_iter().filter(|one| one.lives);
-        all.filter(|one| known.contains(&format!("{} {}", one.pid, one.began).as_str())).map(|one| one.pid).collect()
+        let ones = known.lines().filter_map(|line| line.split_once(' ')).filter_map(|(pid, began)| {
+            let (one, began) = (One::of(pid.parse().ok()?)?, began.trim().parse::<u64>().ok()?);
+            (one.lives && one.began == began).then_some(one.pid)
+        });
+        ones.collect()
     }
 
     /// `inside --keeps DIR -- COMMAND`: starts a sandbox and stays its parent, and the parent of whatever loses its own
@@ -459,7 +471,7 @@ impl Stand {
         };
         tell(libc::SIGTERM);
         while reap(&mut code) && began.elapsed() < LAST {
-            for pid in Stand::family(&[own], &[]) {
+            for pid in Stand::below_now(&[own], &[]) {
                 // SAFETY: a signal to a process that is below this one.
                 unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
             }
@@ -525,7 +537,7 @@ impl Stand {
         let file = fs::File::create(&being).map_err(during(being.display()))?;
         // SAFETY: an open file, which the caller keeps for as long as its command runs.
         unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-        fs::write(&being, Stand::children(std::process::id())).map_err(during(being.display()))?;
+        fs::write(&being, Stand::own_children()).map_err(during(being.display()))?;
         fs::rename(&being, &at).map_err(during(at.display()))?;
         Ok(file)
     }
@@ -546,14 +558,37 @@ impl Stand {
     /// Every process there is, as the kernel says it.
     fn everybody() -> Vec<One> {
         let all = fs::read_dir("/proc").into_iter().flatten().flatten();
-        all.filter_map(|entry| {
-            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
-            let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
-            let after: Vec<&str> = stat.rsplit_once(") ")?.1.split(' ').collect();
-            let (parent, began) = (after.get(1)?.parse().ok()?, after.get(19)?.parse().ok()?);
-            Some(One { pid, parent, began, lives: Stand::lives(pid, after[0]) })
-        })
-        .collect()
+        all.filter_map(|entry| One::of(entry.file_name().to_str()?.parse().ok()?)).collect()
+    }
+
+    /// The same as `family`, asked of the kernel from each process down, so that it costs by what there is of the sandbox
+    /// and not of the machine. A process may be missing while others end: whoever has to find all asks again.
+    fn below_now(heads: &[u32], besides: &[(u32, u64)]) -> Vec<u32> {
+        static SAYS: OnceLock<bool> = OnceLock::new();
+        let own = || Path::new("/proc/self/task").join(std::process::id().to_string()).join("children").exists();
+        if !SAYS.get_or_init(own) {
+            return Stand::family(heads, besides);
+        }
+        let (mut family, mut next): (Vec<u32>, Vec<u32>) = (vec![], heads.to_vec());
+        let mut seen: std::collections::HashSet<u32> = heads.iter().copied().collect();
+        while let Some(parent) = next.pop() {
+            for child in Stand::children(parent) {
+                if !besides.contains(&(child.pid, child.began)) && seen.insert(child.pid) {
+                    family.extend(child.lives.then_some(child.pid));
+                    next.push(child.pid);
+                }
+            }
+        }
+        family
+    }
+
+    /// The children a process has now, as the kernel lists them for each of its threads.
+    fn children(of: u32) -> Vec<One> {
+        let threads = fs::read_dir(format!("/proc/{of}/task")).into_iter().flatten().flatten();
+        let listed = threads.filter_map(|thread| fs::read_to_string(thread.path().join("children")).ok());
+        let listed: Vec<u32> =
+            listed.flat_map(|all| all.split(' ').filter_map(|n| n.parse().ok()).collect::<Vec<_>>()).collect();
+        listed.into_iter().filter_map(One::of).filter(|one| one.parent == of).collect()
     }
 
     /// Every process that one of `heads` started, or that such a process started, and so on, that has not ended: but
@@ -716,11 +751,52 @@ fn holds(pid: u32) -> u64 {
     shared().or_else(|| of("status", "RssAnon:")).unwrap_or(0) << 10
 }
 
+/// What a running sandbox uses now.
+pub struct Uses {
+    /// In bytes, without what the kernel keeps of files and would give back.
+    pub memory: u64,
+    pub processes: u64,
+    /// The processor time of all that ran in it, in thousandths of a second: without a cgroup, less what a command
+    /// that joined and is over had used.
+    pub cpu_ms: u64,
+}
+
+pub fn uses(group: &Path) -> Result<Uses, String> {
+    let all = processes(group)?;
+    if !real(group) {
+        // SAFETY: asks for a number of this system's.
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+        let ran = |pid: &u32| -> u64 {
+            let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let after = stat.rsplit_once(") ").map_or("", |(_, after)| after).split(' ');
+            after.skip(11).take(4).filter_map(|n| n.parse::<u64>().ok()).sum()
+        };
+        let cpu_ms = all.iter().map(ran).sum::<u64>() * 1000 / ticks;
+        return Ok(Uses { memory: all.iter().map(|pid| holds(*pid)).sum(), processes: all.len() as u64, cpu_ms });
+    }
+    let get = |file: &str| fs::read_to_string(group.join(file)).unwrap_or_default();
+    let of = |file: &str, key: &str| {
+        get(file).lines().find_map(|line| line.strip_prefix(key)?.trim().parse::<u64>().ok()).unwrap_or(0)
+    };
+    let number = |file: &str| get(file).trim().parse::<u64>().unwrap_or(0);
+    let memory = number("memory.current").saturating_sub(of("memory.stat", "inactive_file "));
+    Ok(Uses { memory, processes: number("pids.current"), cpu_ms: of("cpu.stat", "usage_usec ") / 1000 })
+}
+
 /// Whether a process is the first in a namespace of its own for processes, with which all in that ends.
 fn first_of_its_own(pid: u32) -> bool {
     let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
     let numbers = status.lines().find_map(|line| line.strip_prefix("NSpid:")).unwrap_or_default();
     numbers.split_whitespace().skip(1).last() == Some("1")
+}
+
+/// The memory a process holds with all that it shares with others and that the kernel could take back, in bytes: more
+/// than its own, and said without counting.
+fn holds_at_most(pid: u32) -> u64 {
+    // SAFETY: asks for a number of this system's.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
+    let said = fs::read_to_string(format!("/proc/{pid}/statm")).unwrap_or_default();
+    said.split(' ').nth(1).and_then(|pages| pages.parse::<u64>().ok()).unwrap_or(0) * page
 }
 
 /// The processes in a sandbox's group, by their numbers out here.

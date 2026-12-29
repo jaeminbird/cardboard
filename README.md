@@ -203,7 +203,7 @@ the version.
 | To | Use |
 |---|---|
 | Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image save NAME --to FILE`, `image list`, `image drop` |
-| Put a box up and take it apart | `cardboard make`, `cardboard list`, `cardboard drop` |
+| Put a box up, see what it uses and take it apart | `cardboard make`, `cardboard list`, `cardboard usage`, `cardboard drop` |
 | Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |
 | Run in a box | `cardboard in`, and `cardboard start`, `said`, `stop` and `port` for what is not waited for |
 | Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history`, and `forget` for marks that are not needed any more |

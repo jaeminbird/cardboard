@@ -5,7 +5,7 @@ use crate::store;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, Write};
 use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -230,6 +230,33 @@ pub fn kept(record: &Path) -> Result<Vec<String>, String> {
         read => read.map_err(|e| format!("{}: {e}", record.display()))?,
     };
     Ok(String::from_utf8_lossy(&text).lines().filter(|line| !line.trim().is_empty()).map(String::from).collect())
+}
+
+/// Hands on each line of a record, those that are there and then each as it is written, until the record is gone, which
+/// it is when its box is dropped, or until `each` or `still` says no.
+pub fn follow(record: &Path, each: &mut dyn FnMut(&str) -> bool, still: &dyn Fn() -> bool) -> Result<(), String> {
+    let said = |e: std::io::Error| format!("{}: {e}", record.display());
+    let mut file = fs::File::open(record).map_err(said)?;
+    let which = |is: fs::Metadata| (is.dev(), is.ino());
+    let its = which(file.metadata().map_err(said)?);
+    let mut at = 0;
+    loop {
+        let there = fs::metadata(record).is_ok_and(|is| which(is) == its);
+        let mut new = vec![];
+        file.seek(std::io::SeekFrom::Start(at)).and_then(|_| file.read_to_end(&mut new)).map_err(said)?;
+        let whole = new.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1);
+        new.truncate(if there { whole } else { new.len() });
+        at += new.len() as u64;
+        for line in String::from_utf8_lossy(&new).lines().filter(|line| !line.trim().is_empty()) {
+            if !each(line) {
+                return Ok(());
+            }
+        }
+        if !there || !still() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// What a sealed layer holds: what a box wrote and what it deleted between two marks.

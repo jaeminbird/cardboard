@@ -14,7 +14,8 @@ $ cardboard log fix
 2026-12-28 11:31:07  mark 2, over mark 1: 3 files written, 1 deleted
 ```
 
-`cardboard log NAME --json` prints the lines as they are kept, each one JSON object, for a program to read.
+`cardboard log NAME --json` prints the lines as they are kept, each one JSON object, for a program to read. With
+`--follow` it goes on with each line as it is written, until the box is dropped or nobody reads it any more.
 
 ## Where it is kept, and who can write it
 
