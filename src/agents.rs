@@ -1,7 +1,7 @@
 //! What it takes to put a known agent into a box: the image, what the box is entered with, and what is installed in
 //! it, in turn.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// An agent, as a box is put up for it.
@@ -22,7 +22,7 @@ pub struct Agent {
 }
 
 /// One thing that is installed: a command in the box, with the hosts it fetches from and no other.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     /// What it installs, as it is said while it runs.

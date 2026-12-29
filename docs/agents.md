@@ -27,8 +27,11 @@ which is Claude Code.
   Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
   and the two variables that switch off its updates and what it sends that it does not need to. What you give
   besides comes on top, and `cardboard with NAME` says or sets all of it afterwards.
-- **What is installed** is fetched from the hosts it comes from and no other, each thing by a command of its own,
-  and sealed as a mark, so that the box can go back to having the agent and nothing more.
+- **What is installed** is fetched from the hosts it comes from and no other, each thing by a command of its own.
+  Nothing of yours is there while that runs: no folder, no variable, no value.
+- **It is installed once.** What was installed is kept as an image, `agent-claude`, and the next box for the same
+  agent stands on it and is there at once. `--fresh` installs it anew, for a later version. `cardboard back NAME 0`
+  brings a box back to having the agent and nothing more.
 - **You sign in yourself,** in the box, the first time you start the agent. What it is given lies in the box's
   home folder, which is the box's own and goes with its marks and forks.
 - **Who you are to git is not in the box unless you say so.** An agent that commits needs a name and an address,
@@ -50,11 +53,34 @@ Another agent is described by a file, and `--agent ./mine.json` takes it:
 }
 ```
 
-Everything in such a file is done in the box and to the box: it names no file of your machine and runs nothing
-on it. A step that fails leaves no box, and says which step it was.
+Everything in such a file is done in a box and to a box: it names no file of your machine and runs nothing on it.
+A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
+installing, and is done.
 
-Taken once on the development machine, with the image there already: 14.0 s from the command to a box with Claude
-Code 2.1.358, git and ripgrep in it.
+Taken once on the development machine, with the image there already: 13.3 s from the command to a box with Claude
+Code 2.1.358, git and ripgrep in it, and 0.004 s to a second one.
+
+## A set-up of your own, for every box
+
+An agent is one thing to install. What a project needs besides, its compilers and its tools, is installed in one
+box as root, and made an image that other boxes stand on:
+
+```console
+$ cardboard make setup --image ubuntu:26.04
+$ cardboard in setup --as-root --allow archive.ubuntu.com -- sh -c 'apt-get update && apt-get install -y gcc make'
+$ cardboard image add with-gcc --from-box setup
+$ cardboard drop setup
+$ cardboard make fix --image with-gcc --of ~/code/app
+```
+
+- **Nothing is copied.** The image stands on the layers the box had sealed, over the image that box stood on. That
+  one can't be removed while the new one is there.
+- **What is in it** is the box's system. The box's work is not, and is deleted with the box. Neither is its home
+  folder, where programs keep their logins and what they remember: `--with-home` puts that in too, and every box
+  on the image then has it.
+- **What a box may reach is no part of an image.** No host, limit or value goes with it: those are said with each
+  box, and a fork of a box has them.
+- **It stays on this machine.** An image made this way is not written out as an archive and not sent to a registry.
 
 ## What a box is entered with
 

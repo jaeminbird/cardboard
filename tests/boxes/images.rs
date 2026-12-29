@@ -285,3 +285,88 @@ fn an_image_that_wants_a_password_is_fetched_with_the_one_that_is_kept_for_its_r
     assert_eq!(out(&kept), "");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
+    let dir = base("of-a-box");
+    let (linux, repo) = (dir.join("linux"), dir.join("repo"));
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
+    };
+    let fine = |words: &[&str]| {
+        let (text, code) = said(words);
+        assert_eq!(code, Some(0), "{words:?}: {text}");
+        text
+    };
+    let probe = |name: &str, words: &[&str]| inside(&dir, name, &["--as-root"], &[&["/bin/probe"][..], words].concat()).0;
+    fine(&["image", "add", "small", "--from", linux.to_str().unwrap()]);
+    fine(&["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]);
+    // Something installed and marked, something installed since, and the box's own work and home folder.
+    probe("a", &["write", "/usr/bin/first", "one"]);
+    fine(&["mark", "a"]);
+    probe("a", &["write", "/usr/bin/second", "two"]);
+    probe("a", &["write", "/etc/os", "the box's own"]);
+    probe("a", &["write", "/work/private", "of the box alone"]);
+    probe("a", &["write", "/home/user/token", "a login"]);
+    let made = fine(&["image", "add", "ready", "--from-box", "a"]);
+    assert_eq!(made, "image: ready\nwhat a holds in its home folder is not in the image; --with-home puts it there");
+    assert_eq!(fine(&["image", "add", "whole", "--from-box", "a", "--with-home"]), "image: whole");
+
+    // A box on it has the system, and none of the work. Of the home folder, only where that was asked for.
+    for (name, image, home) in [("b", "ready", "false"), ("c", "whole", "true")] {
+        fine(&["make", name, "--image", image]);
+        assert_eq!(probe(name, &["read", "/usr/bin/first"]), "one");
+        assert_eq!(probe(name, &["read", "/usr/bin/second"]), "two");
+        assert_eq!(probe(name, &["read", "/etc/os"]), "the box's own");
+        assert_eq!(probe(name, &["there", "/work/private"]), "false");
+        assert_eq!(probe(name, &["there", "/home/user/token"]), home);
+        // It has changed nothing yet: what the first box did is the image's.
+        assert_eq!(fine(&["changed", name]), "");
+    }
+    assert!(fine(&["image", "list"]).contains("from the box a, over small"), "{}", fine(&["image", "list"]));
+    assert!(fine(&["log", "a"]).contains("made the image ready of what it held at mark 2"), "{}", fine(&["log", "a"]));
+
+    // The box is taken apart. What it wrote is deleted, but for what the images stand on.
+    fine(&["drop", "a"]);
+    let layers = dir.join("data/cardboard/layers");
+    let holds = |text: &str| {
+        let o = Command::new("grep").args(["-rl", "--", text]).arg(&layers).output().unwrap();
+        out(&o).lines().count()
+    };
+    assert_eq!((holds("of the box alone"), holds("a login"), holds("two")), (0, 1, 1));
+    assert_eq!(probe("b", &["read", "/usr/bin/second"]), "two");
+    assert_eq!(probe("c", &["read", "/home/user/token"]), "a login");
+
+    // A box marks and goes back over it, and an image is made of a box that stands on such an image.
+    probe("b", &["write", "/usr/bin/second", "three"]);
+    fine(&["image", "add", "again", "--from-box", "b"]);
+    fine(&["back", "b", "0"]);
+    assert_eq!(probe("b", &["read", "/usr/bin/second"]), "two");
+    fine(&["make", "d", "--image", "again"]);
+    assert_eq!(
+        (probe("d", &["read", "/usr/bin/first"]), probe("d", &["read", "/usr/bin/second"])),
+        ("one".into(), "three".into())
+    );
+
+    // An image that another stands on stays, as one that a box stands on does. The last one to go takes the layers.
+    for (words, why) in [
+        (vec!["image", "drop", "small"], "2 images stand on the image small: ready, whole; drop them first"),
+        (vec!["image", "add", "ready", "--from-box", "b"], "there is an image called ready already"),
+        (vec!["image", "add", "other", "--from-box", "nope"], "no box called nope"),
+    ] {
+        let (text, code) = said(&words);
+        assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
+    }
+    fine(&["make", "bare", "--of", repo.to_str().unwrap()]);
+    let (text, code) = said(&["image", "add", "other", "--from-box", "bare"]);
+    assert!(code == Some(4) && text.contains("bare has no system of its own"), "{text}");
+    fine(&["drop", "b", "c", "d", "bare"]);
+    fine(&["image", "drop", "whole"]);
+    assert_eq!((holds("a login"), holds("two")), (0, 1));
+    for image in ["again", "ready", "small"] {
+        fine(&["image", "drop", image]);
+    }
+    let left: Vec<_> = fs::read_dir(&layers).unwrap().flatten().map(|entry| entry.file_name()).collect();
+    assert!(left.is_empty(), "{left:?}");
+}

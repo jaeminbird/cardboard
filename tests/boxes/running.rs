@@ -519,14 +519,33 @@ fn a_box_is_put_up_for_an_agent_with_the_agent_in_it() {
     assert_eq!(probe(&["read", "/usr/bin/helper"]), "installed");
     assert_eq!(probe(&["read", "/home/user/settings"]), "as the user");
     assert_eq!((probe(&["env", "AGENT"]), probe(&["env", "MINE"])), ("helper".to_string(), "1".to_string()));
-    // What was installed is a mark, so that the box can go back to having the agent and nothing more.
-    let (history, _) = said(&["history", "a"]);
-    assert!(history.contains("\"with helper\""), "{history}");
-    // The steps were not entered with what the box is: the first had its host, and the second had none.
-    let (record, _) = said(&["log", "a"]);
-    let began: Vec<&str> = record.lines().filter(|line| line.contains(" began: ")).collect();
-    assert!(began[0].contains("as root") && began[0].contains("example.org"), "{}", began[0]);
-    assert!(!began[1].contains("as root") && !began[1].contains("with a way to"), "{}", began[1]);
+    // What was installed is an image, so that the box can go back to having the agent and nothing more.
+    assert!(said(&["log", "a"]).0.lines().next().unwrap().contains("put up on the image agent-helper"));
+    probe(&["write", "/home/user/settings", "the box's own"]);
+    assert_eq!(said(&["back", "a", "0"]).1, Some(0));
+    assert_eq!(probe(&["read", "/home/user/settings"]), "as the user");
+
+    // The next box for this agent has it at once: nothing is installed a second time, unless that is asked for.
+    let (text, code) = said(&["make", "next", "--agent", file]);
+    assert!(code == Some(0) && text.contains("(the image agent-helper); --fresh installs it anew"), "{text}");
+    assert!(!text.contains("the helper itself"), "{text}");
+    assert_eq!(inside(&dir, "next", &[], &["/bin/probe", "read", "/usr/bin/helper"]).0, "installed");
+    let (text, code) = said(&["make", "anew", "--agent", file, "--fresh"]);
+    assert!(code == Some(0) && text.contains("anew: the helper itself"), "{text}");
+    let images = || said(&["image", "list"]).0.lines().filter(|line| line.starts_with("agent-helper")).count();
+    assert_eq!(images(), 2);
+    // Once no box stands on the older one, it goes with the next that is made.
+    assert_eq!(said(&["drop", "a", "next"]).1, Some(0));
+    assert_eq!(said(&["make", "a", "--agent", file, "--fresh"]).1, Some(0));
+    assert_eq!(images(), 2, "{}", said(&["image", "list"]).0);
+    // Other steps are another installing.
+    fs::write(&helper, fs::read_to_string(&helper).unwrap().replace("installed", "changed")).unwrap();
+    let (text, code) = said(&["make", "other", "--agent", file]);
+    assert!(code == Some(0) && text.contains("other: the helper itself"), "{text}");
+    assert_eq!(inside(&dir, "other", &[], &["/bin/probe", "read", "/usr/bin/helper"]).0, "changed");
+    let (text, code) = said(&["make", "c", "--fresh"]);
+    assert!(code == Some(4) && text.contains("--fresh installs an agent anew: name it with --agent"), "{text}");
+    assert_eq!(said(&["drop", "anew", "other"]).1, Some(0));
 
     // Another image may be named. A step that fails leaves no box, and says which it was and how it ended.
     let broken = dir.join("broken.json");

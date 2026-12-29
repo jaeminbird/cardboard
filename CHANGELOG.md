@@ -175,6 +175,10 @@ has been a repository of its own since 2026-12-28.
 - `cardboard make NAME --agent claude` puts a box up with Claude Code in it: on the image it needs, entered with
   the hosts it talks to and no other, and with the agent, git and ripgrep installed, each fetched from where it
   comes from and no other host. Another agent is described by a file, which `--agent FILE` takes.
+- What `--agent` installed is kept as an image, and the next box for the same agent has it at once. `--fresh`
+  installs it anew. Nothing of yours, no folder and no variable, is in the box while an agent is installed.
+- `cardboard image add NAME --from-box BOX [--with-home]`: an image of what a box's system holds, which stands on
+  the layers the box sealed. Nothing is copied. The box's work is not in it, and its home folder only when asked.
 - `cardboard make` takes every option of `cardboard in`, and the box is then entered with them by every command:
   its hosts, its limits, its variables. `cardboard with NAME [OPTIONS]` says what a box is entered with, or sets
   it. What a command is given besides comes on top, and a fork is entered with what its box is.

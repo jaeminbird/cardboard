@@ -43,7 +43,8 @@ pub(super) fn stood_on(made: &Made) -> Result<Stands, String> {
         Some(image) => image::layers(image)?,
         None => vec![],
     };
-    let mut stands = Stands { system, work: folder(made)?.into_iter().collect(), home: vec![] };
+    let home = made.image.as_deref().map(image::home).transpose()?.unwrap_or_default();
+    let mut stands = Stands { system, work: folder(made)?.into_iter().collect(), home };
     for id in made.stands_on() {
         let kept = layer(id)?;
         if made.image.is_some() && kept.join("system").is_dir() {
@@ -208,5 +209,47 @@ pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<(), String
          than fit into one line. Each of them can still be gone back to",
         found.name
     );
+    Ok(())
+}
+
+/// Clears away the layers that no box and no image stands on, what of a box's own is in those that an image alone
+/// stands on, and what a making that did not end left behind.
+pub(crate) fn clear_layers() -> Result<(), String> {
+    let layers = store::home()?.join("layers");
+    {
+        let _alone = layers_held(true)?;
+        let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
+        let sealing = |b: &Found| fs::read_to_string(b.dir.join(SEALING)).ok().map(|id| id.trim().to_string());
+        let of_a_box = |b: &Found| {
+            b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).chain(sealing(b)).collect::<Vec<_>>()
+        };
+        let of_boxes: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
+        let images = image::all()?;
+        let away = |at: PathBuf, id: &str| _ = fs::rename(at, layers.join(format!(".gone-{id}")));
+        for id in store::folders(&layers).into_iter().filter(|id| !of_boxes.contains(id)) {
+            let on_it: Vec<&image::Image> = images.iter().filter(|image| image.sealed.contains(&id)).collect();
+            if on_it.is_empty() {
+                away(layers.join(&id), &id);
+                continue;
+            }
+            for (part, kept) in [("work", false), ("home", on_it.iter().any(|image| image.home))] {
+                if !kept && layers.join(&id).join(part).is_dir() {
+                    away(layers.join(&id).join(part), &format!("{id}-{part}"));
+                }
+            }
+        }
+    }
+    for left in fs::read_dir(&layers).into_iter().flatten().flatten() {
+        let name = left.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".gone-") {
+            store::remove(&left.path());
+        } else if name.starts_with(BEING_MADE)
+            && let Ok(folder) = fs::File::open(left.path())
+            && taken(&folder)
+        {
+            store::remove(&left.path());
+            std::mem::drop(folder);
+        }
+    }
     Ok(())
 }

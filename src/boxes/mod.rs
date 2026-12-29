@@ -13,6 +13,7 @@ pub use self::changes::*;
 pub use self::making::*;
 pub use self::marks::*;
 pub use self::running::*;
+pub(crate) use self::stands::clear_layers;
 use self::stands::*;
 use crate::sandbox::secret::{Rules, Secrets};
 use crate::sandbox::{self, Allow, Cgroups, Limits, Listed, Means, Place, System};
@@ -280,32 +281,7 @@ pub fn drop(names: &[String]) -> Result<(), String> {
         let _ = fs::remove_file(dir.join("box.json"));
         store::remove(dir);
     }
-    let layers = store::home()?.join("layers");
-    {
-        let _alone = layers_held(true)?;
-        let of_a_mark = |m: &Mark| [Some(m.layer.clone()), m.whole.clone()].into_iter().flatten();
-        let sealing = |b: &Found| fs::read_to_string(b.dir.join(SEALING)).ok().map(|id| id.trim().to_string());
-        let of_a_box = |b: &Found| {
-            b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).chain(sealing(b)).collect::<Vec<_>>()
-        };
-        let known: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
-        for id in store::folders(&layers).into_iter().filter(|id| !known.contains(id)) {
-            let _ = fs::rename(layers.join(&id), layers.join(format!(".gone-{id}")));
-        }
-    }
-    for left in fs::read_dir(&layers).into_iter().flatten().flatten() {
-        let name = left.file_name().to_string_lossy().into_owned();
-        if name.starts_with(".gone-") {
-            store::remove(&left.path());
-        } else if name.starts_with(BEING_MADE)
-            && let Ok(folder) = fs::File::open(left.path())
-            && taken(&folder)
-        {
-            store::remove(&left.path());
-            std::mem::drop(folder);
-        }
-    }
-    Ok(())
+    clear_layers()
 }
 
 #[cfg(test)]

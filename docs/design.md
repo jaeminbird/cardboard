@@ -146,6 +146,7 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | For agents | Requests from inside: hosts and requests first, then values, then limits | Done: hosts, requests, the limits on memory, processes, disk and processor time, and values that were offered, see [`gate.md`](gate.md#asking-from-inside) |
 | For agents | The same calls for programs: `--json` everywhere, then an MCP server | Done: `--json` on every command that lists or reads, and `cardboard mcp`, see [`agents.md`](agents.md#for-a-program-that-starts-boxes) |
 | Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
+| Layers | A box's set-up as an image that other boxes stand on, so that an agent is installed once | Done: `cardboard image add NAME --from-box BOX`, and `make --agent` keeps what it installed, see [`agents.md`](agents.md#a-set-up-of-your-own-for-every-box) |
 | Layers | Merging old marks into a new layer, with what they delete carried along | Done |
 | Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Done: `make --of DIR --frozen`, see [`agents.md`](agents.md#the-folder-as-it-was) |
 | Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Begun: the filter refuses what namespaces would have held, and what Landlock's version on the machine does not hold yet. Found on the way: Landlock holds no change to a file's mode, owner or times, so those calls are answered outside |

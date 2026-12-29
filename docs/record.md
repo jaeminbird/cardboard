@@ -46,6 +46,7 @@ will come.
 | `asked` | A command asked from inside for a host, a request, a higher limit or the use of a value, and that was settled | `id` of the command the box was running, `n` (the asking's number, when somebody was asked), `for` (`host`, `request`, `memory`, `processes`, `disk`, `cpus` or `value`), `host`, or `request` as it is written, or `amount` and what the box `has`, or `value` and the `hosts` it was offered for, `why` (the box's own words), `answer` (`yes`, `no` or `none`), `by` (`answer`, `beforehand` for what `--answer` said, `rule` or `nobody`), `seconds` it waited, `tried` where a host was tried and not asked for, and `problem` when a yes could not be done |
 | `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
 | `forked` | A second box was made over this one's layers | `to`, `mark` |
+| `image` | An image was made of what the box held | `image`, its name, `mark`, and `home` where the home folder is in it |
 | `laid_together` | A box stood on more layers than one mount takes, and its older marks were laid together | `up_to` (the last mark that is in it), `layers` (how many were laid together), `layer` |
 | `port` | A port of the box was passed on from a port of this machine | `inside`, `outside` |
 | `back` | The box went back | `to`, the mark it holds again. Without it, what it stood on at first |
