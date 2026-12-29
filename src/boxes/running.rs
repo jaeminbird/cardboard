@@ -659,7 +659,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             let counted = &done.counted;
             json!({
                 "code": if done.over_time { OVER_TIME } else { done.code },
-                "cpu_seconds": done.cpu_ms as f64 / 1000.0,
+                "cpu_seconds": cg.real().then_some(done.cpu_ms as f64 / 1000.0),
                 "memory_mb": done.memory_mb,
                 "over": over,
                 "hosts": {"allowed": done.allowed, "refused": done.refused},

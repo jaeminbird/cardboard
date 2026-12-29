@@ -32,6 +32,8 @@ has been a repository of its own since 2026-12-28.
   are made of too.
 - `cardboard start NAME --called WORD` gives a started command a name of its own and lets it join what the box runs
   already, so that a database, a server and an agent run in one box. `said NAME WORD` and `stop NAME WORD` are about it.
+- The record leaves out the values of variables that a box is entered with, as `docs/record.md` says it does. It had them.
+- `--disk` counts what was installed in a box since its last mark too. Root in a box could fill the disk past it.
 - What went wrong is said with nothing in it that a terminal acts on, also where a box chose the name of a file.
 - `docs/risks.md` says which kind of box is for which risk, what comes out of a box, and what nobody has looked at.
 - What makes a sandbox is started with a plain `PATH`. A program in a box could read yours, and with it which programs
@@ -190,8 +192,7 @@ has been a repository of its own since 2026-12-28.
   image and no network yet. `cardboard machine` says whether this machine can hold one and which way
   its calls go.
 - A box that is held by Landlock runs where no cgroup can be had, which is the inside of most containers: as
-  root in a Docker container it starts, and `cardboard machine` says that it can. Nothing limits its memory or
-  its processes there, which is said when a limit is asked for. Its copy of the folder is made by cardboard
+  root in a Docker container it starts, and `cardboard machine` says that it can. Its copy of the folder is made by cardboard
   itself and as whoever makes it, so that root, having given up its rights, can write to it, and so that it is
   made the same where `cp` is BusyBox's.
 - A box that is held by Landlock is marked, forked and gone back in. It stands on no layers, so its mark is a
@@ -200,8 +201,8 @@ has been a repository of its own since 2026-12-28.
   began is kept by its first mark, which is taken whatever the box holds, and `cardboard back NAME 0` says so.
 - `cardboard make --git-author` gives a box the name and the address that git has for you, as variables for
   every command, so that commits made in the box carry them. Nothing else of what git is set up with goes in.
-- The record says of a command that nothing limited its memory or its processes, where a box ran with no cgroup.
-  It said 1,024 MB and 256 processes, which nothing kept.
+- The record says `watched` of a command whose memory and processes cardboard looked after, where a box ran with no
+  cgroup.
 - `box_make` of the MCP server takes `with`: what the box is entered with by every command.
 - The copy that `cardboard make --frozen` stands a box on is made by cardboard itself, and no longer by `cp` with
   options that only GNU's has. It carries files, links, folders and pipes with their modes and times, and not

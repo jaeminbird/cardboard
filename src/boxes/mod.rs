@@ -234,8 +234,23 @@ pub fn found(name: &str) -> Result<Found, String> {
     Ok(Found { name: name.to_string(), dir, made })
 }
 
+/// Takes the values of variables out of what a box is entered with, and leaves their names.
+fn without_values(enters: &mut [serde_json::Value]) {
+    let mut names_one = false;
+    for word in enters {
+        let text = word.as_str().unwrap_or_default().to_string();
+        if names_one {
+            *word = text.split('=').next().unwrap_or_default().into();
+        }
+        names_one = !names_one && text == "--env";
+    }
+}
+
 /// Adds a line to a box's record.
-fn keep(dir: &Path, name: &str, what: &str, line: serde_json::Value) {
+fn keep(dir: &Path, name: &str, what: &str, mut line: serde_json::Value) {
+    if let Some(enters) = line.get_mut("enters").and_then(serde_json::Value::as_array_mut) {
+        without_values(enters);
+    }
     if let Err(e) = record::note(dir, what, line) {
         eprintln!("{name}: this could not be written into its record: {e}");
     }

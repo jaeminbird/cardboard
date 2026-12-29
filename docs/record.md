@@ -43,8 +43,8 @@ fix: as it was up to line 41
 ```
 
 - **Keep the checksum where the record is not:** in a ticket, a commit, another machine. Then a line that was changed,
-  added or taken out up to it is found, and it ends with 4. It says where, unless it was that line itself or every later checksum was worked
-  out anew.
+  added or taken out up to it is found, and it ends with 4. It says which line, except where that is the last one the
+  checksum stands for, or where somebody worked out the later checksums anew.
 - **Without a checksum that was kept it shows little.** Somebody who can write the file can also work every checksum
   out anew. What it finds then is a file that was damaged, or changed by somebody who did not take that trouble.
 - **It says nothing of what came after** the line it was taken from. That the end of a record was cut off is not found.
@@ -62,9 +62,10 @@ will come.
 
 | `what` | When | What it holds |
 |---|---|---|
-| `made` | The box was put up | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), and for a fork `from` with `box` and `mark` |
+| `made` | The box was put up | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), `frozen`, `boundary` (`landlock`), `enters` (what it is entered with), and for a fork `from` with `box` and `mark` |
+| `with` | What the box is entered with was set, by `cardboard with` or by an answer of `always` | `enters`, the options as they were given, without the values of variables |
 | `command` | A command is about to start | `id`, `called`, the name it was started under where it has one, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`, `ask` when the box took askings, and `offers`, the values that were offered and not given. Where the box ran with no cgroup, `watched` is there: its memory and its processes were looked at four times a second, and not held by the kernel. A command that joined a running one has `joined` in place of those, which are the running one's |
-| `ended` | That command has ended | `id`, `code`, `seconds`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `over`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |
+| `ended` | That command has ended | `id`, `code`, `seconds`, `over`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |
 | `request` | A request to a host whose requests are read: one a value is for, or one under `--request` | `id` of the command, `method`, `host` (with its port where that is not 443), `path`, `values` (the names of those that were put in), and `refused` with the status it was answered with here when it was not sent on |
 | `answered` | The host began to answer such a request | `id`, `method`, `host` and `path` as in the request's line, and `status`, the number it answered with |
 | `asked` | A command asked from inside for a host, a request, a higher limit or the use of a value, and that was settled | `id` of the command the box was running, `n` (the asking's number, when somebody was asked), `for` (`host`, `request`, `memory`, `processes`, `disk`, `cpus` or `value`), `host`, or `request` as it is written, or `amount` and what the box `has`, or `value` and the `hosts` it was offered for, `why` (the box's own words), `answer` (`yes`, `no` or `none`), `by` (`answer`, `beforehand` for what `--answer` said, `rule` or `nobody`), `seconds` it waited, `tried` where a host was tried and not asked for, and `problem` when a yes could not be done |
@@ -121,7 +122,7 @@ Of a request:
 ## What is never in it
 
 - The value of a `--secret`: its name and its hosts are there, and how often it was put in.
-- The value of a variable given with `--env`: its name is there.
+- The value of a variable given with `--env`, to a command or to the box: its name is there.
 - What a command read or wrote on its standard input and output.
 - The body or the headers of any request or answer, and what follows a `?` in its address.
 

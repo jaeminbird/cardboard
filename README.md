@@ -82,7 +82,7 @@ $ cardboard drop fix                                     # the box is gone, and 
 - **One record of everything.** Each command, host, request, answer and snapshot is written down outside the
   box, where nothing in it can change it.
 - **Made for agents to drive.** `cardboard make NAME --agent claude` puts Claude Code in a box, and
-  `cardboard mcp` serves every command as a tool over the Model Context Protocol.
+  `cardboard mcp` serves what an agent needs of it as tools over the Model Context Protocol.
 
 ## Install
 
@@ -103,8 +103,8 @@ machine's libraries. Then put up a box on an image, with your project in it:
 
 ```console
 $ cardboard make fix --image ubuntu:26.04 --of ~/code/app   # an image by its name, your folder at /work
-$ cardboard in fix -- make test                             # a command, as you, in the image's system
-$ cardboard in fix --as-root --network -- apt-get install -y ripgrep
+$ cardboard in fix -- ls /work                              # a command, as you, in the image's system
+$ cardboard in fix --as-root --network -- sh -c 'apt-get update && apt-get install -y ripgrep'
 $ cardboard mark fix set up                                 # a snapshot, sealed by a rename
 $ cardboard fork fix try-2                                  # a second box on the same layers
 $ cardboard in fix --ask --allow api.example.com -- agent "Fix the failing test"
@@ -167,7 +167,7 @@ says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for an
   requests you name with `--request`, and nothing else leaves it.
 - **Credentials stay outside.** With `--secret NAME@HOST` the box holds a stand-in, and the real value is put
   into its requests on their way to that host alone.
-- **Limits.** Memory, processes, processor time and disk, kept by a cgroup.
+- **Limits.** Memory, processes and processor time, kept by a cgroup where there is one, and disk, which cardboard counts.
 - **A record the box can't change.** `cardboard log` reads every command, host, request, answer and mark.
 
 A box shares your machine's kernel, so it is not yet a boundary for code you do not trust at all. A machine of
@@ -211,7 +211,7 @@ the version.
 | Answer what a box asks for | `cardboard asked`, `answer`, and `--answer` beforehand |
 | Read what a box did | `cardboard log` |
 | Say what a box is entered with | `cardboard with` |
-| Serve all of it to an agent | `cardboard mcp` |
+| Serve boxes to an agent as tools | `cardboard mcp` |
 
 ## Documentation
 

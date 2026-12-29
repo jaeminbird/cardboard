@@ -182,3 +182,24 @@ fn a_box_keeps_one_record_of_what_it_did() {
     assert_eq!(said(&["log", "--file", &kept, "--check"]).0, sum);
     assert!(said(&["log", "a"]).0.contains("no box called a"));
 }
+
+/// The value of a variable is in no line of a record: not of one command's, nor of what the box is entered with.
+#[test]
+fn the_value_of_a_variable_is_in_no_record() {
+    let dir = base("no-values");
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        assert!(o.status.success(), "{words:?}: {}", err(&o));
+        out(&o)
+    };
+    said(&["make", "a", "--env", "TOKEN=one-hidden=two-hidden", "--env", "PLAIN=three-hidden"]);
+    said(&["in", "a", "--env", "OTHER=four-hidden", "--", "true"]);
+    said(&["with", "a", "--env", "TOKEN=five-hidden", "--memory", "900"]);
+    said(&["fork", "a", "b"]);
+    assert_eq!(said(&["in", "b", "--", "sh", "-c", "echo $TOKEN"]), "five-hidden\n");
+    for name in ["a", "b"] {
+        let (told, record) = (said(&["log", name]), said(&["log", name, "--json"]));
+        assert!(!told.contains("hidden") && !record.contains("hidden"), "{told}{record}");
+        assert!(record.contains(r#""--env","TOKEN","--memory","900""#), "{record}");
+    }
+}
