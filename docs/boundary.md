@@ -12,6 +12,9 @@ starts and a command that joins, and can't be taken off from inside.
 3. **A filter on calls.** The calls that ways out of a sandbox of this kind have begun with are answered with an
    error before the kernel does anything for them.
 
+Of what the program that starts cardboard has open, a box is handed the command's input and its two outputs and nothing
+else. An editor or a harness that had a folder open would otherwise have given the box a way to all that is in it.
+
 And a cgroup holds what the box may use: memory, processes and processor time, with a limit on disk beside it.
 
 On Ubuntu there is a fourth, which is the system's and not cardboard's: the system's bubblewrap runs under an

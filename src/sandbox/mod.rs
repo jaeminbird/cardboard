@@ -112,6 +112,26 @@ pub struct System {
     pub as_root: bool,
 }
 
+/// Passes on to no program that this one starts what this one was started with open, but for its input and its two
+/// outputs: a folder that an editor or a shell had open would be a way out of the sandbox, to read and to write by.
+pub fn keep_files_back() {
+    const FROM: libc::c_int = 3;
+    // SAFETY: only marks this process's open files as not to be handed on. A file that one of its programs is to have
+    // is unmarked in that program, before it begins.
+    let marked = unsafe { libc::syscall(libc::SYS_close_range, FROM, libc::c_uint::MAX, 4u32) } == 0;
+    if marked {
+        return;
+    }
+    for file in fs::read_dir("/proc/self/fd").into_iter().flatten().flatten() {
+        if let Some(file) =
+            file.file_name().to_str().and_then(|name| name.parse::<libc::c_int>().ok()).filter(|n| *n >= FROM)
+        {
+            // SAFETY: as above, for a kernel that has no call for all of them at once.
+            unsafe { libc::fcntl(file, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+    }
+}
+
 /// Runs a build script in /work with a network.
 pub fn build(
     cg: &Cgroups,
@@ -416,6 +436,7 @@ fn pasta(inner: &Command, exe: &Path) -> Result<Command, String> {
 /// A sandbox that lasts as long as its command and keeps what it writes: /work is the layers with `keep/files` on
 /// top, and the home folder is `keep/home`.
 pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[String]) -> Result<Stayed, String> {
+    keep_files_back();
     let (limits, cpus) = (means.limits, means.cpus);
     if let Some(mb) = means.disk_mb
         && held(&[keep.join("files"), keep.join("home"), keep.join("log")]).is_none_or(|bytes| bytes > mb << 20)
@@ -896,6 +917,7 @@ fn within(c: &mut Command, group: &Cgroup) -> Result<(), String> {
 /// Whether it ended well, what it wrote and what it complained of, and whether it had to be stopped for taking too
 /// long.
 fn watch(mut c: Command, group: &Cgroup, limits: &Limits) -> Result<(bool, String, String, bool), String> {
+    keep_files_back();
     within(&mut c, group)?;
     let mut child =
         c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("bwrap: {e}"))?;

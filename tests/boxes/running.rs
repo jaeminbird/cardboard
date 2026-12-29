@@ -749,3 +749,43 @@ fn one_command_is_run_in_a_box_of_its_own_and_nothing_is_left() {
         assert!(o.status.code() == Some(4) && err(&o).contains(why), "{words:?}: {}", err(&o));
     }
 }
+
+/// A shell, an editor or a harness may have a file or a folder open and not have said that it is not to be handed on.
+/// In a box it would be a way out, to read and to write by.
+#[test]
+fn what_the_starter_of_a_box_has_open_is_not_open_in_the_box() {
+    let dir = base("handed-on");
+    let private = dir.join("private");
+    fs::create_dir_all(&private).unwrap();
+    fs::write(private.join("file"), "outside\n").unwrap();
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    let with_open = |words: &[&str]| {
+        let mut c = Command::new("bash");
+        c.args(["-c", "exec 9< \"$0\" 8>> \"$0/file\" 57< \"$0/file\"; exec \"$@\""])
+            .arg(&private)
+            .arg(&built().0)
+            .args(words);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let o = c.stdin(std::process::Stdio::null()).output().unwrap();
+        format!("{}{}", out(&o), err(&o))
+    };
+    // Also those of the box's first process, which made the box and is another than the command.
+    let look = "ls /proc/self/fd /proc/1/fd | tr '\\n' ' '; cat /proc/self/fd/9/file /proc/1/fd/9/file; echo inside >&8";
+    let alone = [&["--boundary", "landlock"][..], &["--allow", "example.com"], &["--ask"], &[]];
+    for options in alone {
+        let said = with_open(&[&["run"][..], options, &["--", "sh", "-c", look]].concat());
+        assert!(!said.contains("outside") && !said.contains(" 57 ") && !said.contains(" 9 "), "{options:?}: {said}");
+    }
+    let said = with_open(&["run", "--image", "small", "--as-root", "--", "/bin/probe", "read", "/proc/self/fd/9/file"]);
+    assert!(!said.contains("outside"), "{said}");
+    // A command that joins, and one that is started and not waited for.
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    assert!(with_open(&["start", "a", "--", "sh", "-c", &format!("{look}; sleep 60")]).contains("started: a"));
+    let said = with_open(&["in", "a", "--", "sh", "-c", look]);
+    assert!(!said.contains("outside") && !said.contains(" 9 "), "{said}");
+    let said = out(&cardboard(&dir, &["said", "a"]));
+    assert!(!said.contains("outside") && !said.contains(" 9 "), "{said}");
+    assert_eq!(fs::read_to_string(private.join("file")).unwrap(), "outside\n");
+    assert!(cardboard(&dir, &["stop", "a"]).status.success() && cardboard(&dir, &["drop", "a"]).status.success());
+}
