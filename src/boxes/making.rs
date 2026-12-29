@@ -127,9 +127,6 @@ pub fn askable(
         sandbox::landlock::there().map_err(lacking)?;
     } else {
         sandbox::check().map_err(by_landlock)?;
-        if !Cgroups::could_be_had() {
-            return Err(by_landlock("this user has no systemd session, which gives a box its cgroup".into()));
-        }
     }
     let of = match of {
         Some(folder) => {

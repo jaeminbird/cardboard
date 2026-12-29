@@ -63,7 +63,7 @@ impl Cgroups {
     /// For a sandbox that stands in no namespace: a cgroup where one can be had, and a folder in `keep` to stand in
     /// for one where not.
     pub fn or_none(keep: &Path) -> Result<Cgroups, String> {
-        if std::env::var_os(CGROUP).is_some_and(|word| word == "none") {
+        if Cgroups::asked_for_none() {
             return Ok(Cgroups { root: keep.join("group") });
         }
         // SAFETY: getuid can't fail.
@@ -74,6 +74,21 @@ impl Cgroups {
             Err(_) if STARTED_AGAIN.load(Ordering::Relaxed) || !asked => Ok(Cgroups { root: keep.join("group") }),
             Err(_) => Cgroups::claim().or_else(|_| Ok(Cgroups { root: keep.join("group") })),
         }
+    }
+
+    /// For a box in namespaces: a cgroup, and a folder in `keep` to stand in for one where this machine has none to
+    /// give, or where that was asked for.
+    pub fn for_a_box(keep: &Path) -> Result<Cgroups, String> {
+        match Cgroups::asked_for_none() || !Cgroups::could_be_had() {
+            true => Ok(Cgroups { root: keep.join("group") }),
+            false => Cgroups::claim().map_err(|why| {
+                format!("{why}. With {CGROUP}=none a box runs without a cgroup, and cardboard itself looks after its limits")
+            }),
+        }
+    }
+
+    pub fn asked_for_none() -> bool {
+        std::env::var_os(CGROUP).is_some_and(|word| word == "none")
     }
 
     /// Whether a cgroup can be had here, as far as that can be told without asking for one.
@@ -152,7 +167,7 @@ impl Cgroups {
     pub(super) fn child(&self, l: &Limits) -> Result<Cgroup, String> {
         let dir = self.root.join(format!("run{}", NEXT.fetch_add(1, Ordering::Relaxed)));
         if !self.real() {
-            return Stand::up(&dir).map(|()| Cgroup(dir));
+            return Stand::up(&dir, l).map(|()| Cgroup(dir));
         }
         fs::create_dir(&dir).map_err(during(dir.display()))?;
         let c = Cgroup(dir);
@@ -234,11 +249,22 @@ pub fn raise(note: &Path, of: Bound, to: u64) -> Result<(), String> {
 
 pub(super) struct Cgroup(pub(super) PathBuf);
 
+/// Whether this process holds a sandbox for which a folder stands in for the cgroup. All that it started is then taken
+/// for that sandbox's.
+static STANDS: AtomicBool = AtomicBool::new(false);
+
 /// A folder that stands in for a sandbox's cgroup.
 pub struct Stand;
 
 impl Stand {
-    fn up(dir: &Path) -> Result<(), String> {
+    fn up(dir: &Path, l: &Limits) -> Result<(), String> {
+        if STANDS.swap(true, Ordering::SeqCst) {
+            return Err("one program holds one sandbox at a time where there is no cgroup".to_string());
+        }
+        Stand::made(dir, l).inspect_err(|_| STANDS.store(false, Ordering::SeqCst))
+    }
+
+    fn made(dir: &Path, l: &Limits) -> Result<(), String> {
         let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir.join("beside")).map_err(during(dir.display()))?;
         let kill =
@@ -247,7 +273,16 @@ impl Stand {
         if unsafe { libc::mkfifo(kill.as_ptr(), 0o600) } != 0 {
             return Err(format!("{}: {}", dir.join("cgroup.kill").display(), std::io::Error::last_os_error()));
         }
-        fs::write(dir.join("cgroup.procs"), "").map_err(during("cgroup.procs"))?;
+        let most = l.memory_mb.saturating_mul(1 << 20).to_string();
+        for (file, holds) in [
+            ("cgroup.procs", ""),
+            ("memory.max", most.as_str()),
+            ("memory.events", "oom_kill 0"),
+            ("pids.max", &l.processes.to_string()),
+            ("pids.events", "max 0"),
+        ] {
+            fs::write(dir.join(file), holds).map_err(during(file))?;
+        }
         fs::write(dir.join("holder"), std::process::id().to_string()).map_err(during("holder"))?;
         let mut heard =
             fs::OpenOptions::new().read(true).write(true).open(dir.join("cgroup.kill")).map_err(during("cgroup.kill"))?;
@@ -261,6 +296,37 @@ impl Stand {
         Ok(())
     }
 
+    /// Holds a sandbox to its memory and its processes as well as that can be done by looking: what it has is counted
+    /// again and again, and all of it is ended once it has more. Until `over` says that it has ended by itself.
+    pub fn watch(dir: &Path, over: &std::sync::mpsc::Receiver<()>) {
+        let number = |file: &str| fs::read_to_string(dir.join(file)).ok().and_then(|n| n.trim().parse::<u64>().ok());
+        let mut pause = LOOKS;
+        while over.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let began = Instant::now();
+            let all = Stand::processes(dir);
+            let has_more = |most: &str, has: u64| number(most).is_some_and(|most| has > most);
+            let event = if has_more("pids.max", all.len() as u64) {
+                Some(("pids.events", "max 1"))
+            } else if has_more("memory.max", all.iter().map(|pid| holds(*pid)).sum()) {
+                Some(("memory.events", "oom_kill 1"))
+            } else {
+                None
+            };
+            if let Some((file, holds)) = event {
+                let _ = fs::write(dir.join(file), holds);
+                Stand::end(dir);
+                return;
+            }
+            pause = (began.elapsed() * 20).max(LOOKS);
+        }
+    }
+
+    /// The processes of the sandbox itself: not the warden over its command.
+    pub fn processes(dir: &Path) -> Vec<u32> {
+        let warden = Stand::number(dir, "warden");
+        Stand::family(&Stand::heads(dir)).into_iter().filter(|pid| Some(*pid) != warden).collect()
+    }
+
     /// Says that a warden stands over the sandbox's command: `warden`, which this process started and has not
     /// waited for yet.
     pub fn warded(dir: &Path, warden: u32) {
@@ -268,6 +334,7 @@ impl Stand {
         let held = unsafe { libc::syscall(libc::SYS_pidfd_open, warden as libc::pid_t, 0) } as i32;
         if warden > 0 && held >= 0 {
             WARDEN.store(held, Ordering::Relaxed);
+            let _ = fs::write(dir.join("warden"), warden.to_string());
             let _ = fs::write(dir.join("warded"), "");
         }
     }
@@ -412,6 +479,7 @@ impl Stand {
     /// be told.
     pub fn end_what_is_left(dir: &Path, home: &Path) {
         let Some(session) = fs::read_to_string(dir.join("session")).ok().and_then(|s| s.trim().parse::<u32>().ok()) else {
+            let _ = fs::remove_dir_all(dir);
             return;
         };
         let its = format!("HOME={}", home.display());
@@ -448,6 +516,29 @@ impl Stand {
     pub fn began(dir: &Path, session: u32) {
         let _ = fs::write(dir.join("session"), session.to_string());
     }
+}
+
+/// How often what a sandbox has is looked at where no cgroup counts it.
+const LOOKS: Duration = Duration::from_millis(250);
+
+/// The memory that is one process's own, in bytes, with its share of what it has in common with others where the kernel
+/// says that.
+fn holds(pid: u32) -> u64 {
+    let of = |file: &str, key: &str| {
+        let said = fs::read_to_string(format!("/proc/{pid}/{file}")).ok()?;
+        said.lines().find_map(|line| line.strip_prefix(key)?.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok())
+    };
+    let shared = || Some(of("smaps_rollup", "Pss_Anon:")? + of("smaps_rollup", "Pss_Shmem:")?);
+    shared().or_else(|| of("status", "RssAnon:")).unwrap_or(0) << 10
+}
+
+/// The processes in a sandbox's group, by their numbers out here.
+pub fn processes(group: &Path) -> Result<Vec<u32>, String> {
+    if !real(group) {
+        return if group.exists() { Ok(Stand::processes(group)) } else { Err("its sandbox has ended".to_string()) };
+    }
+    let procs = fs::read_to_string(group.join("cgroup.procs")).map_err(during("cgroup.procs"))?;
+    Ok(procs.lines().filter_map(|line| line.trim().parse().ok()).collect())
 }
 
 impl Cgroup {
@@ -489,6 +580,7 @@ impl Drop for Cgroup {
                 let _ = std::io::Write::write_all(&mut pipe, b"q");
             }
             let _ = fs::remove_dir_all(&self.0);
+            STANDS.store(false, Ordering::SeqCst);
             return;
         }
         let (began, mut told) = (Instant::now(), false);

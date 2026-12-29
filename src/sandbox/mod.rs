@@ -448,6 +448,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let ask = keep.join("ask");
     let _ = fs::remove_dir_all(&ask);
     fs::create_dir_all(&ask).map_err(during(ask.display()))?;
+    let _adopting = (!cg.real() && !place.alone).then(calls::Adopting::begin);
     let group = cg.child(limits)?;
     if let Some(n) = cpus {
         group.put("cpu.max", &format!("{} 100000", (n * 100_000.0) as u64))?;
@@ -683,6 +684,11 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let status = std::thread::scope(|scope| {
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let (in_time, late) = std::sync::mpsc::channel::<()>();
+        let (unwatched, watched) = std::sync::mpsc::channel::<()>();
+        if !cgroup::real(&group.0) {
+            let group = &group;
+            scope.spawn(move || Stand::watch(&group.0, &watched));
+        }
         if let Some(asked) = means.asked {
             let (ask, over) = (&ask, &over);
             scope.spawn(move || {
@@ -811,6 +817,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             }
             ended
         });
+        let _ = unwatched.send(());
         drop(terminal);
         let _ = done.send(());
         let _ = in_time.send(());

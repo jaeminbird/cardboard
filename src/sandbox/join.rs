@@ -33,9 +33,8 @@ pub(super) fn command_process(cgroup: &Path) -> Result<u32, String> {
 }
 
 fn now_in(cgroup: &Path) -> Result<u32, String> {
-    let procs = fs::read_to_string(cgroup.join("cgroup.procs")).map_err(during("cgroup.procs"))?;
     let mut found: Option<(usize, u32)> = None;
-    for pid in procs.lines().filter_map(|l| l.trim().parse::<u32>().ok()) {
+    for pid in super::cgroup::processes(cgroup)? {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
         let Some(numbers) = status.lines().find_map(|l| l.strip_prefix("NSpid:")) else { continue };
         let numbers: Vec<&str> = numbers.split_whitespace().collect();
@@ -304,7 +303,13 @@ pub fn join(
     let before = stopped_for_memory(&events);
     // SAFETY: changes a flag of this process.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    fs::write(cgroup.join("cgroup.procs"), std::process::id().to_string()).map_err(during("joining its cgroup"))?;
+    let _written = match super::cgroup::real(cgroup) {
+        true => {
+            fs::write(cgroup.join("cgroup.procs"), std::process::id().to_string()).map_err(during("joining its cgroup"))?;
+            None
+        }
+        false => Some(super::Stand::joined(cgroup)?),
+    };
     way.go()?;
     let mut c = Command::new(program);
     c.args(args).env_clear().envs(given).envs(env.iter().cloned()).current_dir(work);

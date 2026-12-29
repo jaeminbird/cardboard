@@ -86,7 +86,7 @@ pub(super) fn begins(
     allow: Option<&Allow>,
     command: &[String],
     joined: bool,
-    unlimited: bool,
+    watched: bool,
 ) -> Result<Begun, String> {
     let id = crate::kept::hash((name, std::process::id(), store::moment()))[..8].to_string();
     let names: Vec<&str> = room.env.iter().map(|(name, _)| name.as_str()).collect();
@@ -109,9 +109,8 @@ pub(super) fn begins(
         line["limits"] = json!({
             "memory_mb": room.limits.memory_mb, "processes": room.limits.processes, "cpus": room.cpus, "disk_mb": room.disk_mb
         });
-        if unlimited {
-            line["limits"] = json!({"disk_mb": room.disk_mb});
-            line["unlimited"] = json!(true);
+        if watched {
+            line["watched"] = json!(true);
         }
     }
     let kept = record::Record::open(dir).and_then(|mut record| record.note("command", line).map(|()| record));
@@ -343,18 +342,14 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             Cgroups::or_none(&dir)?
         }
         false => {
-            let cg = Cgroups::claim().map_err(by_landlock)?;
             sandbox::check().map_err(by_landlock)?;
-            cg
+            Cgroups::for_a_box(&dir)?
         }
     };
-    let limits = sandbox::Limits::default();
-    let limited = room.limits.memory_mb != limits.memory_mb || room.limits.processes != limits.processes;
-    if !cg.real() && (limited || room.cpus.is_some()) {
+    if !cg.real() && room.cpus.is_some() {
         return Err(format!(
-            "this machine gives {name} no cgroup, so nothing can hold it to an amount of memory, a number of processes \
-             or a share of the processors: leave out --memory, --processes and --cpus. `cardboard with {name}` says \
-             what the box is entered with by itself"
+            "this machine gives {name} no cgroup, so nothing can hold it to a share of the processors: leave out --cpus. \
+             `cardboard with {name}` says what the box is entered with by itself"
         ));
     }
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;

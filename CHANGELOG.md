@@ -19,6 +19,9 @@ has been a repository of its own since 2026-12-28.
 - What a box changed is told sooner where there are many files: a folder is looked up once, and not once for each file.
 - The record says what a host answered to a request that is read: a line `answered` with the number, as 200 or 404. Each
   answer is followed to its end, so that a box can't pass a part of one off as another.
+- **A box needs no systemd.** Where a machine has no cgroup to give, a box in namespaces runs too, and cardboard itself
+  looks after its memory and its processes, four times a second. Boxes held by Landlock had no such limits there and
+  have them now. `CARDBOARD_CGROUP=none` asks for that anywhere.
 - What went wrong is said with nothing in it that a terminal acts on, also where a box chose the name of a file.
 - `docs/risks.md` says which kind of box is for which risk, what comes out of a box, and what nobody has looked at.
 - What makes a sandbox is started with a plain `PATH`. A program in a box could read yours, and with it which programs

@@ -351,8 +351,8 @@ pub fn told(kept: &str) -> String {
             if let Some(values) = listed(&line, "values") {
                 how.push(format!("with the use of {values}"));
             }
-            if line.get("unlimited").and_then(Value::as_bool) == Some(true) {
-                how.push("with nothing to limit its memory or its processes".to_string());
+            if line.get("watched").and_then(Value::as_bool) == Some(true) {
+                how.push("with no cgroup, so its memory and its processes were looked at now and then".to_string());
             }
             let how = if how.is_empty() { String::new() } else { format!("  ({})", how.join(", ")) };
             format!("{} began: {}{how}", text("id").unwrap_or("?"), words.join(" "))

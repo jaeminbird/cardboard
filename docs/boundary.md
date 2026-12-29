@@ -219,13 +219,20 @@ the mark holds, and a fork begins with a copy of what its box holds and knows th
 
 ### Where no cgroup is to be had
 
-Inside most containers a program can divide no cgroup and ask nobody for one. A box held by Landlock runs there
-all the same, and `cardboard machine` says so.
+A cgroup comes from systemd, and a machine without it has none to give an ordinary user, nor have most containers. A
+box of either kind runs there all the same, and `cardboard machine` says so.
 
-- **Nothing limits it:** `--memory`, `--processes` and `--cpus` are refused with a sentence, and the 1,024 MB and
-  256 processes that a box is held to unless told otherwise are not kept either. What the container itself may
-  use is all that holds the box. `--disk` holds as ever: cardboard counts that itself.
-- **Nothing counts it:** the record has no memory and no processor time for its commands.
+- **Its limits are looked after, and not held.** Four times a second cardboard counts the box's processes and the memory
+  that is their own, and ends all of the box once it has more than `--memory` or `--processes` say, or than the 1,024 MB
+  and 256 processes of a box that says nothing. A cgroup refuses the first byte and the first process too many. This
+  finds them up to a quarter of a second later, or later still on a machine that is short of time, and by then a program
+  that means to can have taken what the machine has. What the box holds in the kernel, as in files that lie in memory, is
+  not counted.
+- **`--cpus` is refused** with a sentence. `--disk` holds as ever.
+- **It ends whole.** In namespaces the kernel ends everything in the box with its first process, and cardboard takes in
+  what is left without a parent and waits for it. A box held by Landlock has its warden for that.
+- **One program holds one such box at a time,** since it takes all that it started for the box's.
+- **Nothing counts it afterwards:** the record has no memory and no processor time for its commands, and says `watched`.
 
 `CARDBOARD_CGROUP=none` asks for a box without a cgroup on any machine.
 
