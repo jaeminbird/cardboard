@@ -880,7 +880,14 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
 
 /// What these files and folders take on disk, in bytes: none where a folder can't be read.
 pub fn held(paths: &[PathBuf]) -> Option<u64> {
+    let (bytes, whole) = takes(paths);
+    whole.then_some(bytes)
+}
+
+/// The same as far as it can be read, and whether that was all.
+pub fn takes(paths: &[PathBuf]) -> (u64, bool) {
     let (mut bytes, mut seen, mut left) = (0, std::collections::HashSet::new(), paths.to_vec());
+    let mut whole = true;
     while let Some(path) = left.pop() {
         let Ok(found) = path.symlink_metadata() else { continue };
         if !found.is_dir() && found.nlink() > 1 && !seen.insert((found.dev(), found.ino())) {
@@ -890,12 +897,11 @@ pub fn held(paths: &[PathBuf]) -> Option<u64> {
         if found.is_dir() {
             match fs::read_dir(&path) {
                 Ok(entries) => left.extend(entries.flatten().map(|e| e.path())),
-                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return None,
-                Err(_) => {}
+                Err(e) => whole &= e.kind() != std::io::ErrorKind::PermissionDenied,
             }
         }
     }
-    Some(bytes)
+    (bytes, whole)
 }
 
 /// Lets this process have more files open than a shell gives it, once, and says what it was given: a fleet holds a

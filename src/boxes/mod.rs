@@ -7,6 +7,7 @@ mod making;
 mod marks;
 mod running;
 mod stands;
+mod uses;
 
 pub use self::asked::*;
 pub use self::changes::*;
@@ -15,6 +16,7 @@ pub use self::marks::*;
 pub use self::running::*;
 pub(crate) use self::stands::clear_layers;
 use self::stands::*;
+pub use self::uses::*;
 use crate::sandbox::secret::{Rules, Secrets};
 use crate::sandbox::{self, Allow, Cgroups, Limits, Listed, Means, Place, System};
 use crate::store::taken;
@@ -346,23 +348,6 @@ pub fn rename(name: &str, new: &str) -> Result<(), String> {
 pub fn all() -> Result<Vec<Found>, String> {
     let dir = store::home()?.join("boxes");
     Ok(store::folders(&dir).iter().filter_map(|name| found(name).ok()).collect())
-}
-
-/// What a box that runs a command uses now, beside what it may, as `cardboard usage --json` says it: none for a box
-/// that runs nothing.
-pub fn usage(found: &Found) -> Option<serde_json::Value> {
-    let group = runs(&found.dir)?;
-    let uses = sandbox::uses(&group).ok()?;
-    let note = found.dir.join("cgroup");
-    let most = |of| sandbox::bound(&note, of).filter(|most| *most != sandbox::NO_LIMIT);
-    let tops = ["files", "home", "tmp", "said", "system/top"].map(|part| found.dir.join(part));
-    Some(json!({
-        "name": found.name,
-        "memory_mb": uses.memory >> 20, "of_memory_mb": most(sandbox::Bound::Memory),
-        "processes": uses.processes, "of_processes": most(sandbox::Bound::Processes),
-        "cpu_seconds": uses.cpu_ms as f64 / 1000.0,
-        "disk_mb": sandbox::held(&tops).map(|bytes| bytes >> 20),
-    }))
 }
 
 /// Copies the record of each box into a folder, as a file by the box's name: all of them or none, and over no file.

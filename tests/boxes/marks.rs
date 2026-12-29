@@ -366,3 +366,48 @@ fn a_box_gives_up_old_marks_and_what_only_they_held() {
     assert_eq!(said(&["drop", "a"]).1, Some(0));
     assert_eq!(fs::read_dir(&layers).unwrap().count(), 0);
 }
+
+/// What a box takes on disk is its own until a fork is made of the same marks, and is again when that fork is gone.
+#[test]
+fn what_a_box_takes_on_disk_is_told_apart_from_what_it_shares() {
+    let dir = base("disk");
+    let linux = dir.join("linux");
+    let takes = || -> std::collections::BTreeMap<String, (f64, f64)> {
+        let o = cardboard(&dir, &["disk", "--json"]);
+        assert!(o.status.success(), "{}", err(&o));
+        let lines = out(&o).lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).collect::<Vec<_>>();
+        let of = |line: &serde_json::Value, key: &str| line[key].as_f64().unwrap_or(-1.0);
+        let named = |line: &serde_json::Value| {
+            let name = ["box", "image"].iter().find_map(|kind| line[*kind].as_str()).unwrap_or("all").to_string();
+            let own = if name == "all" { of(line, "all_mb") } else { of(line, "own_mb") };
+            (name, (own, of(line, "shared_mb")))
+        };
+        lines.iter().map(named).collect()
+    };
+    let writes = |name: &str, file: &str, mb: u32| {
+        let o = cardboard(
+            &dir,
+            &["in", name, "--", "dd", "if=/dev/zero", &format!("of={file}"), "bs=1M", &format!("count={mb}")],
+        );
+        assert!(o.status.success(), "{}", err(&o));
+    };
+    let near = |is: f64, mb: f64| (mb..mb + 1.5).contains(&is);
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    writes("a", "first", 20);
+    assert!(near(takes()["a"].0, 20.0) && takes()["a"].1 == 0.0, "{:?}", takes());
+    assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
+    writes("b", "second", 5);
+    let now = takes();
+    assert!(near(now["a"].0, 0.0) && near(now["a"].1, 20.0), "{now:?}");
+    assert!(near(now["b"].0, 5.0) && near(now["b"].1, 20.0), "{now:?}");
+    assert!(now["small"].0 > 0.0 && near(now["all"].0, 25.0 + now["small"].0), "{now:?}");
+    let said = out(&cardboard(&dir, &["disk"]));
+    assert!(said.starts_with("box  b  5.") && said.contains(" MB shared\n") && said.contains("\nimage  small  "), "{said}");
+    assert!(cardboard(&dir, &["drop", "b"]).status.success());
+    let now = takes();
+    assert!(near(now["a"].0, 20.0) && now["a"].1 == 0.0 && !now.contains_key("b"), "{now:?}");
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(cardboard(&dir, &["image", "drop", "small"]).status.success());
+    assert!(takes()["all"].0 < 0.1);
+}

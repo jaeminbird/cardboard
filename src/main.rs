@@ -191,6 +191,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard usage [NAME...] [--json]
       what each box that runs a command uses now: memory and processes, each beside what it may have, the
       processor time since its command began, and what it holds on disk that no mark has sealed
+  cardboard disk [--json]
+      what each box and each image takes on disk: what goes with it when it is dropped, and what other
+      boxes and images are made of too, such as the marks that a box and its forks have in common
   cardboard drop NAME... [--records DIR]
       take boxes apart: what they wrote is deleted, and what they stood on is not touched. With --records,
       the record of each is kept in that folder, as NAME.jsonl
@@ -1037,6 +1040,28 @@ fn run(words: &[String]) -> Result<i32, String> {
                     None => eprintln!("{} runs no command now", found.name),
                 }
             }
+            Ok(0)
+        }
+        "disk" if rest.is_empty() || rest == ["--json"] => {
+            let (takes, all) = boxes::disk()?;
+            let mb = |bytes: u64| (bytes as f64 / 104_857.6).round() / 10.0;
+            for one in takes {
+                if !rest.is_empty() {
+                    let mut line = serde_json::json!({"own_mb": mb(one.own), "shared_mb": mb(one.shared)});
+                    line[one.box_or_image] = one.name.into();
+                    line["closed"] = (!one.whole).then_some(true).into();
+                    say(&told(line));
+                    continue;
+                }
+                let shared = if one.shared > 0 { format!(", {:.1} MB shared", mb(one.shared)) } else { String::new() };
+                let least = if one.whole { "" } else { ", and folders it closed to reading" };
+                say(&format!("{}  {}  {:.1} MB of its own{shared}{least}", one.box_or_image, one.name, mb(one.own)));
+            }
+            let home = cardboard::store::home()?;
+            say(&match rest.is_empty() {
+                true => format!("in all  {:.1} MB in {}", mb(all), home.display()),
+                false => told(serde_json::json!({"all_mb": mb(all), "in": home})),
+            });
             Ok(0)
         }
         "mark" if !rest.is_empty() => {
