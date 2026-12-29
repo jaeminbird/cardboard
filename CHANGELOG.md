@@ -184,6 +184,7 @@ has been a repository of its own since 2026-12-28.
   it writes nowhere.
 - A command that joins a box in the moment the box's own command starts waits until that one runs, always. It could
   take a process that was becoming another program for one that had, and then ran with no way out.
+- A command in a box entered with `--ask` is over when it ends, and not up to a fifth of a second later.
 - A box that is written down as running while nobody holds it has what is left of its sandbox ended by whoever
   next asks after it.
 - A filter on calls in every box, and every place a box mounts something made real in its own top layer first, so

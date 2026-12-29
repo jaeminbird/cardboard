@@ -91,7 +91,7 @@ pub struct Over<'a> {
 
 impl Over<'_> {
     /// Waits for something to read on `listener`, where there is one, for the end, or for a while.
-    fn waits(&self, listener: Option<RawFd>) -> (bool, bool) {
+    pub(super) fn waits(&self, listener: Option<RawFd>) -> (bool, bool) {
         let nothing = libc::pollfd { fd: -1, events: libc::POLLIN, revents: 0 };
         let mut waiting = [
             libc::pollfd { fd: listener.unwrap_or(-1), ..nothing },
