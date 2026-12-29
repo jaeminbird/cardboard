@@ -451,6 +451,15 @@ fn enter(words: &[String]) -> Result<i32, String> {
     boxes::run(&name, &room(all)?, command)
 }
 
+/// Words as they would be typed again: one with a space in it, or none in it, between quotes.
+fn as_typed(words: &[String]) -> String {
+    let typed = |word: &String| match word.is_empty() || word.contains(char::is_whitespace) {
+        true => format!("'{word}'"),
+        false => word.clone(),
+    };
+    words.iter().map(typed).collect::<Vec<_>>().join(" ")
+}
+
 /// `cardboard with NAME [OPTIONS]`: says what a box is entered with, or sets it.
 fn with(words: &[String]) -> Result<i32, String> {
     let how = "cardboard with NAME [OPTIONS]";
@@ -459,12 +468,12 @@ fn with(words: &[String]) -> Result<i32, String> {
     if options.is_empty() {
         match boxes::enters(name)?.as_slice() {
             [] => say(&format!("{name} is entered with nothing but what each command is given")),
-            kept => say(&format!("{name} is entered with: {}", kept.join(" "))),
+            kept => say(&format!("{name} is entered with: {}", as_typed(kept))),
         }
         return Ok(0);
     }
     boxes::enter_with(name, &kept(options, how)?)?;
-    say(&format!("{name} is entered with: {}", boxes::enters(name)?.join(" ")));
+    say(&format!("{name} is entered with: {}", as_typed(&boxes::enters(name)?)));
     Ok(0)
 }
 
@@ -631,7 +640,7 @@ fn run(words: &[String]) -> Result<i32, String> {
                 let with = if b.made.enters.is_empty() {
                     String::new()
                 } else {
-                    format!(", entered with {}", b.made.enters.join(" "))
+                    format!(", entered with {}", as_typed(&b.made.enters))
                 };
                 let work =
                     b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));

@@ -2142,8 +2142,10 @@ fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
         // Waited for, the asking is told as soon as it is there.
         let shown = format!("1  the request POST {host}/hook  (in the box's own words: to tell it)");
         assert_eq!(out(&cardboard(&dir, &["asked", "a", "--wait", "30"])).trim(), shown);
-        let given = format!("a has the request POST {host}/hook for as long as its command runs");
-        assert_eq!(said(&["answer", "a", "1", "yes"]).0, given);
+        let given = format!(
+            "a has the request POST {host}/hook for as long as its command runs, and is entered with it from now on"
+        );
+        assert_eq!(said(&["answer", "a", "1", "always"]).0, given);
         let (told, code) = asker.join().unwrap();
         assert!(code == Some(0) && told.starts_with(&format!("given: POST {host}/hook may be made")), "{told}");
     });
@@ -2194,6 +2196,16 @@ fn a_command_asks_for_a_request_and_is_given_that_request_and_no_other() {
         told.contains(&format!("asked for the request POST {host}/hook (in its own words: to tell it): given")),
         "{told}"
     );
+    // The answer was for the box: a command that is given nothing itself makes that request, and no other.
+    assert_eq!(said(&["with", "a"]).0, format!("a is entered with: --request 'POST {host}/hook'"));
+    let later = |method: &str, path: &str| {
+        let line = format!(r#"curl -sS -m 10 -o /dev/null -w "%{{http_code}}" -X {method} "https://{host}{path}""#);
+        let mut c = Command::new(&built().0);
+        c.args(["in", "a", "--", "sh", "-c", &line]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("SSL_CERT_FILE", &trusted);
+        out(&c.output().unwrap()).trim().to_string()
+    };
+    assert_eq!((later("POST", "/hook").as_str(), later("GET", "/ok/1").as_str()), ("200", "403"));
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
 
@@ -2634,7 +2646,7 @@ fn a_box_keeps_what_it_is_entered_with_and_a_command_brings_the_rest() {
     let made = ["make", "a", "--image", "small", "--of", folder];
     let with = ["--env", "KEPT=by the box", "--env", "OTHER=1", "--allow", "example.org", "--memory", "96"];
     assert_eq!(said(&[&made[..], &with[..]].concat()).1, Some(0));
-    let kept = "--env KEPT=by the box --env OTHER=1 --allow example.org --memory 96";
+    let kept = "--env 'KEPT=by the box' --env OTHER=1 --allow example.org --memory 96";
     assert_eq!(said(&["with", "a"]), (format!("a is entered with: {kept}"), Some(0)));
     assert!(said(&["list"]).0.contains(&format!(", entered with {kept}")));
     // Every command is entered with it, and what a command is given besides comes on top.
@@ -2686,8 +2698,8 @@ fn a_box_keeps_what_it_is_entered_with_and_a_command_brings_the_rest() {
     git(&["config", "user.name", "A Tester"]);
     git(&["config", "user.email", "tester@example.org"]);
     assert_eq!(said(&["make", "c", "--image", "small", "--of", folder, "--git-author", "--env", "MINE=1"]).1, Some(0));
-    let kept = "--env MINE=1 --env GIT_AUTHOR_NAME=A Tester --env GIT_AUTHOR_EMAIL=tester@example.org \
-                --env GIT_COMMITTER_NAME=A Tester --env GIT_COMMITTER_EMAIL=tester@example.org";
+    let kept = "--env MINE=1 --env 'GIT_AUTHOR_NAME=A Tester' --env GIT_AUTHOR_EMAIL=tester@example.org \
+                --env 'GIT_COMMITTER_NAME=A Tester' --env GIT_COMMITTER_EMAIL=tester@example.org";
     assert_eq!(said(&["with", "c"]).0, format!("c is entered with: {kept}"));
     assert_eq!(probe("c", &[], &["env", "GIT_AUTHOR_NAME"]), "A Tester");
     assert_eq!(probe("c", &[], &["env", "GIT_COMMITTER_EMAIL"]), "tester@example.org");
