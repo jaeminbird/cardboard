@@ -75,7 +75,8 @@ impl Changes {
         let since = agreed.as_ref().map(when);
         let since = since.map(|(seconds, more)| std::time::UNIX_EPOCH + std::time::Duration::new(seconds, more));
         let gave = agreed.filter(|_| self.till_now).map(|agreed| agreed.gave).unwrap_or_default();
-        crate::changed::Goes { into, live, since, own: self.of.clone(), gave }
+        let whole = own && self.from_first;
+        crate::changed::Goes { into, live, since, whole, own: self.of.clone(), gave }
     }
 
     fn is_own(&self, folder: &Path) -> bool {
@@ -132,7 +133,37 @@ pub(super) struct Agreed {
     pub(super) first: Moment,
     pub(super) since: Moment,
     /// What the box gave the folder, each file with its checksum: where git stood, and all of it for a box on a copy.
+    #[serde(with = "by_bytes")]
     pub(super) gave: std::collections::BTreeMap<PathBuf, String>,
+}
+
+/// Paths that need not be text, written down as text: as they are after a `=`, or their bytes in hex.
+mod by_bytes {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::path::PathBuf;
+
+    pub fn serialize<S: Serializer>(all: &BTreeMap<PathBuf, String>, to: S) -> Result<S::Ok, S::Error> {
+        let name = |path: &PathBuf| match path.to_str() {
+            Some(text) => format!("={text}"),
+            None => path.as_os_str().as_bytes().iter().map(|byte| format!("{byte:02x}")).collect(),
+        };
+        all.iter().map(|(path, is)| (name(path), is)).collect::<BTreeMap<_, _>>().serialize(to)
+    }
+
+    pub fn deserialize<'d, D: Deserializer<'d>>(from: D) -> Result<BTreeMap<PathBuf, String>, D::Error> {
+        let all = BTreeMap::<String, String>::deserialize(from)?;
+        let path = |name: &str| match name.strip_prefix('=') {
+            Some(text) => Some(PathBuf::from(text)),
+            None => {
+                let two = |n: usize| u8::from_str_radix(name.get(n..n + 2)?, 16).ok();
+                (0..name.len()).step_by(2).map(two).collect::<Option<Vec<u8>>>().map(|all| OsString::from_vec(all).into())
+            }
+        };
+        Ok(all.into_iter().filter_map(|(name, is)| Some((path(&name)?, is))).collect())
+    }
 }
 
 impl Agreed {

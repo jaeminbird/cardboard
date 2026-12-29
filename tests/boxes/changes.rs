@@ -606,6 +606,28 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 take(&[&other, "1"], None);
                 assert!(!repo.join("part/.git/HEAD").exists() && sh(&repo, "git branch") == "* main", "{kind}");
 
+                let (name, repo) = put_up("tag-from-a-mark");
+                inside(&name, &commit("one"));
+                assert!(cardboard(dir, &["mark", &name]).status.success());
+                inside(&name, "git tag v1; git branch -D old");
+                take(&[&name, "1"], Some("names a commit that your folder would not have"));
+                take(&[&name], None);
+                sh(&repo, "git gc -q --prune=now");
+                inside(&name, "git tag v2");
+                take(&[&name, "1"], None);
+                assert_eq!(sh(&repo, "git tag | tr '\\n' ' '"), "v1 v2", "{kind}");
+                whole(&repo);
+
+                let (name, repo) = put_up("stands-on");
+                inside(&name, "git branch topic");
+                take(&[&name], None);
+                sh(&repo, "git checkout -q topic");
+                if kind != "plain" {
+                    inside(&name, "git branch -D topic");
+                    take(&[&name], Some("is the branch that your folder is on"));
+                    assert_eq!(sh(&repo, "git log -1 --format=%s"), "b");
+                }
+
                 let (name, repo) = put_up("back");
                 inside(&name, &commit("one"));
                 assert!(cardboard(dir, &["mark", &name]).status.success());
@@ -767,7 +789,35 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
         assert_eq!(sh(holds), first, "{kind}");
         step("echo again > f; echo g > g");
         assert_eq!(sh("cat f g"), "again\ng", "{kind}");
+        // A folder that became a file or a link, a file that became a folder, and a name that is no text.
+        sh("mkdir -p d; echo a > d/a");
+        step("mkdir -p e; echo a > e/a; echo x > x; touch \"$(printf 'caf\\351')\"");
+        step("rm -r e x; ln -s f e; mkdir x; echo a > x/a");
+        assert_eq!(sh("readlink e; cat x/a; ls | wc -l"), sh("echo f; echo a; ls | wc -l"), "{kind}");
+        step("rm -r e x; mkdir e; echo a > e/a; echo x > x");
+        assert_eq!(sh("cat e/a x"), "a\nx", "{kind}");
         if kind == "frozen" {
+            step("rm -r m l; mkdir m; echo a > m/a; mkdir l; echo a > l/a");
+            step("rm -r m l; echo m > m; ln -s f l; chmod 644 m");
+            assert_eq!(sh("cat m; readlink l"), "m\nf", "a file and a link became folders and files again");
+            step("rm m; mkdir m; echo a > m/a");
+            sh("echo mine > m/mine");
+            step("rm -r m; echo m > m; chmod 644 m");
+            assert_eq!(sh("cat m/mine"), "mine");
+            sh("rm -rf m; echo m > m; chmod 644 m");
+            // A repository that the box made and deleted, which somebody went on with in the folder.
+            let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com
+                       export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com";
+            for part in ["part", "other"] {
+                step(&format!("{who}; git init -q -b main {part}; cd {part}; echo p > p; git add p; git commit -qm p"));
+            }
+            sh(&format!("{who}; cd part; echo own > own; git add own; git commit -qm own"));
+            step("rm -rf part other");
+            assert_eq!(
+                sh("cd part; git log --format=%s; git fsck 2>&1 | grep -c missing; git status --porcelain; ls"),
+                "own\np\n0\nown\np"
+            );
+            assert!(!repo.join("other/.git/HEAD").exists() && !repo.join("other/p").exists());
             sh("echo mine > f; echo mine > g");
             step("echo f > f; rm g");
             assert_eq!(sh("cat f g"), "mine\nmine");
