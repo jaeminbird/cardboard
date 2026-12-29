@@ -528,6 +528,15 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 take(&[&name], (kind != "plain").then_some(gone));
                 assert!(sh(&repo, "git log --format=%s main").contains("own"), "{kind}");
 
+                let (name, repo) = put_up("cleared");
+                inside(&name, &commit("one"));
+                take(&[&name], None);
+                sh(&repo, "git reset -q --hard HEAD~1; git reflog expire --expire=now --all; git gc -q --prune=now");
+                inside(&name, &commit("two"));
+                take(&[&name], None);
+                assert_eq!(sh(&repo, "git log --format=%s main | tr '\\n' ' '"), "two one b a", "{kind}");
+                whole(&repo);
+
                 let (name, repo) = put_up("marked");
                 inside(&name, "echo box > new");
                 assert!(cardboard(dir, &["mark", &name]).status.success());

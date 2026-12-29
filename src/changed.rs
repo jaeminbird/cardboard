@@ -227,21 +227,26 @@ fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Op
             seen.extend(line.split(' ').take(2).map(String::from));
         }
     }
-    let log = top.join("logs/HEAD");
-    if !goes.live && files.contains_key(log.as_path()) {
-        let was = before(&log).unwrap_or_default();
-        let stood = was.lines().last().and_then(|line| line.split(' ').nth(1));
-        if stood.is_some_and(|commit| !here(&log).unwrap_or_default().contains(commit)) {
-            return Some((log, OfGit::Torn("goes on from a commit that your folder never had")));
-        }
-    }
-
     let refs = |text: Option<String>| -> BTreeMap<String, String> {
         let text = text.unwrap_or_default();
         let lines = text.lines().filter(|line| !line.starts_with(['#', '^']));
         lines.filter_map(|line| line.split_once(' ')).map(|(at, name)| (name.to_string(), at.to_string())).collect()
     };
     let (ours, theirs, first) = (refs(here(&packed)), refs(after(&packed)), refs(before(&packed)));
+    let stands_at = here(&head).and_then(|is| match is.strip_prefix("ref: ") {
+        Some(branch) => here(&top.join(branch)).or(ours.get(branch).cloned()),
+        None => Some(is),
+    });
+    let log = top.join("logs/HEAD");
+    if !goes.live && files.contains_key(log.as_path()) {
+        let was = before(&log).unwrap_or_default();
+        let stood = was.lines().last().and_then(|line| line.split(' ').nth(1));
+        let had = |commit: &str| stands_at.as_deref() == Some(commit) || here(&log).unwrap_or_default().contains(commit);
+        if stood.is_some_and(|commit| !had(commit)) {
+            return Some((log, OfGit::Torn("goes on from a commit that your folder never had")));
+        }
+    }
+
     let mut names: BTreeSet<PathBuf> = below("refs").map(Path::to_path_buf).collect();
     names.insert(head.clone());
     if files.contains_key(packed.as_path()) {
@@ -717,7 +722,43 @@ pub fn apart(was: &[Was], folder: Option<&Path>, copy: &Path) -> Result<Vec<Chan
             changes.push(Change { how: How::Deleted, folder, path, before: Some(before), after: None });
         }
     }
+    let named: BTreeSet<&Path> = changes.iter().map(|change| change.path.as_path()).collect();
+    let used: BTreeSet<PathBuf> = named.iter().filter_map(|path| in_a_repository(path)).map(|(top, _)| top).collect();
+    let lacking = now.iter().filter(|(path, is)| {
+        let of_used = in_a_repository(path).is_some_and(|(top, within)| used.contains(&top) && holds_commits(&within));
+        folder.is_some() && of_used && !is.is_dir() && !named.contains(path.as_path()) && there(path).is_none()
+    });
+    let added = |(path, _): &(PathBuf, fs::Metadata)| Change {
+        how: How::Added,
+        folder: false,
+        path: path.clone(),
+        before: None,
+        after: Some(copy.join(path)),
+    };
+    let lacking: Vec<Change> = lacking.map(added).collect();
+    changes.extend(lacking);
     Ok(changes)
+}
+
+/// The `.git` that a path lies in, and the path from there.
+fn in_a_repository(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let at = path.iter().position(|part| part == ".git")?;
+    Some((path.iter().take(at + 1).collect(), path.iter().skip(at + 1).collect()))
+}
+
+/// Whether a path from a `.git` is of the commits and files that git keeps by their checksums, a submodule's among them.
+fn holds_commits(within: &Path) -> bool {
+    let parts: Vec<_> = within.iter().map(|part| part.to_string_lossy()).collect();
+    let below = |next: &str| next == "pack" || next == "info" || next.len() == 2;
+    let of_these = |at: usize| parts[at] == "objects" && parts.get(at + 1).is_some_and(|next| below(next));
+    match parts.first().map(AsRef::as_ref) {
+        Some("objects") => of_these(0),
+        Some("modules") => {
+            let ends = parts.iter().position(|part| part == "refs" || part == "logs").unwrap_or(parts.len());
+            (1..ends).any(of_these)
+        }
+        _ => false,
+    }
 }
 
 /// The folders that differ between two moments of one tree, for themselves: a folder that was made and holds
