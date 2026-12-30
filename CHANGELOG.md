@@ -2,75 +2,87 @@
 
 ## Unreleased
 
-- **`apt-get install python3` works in a box on Ubuntu,** and so does whatever else needs `tzdata`: that package replaces the file
-  which says the time zone, and a box had this machine's mounted there. Root in a box finds the image's own there now.
-- **`cargo`, `go` and `gem` work in a box on the images of Rust, Go and Ruby** without being told of another folder: a folder
-  that an image opens to everybody is open to a command that is not root. It was closed like the rest of the system.
-- **Programs find the box's limits** where they look for them, at `/sys/fs/cgroup`: Java, Node and Go took the whole machine's
-  memory for theirs and were ended at the box's limit. The processors are at `/sys/devices/system/cpu`, without which MongoDB
-  did not start.
-- **`--allow '*'` opens every host by its name,** on the ports of the web: with nothing to install, where `--network` wants
-  `pasta`, with your own network closed, and with each host in the record. It goes together with `--secret`.
-- **Images that serve something start in a box:** Postgres, MariaDB, Redis, Mongo, RabbitMQ, Elasticsearch, nginx, Apache,
-  WordPress and more, each with `cardboard start NAME` and the settings it asks for. An image's own command may write to the box's system
-  and listen on the ports below 1024, and root in a box may listen there too. Where an image says that its data goes, and where
-  its commands start, is open to every command. An entry point that becomes another user where it finds itself root, which goes
-  round for ever in a box, is refused as root and told to be started without. An image that an earlier version fetched
-  has neither its ports nor its data written down: `cardboard image drop` it and fetch it again.
-- `cardboard in NAME` with no command joins a box that runs something with the image's own command or a shell. It failed.
-- **An image whose commands start in a folder that is reached by a link found that folder empty,** as Solr's: a box had put a
-  folder of its own in the link's place. A box that an earlier version made so is mended with its next command.
-- An image that holds one program and no system, such as `nats` or `hello-world`, is taken in and started.
-- `cardboard image drop` takes several names, in any order.
-- `tmux`, `screen` and `gpg` find their terminal in a command that joins a box: `tty` said `not a tty` there.
-- A command that can't be started says why: that there is no such program in the box, that what starts it is missing, that it
-  may not be run, or that it is for another machine. The last two end with 126, as in a shell, where they ended with 127.
-- A box without an image starts on a machine whose `/bin` is a folder of its own and not a link into `/usr`, as Alpine's.
-- **`dnf install httpd` works in a box,** and so does every other package with a file that may do more than its user, `iputils`
-  among them, on Fedora and CentOS Stream: rpm stopped at such a file, and dnf is told to leave out what a box can't give.
+**What people do with images, packages and projects was held against Docker, by hundreds of tries on hosted runners.** Most of
+what follows came of that.
+
+Images and what is installed in them:
+
+- **Images that serve something start in a box,** with `cardboard start NAME` and the settings they ask for: Postgres, MariaDB,
+  Redis, Mongo, RabbitMQ, Elasticsearch, nginx, Apache, WordPress and more. An image's own command may write to the box's
+  system and listen on the ports below 1024, and root in a box may listen there too. `docs/agents.md` has a database for an
+  agent in a box of its own, whose data is marked and forked with it.
+- An entry point that becomes another user where it finds itself root and then begins itself again went round for ever in a
+  box. It is refused as root, with what to write. As you, it starts.
+- **`cargo`, `go` and `gem` work on the images of Rust, Go and Ruby.** What an image opens to everybody, and where it says that
+  its data goes and its commands start, is open to a command that is not root, but for a folder that is reached by a link.
+  An image that 0.1.1 fetched does not have the last two written down: remove it and fetch it again.
+- **`apt-get install python3` works on Ubuntu,** and so does whatever else needs `tzdata`: that package replaces the file which
+  says the time zone, and a box had this machine's mounted there.
+- **`dnf install httpd` works on Fedora and CentOS Stream,** and so does every other package with a file that may do more than
+  its user, such as `iputils`: rpm stopped at such a file, and dnf is told to leave out what a box can't give.
 - **A command in a box on an image has a name.** It was a number that the image did not know, so `initdb`, `psql`, `whoami`,
-  `ssh` and others stopped with "user does not exist". It is `user` now, with `/home/user`, as in a box without an image.
-- `docs/boundary.md` says why `hostname`, `dig` and `man` do not start in a box on an image under Ubuntu 26.04, which is a
-  matter of Ubuntu's own profiles for them, and what can be done.
+  `ssh` and others stopped. It is `user`, with `/home/user`, as in a box without an image.
+- An image whose commands start in a folder that is reached by a link found that folder empty, as Solr's. A box that 0.1.1 made
+  so is mended with its next command.
+- An image that holds one program and no system, such as `nats` or `hello-world`, can be fetched and started.
+- `docs/boundary.md` says why `hostname`, `dig`, `man` and MySQL's server do not start in a box on an image under Ubuntu 26.04,
+  which is a matter of Ubuntu's own profiles for them, and what can be done.
+
+Commands and boxes:
+
 - **Commands that run in one box at the same time each run to their own end.** The box, and every command in it, was ended
   when the first command ended, so that of twelve short commands sent at once most were killed. Now whoever waits for the
   first is let go when it ends, and the box goes on until the last has ended. Ctrl-C, `kill` and `--seconds` end the command
   they are for and not those beside it. `cardboard stop` ends all, and each has ten seconds to end by itself. A command that
   was started with a name still ends with the box.
-- A command that joined and is stopped takes the processes of its group with it, and a tool call that ends is answered at once though
-  something it left behind holds its output open.
-- A command that joins a running box may be given the options that the first was given. Two calls at once with `--network` each
-  were one call and a refusal.
+- A command that joins a running box may be given the options that the first was given: two calls at once with `--network` each
+  were one call and a refusal. With no command it runs the image's own or a shell, where it failed. It finds its terminal by a
+  name, which `tmux`, `screen` and `gpg` want. One that is stopped takes the processes of its group with it, and one that comes
+  at the moment when the box ends starts in the box by itself.
+- **`--allow '*'` opens every host by its name,** on the ports of the web: with nothing to install, where `--network` wants
+  `pasta`, with your own network closed, and with each host in the record. It goes together with `--secret`.
+- **Programs find the box's limits** where they look for them, at `/sys/fs/cgroup`: Java, Node and Go took the whole machine's
+  memory for theirs and were ended at the box's limit. The processors are at `/sys/devices/system/cpu`, without which MongoDB
+  did not start.
+- A box goes by its own name: the box `fix` is the host `fix`, that name leads to the box itself, and a shell on a terminal
+  shows it. It was this machine's name before, which often has its owner's in it, and led nowhere.
+- A command that can't be started says why: that there is no such program in the box, that what starts it is missing, that it
+  may not be run, or that it is for another machine. The last two end with 126, as in a shell, where they ended with 127.
+- A box without an image starts on a machine whose `/bin` is a folder of its own and not a link into `/usr`, as Alpine's.
+- With `--network` on Ubuntu, what `cardboard in` runs ends at once where the process that holds the box is killed outright,
+  and not when somebody next uses the box.
+- Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
+  wrote over each other, and each said that it had made it.
+- A box whose folder is not there any more says so. It showed an error of bubblewrap's and ended with 1, as a command might.
+
+At the keyboard:
+
 - `cardboard completions bash`, `zsh` and `fish`: commands, options, boxes, images, marks and what else fits are finished at
   the Tab key.
-- This repository is a GitHub Action: `uses: JaeMinBird/cardboard@TAG` installs the latest release, or the one that `version`
-  names, and makes a Linux runner ready for boxes, those with `--network` too.
-- A box goes by its own name: `hostname` in the box `fix` says `fix`, that name leads to the box itself, and a shell on a
-  terminal shows it. It was this machine's name before, which often has its owner's in it, and led nowhere.
-- On a terminal, fetching an image shows how much of it has come.
 - What is written wrong is answered with what was meant: `--memroy` with `--memory`, `cardboard ps` with `cardboard list`,
   the name of a box that is not there with one that is, and a command without the `--` before it with the whole line as it
-  should be. A command that was given too few words said that it is not something cardboard does; it says how it is written.
-- An option and its value may be one word: `--memory=2048`.
+  should be. A command that was given too few words says how it is written.
+- An option and its value may be one word, `--memory=2048`, and `cardboard version` and `-V` are `--version`.
+- On a terminal, fetching an image shows how much of it has come.
 - `cardboard said` says on standard error what a started command ended with, or that it still runs where it has said nothing,
   and `cardboard stop` what the command that it stopped ended with. `box_said` and `box_stop` say the same.
 - `cardboard start` looks a tenth of a second longer whether the command goes on, and so says of one that fails at once what
   it ended with, where it mostly said `started`.
 - `cardboard list` says whether a box runs a command. A list that has nothing in it says so, and what fills it, on standard
   error; with `--json` it stays empty.
-- `cardboard drop NAME --stop` ends what the box runs first. `drop`, `image drop` and `cache drop` say what they did.
-- `image add` from a file that is no archive says that it is none, and the record says of a command that may ask for hosts and
-  was given none that it has a way to no host yet.
-- With `--network` on Ubuntu, what `cardboard in` runs ends at once where the process that holds the box is killed outright,
-  and not when somebody next uses the box.
-- `cardboard version` and `-V` are `--version`.
-- Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
-  wrote over each other, and each said that it had made it.
-- A command that comes at the moment when a box ends starts in the box by itself. It failed with `its net namespace: No such
-  file or directory`.
-- A box whose folder is not there any more says so. It showed an error of bubblewrap's and ended with 1, as a command might.
+- `cardboard drop NAME --stop` ends what the box runs first, `cardboard image drop` takes several names in any order, and
+  `drop`, `image drop` and `cache drop` say what they did.
+- `cardboard machine` has a line for `pasta`, and `image add` from a file that is no archive says that it is none.
 - A word that is not text in UTF-8 is refused with a sentence and not with a crash, and `--cpus` and `--processes` say
   what they take where the kernel would not take what was given.
+
+Around it:
+
+- This repository is a GitHub Action: `uses: JaeMinBird/cardboard@TAG` installs the latest release, or the one that `version`
+  names, and makes a Linux runner ready for boxes, those with `--network` too.
+- A tool call of `cardboard mcp` is answered when its command ends, though something it left behind holds its output open.
+- The record says of a command that may ask for hosts and was given none that it has a way to no host yet.
+- A release is rehearsed on ten Linux systems with nothing prepared on them.
 
 ## 0.1.1, 2026-12-30
 

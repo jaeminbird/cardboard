@@ -847,8 +847,18 @@ fn several_images_are_dropped_at_once_and_one_that_another_stands_on_after_it() 
     let o = cardboard(&dir, &["image", "drop", "below", "above", "other"]);
     let said = "dropped: the image above\ndropped: the image other\ndropped: the image below\n";
     assert_eq!((o.status.code(), out(&o).as_str()), (Some(0), said), "{}", err(&o));
-    let o = cardboard(&dir, &["image", "drop", "none", "kept"]);
-    assert!(o.status.code() == Some(4) && err(&o).contains("none") && out(&o) == "dropped: the image kept\n");
+    // An option that is not one stops it before anything is gone, and what keeps each of the rest is said.
+    let o = cardboard(&dir, &["image", "drop", "kept", "--force"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("--force") && out(&o).is_empty(), "{}", err(&o));
+    assert!(cardboard(&dir, &["image", "add", "held", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "b", "--image", "held"]).status.success());
+    let o = cardboard(&dir, &["image", "drop", "none", "held", "kept", "kept"]);
+    assert!(o.status.code() == Some(4) && out(&o) == "dropped: the image kept\n", "{}{}", out(&o), err(&o));
+    assert!(
+        err(&o).contains("no image called none") && err(&o).contains("held") && err(&o).lines().count() == 2,
+        "{}",
+        err(&o)
+    );
 }
 
 #[test]
@@ -875,9 +885,10 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     let its_own = r#"{"command": ["/bin/probe", "where"], "workdir": "/"}"#;
     let of_root = r#"{"command": ["/bin/probe", "end", "9"], "ports": ["3306/tcp"]}"#;
     let of_somebody = r#"{"command": ["/bin/probe", "end", "9"], "user": "1000:1000", "ports": ["3306/tcp"]}"#;
-    let turns = r#"{"command": ["turns", "serve"], "env": ["PATH=/opt:/bin"], "ports": ["5432/tcp"]}"#;
+    let turns =
+        r#"{"command": ["/no/tini", "-g", "--", "turns", "serve"], "env": ["PATH=/opt:/bin"], "ports": ["5432/tcp"]}"#;
     let once = r#"{"command": ["/opt/app-1/once"], "ports": ["8500/tcp"]}"#;
-    let holds = r#"{"command": ["/bin/probe", "write", "/data/deep/new", "its own"], "volumes": ["/data/deep"]}"#;
+    let holds = r#"{"command": ["/bin/probe", "write", "/srv/www/deep/new", "its own"], "workdir": "/srv/www", "volumes": ["/srv/www/deep"]}"#;
     let shell = r#"{"command": ["/bin/bash", "-l"], "ports": ["80/tcp"]}"#;
     let writes = r#"{"command": ["/bin/probe", "write", "/usr/bin/new", "its own"]}"#;
     let nowhere = r#"{"command": ["/bin/probe", "where"], "workdir": "/opt/nowhere"}"#;
@@ -960,7 +971,7 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     assert!(o.status.code() == Some(4) && err(&o).contains("leave out --as-root"), "{:?} {}", o.status, err(&o));
     let mut first = started(&dir, "on-turns", &["--as-root"], &["/bin/probe", "wait", "30"]);
     until("the first command to run", || dir.join("data/cardboard/boxes/on-turns/cgroup").exists());
-    assert!(err(&cardboard(&dir, &["in", "on-turns"])).contains("leave out --as-root"), "beside another of root's");
+    assert!(err(&cardboard(&dir, &["in", "on-turns"])).contains("cardboard stop on-turns"), "beside another of root's");
     assert!(cardboard(&dir, &["stop", "on-turns"]).status.success());
     first.wait().unwrap();
     // One that becomes somebody once, and does not begin itself again, is begun by root like any.
@@ -972,7 +983,7 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     }
     assert!(!err(&cardboard(&dir, &["in", "on-shell"])).contains("--as-root"), "a login shell is a shell");
     let o = cardboard(&dir, &["in", "on-turns"]);
-    assert!(err(&o).contains("the program that its first line names") && !err(&o).contains("as-root"), "{}", err(&o));
+    assert!(o.status.code() == Some(127) && !err(&o).contains("as-root"), "{}", err(&o));
     // Root listens on any port of the box, and so does a command in an image that names a port below 1024.
     for (name, options, port, may) in [
         ("on-serves", &[][..], "80", true),

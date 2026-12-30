@@ -129,23 +129,33 @@ pub fn begins_again(settings: &crate::fetch::Settings, layers: &[PathBuf]) -> bo
         let Some(file) = file.filter(|file| file.metadata().is_ok_and(|is| is.len() <= LONGEST)) else { return false };
         let text = String::from_utf8_lossy(&fs::read(file).unwrap_or_default()).replace("\\\n", " ");
         let itself = |line: &str| line.contains("$0") || line.contains("${0}") || line.contains("BASH_SOURCE");
-        let turns = |line: &str| ["gosu ", "su-exec ", "setpriv "].iter().any(|by| line.contains(by)) && itself(line);
+        let turns = |line: &str| {
+            ["gosu ", "su-exec ", "setpriv ", "runuser ", "chroot --userspec"].iter().any(|by| line.contains(by))
+                && itself(line)
+        };
         text.starts_with("#!") && text.contains("id -u") && text.lines().any(turns)
     };
-    settings.command.iter().take_while(|word| !word.starts_with('-') || *word == "--").any(does)
+    settings.command.iter().filter(|word| !word.starts_with('-')).any(does)
+}
+
+/// The folders in which an image says that its data goes and its commands start, from the top of the system, but for those
+/// in which a box has its own.
+pub fn named_in_words(name: &str) -> Vec<PathBuf> {
+    let settings = settings(name);
+    let folders = settings.volumes.iter().chain(&settings.workdir).filter_map(|said| {
+        let folder = Path::new(said).strip_prefix("/").ok()?;
+        let plain = folder.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+        let own = crate::changed::ITS_OWN.iter().any(|own| folder.starts_with(own) || Path::new(own).starts_with(folder));
+        (plain && !own && !folder.as_os_str().is_empty()).then(|| folder.to_path_buf())
+    });
+    folders.collect()
 }
 
 /// The folders of an image that are open in a box to a command which is not root, each without those within another: what
 /// the image opens to everybody, where it says that its data goes, and where it means its commands to start.
 pub fn open_in_a_box(name: &str) -> Result<Vec<crate::sandbox::opened::Open>, String> {
     use crate::sandbox::opened::Open;
-    let settings = settings(name);
-    let in_words = settings.volumes.iter().chain(&settings.workdir).filter_map(|said| {
-        let folder = Path::new(said).strip_prefix("/").ok()?;
-        let plain = folder.components().all(|part| matches!(part, std::path::Component::Normal(_)));
-        let own = crate::changed::ITS_OWN.iter().any(|own| folder.starts_with(own) || Path::new(own).starts_with(folder));
-        (plain && !own && !folder.as_os_str().is_empty()).then(|| Open { folder: folder.to_path_buf(), in_words: true })
-    });
+    let in_words = named_in_words(name).into_iter().map(|folder| Open { folder, in_words: true });
     let of_everybody = opened(name)?.into_iter().map(|folder| Open { folder, in_words: false });
     let mut all: Vec<Open> = of_everybody.chain(in_words).collect();
     all.sort_by(|one, other| one.folder.cmp(&other.folder).then(other.in_words.cmp(&one.in_words)));

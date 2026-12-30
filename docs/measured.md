@@ -56,6 +56,9 @@ both rounds.
   426 MB, 248 to 322 MB and 238 to 319 MB. So what those tables have, 197 and 134 MB, is of runners with half the
   processors and is not to be had here, and the program did not come to need more.
 - The boxes had no network, and the containers had their default one.
+- **Taken again later that day** with what the day had changed (the commit `94afda6`), two rounds on two more such runners: 200
+  boxes ran after 5.7 s and 5.9 s and took 464 MB and 465 MB, and 200 Docker containers after 14.0 s and 17.2 s and 1,552 MB
+  and 1,318 MB.
 
 **One of each by itself,** on the Python image, running a program that waits, with no network:
 

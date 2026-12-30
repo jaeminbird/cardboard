@@ -64,8 +64,9 @@ for the next command.
   command, and one that is given in words is not either. The first command says how the system is for all that join it: beside
   an image's own the others may write to it too, and an image's own that joins another may not.
 - **An image's `USER` is not followed.** A command is you, or root when you say so. Most that serve something start as you. An
-  entry point that begins as root and then becomes a user of its own is refused as root, since it would become nobody else in
-  a box and begin again for ever: Postgres, MariaDB, Redis, Mongo. Some others refuse root themselves, such as Solr and Kibana.
+  entry point that becomes a user of its own where it finds itself root, and then begins itself again, is refused as root:
+  it would become nobody else in a box, and begin again for ever. Postgres, MariaDB, Redis and Mongo have such a one. Some
+  others refuse root themselves, such as Solr and Kibana.
 
 ## What a box is told of the machine
 

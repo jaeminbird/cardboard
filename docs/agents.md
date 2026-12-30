@@ -467,7 +467,7 @@ $ cardboard in fix --allow 127.0.0.1:5432 -- npm test   # the agent, or its test
 
 - **The agent's box reaches that one port of this machine** and nothing else of it. In both boxes the database is at
   `127.0.0.1:5432`.
-- **It is there once it says so:** `cardboard said db` ends with `ready to accept connections`. After a `stop` and a `start`,
+- **It is there once `cardboard in db -- pg_isready -h 127.0.0.1` ends with 0.** After a `stop` and a `start`,
   `cardboard port` is said again, since a port lasts as long as the command it leads to.
 - **The data is kept with the box** through `stop` and `start`, and can be marked and forked like any work: stop the
   database once it holds what a test needs, `cardboard mark db ready`, and `cardboard fork db db-2` is a second one that
