@@ -315,7 +315,7 @@ pub fn join(
 ) -> Result<Joined, NotJoined> {
     super::keep_files_back();
     let (program, args) = command.split_first().ok_or("no command".to_string())?;
-    let terminal = super::tty::Terminal::open();
+    let mut terminal = super::tty::Terminal::open();
     let pid = ready_process(cgroup).map_err(NotJoined::Gone)?;
     let gone = |why: String| match now_in(cgroup, "1") {
         Ok(now) if now == pid && fs::read_link(format!("/proc/{pid}/ns/net")).is_ok() => NotJoined::Failed(why),
@@ -348,6 +348,9 @@ pub fn join(
     // SAFETY: changes a flag of this process.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     way.go()?;
+    if let Some(terminal) = &mut terminal {
+        terminal.from_here();
+    }
     let mut c = Command::new(program);
     c.args(args).env_clear();
     if terminal.is_some() {

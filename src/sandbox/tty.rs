@@ -43,6 +43,24 @@ unsafe fn watch(word: libc::c_int, was: &libc::termios) -> ! {
     }
 }
 
+/// The two ends of a new pseudo-terminal, as large as the real one and set as that was.
+fn pair(was: &libc::termios) -> Option<(OwnedFd, OwnedFd)> {
+    // SAFETY: every call is given memory that lives through it, and the two files are nobody's yet when they are taken.
+    unsafe {
+        let mut size: libc::winsize = std::mem::zeroed();
+        libc::ioctl(0, libc::TIOCGWINSZ, &raw mut size);
+        let (mut ours, mut theirs) = (0, 0);
+        if libc::openpty(&raw mut ours, &raw mut theirs, std::ptr::null_mut(), &raw const *was, &raw const size) != 0 {
+            return None;
+        }
+        let ends = (OwnedFd::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs));
+        for fd in [&ends.0, &ends.1] {
+            libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        Some(ends)
+    }
+}
+
 impl Terminal {
     /// `None` unless standard input and output are both a terminal: a command whose output is piped or kept in a
     /// file gets these as they are.
@@ -70,22 +88,21 @@ impl Terminal {
                 _ => libc::close(pipe[0]),
             };
             let watched = File::from_raw_fd(pipe[1]);
-            let mut size: libc::winsize = std::mem::zeroed();
-            libc::ioctl(0, libc::TIOCGWINSZ, &raw mut size);
-            let (mut ours, mut theirs) = (0, 0);
-            if libc::openpty(&raw mut ours, &raw mut theirs, std::ptr::null_mut(), &raw const was, &raw const size) != 0 {
-                return None;
-            }
-            let (ours, theirs) = (OwnedFd::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs));
-            for fd in [&ours, &theirs] {
-                libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
-            }
+            let (ours, theirs) = pair(&was)?;
             let mut raw = was;
             libc::cfmakeraw(&raw mut raw);
             if libc::tcsetattr(0, libc::TCSANOW, &raw const raw) != 0 {
                 return None;
             }
             Some(Terminal { ours, theirs, was, watched })
+        }
+    }
+
+    /// Takes another pseudo-terminal from where this process is by now, in the sandbox that it joined: a command there finds
+    /// its terminal by a name. Where none is to be had, it stays the one from outside.
+    pub fn from_here(&mut self) {
+        if let Some((ours, theirs)) = pair(&self.was) {
+            (self.ours, self.theirs) = (ours, theirs);
         }
     }
 
