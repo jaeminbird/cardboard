@@ -25,6 +25,9 @@ const GROUPS: &str = "/dev/cardboard";
 /// The host's number on the line between the two.
 const HOST: u32 = 2;
 
+/// How long the reason for which a machine did not come up has to be read out here, before the machine is gone.
+const TO_BE_READ: Duration = Duration::from_millis(200);
+
 /// What the kernel of the machine starts.
 pub fn main() -> i32 {
     // SAFETY: only reads a number.
@@ -32,8 +35,10 @@ pub fn main() -> i32 {
         eprintln!("this is for the first program of a box's virtual machine");
         return 4;
     }
+    super::takes_all_files();
     if let Err(why) = begins() {
-        let _ = fs::write("/dev/kmsg", format!("cardboard: {why}\n"));
+        let _ = connects(talk::UP).and_then(|up| writeln!(File::from(up), "{why}"));
+        std::thread::sleep(TO_BE_READ);
     }
     // SAFETY: ends the machine, which has no other use.
     unsafe { libc::reboot(libc::RB_AUTOBOOT) }
@@ -69,7 +74,8 @@ fn begins() -> Result<(), String> {
     let on_the_line = |e: std::io::Error| format!("the line to this machine's host: {e}");
     super::lines::mirrors().map_err(|e| format!("the network: {e}"))?;
     takes(talk::COMMANDS, |line| serves(File::from(line))).map_err(on_the_line)?;
-    let _up = connects(talk::UP).map_err(on_the_line)?;
+    let mut up = File::from(connects(talk::UP).map_err(on_the_line)?);
+    writeln!(up).map_err(on_the_line)?;
     loop {
         std::thread::park();
     }
@@ -84,8 +90,9 @@ pub(super) fn takes(port: u32, serves: fn(OwnedFd)) -> std::io::Result<()> {
             let line = unsafe {
                 libc::accept4(listener.as_raw_fd(), std::ptr::null_mut(), std::ptr::null_mut(), libc::SOCK_CLOEXEC)
             };
-            if let Ok(line) = super::lines::opened(line) {
-                let _ = std::thread::Builder::new().spawn(move || serves(line));
+            match super::lines::opened(line) {
+                Ok(line) => _ = std::thread::Builder::new().spawn(move || serves(line)),
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
             }
         }
     });
@@ -209,6 +216,11 @@ impl Group {
         let _ = fs::write(self.0.join("cgroup.kill"), "1");
     }
 
+    /// Takes it away, unless something that the command left behind still runs in it.
+    fn goes_if_empty(&self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+
     /// Waits until the last process in it is gone: with that, what it wrote by way of its memory is out of this machine.
     fn is_left(&self) {
         for _ in 0..1000 {
@@ -235,7 +247,17 @@ struct Ends {
 
 /// Runs one command for whoever is at the other end of the line.
 fn serves(mut line: File) {
-    let Some((Kind::Plan, plan)) = hear(&mut line) else { return };
+    let plan = match hear(&mut line) {
+        Some((Kind::Plan, plan)) => plan,
+        Some((Kind::End, _)) => {
+            let all = Group(PathBuf::from(COMMANDS));
+            all.ends();
+            all.is_left();
+            _ = say(&mut line, Kind::End, &[]);
+            return;
+        }
+        _ => return,
+    };
     let Ok(plan) = serde_json::from_slice::<Plan>(&plan) else { return };
     if let Some(May { memory_mb, processes, low_ports }) = plan.first {
         // SAFETY: a name with its length.
@@ -261,6 +283,8 @@ fn serves(mut line: File) {
             return ends(&End { code, ..End::default() });
         }
     };
+    let refused = || Group(PathBuf::from(COMMANDS)).count("pids.events", "max ");
+    let refused_before = refused();
     let over = Arc::new(AtomicBool::new(false));
     let passes: Vec<_> = held
         .outputs
@@ -275,15 +299,21 @@ fn serves(mut line: File) {
     std::thread::spawn(move || passes_input(held.input, terminal.is_some(), &takes, &to));
     let group = Arc::new(group);
     let (of_it, gone) = (group.clone(), Arc::new(AtomicBool::new(false)));
-    let ended = gone.clone();
+    let (ended, told) = (gone.clone(), Arc::new(AtomicBool::new(false)));
+    let (was_told, whom) = (told.clone(), if plan.whole { -pid } else { pid });
     std::thread::spawn(move || {
         while let Some((kind, bytes)) = hear(&mut line) {
             match kind {
                 Kind::Input => _ = input.send(bytes),
                 Kind::Signal if !ended.load(Ordering::Relaxed) => {
                     let signal = number(&bytes).unwrap_or_default() as libc::c_int;
-                    // SAFETY: a signal to a process that has not been waited for, or its number was looked at a moment ago.
-                    unsafe { libc::kill(pid, signal) };
+                    let to_end = [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM].contains(&signal);
+                    was_told.fetch_or(to_end, Ordering::Relaxed);
+                    let _none_ends = WAITED_FOR.lock().unwrap_or_else(|e| e.into_inner());
+                    if !ended.load(Ordering::Relaxed) {
+                        // SAFETY: a signal to a process that is not let go of while the lock is held, or to its own group.
+                        unsafe { libc::kill(whom, signal) };
+                    }
                 }
                 Kind::Size => _ = terminal.zip(size(&bytes)).map(|(terminal, size)| resizes(terminal, size)),
                 Kind::Signal => {}
@@ -296,18 +326,16 @@ fn serves(mut line: File) {
     });
     let code = waits.recv().unwrap_or(125);
     gone.store(true, Ordering::Relaxed);
-    over.store(true, Ordering::Relaxed);
-    passes.into_iter().for_each(|one| _ = one.join());
-    let end = End {
-        code,
-        over_memory: group.count("memory.events", "oom_kill ") > 0,
-        over_processes: Group(PathBuf::from(COMMANDS)).count("pids.events", "max ") > 0,
-    };
-    if plan.first.is_some() {
+    if plan.first.is_some() || plan.whole || told.load(Ordering::Relaxed) {
         group.ends();
         group.is_left();
     }
+    over.store(true, Ordering::Relaxed);
+    passes.into_iter().for_each(|one| _ = one.join());
+    let end =
+        End { code, over_memory: group.count("memory.events", "oom_kill ") > 0, over_processes: refused() > refused_before };
     ends(&end);
+    group.goes_if_empty();
 }
 
 fn size(bytes: &[u8]) -> Option<(u16, u16)> {
@@ -321,11 +349,23 @@ fn resizes(terminal: RawFd, (rows, columns): (u16, u16)) {
     unsafe { libc::ioctl(terminal, libc::TIOCSWINSZ, &raw const size) };
 }
 
-/// Hands on what a command writes until it has closed that, or is over and has nothing more there.
+/// Hands on what a command writes until it has closed that, or is over: then what was there at that moment, and nothing of
+/// what something that it left behind goes on to write.
 fn passes_output(from: &OwnedFd, kind: Kind, out: &Mutex<File>, over: &AtomicBool) {
     let mut buffer = vec![0u8; 64 << 10];
+    let mut left: Option<usize> = None;
     loop {
         let last = over.load(Ordering::Relaxed);
+        if last && left.is_none() {
+            let mut there: libc::c_int = 0;
+            // SAFETY: asks how much there is to read, with room for the answer.
+            unsafe { libc::ioctl(from.as_raw_fd(), libc::FIONREAD, &raw mut there) };
+            left = Some(there.max(0) as usize);
+        }
+        if left == Some(0) {
+            return;
+        }
+        let most = left.unwrap_or(buffer.len()).min(buffer.len());
         let mut asked = libc::pollfd { fd: from.as_raw_fd(), events: libc::POLLIN, revents: 0 };
         // SAFETY: one entry, as said. Then a buffer that is alive, and no more than it holds.
         let read = unsafe {
@@ -335,10 +375,11 @@ fn passes_output(from: &OwnedFd, kind: Kind, out: &Mutex<File>, over: &AtomicBoo
                 }
                 continue;
             }
-            libc::read(from.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len())
+            libc::read(from.as_raw_fd(), buffer.as_mut_ptr().cast(), most)
         };
         match read {
             n if n > 0 => {
+                left = left.map(|left| left.saturating_sub(n as usize));
                 if say(&mut *out.lock().unwrap_or_else(|e| e.into_inner()), kind, &buffer[..n as usize]).is_err() {
                     return;
                 }
@@ -374,6 +415,7 @@ fn starts(plan: &Plan, group: &Group) -> Result<(libc::pid_t, Ends, Receiver<i32
     let (program, args) = plan.command.split_first().ok_or(("no command".to_string(), 127))?;
     let mut c = Command::new(program);
     c.args(args).env_clear().envs(plan.env.iter().cloned()).current_dir(&plan.from);
+    let mut waited_for = WAITED_FOR.lock().unwrap_or_else(|e| e.into_inner());
     let held = match plan.terminal {
         Some(size) => on_a_terminal(&mut c, plan.user, size).map_err(failed("a terminal for the command"))?,
         None => on_pipes(&mut c, plan.one_output).map_err(failed("the command's input and output"))?,
@@ -398,7 +440,6 @@ fn starts(plan: &Plan, group: &Group) -> Result<(libc::pid_t, Ends, Receiver<i32
         });
     }
     let (told, waits) = channel();
-    let mut waited_for = WAITED_FOR.lock().unwrap_or_else(|e| e.into_inner());
     let child = c.spawn().map_err(|e| {
         let path = c.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, path)| path).unwrap_or_default();
         super::super::why_not_started(program, path, Path::new(&plan.from), &e)

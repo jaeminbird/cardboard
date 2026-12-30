@@ -9,9 +9,10 @@ test "$(git rev-parse HEAD)" = "$commit" || { echo "$version is no longer $commi
 whole=/tmp/virtiofsd-source
 mkdir -p "$whole/virtiofsd" /out/licenses
 git archive HEAD | tar -x -C "$whole/virtiofsd"
-cargo vendor --locked "$whole/virtiofsd/vendor" > /tmp/vendored 2> /tmp/vendor.log || { tail -20 /tmp/vendor.log; exit 1; }
-mkdir -p "$whole/virtiofsd/.cargo" && cp /tmp/vendored "$whole/virtiofsd/.cargo/config.toml"
 cd "$whole/virtiofsd"
+# By a path from here, which is written into the settings: the source is to build wherever it is unpacked.
+cargo vendor --locked vendor > /tmp/vendored 2> /tmp/vendor.log || { tail -20 /tmp/vendor.log; exit 1; }
+mkdir -p .cargo && cp /tmp/vendored .cargo/config.toml
 # The target is named, so that what is asked for here is asked of the program and not of what builds it.
 target=$(rustc -vV | sed -n 's/^host: //p')
 export LIBSECCOMP_LINK_TYPE=static LIBSECCOMP_LIB_PATH=/usr/lib LIBCAPNG_LINK_TYPE=static LIBCAPNG_LIB_PATH=/usr/lib

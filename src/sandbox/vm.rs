@@ -10,7 +10,7 @@ use super::{during, places};
 use parts::{KERNEL, Parts, RUNS, SERVES};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -36,10 +36,15 @@ const WENT_OVER: &str = "/run/ask";
 
 /// What the programs around a machine take besides what the box may have: megabytes, and threads.
 const BESIDES_MB: u64 = KERNELS_MB + 192;
-const BESIDES_THREADS: u64 = 128;
+const BESIDES_THREADS: u64 = 640;
 
 /// What the machine's kernel is given for itself, so that the box has all that it may.
 const KERNELS_MB: u64 = 128;
+
+/// What it takes besides to keep account of so many megabytes.
+fn for_memory(memory_mb: u64) -> u64 {
+    memory_mb / 50
+}
 
 /// How many thousandths of a second a guest has to come up, on however slow a machine.
 const UP_WITHIN: u64 = 60_000;
@@ -117,7 +122,7 @@ fn runs_machines() -> Result<(), String> {
 /// What the sandbox around a machine may use, for a box that may use so much.
 pub fn around(limits: &super::Limits) -> super::Limits {
     super::Limits {
-        memory_mb: limits.memory_mb + BESIDES_MB,
+        memory_mb: limits.memory_mb + for_memory(limits.memory_mb) + BESIDES_MB,
         processes: limits.processes + BESIDES_THREADS,
         seconds: limits.seconds,
     }
@@ -126,7 +131,7 @@ pub fn around(limits: &super::Limits) -> super::Limits {
 /// What a box has of a limit, where the sandbox around its machine has so much.
 pub fn less_the_machine(of: super::Bound, has: u64) -> u64 {
     match of {
-        super::Bound::Memory => has.saturating_sub(BESIDES_MB),
+        super::Bound::Memory => (has.saturating_sub(BESIDES_MB) * 50).div_ceil(51),
         super::Bound::Processes => has.saturating_sub(BESIDES_THREADS),
         super::Bound::Disk | super::Bound::Cpus => has,
     }
@@ -196,8 +201,9 @@ pub fn sandbox(of_box: &Command, parts: &Parts, shape: &Shape) -> Result<Command
 }
 
 /// The words by which a command joins a box's machine, for a process that has entered the sandbox around it.
-pub fn joining(from: &Path, command: &[String]) -> Vec<String> {
-    let begins = ["/run/inside", "inside", "--in-vm"].map(String::from);
+/// `whole` is for one that ends with all that it started, and `note` is where it says that it went over its memory.
+pub fn joining(from: &Path, command: &[String], whole: bool, note: &str) -> Vec<String> {
+    let begins = ["/run/inside", "inside", "--in-vm", if whole { "whole" } else { "alone" }, note].map(String::from);
     begins.into_iter().chain([from.display().to_string(), "--".to_string()]).chain(command.iter().cloned()).collect()
 }
 
@@ -209,8 +215,8 @@ pub struct Machine {
     up: UnixListener,
     lines: Option<lines::Outside>,
     files: UnixListener,
-    /// A pipe that is held open by what runs the machine and by nobody else.
-    lives: (RawFd, RawFd),
+    /// Two pipes, one held open by what runs the machine and one by what serves it files, and by nobody else.
+    lives: [(RawFd, RawFd); 2],
 }
 
 impl Machine {
@@ -219,11 +225,14 @@ impl Machine {
             fs::write(ROOT, "").map_err(during(ROOT))?;
         }
         let listener = |at: String| UnixListener::bind(&at).map_err(during(at));
-        let mut lives = [0; 2];
-        // SAFETY: room for two numbers. Both files are closed by whoever has no use for them.
-        if unsafe { libc::pipe2(lives.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-            return Err(format!("a pipe for the machine: {}", std::io::Error::last_os_error()));
-        }
+        let pipe = || {
+            let mut ends = [0; 2];
+            // SAFETY: room for two numbers. Both files are closed by whoever has no use for them.
+            match unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } {
+                0 => Ok((ends[0], ends[1])),
+                _ => Err(format!("a pipe for the machine: {}", std::io::Error::last_os_error())),
+            }
+        };
         Ok(Machine {
             shape,
             from: from.to_string(),
@@ -233,7 +242,7 @@ impl Machine {
                 .map_err(during("the lines out"))?,
             up: listener(format!("{TALK}_{}", talk::UP))?,
             files: listener(FILES.to_string())?,
-            lives: (lives[0], lives[1]),
+            lives: [pipe()?, pipe()?],
         })
     }
 
@@ -244,8 +253,8 @@ impl Machine {
             // and nothing else.
             unsafe {
                 if libc::fork() == 0 {
-                    libc::close(self.lives.0);
-                    libc::close(self.lives.1);
+                    self.lets_go_of_the_pipes();
+                    libc::close(self.files.as_raw_fd());
                     lines.serves();
                     libc::_exit(0);
                 }
@@ -253,18 +262,26 @@ impl Machine {
         }
         let log = || File::options().create(true).append(true).open(LOG).map_or(Stdio::null(), Stdio::from);
         let begun = self.serves(&log).and_then(|()| self.runs(&log));
-        // SAFETY: closes this process's own two ends, which nothing else here has.
-        unsafe {
-            libc::close(self.lives.0);
-            libc::close(self.lives.1);
-        }
         if let Err(why) = begun {
             let _ = File::options().create(true).append(true).open(LOG).and_then(|mut log| writeln!(log, "{why}"));
+        }
+        self.lets_go_of_the_pipes();
+        // SAFETY: closes a file of this process that is only the server's from here on.
+        unsafe { libc::dup3(self.up.as_raw_fd(), self.files.as_raw_fd(), libc::O_CLOEXEC) };
+    }
+
+    fn lets_go_of_the_pipes(&self) {
+        for (reads, holds) in self.lives {
+            // SAFETY: closes this process's own ends, which nothing else here has.
+            unsafe {
+                libc::close(reads);
+                libc::close(holds);
+            }
         }
     }
 
     fn serves(&self, log: &dyn Fn() -> Stdio) -> Result<(), String> {
-        let files = self.files.as_raw_fd();
+        let (files, lives) = (self.files.as_raw_fd(), self.lives[1].1);
         let mut c = Command::new(format!("{HERE}/{SERVES}"));
         c.args(["--fd", &files.to_string(), "--shared-dir", BOX, "--sandbox", "none", "--announce-submounts"]);
         c.args(["--inode-file-handles=never", "--cache=auto", "--rlimit-nofile=0", "--log-level=error"]);
@@ -274,20 +291,23 @@ impl Machine {
             c.arg(format!("--translate-uid=map:0:{user}:1")).arg(format!("--translate-gid=map:0:{group}:1"));
         }
         c.env_clear().stdin(Stdio::null()).stdout(log()).stderr(log());
-        // SAFETY: fcntl is async-signal-safe. The server is to find this file open.
-        unsafe { c.pre_exec(move || stays_open(files)) };
+        // SAFETY: calls that are async-signal-safe. The server is to find both files open, and room for one more for each file
+        // that the box knows of.
+        unsafe { c.pre_exec(move || stays_open(files).and_then(|()| stays_open(lives)).map(|()| takes_all_files())) };
         c.spawn().map(|_| ()).map_err(during(SERVES))
     }
 
     fn runs(&self, log: &dyn Fn() -> Stdio) -> Result<(), String> {
-        let lives = self.lives.1;
+        let lives = self.lives[0].1;
         let mut c = Command::new(format!("{HERE}/{RUNS}"));
         c.arg("--kernel").arg(format!("{HERE}/{KERNEL}"));
         c.arg("--cpus").arg(format!("boot={}", self.shape.processors));
-        c.arg("--memory").arg(format!("size={}M,shared=on", self.shape.memory_mb + KERNELS_MB));
+        c.arg("--memory")
+            .arg(format!("size={}M,shared=on", self.shape.memory_mb + for_memory(self.shape.memory_mb) + KERNELS_MB));
         c.arg("--fs").arg(format!("tag=box,socket={FILES},num_queues=1,queue_size=1024"));
         c.arg("--vsock").arg(format!("cid=3,socket={TALK}"));
         c.args(["--balloon", "size=0,free_page_reporting=on", "--console", "off", "--serial", "off"]);
+        c.args(["--guest-reset-action", "exit-vmm"]);
         c.args([
             "--cmdline",
             "root=box rootfstype=virtiofs rw quiet loglevel=0 panic=-1 reboot=t init=/run/inside -- inside --guest",
@@ -300,20 +320,66 @@ impl Machine {
 
     /// Waits until the guest is up and runs the box's first command in it.
     pub fn begins(&self, command: &[String]) -> i32 {
-        // SAFETY: closes the end that is for what runs the machine, in the process that is to hear when that is gone.
-        unsafe { libc::close(self.lives.1) };
-        let mut either = [self.up.as_raw_fd(), self.lives.0].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
-        // SAFETY: two entries, as said.
-        while unsafe { libc::poll(either.as_mut_ptr(), 2, UP_WITHIN as libc::c_int) } < 0 {}
-        if either[0].revents == 0 {
+        // SAFETY: closes the ends that are for others, in the process that is to hear when those are gone.
+        unsafe {
+            self.lives.iter().for_each(|(_, holds)| _ = libc::close(*holds));
+            libc::dup3(self.up.as_raw_fd(), self.files.as_raw_fd(), libc::O_CLOEXEC);
+        }
+        let failed = |why: Option<String>| {
             let log = fs::read_to_string(LOG).unwrap_or_default();
-            let why = log.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("it said nothing of why");
-            eprintln!("the box's virtual machine did not start: {why}");
+            let last = log.lines().rev().find(|line| !line.trim().is_empty()).map(String::from);
+            why.or(last).unwrap_or_else(|| "it said nothing of why".to_string())
+        };
+        let ends = [self.lives[0].0, self.lives[1].0];
+        let mut either =
+            [self.up.as_raw_fd(), ends[0], ends[1]].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        // SAFETY: three entries, as said.
+        while unsafe { libc::poll(either.as_mut_ptr(), 3, UP_WITHIN as libc::c_int) } < 0 {}
+        if either[0].revents == 0 {
+            eprintln!("the box's virtual machine did not start: {}", failed(None));
             return 125;
         }
-        // SAFETY: this process has one thread, and becomes nothing but the command's end out here.
+        let why = self.up.accept().ok().and_then(|(guest, _)| BufReader::new(guest).lines().next()?.ok());
+        if why.as_deref() != Some("") {
+            eprintln!("the box's virtual machine did not start: {}", failed(why));
+            return 125;
+        }
+        std::thread::spawn(move || {
+            let mut either = ends.map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+            // SAFETY: two entries, as said. Then this process ends, whose command is gone with the machine.
+            unsafe {
+                while libc::poll(either.as_mut_ptr(), 2, -1) < 0 {}
+                eprintln!("the box's virtual machine ended while the command ran: {}", failed(None));
+                libc::_exit(125)
+            }
+        });
+        let _ = File::create(Path::new(WENT_OVER).join(IS_UP));
+        // SAFETY: calls on this process's own terminal. It is the command's end out here and nothing else.
         unsafe { super::tty::take() };
-        runs(command, &self.from, Some(&self.shape))
+        runs(command, &self.from, Some(&self.shape), None)
+    }
+
+    /// Has the guest end all that runs in it, before the machine is ended from out here: what a program wrote by way of its
+    /// memory is written out when it ends, and lost with the machine else.
+    pub fn is_over(&self) {
+        let Ok(mut there) = reaches(Path::new(TALK), talk::COMMANDS) else { return };
+        let _ = there.set_read_timeout(Some(ENDS_WITHIN)).and_then(|()| say(&mut there, Kind::End, &[]));
+        let _ = hear(&mut there);
+    }
+}
+
+/// How long a guest has to end what runs in it.
+const ENDS_WITHIN: Duration = Duration::from_secs(3);
+
+/// Lets this process have as many files open as it may at all.
+pub fn takes_all_files() {
+    // SAFETY: both calls read or write one struct that lives here.
+    unsafe {
+        let mut files: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut files) == 0 {
+            files.rlim_cur = files.rlim_max;
+            libc::setrlimit(libc::RLIMIT_NOFILE, &raw const files);
+        }
     }
 }
 
@@ -328,8 +394,9 @@ fn stays_open(file: RawFd) -> std::io::Result<()> {
 
 /// Asks the machine of the sandbox this process is in to run a command, and is that command to whoever started this process:
 /// its input, its outputs, the signals it is sent and what it ends with. `first` is given for a box's first command.
-pub fn runs(command: &[String], from: &str, first: Option<&Shape>) -> i32 {
-    match asks_for(command, from, first) {
+/// `joins` for any other: whether it ends with all it started, and where it says that it went over its memory.
+pub fn runs(command: &[String], from: &str, first: Option<&Shape>, joins: Option<(bool, &str)>) -> i32 {
+    match asks_for(command, from, first, joins) {
         Ok(end) => end,
         Err(why) => {
             eprintln!("the box's virtual machine is gone: {why}");
@@ -366,16 +433,19 @@ fn reaches_for_a_command() -> std::io::Result<UnixStream> {
     }
 }
 
-fn asks_for(command: &[String], from: &str, first: Option<&Shape>) -> Result<i32, String> {
+fn asks_for(command: &[String], from: &str, first: Option<&Shape>, joins: Option<(bool, &str)>) -> Result<i32, String> {
     let there = reaches_for_a_command().map_err(during("reaching it"))?;
     let hears = signals()?;
     let terminal = Raw::on();
     // SAFETY: these only read numbers and can't fail.
     let own = unsafe { (libc::getuid(), libc::getgid()) };
     let (user, group) = if Path::new(ROOT).exists() { (0, 0) } else { own };
+    let given = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+    let env = given.filter(|(name, _)| name != "PWD").chain([("PWD".to_string(), from.to_string())]).collect();
     let plan = Plan {
         command: command.to_vec(),
-        env: std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect(),
+        env,
+        whole: joins.is_some_and(|(whole, _)| whole),
         from: from.to_string(),
         user,
         group,
@@ -396,8 +466,9 @@ fn asks_for(command: &[String], from: &str, first: Option<&Shape>) -> Result<i32
     let mut from_it = BufReader::with_capacity(64 << 10, there);
     while let Some((kind, bytes)) = hear(&mut from_it) {
         match kind {
-            Kind::Output => _ = std::io::stdout().write_all(&bytes).and_then(|()| std::io::stdout().flush()),
-            Kind::Errors => _ = std::io::stderr().write_all(&bytes),
+            Kind::Output if !writes(1, &bytes) => return Ok(128 + libc::SIGPIPE),
+            Kind::Errors if !writes(2, &bytes) => return Ok(128 + libc::SIGPIPE),
+            Kind::Output | Kind::Errors => {}
             Kind::Took => {
                 let mut ahead = on_its_way.0.lock().unwrap_or_else(|e| e.into_inner());
                 *ahead = ahead.saturating_sub(number(&bytes).unwrap_or_default() as usize);
@@ -406,7 +477,7 @@ fn asks_for(command: &[String], from: &str, first: Option<&Shape>) -> Result<i32
             Kind::End => {
                 let end: End = serde_json::from_slice(&bytes).map_err(during("how the command ended"))?;
                 drop(terminal);
-                went_over(&end, first.is_some());
+                went_over(&end, joins.map(|(_, note)| note));
                 return Ok(end.code);
             }
             _ => break,
@@ -416,15 +487,48 @@ fn asks_for(command: &[String], from: &str, first: Option<&Shape>) -> Result<i32
     Err("it ended while the command ran".to_string())
 }
 
-/// Says that the box went over a limit: to whoever holds it where this is its first command, and else to whoever reads this.
-fn went_over(end: &End, first: bool) {
-    for (what, over) in [("memory", end.over_memory), ("processes", end.over_processes)] {
-        match (over, first) {
-            (true, true) => _ = File::create(Path::new(WENT_OVER).join(what)),
-            (true, false) => eprintln!("the box went over the {what} it may have"),
-            (false, _) => {}
+/// Writes to one of this process's own outputs, however long that takes, unless nobody reads it any more.
+fn writes(to: RawFd, mut bytes: &[u8]) -> bool {
+    while !bytes.is_empty() {
+        // SAFETY: writes from a slice that is alive. Where the file takes nothing just now, one entry is waited for.
+        let wrote = unsafe { libc::write(to, bytes.as_ptr().cast(), bytes.len()) };
+        if let Ok(wrote) = usize::try_from(wrote) {
+            bytes = &bytes[wrote..];
+            continue;
+        }
+        match std::io::Error::last_os_error().kind() {
+            std::io::ErrorKind::Interrupted => {}
+            std::io::ErrorKind::WouldBlock => {
+                let mut takes = libc::pollfd { fd: to, events: libc::POLLOUT, revents: 0 };
+                // SAFETY: as above.
+                unsafe { libc::poll(&raw mut takes, 1, -1) };
+            }
+            _ => return false,
         }
     }
+    true
+}
+
+/// Notes that the box went over a limit, in the folder that whoever holds it reads: for its first command by the name of the
+/// limit, and for one that joined by the name it was given for its memory.
+fn went_over(end: &End, joins: Option<&str>) {
+    let over = [("memory", end.over_memory), ("processes", end.over_processes && joins.is_none())];
+    for (what, _) in over.into_iter().filter(|(_, over)| *over) {
+        let _ = File::create(Path::new(WENT_OVER).join(joins.unwrap_or(what)));
+    }
+}
+
+/// Whether a command that joined said by this name that it went over its memory, for a process that is in the sandbox too.
+pub fn joined_over(note: &str) -> bool {
+    said_over(Path::new(WENT_OVER), note)
+}
+
+/// The name of the note by which the machine of a box says that it is up.
+const IS_UP: &str = "is-up";
+
+/// Where that note comes to lie.
+pub fn says_that_it_is_up(asks: &Path) -> std::path::PathBuf {
+    asks.join(IS_UP)
 }
 
 /// Whether the machine of a box said that it went over a limit, in the folder that the sandbox around it was given.

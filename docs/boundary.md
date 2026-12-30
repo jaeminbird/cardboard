@@ -152,9 +152,13 @@ this machine
   to it, so the list of hosts, the values that stay outside, the requests and the asking are held out here. The machine itself has no
   network card. `--network` is refused, and `--allow '*'` takes its place.
 - **Its limits.** The box's commands are held to `--memory` and `--processes` by a cgroup in the machine, and the sandbox around it to
-  that and what the machine itself takes, 320 MB and 128 threads more. A command can't ask for more of the two while it runs. A machine
-  has four processors, or as many as `--cpus` says.
-- **It ends with the box.** The first program of the sandbox is the parent of all of it, and the kernel here ends it whole.
+  that and what the machine itself takes, some 330 MB and 640 threads more. A command can't ask for more memory, processes or
+  processors while it runs. A machine has four processors, or as many as `--cpus` says. `cardboard usage` counts what the machine
+  takes too, so a box can be shown to use more than it may have. `--timeout` counts from when the machine is up.
+- **It ends with the box.** The first program of the sandbox is the parent of all of it, and the kernel here ends it whole. Before that
+  it has the machine end what still runs there. Where a box is ended at once, for going over `--disk` or after the ten seconds of a
+  stop, what a program had written by way of mapped memory and not yet closed is lost, which in other boxes it is not.
+- **A command takes its input before it reads it,** up to 256 kB. In a loop that reads a list, give it none: `< /dev/null`.
 - **It is slower to start, and larger.** On the development machine, itself a virtual one, a command in such a box took 0.27 to 0.34 s
   where it takes 0.01 s in a box that shares the kernel (ten and three rounds, 20 processors, 15.9 GB), and an idle one held about
   100 MB. A second command beside a running one took 0.11 s, once. Nothing was measured yet on a machine that is not a virtual one.

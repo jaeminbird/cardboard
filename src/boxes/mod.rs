@@ -267,7 +267,12 @@ pub fn found(name: &str) -> Result<Found, String> {
             None => format!("no box called {name}; `cardboard list` shows them, `cardboard create` makes one"),
         });
     };
-    let made = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", dir.join("box.json").display()))?;
+    let made: Made = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", dir.join("box.json").display()))?;
+    if let Some(other) = made.boundary.as_ref().filter(|kind| ![LANDLOCK, VM].contains(&kind.as_str())) {
+        return Err(format!(
+            "{name} is held by `{other}`, which this version of cardboard does not know: a later one made it"
+        ));
+    }
     Ok(Found { name: name.to_string(), dir, made })
 }
 

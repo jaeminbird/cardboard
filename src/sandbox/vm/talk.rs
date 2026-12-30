@@ -29,7 +29,8 @@ pub enum Kind {
     Signal,
     /// The rows and columns of the terminal, two bytes each.
     Size,
-    /// How the command ended: an `End`.
+    /// How the command ended: an `End`. Said to the guest in place of a plan, it asks for the end of all that runs there, and is
+    /// said back once that is so.
     End,
     /// What listens in the sandbox around the machine: four bytes of an address and two of a port for each.
     Listens,
@@ -73,6 +74,8 @@ pub struct Plan {
     pub one_output: bool,
     /// The box's own name.
     pub host: String,
+    /// What it leaves running ends with it, as with a command that has a name; and so it does with one that was told to end.
+    pub whole: bool,
     /// For the command the box began with, what the box may have. What this command leaves running ends with it.
     pub first: Option<May>,
 }

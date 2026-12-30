@@ -23,7 +23,7 @@ const ASKS: u32 = 5;
 pub const INTO: u32 = 6;
 
 /// How many connections, and how many questions for names, are passed on at one time.
-const AT_ONCE: usize = 512;
+const AT_ONCE: usize = 128;
 const QUESTIONS_AT_ONCE: usize = 64;
 
 /// How often it is looked whether something else listens by now, since a box may be given more while it runs.
@@ -82,11 +82,16 @@ fn passes(mut from: impl End, mut to: impl End) {
     to.has_said_all();
 }
 
-/// Does something in a thread of its own, unless as many are at it already.
+/// What comes to a listener, one after the other. Where none can be taken just now, it is tried again a little later.
+fn comes<T>(mut takes: impl FnMut() -> io::Result<T>) -> impl Iterator<Item = T> {
+    std::iter::repeat_with(move || takes().map_err(|_| std::thread::sleep(Duration::from_millis(5)))).flatten()
+}
+
+/// Does something in a thread of its own, once fewer than `most` are at it.
 fn apart(busy: &Arc<AtomicUsize>, most: usize, one: impl FnOnce() + Send + 'static) {
-    if busy.fetch_add(1, Ordering::Relaxed) >= most {
+    while busy.fetch_add(1, Ordering::Relaxed) >= most {
         busy.fetch_sub(1, Ordering::Relaxed);
-        return;
+        std::thread::sleep(Duration::from_millis(5));
     }
     let done = busy.clone();
     let begun = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
@@ -113,22 +118,23 @@ impl Outside {
 
     /// Serves the guest for as long as the sandbox is there. It is for a process of its own.
     pub fn serves(self) {
+        super::takes_all_files();
         let busy = Arc::new(AtomicUsize::new(0));
         if let Some(asks) = self.asks {
             let busy = busy.clone();
             std::thread::spawn(move || {
-                for one in asks.incoming().flatten() {
+                for (one, _) in comes(|| asks.accept()) {
                     apart(&busy, AT_ONCE, move || _ = UnixStream::connect(ASK).map(|there| joins(one, there)));
                 }
             });
         }
         let (connects, for_these) = (self.connects, busy.clone());
         std::thread::spawn(move || {
-            for one in connects.incoming().flatten() {
+            for (one, _) in comes(|| connects.accept()) {
                 apart(&for_these, AT_ONCE, move || connects_here(one));
             }
         });
-        for one in self.listens.incoming().flatten() {
+        for (one, _) in comes(|| self.listens.accept()) {
             says_what_listens(one);
         }
     }
@@ -295,7 +301,7 @@ fn opens(all: &[u8], open: &mut HashMap<SocketAddrV4, ()>, busy: &Arc<AtomicUsiz
         open.insert(at, ());
         let (busy, to) = (busy.clone(), *bytes);
         std::thread::spawn(move || {
-            for one in listener.incoming().flatten() {
+            for (one, _) in comes(|| listener.accept()) {
                 apart(&busy, AT_ONCE, move || {
                     let there = guest::connects(CONNECTS).map(File::from);
                     let there = there.and_then(|mut there| there.write_all(&to).map(|()| there));
@@ -317,7 +323,7 @@ fn asks_outside(line: Arc<Mutex<File>>, known: Arc<(Mutex<u64>, Condvar)>) -> io
     fs::set_permissions(ASK, fs::Permissions::from_mode(0o666))?;
     let busy = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
-        for one in listener.incoming().flatten() {
+        for (one, _) in comes(|| listener.accept()) {
             let (line, known) = (line.clone(), known.clone());
             apart(&busy, AT_ONCE, move || _ = asks_and_waits(one, &line, &known));
         }
@@ -343,10 +349,13 @@ fn asks_and_waits(mut asker: UnixStream, line: &Mutex<File>, known: &(Mutex<u64>
     });
     let mut answer = vec![];
     there.another()?.read_to_end(&mut answer)?;
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let before = *known.0.lock().unwrap_or_else(|e| e.into_inner());
     say(&mut *line.lock().unwrap_or_else(|e| e.into_inner()), Kind::Now, &[])?;
     let now = known.0.lock().unwrap_or_else(|e| e.into_inner());
     drop(known.1.wait_timeout_while(now, Duration::from_secs(2), |now| *now == before));
+    drop(_one);
     asker.write_all(&answer)?;
     asker.shutdown(Shutdown::Both)
 }

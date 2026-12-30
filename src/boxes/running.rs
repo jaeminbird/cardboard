@@ -702,8 +702,15 @@ fn joins(
             let start = start.as_deref().unwrap_or(made.work());
             match made.vm() {
                 true => {
-                    let command = sandbox::vm::joining(start, command);
-                    sandbox::join(cgroup, Path::new("/"), &room.env, &command, room.seconds, up)
+                    let note = format!("over-{}", crate::kept::hash((store::now(), std::process::id())));
+                    let has = sandbox::bound(&dir.join("cgroup"), sandbox::Bound::Memory).unwrap_or_default();
+                    let command = sandbox::vm::joining(start, command, up.is_some(), &note);
+                    sandbox::join(cgroup, Path::new("/"), &room.env, &command, room.seconds, up).map(|mut joined| {
+                        if sandbox::vm::joined_over(&note) {
+                            joined.over_memory = Some(sandbox::vm::less_the_machine(sandbox::Bound::Memory, has));
+                        }
+                        joined
+                    })
                 }
                 false => sandbox::join(cgroup, start, &room.env, command, room.seconds, up),
             }
@@ -947,11 +954,6 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
             more_disk.fetch_max(to, std::sync::atomic::Ordering::Relaxed);
             return Ok(());
         }
-        if in_vm && of != sandbox::Bound::Cpus {
-            return Err("a box with a kernel of its own has the memory and the processes it began with; give its next command more, \
-                        with --memory or --processes"
-                .to_string());
-        }
         sandbox::raise(&note, of, to)?;
         let mut raised = raised.lock().unwrap_or_else(|e| e.into_inner());
         match of {
@@ -988,6 +990,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         notice: &notice,
         keep: &keep_more,
         answers: &room.answers,
+        as_it_began: in_vm,
     });
     let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
         Some(held) => asking::serve(held, words, waits),

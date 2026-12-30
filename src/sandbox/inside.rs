@@ -209,7 +209,9 @@ pub fn dispatch(words: &[String]) -> i32 {
             let shape = super::vm::Shape::read(shape, who == Who::Root, gate.is_some());
             shape.map_or(4, |shape| enter_a_machine(command, &way, who, shape, from))
         }
-        [flag, from, dashes, command @ ..] if flag == "--in-vm" && dashes == "--" => super::vm::runs(command, from, None),
+        [flag, whole, note, from, dashes, command @ ..] if flag == "--in-vm" && dashes == "--" => {
+            super::vm::runs(command, from, None, Some((whole == "whole", note)))
+        }
         [flag, held @ ..] if flag == "--held" => super::landlock::enter(held),
         [flag, dashes, command @ ..] if flag == "--closes" && dashes == "--" => super::direct::closes(command),
         [flag, dir, dashes, command @ ..] if flag == "--keeps" && dashes == "--" => {
@@ -374,7 +376,9 @@ fn enter_a_machine(command: &[String], way: &Way, who: Who, shape: super::vm::Sh
     match ready {
         Ok(machine) => {
             let machine = std::cell::RefCell::new(machine);
-            super::parting::stays(|| machine.borrow().begins(command), || machine.borrow_mut().starts())
+            let code = super::parting::stays(|| machine.borrow().begins(command), || machine.borrow_mut().starts());
+            machine.borrow().is_over();
+            code
         }
         Err(why) => {
             eprintln!("getting the box's virtual machine ready: {why}");

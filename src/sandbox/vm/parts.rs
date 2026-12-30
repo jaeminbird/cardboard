@@ -159,8 +159,10 @@ fn unpacks(file: &Path) -> Result<(), String> {
         from.read_to_end(&mut kernel)
     })
     .map_err(during("the kernel"))?;
-    let _ = gzip.wait();
-    let whole = kernel.starts_with(b"\x7fELF") || kernel.get(56..60) == Some(b"ARM\x64");
+    const DONE_WITH_A_WARNING: i32 = 2;
+    let ended = gzip.wait().map_err(during("gzip"))?;
+    let done = [Some(0), Some(DONE_WITH_A_WARNING)].contains(&ended.code());
+    let whole = done && (kernel.starts_with(b"\x7fELF") || kernel.get(56..60) == Some(b"ARM\x64"));
     if !whole {
         return Err("the kernel did not unpack".to_string());
     }

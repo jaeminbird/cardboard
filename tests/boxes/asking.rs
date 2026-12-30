@@ -698,10 +698,23 @@ fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
         })
     };
     // More of each is asked for beside what the box has, and is the box's from the yes on.
-    let given = answers("1", "cardboard ask cpus 2", "the time of 2 processors, where it has the time of 1 processor");
-    assert_eq!(given, ("given: this box has the time of 2 processors for as long as its command runs".to_string(), Some(0)));
-    assert_eq!(fs::read_to_string(group.join("cpu.max")).unwrap().trim(), "200000 100000");
-    let given = answers("2", "cardboard ask disk 200", "200 MB of disk, where it has 40 MB of disk");
+    let as_it_began = in_a_vm();
+    if as_it_began {
+        // Nobody is asked for what the machine of a box can't be given.
+        let (said, code) = in_box("cardboard ask cpus 2; cardboard ask memory 4000");
+        assert!(
+            code == Some(1) && said.contains("the processors it began with") && said.contains("the memory it began"),
+            "{said}"
+        );
+        assert_eq!(out(&cardboard(&dir, &["requests", "a"])), "");
+    } else {
+        let given = answers("1", "cardboard ask cpus 2", "the time of 2 processors, where it has the time of 1 processor");
+        let said = "given: this box has the time of 2 processors for as long as its command runs";
+        assert_eq!(given, (said.to_string(), Some(0)));
+        assert_eq!(fs::read_to_string(group.join("cpu.max")).unwrap().trim(), "200000 100000");
+    }
+    let given =
+        answers(if as_it_began { "1" } else { "2" }, "cardboard ask disk 200", "200 MB of disk, where it has 40 MB of disk");
     assert_eq!(given, ("given: this box has 200 MB of disk for as long as its command runs".to_string(), Some(0)));
     assert_eq!(in_box("cardboard ask disk 100").0, "this box has 200 MB of disk already");
     // It writes more than it could have held before, and is still running after what watches it has looked again.
@@ -714,7 +727,8 @@ fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
     until("the box to be idle", || !note.exists());
     let record = out(&cardboard(&dir, &["audit", "a"]));
     assert!(
-        record.contains("asked for the time of 2 processors: given") && record.contains("asked for 200 MB of disk: given"),
+        (as_it_began || record.contains("asked for the time of 2 processors: given"))
+            && record.contains("asked for 200 MB of disk: given"),
         "{record}"
     );
     assert!(cardboard(&dir, &["rm", "a"]).status.success());

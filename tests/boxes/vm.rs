@@ -117,6 +117,61 @@ fn the_machine_ends_with_its_box_however_that_ends_and_holds_it_to_its_limits() 
     assert!(said.contains("went over its 20 processes"), "{said}");
 }
 
+/// What was found by reading: each of these went wrong once.
+#[test]
+fn a_command_in_a_machine_ends_as_one_in_any_box_does() {
+    let dir = base("vm-command");
+    if !there(&dir) {
+        return;
+    }
+    let folder = dir.join("repo");
+    assert!(cardboard(&dir, &["create", "v", "--dir", folder.to_str().unwrap(), "--boundary", "vm"]).status.success());
+    // It hears that nobody reads what it says any more, and what it leaves behind does not hold its end up.
+    let program = built().0.display().to_string();
+    let line = format!(
+        "timeout 20 {program} exec v -- yes | head -n 1; timeout 20 {program} exec v -- sh -c 'yes & sleep 0.3; exit 6' | tail -c 2"
+    );
+    let mut c = Command::new("bash");
+    c.args(["-c", &format!("{line}; echo ${{PIPESTATUS[0]}}")]);
+    let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
+    assert_eq!(out(&o), "y\ny\n6\n", "{}", err(&o));
+    // It knows of more files than a shell may have open.
+    let many = "mkdir many; cd many; seq 3000 | xargs touch; ls -l | wc -l; pwd; echo $PWD";
+    let o = Command::new("bash")
+        .args(["-c", "ulimit -Sn 512; exec \"$@\"", "sh"])
+        .arg(&built().0)
+        .args(["exec", "v", "--", "sh", "-c", many])
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .output()
+        .unwrap();
+    assert_eq!(out(&o), "3001\n/work/many\n/work/many\n", "{}", err(&o));
+    // One with a name takes all that it started with it, while the first goes on.
+    let beats = dir.join("data/cardboard/boxes/v/home/beats");
+    let beating = "(while :; do echo >> ~/beats; sleep 0.02; done) & wait";
+    assert!(cardboard(&dir, &["start", "v", "--", "sleep", "60"]).status.success());
+    assert!(cardboard(&dir, &["start", "v", "--name", "db", "--", "sh", "-c", beating]).status.success());
+    let heard = || fs::metadata(&beats).map_or(0, |is| is.len());
+    until("the named one to run", || heard() > 2);
+    assert!(cardboard(&dir, &["stop", "v", "db"]).status.success());
+    std::thread::sleep(Duration::from_millis(300));
+    let then = heard();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(heard(), then, "what it started goes on without it");
+    // One that joined says itself that it went over the box's memory, and a limit that one ran into is not the next one's.
+    let (said, code) = sh(&dir, &[], "python3 -c 'x = bytearray(3000 << 20)'");
+    assert!(code == Some(137) && said.contains("went over its 1024 MB of memory"), "{said} {code:?}");
+    assert_eq!(sh(&dir, &[], "echo quiet"), ("quiet".into(), Some(0)));
+    // What one left behind wrote by way of its memory is there when the box has ended.
+    let by_memory = "import mmap, time\nf = open('left', 'wb+'); f.truncate(1 << 20); m = mmap.mmap(f.fileno(), 0)\n\
+                     m[:] = b'x' * (1 << 20); open('ready', 'w').close(); time.sleep(60)";
+    let leaves = format!("python3 -c \"{by_memory}\" > /dev/null 2>&1 & until test -e ready; do sleep 0.02; done");
+    assert_eq!(sh(&dir, &[], &leaves).1, Some(0));
+    assert!(cardboard(&dir, &["stop", "v"]).status.success());
+    let left = dir.join("data/cardboard/boxes/v/files/left");
+    assert!(fs::read(&left).unwrap() == vec![b'x'; 1 << 20], "what was written by way of memory is lost");
+}
+
 #[test]
 fn the_gate_stands_outside_the_machine() {
     let dir = base("vm-gate");

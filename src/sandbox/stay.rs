@@ -676,6 +676,8 @@ struct Time<'a> {
     ended: &'a AtomicBool,
     /// Hears when the sandbox is over.
     late: std::sync::mpsc::Receiver<()>,
+    /// What is there once the command could begin, where that takes a machine of its own.
+    from: Option<PathBuf>,
 }
 
 impl Time<'_> {
@@ -691,6 +693,11 @@ impl Time<'_> {
             }
             !self.parted.load(Ordering::Relaxed)
         };
+        while self.from.as_ref().is_some_and(|from| !from.exists()) {
+            if self.late.recv_timeout(Duration::from_millis(10)) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                return;
+            }
+        }
         let whole = self.late.recv_timeout(most);
         if whole != Err(std::sync::mpsc::RecvTimeoutError::Timeout) || self.parted.load(Ordering::Relaxed) {
             return;
@@ -910,8 +917,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             scope.spawn(move || stops.pass_on());
         }
         if let Some(seconds) = means.seconds {
-            let time =
-                Time { group: &group, started: &started, over_time: &over_time, parted: &parted, ended: &ended, late };
+            let time = Time {
+                group: &group,
+                started: &started,
+                over_time: &over_time,
+                parted: &parted,
+                ended: &ended,
+                late,
+                from: in_vm.then(|| vm::says_that_it_is_up(&ask)),
+            };
             scope.spawn(move || time.holds(Duration::from_secs(seconds)));
         }
         if let Some(mb) = means.disk_mb {
@@ -1056,7 +1070,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let stayed = Stayed {
         code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
         over_memory: group.count("memory.events", "oom_kill ") > 0 || in_vm && vm::said_over(&ask, "memory"),
-        over_processes: group.count("pids.events", "max ") > 0 || in_vm && vm::said_over(&ask, "processes"),
+        over_processes: if in_vm { vm::said_over(&ask, "processes") } else { group.count("pids.events", "max ") > 0 },
         over_disk: over_disk.load(Ordering::Relaxed),
         hides: hides.load(Ordering::Relaxed),
         over_time: over_time.load(Ordering::Relaxed),

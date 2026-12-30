@@ -7,6 +7,7 @@
   Images, root, marks, forks, `unpack`, limits, the list of hosts, values that stay outside, requests, asking and the audit are as in
   every box; `--network` is not there yet, and `--allow '*'` takes its place. It takes a processor that runs virtual machines, and
   `cardboard vm pull` once, which fetches what runs the machine and its kernel. `CARDBOARD_BOUNDARY=vm` creates every box so.
+  A cardboard up to 0.1.2 does not know such boxes and would run their commands without the machine: use none on a store that has one.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 
