@@ -146,6 +146,17 @@ pub fn holds_up(keep: &Path) -> Option<File> {
     (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0).then_some(file)
 }
 
+/// Lets the first program in a sandbox end with what made the sandbox. That asks the same of the kernel, which forgets it where
+/// a program begins under another AppArmor profile, as on Ubuntu.
+pub fn goes_with_its_parent() {
+    // SAFETY: asks for a number, and sets a flag of this process.
+    unsafe {
+        if libc::getpid() == 1 {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+        }
+    }
+}
+
 /// The name of the first program in a sandbox once the sandbox is ready to be joined.
 pub const READY: &std::ffi::CStr = c"box";
 
