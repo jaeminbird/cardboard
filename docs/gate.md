@@ -83,8 +83,10 @@ $ cardboard in a1 --as-root --allow '*' -- sh -c 'apt-get update && apt-get inst
 | Values with `--secret` | Go together with it | Do not |
 | In the record | Each host that a command asked for | That the network was open |
 
-A value is never given to `*`: that wants a host by its name. A program that asks a proxy reaches any number of hosts this
-way, and one that does not, 128 different ones in one command.
+A value is never given to `*`: that wants a host by its name. `--request` does not go together with it, since `*` opens every
+host as a whole. A program that asks a proxy reaches any number of hosts this way, and one that does not, 128 different ones
+in one command, on ports 80 and 443 also with `*:*`. A name that leads into your own network is refused, is told of when the
+command ends, and can be asked for with `--ask`.
 
 ## Only the requests you name
 

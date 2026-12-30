@@ -261,6 +261,9 @@ fn a_command_that_can_not_be_started_says_why_and_ends_as_a_shell_has_it() {
             ("/work/no-loader", 127, "the program that its first line names, is not in this box"),
             ("/work/no-right", 126, "`chmod +x`"),
             ("/work/no-program", 126, "no program for this machine"),
+            ("./no-loader", 127, "the program that its first line names, is not in this box"),
+            ("./not-there", 127, "there is no such program in this box"),
+            ("/work", 126, "it is a folder"),
         ] {
             let (said, code) = inside(&dir, "a", &[], &[words]);
             assert!(code == Some(want) && said.starts_with(words) && said.contains(why), "{words}: {code:?} {said}");

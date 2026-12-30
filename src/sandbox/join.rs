@@ -367,7 +367,7 @@ pub fn join(
         Err(e) => {
             drop(terminal);
             let path = c.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, path)| path).unwrap_or_default();
-            let code = super::not_started(program, path, &e);
+            let code = super::not_started(program, path, work, &e);
             return Ok(Joined { code, over_memory: None, over_time: false });
         }
     };

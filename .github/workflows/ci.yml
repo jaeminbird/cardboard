@@ -94,7 +94,7 @@ jobs:
           "$cardboard" in web --as-root --allow '*' -- apk add -q jq git
           test "$("$cardboard" in web -- jq -n 1+1)" = 2
           "$cardboard" in web --allow '*' -- git ls-remote https://github.com/JaeMinBird/cardboard HEAD
-          "$cardboard" log web | grep -F dl-cdn.alpinelinux.org
+          "$cardboard" log web | grep -F "on its list: github.com:443"
           "$cardboard" drop web
       # bash is on every machine and has a test of its own. These two are put into a box, where cardboard is on the PATH.
       - name: zsh and fish finish what is typed

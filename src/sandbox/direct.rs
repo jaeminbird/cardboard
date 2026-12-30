@@ -189,6 +189,8 @@ pub struct Direct {
 /// What a name is answered with.
 enum Found {
     At(Ipv4Addr),
+    /// The name is on the list, and something else than its address was asked for.
+    NoAddress,
     NoSuchName,
 }
 
@@ -255,7 +257,7 @@ impl Direct {
 
     /// The address of a name: the copy's own for itself (the name it goes by is in its `/etc/hosts`), one of the range for a name on
     /// the list, and none for any other.
-    fn find(&mut self, name: &str, allow: &Allow, refused: &mut dyn FnMut(&str)) -> Found {
+    fn find(&mut self, (name, wants): (&str, bool), allow: &Allow, refused: &mut dyn FnMut(&str)) -> Found {
         if name == "localhost" {
             return Found::At(Ipv4Addr::LOCALHOST);
         }
@@ -263,14 +265,18 @@ impl Direct {
             self.more(address, name, allow.ports(name).unwrap_or_default());
             return Found::At(address);
         }
-        if name.ends_with(".arpa") {
+        if name.ends_with(".in-addr.arpa") || name.ends_with(".ip6.arpa") {
             return Found::NoSuchName;
         }
         let Some(ports) = allow.ports(name) else {
             refused(name);
             return Found::NoSuchName;
         };
+        if !wants {
+            return Found::NoAddress;
+        }
         if self.given.len() >= MOST {
+            refused(name);
             return Found::NoSuchName;
         }
         let address = loop {
@@ -289,7 +295,7 @@ impl Direct {
     pub fn answer(&mut self, allow: &Allow, refused: &mut dyn FnMut(&str)) {
         let mut question = [0u8; 512];
         while let Ok((n, from)) = self.names.recv_from(&mut question) {
-            if let Some(said) = reply(&question[..n], |name| self.find(name, allow, refused)) {
+            if let Some(said) = reply(&question[..n], |asked| self.find(asked, allow, refused)) {
                 let _ = self.names.send_to(&said, from);
             }
         }
@@ -304,7 +310,7 @@ impl Drop for Direct {
 }
 
 /// The answer to one question about a name, as the domain name system writes them.
-fn reply(question: &[u8], mut find: impl FnMut(&str) -> Found) -> Option<Vec<u8>> {
+fn reply(question: &[u8], mut find: impl FnMut((&str, bool)) -> Found) -> Option<Vec<u8>> {
     let number = |at: usize| Some(u16::from_be_bytes([*question.get(at)?, *question.get(at + 1)?]));
     let (flags, questions) = (number(2)?, number(4)?);
     if flags & 0x8000 != 0 {
@@ -331,9 +337,9 @@ fn reply(question: &[u8], mut find: impl FnMut(&str) -> Found) -> Option<Vec<u8>
     let mut said = question.get(..at + 4)?.to_vec();
     let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c));
     let (code, address) = match (flags >> 11 & 15, questions, plain) {
-        (0, 1, true) => match (find(&name), kind, class) {
+        (0, 1, true) => match (find((&name, (kind, class) == (1, 1))), kind, class) {
             (Found::At(address), 1, 1) => (0, Some(address)),
-            (Found::At(_), _, _) => (0, None),
+            (Found::At(_) | Found::NoAddress, _, _) => (0, None),
             (Found::NoSuchName, _, _) => (3, None),
         },
         (0, 1, false) => (3, None),
@@ -369,8 +375,9 @@ mod tests {
 
     #[test]
     fn a_name_on_the_list_gets_an_address_and_any_other_none() {
-        let known =
-            |name: &str| if name == "api.example.com" { Found::At(Ipv4Addr::new(198, 18, 0, 1)) } else { Found::NoSuchName };
+        let known = |(name, _): (&str, bool)| {
+            if name == "api.example.com" { Found::At(Ipv4Addr::new(198, 18, 0, 1)) } else { Found::NoSuchName }
+        };
         let asked = question("API.example.com", 1);
         let said = reply(&asked, known).unwrap();
         assert_eq!(said[..12], [0x12, 0x34, 0x85, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]);
@@ -384,7 +391,7 @@ mod tests {
 
     #[test]
     fn what_is_not_a_question_about_a_name_gets_no_address() {
-        let any = |_: &str| Found::At(Ipv4Addr::LOCALHOST);
+        let any = |_: (&str, bool)| Found::At(Ipv4Addr::LOCALHOST);
         assert!(reply(&question("a.example", 1)[..14], any).is_none());
         let mut answer = question("a.example", 1);
         answer[2] |= 0x80;

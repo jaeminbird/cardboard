@@ -152,7 +152,7 @@ fn a_star_opens_every_host_by_its_name_and_neither_this_machine_nor_an_address()
     // A value goes to a host that has a name, and rules hold a host that is not open already.
     for (options, why) in [
         (&["--secret", "KEY@*"][..], "is not a host"),
-        (&["--allow", "*", "--request", "GET api.example.com/v1/*"], "take it off --allow"),
+        (&["--allow", "*", "--request", "GET api.example.com/v1/*"], "name the hosts in place of `*`"),
     ] {
         let (said, code) = inside(&dir, "a", options, &["true"]);
         assert!(code != Some(0) && said.contains(why), "{options:?}: {said}");

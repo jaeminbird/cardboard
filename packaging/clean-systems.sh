@@ -47,7 +47,7 @@ failed=
 for image; do
     echo "== $image"
     for again in 1 2 3; do docker pull -q "$image" > /dev/null && break || sleep $((again * 10)); done
-    home=$(mktemp -d)
+    home=$(mktemp -d) && chmod 755 "$home"
     docker run --rm --privileged -v "$home:/home" -v "$dist:/dist:ro" -v "$here/install.sh:/install.sh:ro" \
         -v "$here/packaging/clean-systems.sh:/clean-systems.sh:ro" "$image" sh -c '
             command -v curl > /dev/null || {
