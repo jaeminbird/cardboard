@@ -6,7 +6,20 @@ way, what is built of it and what comes next.
 ## Layout
 
 ```
-src/main.rs        the `cardboard` command: its usage text, its arguments, the exit code for each kind of error
+src/main.rs        the `cardboard` command: where it begins, and the exit code for each kind of error
+src/command/mod.rs       which command is which, and what they share: lines said to a person or to a program
+src/command/usage.rs     the usage text, and how each command is written, which is read from that text
+src/command/entering.rs  the options a box is entered with, `in` and `with`
+src/command/making.rs    `make` and `run`: a box put up, with an agent in it where one is named
+src/command/images.rs    `image` and `cache`
+src/command/started.rs   `start`, `said`, `stop` and `port`
+src/command/marks.rs     `mark`, `fork`, `back`, `forget` and `history`
+src/command/race.rs      `race`
+src/command/work.rs      `changed`, `diff` and `take`
+src/command/asked.rs     `asked` and `answer`
+src/command/log.rs       `log`
+src/command/lists.rs     `list`, `usage`, `disk` and `drop`
+src/command/machine.rs   `machine`
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
 src/boxes/mod.rs       a box as it is written down and found: what it stands on, its marks, its lock, list, drop
 src/boxes/making.rs    putting a box up: on an image, on a folder or a copy of one, with an agent in it
@@ -91,7 +104,7 @@ The lint needs Linux too: one dependency, ring, has C code.
 - No comment in the program but `// SAFETY:` above unsafe code. Say it in the code, by a name, a type, an
   assertion or a test, and put what a reader of the design needs into `docs/`.
 - A doc comment says what a thing is, in one sentence of three lines at most.
-- An option or a command is in the usage text in `src/main.rs`, in `README.md` or a file in `docs/`, and in
+- An option or a command is in the usage text in `src/command/usage.rs`, in `README.md` or a file in `docs/`, and in
   `CHANGELOG.md`.
 - Six dependencies. No emoji. A line in the layout above for every file of the program.
 

@@ -1,0 +1,145 @@
+//! The commands: each takes the words that were typed after its name and says with which exit code the program ends.
+
+mod asked;
+mod entering;
+mod images;
+mod lists;
+mod log;
+mod machine;
+mod making;
+mod marks;
+mod race;
+mod started;
+mod usage;
+mod work;
+
+use self::entering::*;
+use self::making::NOT_TAKEN;
+use self::usage::{how, write_it_as};
+use self::work::{mark_number, taken_out};
+use cardboard::sandbox::secret::{Rules, Secrets};
+use cardboard::sandbox::{self, Allow, Limits};
+use cardboard::{agents, boxes, image};
+use std::io::Write as _;
+use std::path::Path;
+
+/// A line to standard output, for a caller that may have closed it.
+fn say(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// The same, and whether it was taken.
+fn says(line: &str) -> bool {
+    let mut out = std::io::stdout();
+    writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
+}
+
+/// Whether somebody may still read what goes to standard output: a pipe or a socket whose other end is closed says so.
+fn heard() -> bool {
+    let mut out = [libc::pollfd { fd: 1, events: 0, revents: 0 }];
+    // SAFETY: the one entry is this function's own.
+    unsafe { libc::poll(out.as_mut_ptr(), 1, 0) };
+    out[0].revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP) == 0
+}
+
+/// One line for a program that reads what this one lists: an object as JSON, without what has nothing in it.
+fn told(line: serde_json::Value) -> String {
+    cardboard::record::line(line)
+}
+
+/// The words without `--json`, and whether it was among them: a list is then written for a program to read, one
+/// object in a line.
+fn for_a_program(words: &[String]) -> (Vec<String>, bool) {
+    let rest: Vec<String> = words.iter().filter(|word| *word != "--json").cloned().collect();
+    let asked = rest.len() != words.len();
+    (rest, asked)
+}
+
+/// The value that follows an option.
+fn value<'a>(words: &mut impl Iterator<Item = &'a String>, option: &str) -> Result<&'a String, String> {
+    words.next().ok_or(format!("{option} needs a value"))
+}
+
+/// Whether a command that takes `--json` and nothing else was given it.
+fn json_alone(verb: &str, words: &[String]) -> Result<bool, String> {
+    match words {
+        [] => Ok(false),
+        [word] if word == "--json" => Ok(true),
+        _ => Err(write_it_as(verb)),
+    }
+}
+
+/// Says what went wrong, with nothing in it that a terminal acts on: a box chooses the names of its files.
+pub fn wrong(why: &str) {
+    let lines: Vec<String> = why.lines().map(cardboard::record::safe).collect();
+    eprintln!("cardboard: {}", lines.join("\n"));
+}
+
+/// `cardboard help`: all of the usage text, or what it says of one command.
+fn help(words: &[String]) -> Result<i32, String> {
+    let said = match words {
+        [] => usage::USAGE.to_string(),
+        [verb] => usage::usage_of(verb).ok_or_else(|| unknown(verb))?,
+        _ => return Err("write it as `cardboard help` or `cardboard help COMMAND`".into()),
+    };
+    say(said.trim_end());
+    Ok(0)
+}
+
+/// What is said of a word that is no command.
+fn unknown(verb: &str) -> String {
+    format!("`{verb}` is not something cardboard does; `cardboard help` says what is")
+}
+
+/// Does what the words say, and hands back the exit code of the program.
+pub fn run(words: &[String]) -> Result<i32, String> {
+    let Some((verb, rest)) = words.split_first() else {
+        eprint!("{}", usage::SHORT);
+        return Ok(4);
+    };
+    let of_the_program = rest.iter().take_while(|word| *word != "--");
+    if of_the_program.into_iter().any(|word| word == "--help" || word == "-h")
+        && let Some(said) = usage::usage_of(verb)
+    {
+        say(said.trim_end());
+        return Ok(0);
+    }
+    match verb.as_str() {
+        "image" => images::images(rest),
+        "cache" => images::caches(rest),
+        "make" => making::make(rest),
+        "run" => making::once(rest),
+        "in" => inside(rest),
+        "with" => with(rest),
+        "start" => started::start(rest),
+        "said" => started::said(rest),
+        "stop" => started::stop(rest),
+        "port" => started::port(rest),
+        "mark" => marks::mark(rest),
+        "fork" => marks::fork(rest),
+        "back" => marks::back(rest),
+        "forget" => marks::forget(rest),
+        "history" => marks::history(rest),
+        "race" => race::race(rest),
+        "changed" => work::changed(rest),
+        "diff" => work::diff(rest),
+        "take" => work::take(rest),
+        "ask" => Ok(sandbox::inside::asks(rest)),
+        "asked" => asked::asked(rest),
+        "answer" => asked::answer(rest),
+        "log" => log::log(rest),
+        "list" => lists::list(rest),
+        "usage" => lists::usage(rest),
+        "disk" => lists::disk(rest),
+        "drop" => lists::drop(rest),
+        "machine" => machine::machine(rest),
+        "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
+        "mcp" => Err(write_it_as("mcp")),
+        "help" | "--help" | "-h" => help(rest),
+        "--version" => {
+            say(&format!("cardboard {}", env!("CARGO_PKG_VERSION")));
+            Ok(0)
+        }
+        _ => Err(unknown(verb)),
+    }
+}
