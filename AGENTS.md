@@ -74,6 +74,7 @@ build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 action.yml         the GitHub Action: installs a release on a runner and makes the runner ready
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there, and packs its source and
                    its licences; bwrap-inside.sh is the part that runs in a container
+packaging/clean-systems.sh  a first hour with a build on ten Linux systems with nothing prepared, in containers
 packaging/notices.py  the licences of every Rust package in the program, for the release file
 tests/boxes/        real boxes, a file for each area (images, running, beside, marks, caches, changes, gate, asking,
                    record, tools, landlock) and main.rs for what they share: the built program, a folder for each

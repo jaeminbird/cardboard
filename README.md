@@ -100,6 +100,9 @@ $ curl -fsSL https://raw.githubusercontent.com/JaeMinBird/cardboard/main/install
 $ cardboard machine                                         # what this machine has, and what to do about the rest
 ```
 
+Before a release, the script and a first hour with it are tried on Ubuntu 26.04 and 24.04, Debian 13 and 12, Fedora 43,
+CentOS Stream 10, Rocky 9, Arch, openSUSE and Alpine, as containers with nothing installed but `curl`.
+
 The script checks the release file against its checksum and puts one program into `~/.local/bin`. Each archive of a release
 after 0.1.0 is also signed as made by this repository's own workflow, which
 [`SECURITY.md`](SECURITY.md#checking-a-release) says how to check. With `eval "$(cardboard completions bash)"` in `~/.bashrc`,
