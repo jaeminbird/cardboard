@@ -1,7 +1,7 @@
 name: release
 on:
   push: { tags: ["v*"] }
-  workflow_dispatch: # builds, tests, packs and installs the program; publishes nothing
+  workflow_dispatch: # builds, tests, packs and installs the program; publishes nothing but, in sigstore's log, that it signed
 permissions: { contents: read }
 env:
   GH_TOKEN: ${{ github.token }}
@@ -75,10 +75,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Each file is signed as made by this workflow of this repository, which GitHub vouches for: there is no key to keep.
+  # What is signed, and by which workflow, goes into sigstore's public log.
+  sign:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, merge-multiple: true }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: { cosign-release: v3.1.7 }
+      - run: |
+          mkdir signed
+          for file in dist/*.tar.gz; do
+            name=$(basename "$file")
+            cosign sign-blob --yes --bundle "signed/$name.sigstore.json" "$file" > /dev/null
+            cosign verify-blob --bundle "signed/$name.sigstore.json" "$file" \
+              --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signatures
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+
   # A draft first: nobody is served a file that the next job has not installed and run.
   draft:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, sign]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions: { contents: write }
@@ -96,8 +124,8 @@ jobs:
   # What a user does: the install script, then a box on an image fetched by its name. From the draft for a tag,
   # from the build's own files otherwise.
   verify:
-    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
-    needs: [build, draft]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign.result == 'success' && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
+    needs: [build, sign, draft]
     strategy:
       fail-fast: false
       matrix:

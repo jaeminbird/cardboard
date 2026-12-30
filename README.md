@@ -99,7 +99,9 @@ $ curl -fsSL https://raw.githubusercontent.com/JaeMinBird/cardboard/main/install
 $ cardboard machine                                         # what this machine has, and what to do about the rest
 ```
 
-The script checks the release file against its checksum and puts one program into `~/.local/bin`. It carries a
+The script checks the release file against its checksum and puts one program into `~/.local/bin`. Each archive of a release
+after 0.1.0 is also signed as made by this repository's own workflow, which
+[`SECURITY.md`](SECURITY.md#checking-a-release) says how to check. It carries a
 bubblewrap for a system whose own is too old or missing. Or build it from source, with Rust 1.89 or later, which
 uses the system's bubblewrap:
 
@@ -191,7 +193,7 @@ not open an issue for one.
 |---|---|---|
 | Claude Code | `cardboard make NAME --agent claude --of DIR` | Run end to end: it fixed failing tests in a box and its commit was taken out |
 | Any other agent | A short file and `--agent FILE`, see [`docs/agents.md`](docs/agents.md) | Not yet run by us |
-| A program that speaks the Model Context Protocol | `cardboard mcp` | Tested against the protocol, not yet under a real client |
+| A program that speaks the Model Context Protocol | `cardboard mcp` | Tested against the protocol, and used by Claude Code |
 | An editor or a harness | `cardboard in NAME -- PROGRAM`, with `--same-path` | Tested |
 
 | Platform | Status |
@@ -204,7 +206,8 @@ not open an issue for one.
 | macOS, and Windows itself | Not supported |
 
 Images come from any registry by name, with what `docker login` or `podman login` kept where one wants a
-password, or from a folder or archive with `cardboard image add NAME --from DIR`.
+password, or from a folder or archive with `cardboard image add NAME --from DIR`. With `--signed-by cosign.pub` an image
+is taken only if whoever has that key signed it with `cosign sign --key`, and nothing of it is fetched otherwise.
 
 ## Commands
 
@@ -213,7 +216,7 @@ the version.
 
 | To | Use |
 |---|---|
-| Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image save NAME --to FILE`, `image push NAME HOST/PATH:TAG`, `image list`, `image drop` |
+| Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME] [--signed-by KEY]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image save NAME --to FILE`, `image push NAME HOST/PATH:TAG`, `image list`, `image drop` |
 | Put a box up, see what it uses and take it apart | `cardboard make`, `cardboard list`, `cardboard usage`, `cardboard disk`, `cardboard drop` |
 | Share what package managers fetched between boxes | `cardboard make --cache npm`, `cardboard cache add npm --from-box NAME`, `cache list`, `cache drop` |
 | Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |

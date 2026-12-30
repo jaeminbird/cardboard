@@ -94,11 +94,12 @@ pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Rac
         return Ok(Raced { passed: vec![], kept: left, stopped });
     }
     let passed = std::sync::Mutex::new(vec![]);
+    let later = std::sync::atomic::AtomicUsize::new(0);
     let [cut_short, won] = [const { AtomicBool::new(false) }; 2];
     let over = || TOLD.load(Ordering::Relaxed) || won.load(Ordering::Relaxed);
     std::thread::scope(|at_once| {
         for (n, way) in ways.iter().enumerate() {
-            let (passed, over, cut_short, won) = (&passed, &over, &cut_short, &won);
+            let (passed, later, over, cut_short, won) = (&passed, &later, &over, &cut_short, &won);
             at_once.spawn(move || {
                 let began = Instant::now();
                 let mut came = tried(way, n + 1, race, over).unwrap_or_else(|why| {
@@ -112,7 +113,10 @@ pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Rac
                         won.store(!race.all, Ordering::Relaxed);
                         passed.push(way.clone());
                     }
-                    Came::Passed => came = Came::Later,
+                    Came::Passed => {
+                        later.fetch_add(1, Ordering::Relaxed);
+                        came = Came::Later;
+                    }
                     Came::Stopped => cut_short.store(true, Ordering::Relaxed),
                     _ => {}
                 }
@@ -122,8 +126,8 @@ pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Rac
     });
     let passed = passed.into_inner().unwrap_or_else(|e| e.into_inner());
     let stopped = cut_short.into_inner() && (race.all || passed.is_empty());
-    let line =
-        json!({"ways": race.ways, "first": passed.first(), "passed": passed.len(), "stopped": stopped.then_some(true)});
+    let in_all = passed.len() + later.into_inner();
+    let line = json!({"ways": race.ways, "first": passed.first(), "passed": in_all, "stopped": stopped.then_some(true)});
     keep(&found.dir, name, "raced", line);
     let (mut kept, rest): (Vec<String>, Vec<String>) =
         ways.into_iter().partition(|way| race.all || passed.first().is_none_or(|first| first == way));

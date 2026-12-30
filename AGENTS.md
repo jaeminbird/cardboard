@@ -28,6 +28,7 @@ src/image.rs       images: taken in from a folder or an archive, or fetched; the
                    part deletes turned into what an overlay reads, clearing parts no image is made of
 src/fetch.rs       a registry: an image's name, the pass, a password that is kept for it, the list for this
                    machine, a part streamed and held against its checksum, what an image says of itself
+src/signed.rs      whether an image was signed by a key: the two ways cosign writes that down, held against both
 src/record.rs      one record of what a box did: the lines, what a sealed layer holds, a line as a sentence
 src/store.rs       where images, parts, layers and boxes are kept, names that are safe as folder names, the time
 src/kept.rs        the cache folder, for what can be made again

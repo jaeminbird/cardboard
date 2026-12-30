@@ -119,6 +119,12 @@ fn starts_here(over_others: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The store that is used here, where no box can lie over other files in it though a sandbox starts.
+pub fn store_that_holds_no_box() -> Option<PathBuf> {
+    let store = store::home().ok()?;
+    (starts_here(true).is_err() && on_an_overlay(&store)).then_some(store)
+}
+
 /// Whether a folder lies on an overlay.
 fn on_an_overlay(folder: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
@@ -213,15 +219,22 @@ pub fn askable(
     Ok(Asked { alone, of, shown })
 }
 
+/// The image a box is to stand on, and the key it is to be signed by.
+pub struct On<'a> {
+    pub image: &'a str,
+    pub signed_by: Option<&'a crate::signed::Key>,
+}
+
 /// Puts a box up.
 pub fn make(
     name: &str,
-    image: Option<&str>,
+    on: Option<On>,
     of: Option<&Path>,
     (same_path, frozen): (bool, bool),
     boundary: Option<&str>,
     (enters, caches): (&[String], &[Shows]),
 ) -> Result<(), String> {
+    let (image, signed_by) = on.map_or((None, None), |on| (Some(on.image), on.signed_by));
     let Asked { alone, of, shown } = askable(name, image, of, (same_path, frozen), boundary, (enters, caches))?;
     let dir = at(name)?;
     let begun = changes::moment()?;
@@ -232,9 +245,19 @@ pub fn make(
             let reference = crate::fetch::Reference::read(named)
                 .map_err(|e| format!("no image called {named} is here, and it can't be fetched: {e}"))?;
             let name = if store::named("an image", named).is_ok() { named.to_string() } else { reference.short() };
-            if image::layers(&name).is_err() {
-                eprintln!("fetching {named}");
-                image::pull(&name, &reference, named)?;
+            match image::layers(&name).and_then(|_| image::found(&name)) {
+                Err(_) => {
+                    eprintln!("fetching {named}");
+                    image::pull(&name, &reference, named, signed_by)?;
+                }
+                Ok(here) if crate::fetch::Reference::read(&here.from).is_ok_and(|from| from == reference) => {}
+                Ok(here) => {
+                    return Err(format!(
+                        "the image {name} that is here is from {} and not from {named}: `cardboard image pull {named} --as \
+                         NAME` fetches that one under a name of its own, for `--image NAME`",
+                        here.from
+                    ));
+                }
             }
             Some(name)
         }
@@ -242,7 +265,8 @@ pub fn make(
     };
     let _standing = image::standing()?;
     if let Some(image) = &image {
-        image::found(image)?;
+        let image = image::found(image)?;
+        signed_by.map_or(Ok(()), |key| crate::signed::held_against(&image, key))?;
     }
     let frozen = match (frozen, &of) {
         (false, _) | (_, None) => None,

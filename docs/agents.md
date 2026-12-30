@@ -476,7 +476,7 @@ line, with what has nothing in it left out:
 | `cardboard disk --json` | box, image and cache: `box`, `image` or `cache` with its name, `own_mb`, what goes with it when it is dropped, `shared_mb`, what others are made of too, and `closed` where a folder in it can't be read. The last line has `all_mb` and the folder they are `in` |
 | `cardboard log NAME --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is dropped or nobody reads any more |
 | `cardboard asked NAME --json [--wait SECONDS \| --follow]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one; with `--follow`, each once as it comes, until the box's command ends |
-| `cardboard image list --json` | image: `name`, `made`, `from`, `checksum`, `over`, the image it stands on, and `home` where a box's home folder is in it |
+| `cardboard image list --json` | image: `name`, `made`, `from`, `checksum`, `signed_by`, the checksum of the key it was held against, `over`, the image it stands on, and `home` where a box's home folder is in it |
 | `cardboard machine --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `boxes` and `by_landlock`, each true or false |
 
 A command in a box is `cardboard in`: its output is the command's, its exit code the command's, and what else there
@@ -495,10 +495,10 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, `caches`, and `with` for what the box is entered with by every command |
+| `box_make` | `cardboard make`: `name`, `image`, `signed_by`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, `caches`, and `with` for what the box is entered with by every command |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_said`, `box_stop` | each with `called` for one of several; `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
-| `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
+| `box_once` | `cardboard run`: `command`, `image`, `signed_by`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_race` | `cardboard race`: `name`, `ways`, `check`, `all`, and all that `box_run` takes but `input`. `seconds` is for the command and for the check, each |
 | `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_drop` |

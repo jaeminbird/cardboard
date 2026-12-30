@@ -429,7 +429,7 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     text
 }
 
-fn from_base64(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn from_base64(text: &str) -> Option<Vec<u8>> {
     let (mut bytes, mut n, mut bits) = (vec![], 0u32, 0);
     for c in text.trim_end_matches('=').bytes() {
         n = n << 6 | BASE64.iter().position(|b| *b == c)? as u32;

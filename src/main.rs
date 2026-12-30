@@ -26,11 +26,14 @@ cardboard: boxes for coding agents, quick to put up and take apart
 const USAGE: &str = "\
 cardboard: boxes for coding agents, quick to put up and take apart
 
-  cardboard image pull IMAGE [--as NAME]
+  cardboard image pull IMAGE [--as NAME] [--signed-by KEY]
       fetch an image by its name from its registry: ubuntu:26.04, quay.io/fedora/fedora:43. It is kept under
       that name, or under its last part where the name has a host or a path in it. Needs curl and tar.
       An image that its registry hands out to you alone is fetched with what `docker login` or `podman
       login` kept for that registry, or what the variable DOCKER_AUTH_CONFIG holds
+    --signed-by KEY   take the image only if it is signed by this key, and nothing of it otherwise: KEY is the
+                      file `cosign.pub` of whoever signs it with `cosign sign --key`. With `make`, an image
+                      that is here already has to have been fetched so
   cardboard image add NAME --from DIR|ARCHIVE|-
       take an image in: the files of a Linux, from a folder or from an archive of one, as
       `docker export` writes, or from such an archive on standard input
@@ -49,8 +52,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image list [--json]
   cardboard image drop NAME
 
-  cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE] [--of DIR [--same-path] [--frozen]]
-                      [--git-author] [--cache CACHE]... [--boundary landlock] [OPTIONS]
+  cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE [--signed-by KEY]]
+                      [--of DIR [--same-path] [--frozen]] [--git-author]
+                      [--cache CACHE]... [--boundary landlock] [OPTIONS]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
@@ -353,11 +357,18 @@ fn images(words: &[String]) -> Result<i32, String> {
                 say(&format!("saved: {name}, to {to}"));
             }
         }
-        [verb, image, rest @ ..] if verb == "pull" && (rest.is_empty() || (rest.len() == 2 && rest[0] == "--as")) => {
+        [verb, image, rest @ ..]
+            if verb == "pull"
+                && rest.chunks(2).all(|two| two.len() == 2 && ["--as", "--signed-by"].contains(&two[0].as_str()))
+                && rest.len() <= 4
+                && (rest.len() < 4 || rest[0] != rest[2]) =>
+        {
+            let given = |option: &str| rest.chunks(2).find(|two| two[0] == option).map(|two| &two[1]);
+            let key = given("--signed-by").map(|file| cardboard::signed::Key::read(file)).transpose()?;
             let reference = cardboard::fetch::Reference::read(image)?;
             let fits = cardboard::store::named("an image", image).is_ok();
-            let name = rest.get(1).cloned().unwrap_or(if fits { image.clone() } else { reference.short() });
-            image::pull(&name, &reference, image)?;
+            let name = given("--as").cloned().unwrap_or(if fits { image.clone() } else { reference.short() });
+            image::pull(&name, &reference, image, key.as_ref())?;
             say(&format!("image: {name}"));
         }
         [verb, name, to] if verb == "push" => {
@@ -373,16 +384,17 @@ fn images(words: &[String]) -> Result<i32, String> {
                 say(&match rest.is_empty() {
                     true => {
                         let over = i.over.map_or(String::new(), |over| format!(", over {over}"));
-                        format!("{}  {}  from {}{over}", i.name, i.made, i.from)
+                        let signed = i.signed_by.map_or(String::new(), |key| format!(", signed by the key {key}"));
+                        format!("{}  {}  from {}{over}{signed}", i.name, i.made, i.from)
                     }
                     false => told(serde_json::json!({"name": i.name, "made": i.made, "from": i.from,
-                        "checksum": i.checksum, "over": i.over, "home": i.home.then_some(true)})),
+                        "checksum": i.checksum, "signed_by": i.signed_by, "over": i.over, "home": i.home.then_some(true)})),
                 });
             }
         }
         [verb, name] if verb == "drop" => image::drop(name)?,
         _ => {
-            let how = "cardboard image pull IMAGE [--as NAME], image add NAME --from DIR|ARCHIVE|-, image add NAME --from-box BOX [--with-home], image save NAME --to FILE|-, image push NAME HOST/PATH:TAG, image list [--json], or image drop NAME";
+            let how = "cardboard image pull IMAGE [--as NAME] [--signed-by KEY], image add NAME --from DIR|ARCHIVE|-, image add NAME --from-box BOX [--with-home], image save NAME --to FILE|-, image push NAME HOST/PATH:TAG, image list [--json], or image drop NAME";
             return Err(how.into());
         }
     }
@@ -506,10 +518,10 @@ const HOW_RUN: &str = "cardboard run [--take] [OPTIONS of make] [-- COMMAND [ARG
 
 /// Puts a box up as the words say: under the name among them, or for one command, under the name it is given.
 fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
-    let how = "cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--cache CACHE]... [--boundary landlock] [OPTIONS of in]";
+    let how = "cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE [--signed-by KEY]] [--of DIR [--same-path] [--frozen]] [--cache CACHE]... [--boundary landlock] [OPTIONS of in]";
     let how = if once.is_some() { HOW_RUN } else { how };
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
-    let (mut take, mut git_settings) = (false, false);
+    let (mut take, mut git_settings, mut signed_by) = (false, false, None);
     let (mut agent, mut git_author, mut fresh) = (None, false, false);
     let (mut with, mut caches): (Vec<String>, Vec<boxes::Shows>) = (vec![], vec![]);
     let mut words = words.iter();
@@ -519,6 +531,7 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
             option if WITH_A_VALUE.contains(&option) => with.extend([w.clone(), value(&mut words, w)?.clone()]),
             option if WITHOUT.contains(&option) => with.push(w.clone()),
             "--image" => image = Some(value(&mut words, w)?),
+            "--signed-by" => signed_by = Some(cardboard::signed::Key::read(value(&mut words, w)?)?),
             "--of" => of = Some(value(&mut words, w)?),
             "--same-path" => same_path = true,
             "--frozen" => frozen = true,
@@ -543,6 +556,11 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
     if git_settings && !take {
         return Err("--git-settings says what --take brings: write both, or neither".into());
     }
+    if signed_by.is_some() && (image.is_none() || agent.is_some()) {
+        return Err("--signed-by is the key of the image that is named with --image. For a box with an agent in it, fetch \
+             that image first: `cardboard image pull IMAGE --signed-by KEY`"
+            .into());
+    }
     let folder = of.map(|dir| Path::new(dir.as_str()));
     if git_author {
         with.extend(author(folder)?);
@@ -553,7 +571,8 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
             return Err("--fresh installs an agent anew: name it with --agent".into());
         }
         let with = kept(&with, how)?;
-        boxes::make(name, image.map(String::as_str), folder, flags, boundary, (&with, &caches))?;
+        let on = image.map(|image| boxes::On { image, signed_by: signed_by.as_ref() });
+        boxes::make(name, on, folder, flags, boundary, (&with, &caches))?;
         return Ok(PutUp { name: name.clone(), then: String::new(), take, git_settings });
     };
     let with = kept(&[agent.with.clone(), with].concat(), how)?;
@@ -586,7 +605,7 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
         standing.push(held);
         installed.push(agent);
     }
-    boxes::make(name, Some(&on), folder, flags, boundary, (&with, &caches))?;
+    boxes::make(name, Some(boxes::On { image: &on, signed_by: None }), folder, flags, boundary, (&with, &caches))?;
     drop(standing);
     for agent in installed.iter().rev() {
         image::supersedes(agent)?;
@@ -613,7 +632,7 @@ fn with_agent(
     _ = sandbox::Cgroups::for_a_box(Path::new(""))?;
     boxes::clear_passing();
     let installing = &format!("installing-{}-{}", agent.when, std::process::id());
-    boxes::make(installing, Some(base), None, (false, false), None, (&[], &[]))?;
+    boxes::make(installing, Some(boxes::On { image: base, signed_by: None }), None, (false, false), None, (&[], &[]))?;
     let install = || -> Result<(String, std::fs::File), String> {
         for (step, room) in steps {
             eprintln!("{name}: {}", step.what);
@@ -1042,12 +1061,26 @@ fn machine(json: bool) -> i32 {
     }
     if sandbox::maker().is_ok() {
         match sandbox::probe(None) {
-            Ok(()) => line("ok", "a sandbox starts: user namespaces work", ""),
+            Ok(()) => {
+                line("ok", "a sandbox starts: user namespaces work", "");
+                if let Some(store) = boxes::store_that_holds_no_box() {
+                    line(
+                        "missing",
+                        &format!(
+                            "a box on an image or on a folder: cardboard keeps its boxes in {}, on the file system of a \
+                             container, and none can lie over that",
+                            store.display()
+                        ),
+                        "set XDG_DATA_HOME to a folder on a volume",
+                    );
+                }
+            }
             Err(e) => line(
                 "missing",
                 &format!("a sandbox does not start: {e}"),
                 "user namespaces are switched off for a program like this one. On Ubuntu 24.04 and later:\n\
-                 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0",
+                 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0\n\
+                 A box held by Landlock, inside a container or out of one, needs none",
             ),
         }
     }

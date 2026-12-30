@@ -529,15 +529,151 @@ fn goes_to(registry: &str, address: &str) -> Option<bool> {
     }
 }
 
-/// Asks a registry what an image is made of.
-pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
+/// The checksum of what is held in memory, written as registries write one.
+pub(crate) fn sum_of(bytes: &[u8]) -> String {
+    let sum = ring::digest::digest(&SHA256, bytes);
+    format!("sha256:{}", sum.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// Whether a text is a checksum as registries write one, and so can stand in an address.
+fn is_a_sum(text: &str) -> bool {
+    text.strip_prefix("sha256:").is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A signature that a registry keeps of an image, by the checksum of what holds it: a bundle, or a text with its
+/// signature beside it.
+enum Kept {
+    Bundle(String),
+    Simple { named: String, signature: String, by_sign_in: bool },
+}
+
+/// No more signatures of one image are looked at than this, and none that is larger.
+const MOST_SIGNATURES: usize = 64;
+const LARGEST: usize = 1 << 20;
+
+/// The signatures a registry keeps of an image, in the places where cosign puts them: named by the image, and under a
+/// tag that is made of its checksum.
+fn signatures(image: &[String], get: &mut dyn FnMut(&str) -> Result<Option<Value>, String>) -> Result<Vec<Kept>, String> {
+    let (mut simple, mut found) = (vec![], vec![]);
+    let states = |one: &Value| one["annotations"]["dev.sigstore.bundle.predicateType"].as_str().map(String::from);
+    for sum in image {
+        let tag = sum.replace(':', "-");
+        let mut bundles: Vec<String> = vec![];
+        for place in [format!("referrers/{sum}"), format!("manifests/{tag}")] {
+            let list = get(&place)?.unwrap_or_default();
+            let named = list["manifests"].as_array().into_iter().flatten();
+            let named = named.filter(|one| {
+                one["artifactType"] == crate::signed::BUNDLE
+                    && states(one).is_none_or(|states| states == crate::signed::SIGNS)
+            });
+            for one in named.filter_map(|one| one["digest"].as_str()).filter(|one| is_a_sum(one)) {
+                if !bundles.iter().any(|known| known == one) {
+                    bundles.push(one.to_string());
+                }
+            }
+        }
+        for bundle in bundles.iter().take(MOST_SIGNATURES) {
+            let list = get(&format!("manifests/{bundle}"))?.unwrap_or_default();
+            let layers = list["layers"].as_array().into_iter().flatten();
+            let layers = layers.filter(|layer| layer["mediaType"] == crate::signed::BUNDLE);
+            let named = layers.filter_map(|layer| layer["digest"].as_str()).filter(|one| is_a_sum(one));
+            found.extend(named.map(|one| Kept::Bundle(one.to_string())));
+        }
+        let list = get(&format!("manifests/{tag}.sig"))?.unwrap_or_default();
+        for layer in list["layers"].as_array().into_iter().flatten() {
+            let signature = layer["annotations"]["dev.cosignproject.cosign/signature"].as_str();
+            if let (Some(named), Some(signature)) = (layer["digest"].as_str().filter(|one| is_a_sum(one)), signature)
+                && layer["mediaType"] == crate::signed::SIMPLE
+            {
+                let by_sign_in = layer["annotations"]["dev.sigstore.cosign/certificate"].is_string();
+                simple.push(Kept::Simple { named: named.to_string(), signature: signature.to_string(), by_sign_in });
+            }
+        }
+    }
+    simple.extend(found);
+    Ok(simple)
+}
+
+/// What is taken in up to a size and refused beyond it.
+#[derive(Default)]
+struct Small {
+    text: Vec<u8>,
+    too_large: bool,
+}
+
+impl Write for Small {
+    fn write(&mut self, some: &[u8]) -> std::io::Result<usize> {
+        if self.text.len() + some.len() > LARGEST {
+            self.too_large = true;
+            return Err(std::io::Error::other("it is larger than a signature is"));
+        }
+        self.text.extend_from_slice(some);
+        Ok(some.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Listed {
+    /// Holds the signatures of the image against a key: one that is right is enough.
+    fn is_signed(&self, called: &str, image: &[String], kept: &[Kept], key: &crate::signed::Key) -> Result<(), String> {
+        let (mut wrong, mut by_sign_in, mut looked_at) = (None, false, 0);
+        for one in kept.iter().take(MOST_SIGNATURES) {
+            let mut kept = Small::default();
+            let (Kept::Bundle(named) | Kept::Simple { named, .. }) = one;
+            if let Err(why) = self.stream(named, &mut kept) {
+                if !kept.too_large {
+                    wrong.get_or_insert(why);
+                }
+                continue;
+            }
+            let text = &kept.text;
+            let holds = match one {
+                Kept::Bundle(_) => key.signed_in_a_bundle(text, image),
+                Kept::Simple { signature, .. } => key.signed_simply(text, signature, image),
+            };
+            if holds {
+                return Ok(());
+            }
+            let (counts, signed_in) = match one {
+                Kept::Bundle(_) => (crate::signed::is_a_signature(text), crate::signed::by_a_sign_in(text)),
+                Kept::Simple { by_sign_in, .. } => (true, *by_sign_in),
+            };
+            looked_at += usize::from(counts);
+            by_sign_in |= counts && signed_in;
+        }
+        if kept.len() > MOST_SIGNATURES {
+            wrong.get_or_insert(format!(
+                "its registry keeps more than {MOST_SIGNATURES} signatures, and no more are looked at"
+            ));
+        }
+        let file = &key.file;
+        Err(match (looked_at, wrong) {
+            (0, None) => format!("{called} is not signed: its registry keeps no signature of it"),
+            (_, Some(why)) => format!("{called} was not found to be signed by the key in {file}: {why}"),
+            (n, None) => {
+                let how = "; one was made by a sign-in and not with a key, which cardboard does not check";
+                let how = if by_sign_in { how } else { "" };
+                format!(
+                    "{called} is not signed by the key in {file}: {} of it, none by that key{how}",
+                    crate::count::of(n, "signature")
+                )
+            }
+        })
+    }
+}
+
+/// Asks a registry what an image is made of, and holds that against a key first where there is one.
+pub fn listed(image: &Reference, folder: &Path, signed_by: Option<&crate::signed::Key>) -> Result<Listed, String> {
     fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let base = image.base();
     let mut shown: Option<String> = None;
     let mut logged_in = false;
     let handed_out = |from: &str, password: Option<&str>| handed_out(folder, from, password);
     let refused = |answer: &Answer| [401, 403].contains(&answer.code);
-    let mut get = |url: &str, kinds: Option<&str>, into: &Path| -> Result<(), String> {
+    let mut fetched = |url: &str, kinds: Option<&str>, into: &Path| -> Result<(u16, bool), String> {
         let mut answer = ask(url, kinds, shown.as_deref(), into)?;
         if answer.code == 401 && shown.is_none() {
             let from = challenge(&answer.headers);
@@ -580,7 +716,11 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
                 return Err(format!("{} handed out no pass: it answered {code}", image.registry));
             }
         }
-        match answer.code {
+        Ok((answer.code, logged_in))
+    };
+    let mut get = |url: &str, kinds: Option<&str>, into: &Path| -> Result<(), String> {
+        let (code, logged_in) = fetched(url, kinds, into)?;
+        match code {
             200 => Ok(()),
             401 | 403 if logged_in => Err(format!(
                 "{} does not hand out {}:{} to the name that is logged in there: there is no such image, or that \
@@ -609,6 +749,7 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
     if image.version.starts_with("sha256:") {
         meant(&image.version, &list)?;
     }
+    let mut sums = vec![checksum(&list)?];
     let mut own = json(&list)?;
     if own["manifests"].is_array() {
         let this = for_this_machine(&own).ok_or(format!(
@@ -639,8 +780,27 @@ pub fn listed(image: &Reference, folder: &Path) -> Result<Listed, String> {
         parts.push(Part { named, packed });
     }
     let settings = own["config"]["digest"].as_str().map(String::from);
+    let kept = match signed_by {
+        None => vec![],
+        Some(_) => {
+            if sums[0] != sum {
+                sums.push(sum.clone());
+            }
+            signatures(&sums, &mut |place| match fetched(&format!("{base}/{place}"), Some(KINDS), &list)?.0 {
+                200 if place.starts_with("referrers/") => Ok(json(&list).ok()),
+                200 => json(&list).map(Some),
+                400 | 404 | 405 | 406 | 501 => Ok(None),
+                code => Err(format!("what is kept of its signatures could not be read: {base}/{place} answered {code}")),
+            })?
+        }
+    };
     let _ = fs::remove_file(&list);
-    Ok(Listed { parts, checksum: sum, settings, base, shown })
+    let listed = Listed { parts, checksum: sum, settings, base, shown };
+    if let Some(key) = signed_by {
+        let called = format!("{}/{}:{}", image.registry, image.repository, image.version);
+        listed.is_signed(&called, &sums, &kept, key)?;
+    }
+    Ok(listed)
 }
 
 #[cfg(test)]
