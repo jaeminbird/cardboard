@@ -140,7 +140,8 @@ static TOOLS: [Tool; 24] = [
         title: "Run a command in a box",
         says: "Runs a command in a box and waits for it. Gives what it wrote and its exit code. The box has no \
                network unless `network` or `allow` gives it one. To write a file, give its text as `input` to a command \
-               such as [\"sh\", \"-c\", \"cat > src/new.py\"].",
+               such as [\"sh\", \"-c\", \"cat > src/new.py\"]. Several calls for one box may be made at \
+               once: each runs to its own end.",
         takes: runs![
             NAME;
             Takes("input", "string", "What the command reads on its standard input."),

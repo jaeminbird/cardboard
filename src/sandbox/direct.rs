@@ -154,7 +154,8 @@ pub fn start(exe: &Path) -> io::Result<(Child, UnixStream)> {
     let (ours, theirs) = UnixStream::pair()?;
     let file = theirs.as_raw_fd();
     let mut c = Command::new(exe);
-    c.args(["inside", "--agent", &file.to_string()]).stdin(Stdio::null());
+    c.args(["inside", "--agent", &file.to_string()]);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // SAFETY: fcntl is async-signal-safe. The process has to find its end of the socket open.
     unsafe {
         c.pre_exec(move || match libc::fcntl(file, libc::F_SETFD, 0) {
@@ -162,7 +163,7 @@ pub fn start(exe: &Path) -> io::Result<(Child, UnixStream)> {
             _ => Err(io::Error::last_os_error()),
         });
     }
-    Ok((c.spawn()?, ours))
+    Ok((std::os::unix::process::CommandExt::process_group(&mut c, 0).spawn()?, ours))
 }
 
 /// Asks the process for a socket in the copy's network.
@@ -198,7 +199,7 @@ impl Direct {
     pub fn enter(agent: Child, link: UnixStream, cgroup: &Path, allow: &Allow) -> Result<Direct, String> {
         let wait = Some(Duration::from_secs(5));
         link.set_read_timeout(wait).and_then(|()| link.set_write_timeout(wait)).map_err(during("the socket"))?;
-        let pid = super::join::command_process(cgroup)?;
+        let pid = super::join::first_process(cgroup)?;
         let network = File::open(format!("/proc/{pid}/ns/net")).map_err(during("the box's network"))?;
         // SAFETY: asks an open namespace file for the user namespace that owns it. The answer is a new open file.
         let owner = unsafe { libc::ioctl(network.as_raw_fd(), 0xb701 as _) };

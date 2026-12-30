@@ -94,10 +94,10 @@ fn pasta_is_given_no_program_that_its_profile_keeps_it_from() {
     fs::set_permissions(bin.join("pasta"), fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let mut c = Command::new(&built().0);
-    c.args(["run", "--network", "--", "sh", "-c", "echo runs; tr '\\0' '\\n' < /proc/1/environ | grep -c PWD"]);
+    c.args(["run", "--network", "--", "sh", "-c", "echo runs; tr '\\0' '\\n' < /proc/1/environ | grep PWD"]);
     c.env("PATH", path).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
     let o = c.output().unwrap();
-    assert_eq!(out(&o), "runs\n0\n", "{}", err(&o));
+    assert_eq!(out(&o), "runs\nPWD=/work\n", "{}", err(&o));
 }
 
 /// Nothing is sent: what is tried has no way in the box's network, which is what this is about.

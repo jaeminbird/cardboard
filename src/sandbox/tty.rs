@@ -91,12 +91,17 @@ impl Terminal {
 
     /// The command's standard input, output and error: its end of the pseudo-terminal, three times.
     pub fn stdio(&self) -> io::Result<[Stdio; 3]> {
-        Ok([self.theirs.try_clone()?.into(), self.theirs.try_clone()?.into(), self.theirs.try_clone()?.into()])
+        self.ends().map(|ends| ends.map(Stdio::from))
+    }
+
+    /// The same as files.
+    pub fn ends(&self) -> io::Result<[OwnedFd; 3]> {
+        Ok([self.theirs.try_clone()?, self.theirs.try_clone()?, self.theirs.try_clone()?])
     }
 
     /// Passes what is typed to the command and what the command writes to the terminal, and keeps the two terminals
-    /// the same size.
-    pub fn pass(&self, child: u32) {
+    /// the same size, until that is over: then what it ended with, where others go on in its sandbox.
+    pub fn pass(&self, child: u32, sandbox: Option<&super::parting::Outside>) -> Option<i32> {
         let ours = self.ours.as_raw_fd();
         // SAFETY: a system call on a number. What it returns is an open file or -1.
         let gone = unsafe { libc::syscall(libc::SYS_pidfd_open, child as libc::pid_t, 0) } as libc::c_int;
@@ -129,17 +134,19 @@ impl Terminal {
         let mut buffer = [0u8; 16 << 10];
         // SAFETY: zeroes are a valid size.
         let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-        let mut keys = 0;
+        let (mut keys, mut code) = (0, None);
         loop {
-            let last = ended();
+            code = code.or_else(|| sandbox.and_then(|sandbox| sandbox.said()));
+            let last = code.is_some() || ended();
             let mut asked = [
                 libc::pollfd { fd: ours, events: libc::POLLIN, revents: 0 },
                 libc::pollfd { fd: keys, events: libc::POLLIN, revents: 0 },
                 libc::pollfd { fd: gone.as_ref().map_or(-1, |g| g.as_raw_fd()), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: sandbox.map_or(-1, |sandbox| sandbox.pipe()), events: libc::POLLIN, revents: 0 },
             ];
-            // SAFETY: three entries, as said. Then a size the kernel fills in, and one it reads.
+            // SAFETY: four entries, as said. Then a size the kernel fills in, and one it reads.
             unsafe {
-                libc::poll(asked.as_mut_ptr(), 3, if last { 0 } else { 100 });
+                libc::poll(asked.as_mut_ptr(), 4, if last { 0 } else { 100 });
                 let mut now: libc::winsize = std::mem::zeroed();
                 if libc::ioctl(0, libc::TIOCGWINSZ, &raw mut now) == 0
                     && (now.ws_row, now.ws_col) != (size.ws_row, size.ws_col)
@@ -154,10 +161,10 @@ impl Terminal {
                     Some(n) => {
                         all(1, &buffer[..n]);
                     }
-                    None => return,
+                    None => return code,
                 }
             } else if last || asked[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 {
-                return;
+                return code;
             }
             if asked[1].revents & libc::POLLIN != 0 {
                 match read(keys, &mut buffer) {

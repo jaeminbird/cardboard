@@ -498,7 +498,7 @@ static PASSED_ON: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::n
 /// As what it is passed on: a word to end, to a warden, which then ends everything of its command's.
 static PASSED_AS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(libc::SIGTERM);
 
-/// The command that is told to end first, and has ten seconds to, where it was started under a name: 0 for none.
+/// The command that is told to end first, and has ten seconds to: 0 for none.
 static TOLD_FIRST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 extern "C" fn passes_on(signal: libc::c_int) {
@@ -509,8 +509,8 @@ extern "C" fn passes_on(signal: libc::c_int) {
         // after it, so that its number is another's only if it is given out again within that moment.
         unsafe {
             libc::signal(libc::SIGALRM, again);
-            libc::kill(command, libc::SIGTERM);
-            libc::alarm(super::TO_END as libc::c_uint / 1000);
+            libc::kill(command, signal);
+            libc::alarm(super::TO_END.as_secs() as libc::c_uint);
         }
         return;
     }
@@ -565,17 +565,11 @@ pub fn join(
     PASSED_AS.store(if warden > 0 { libc::SIGTERM } else { libc::SIGKILL }, std::sync::atomic::Ordering::Relaxed);
     PASSED_ON.store(child.id() as i32, std::sync::atomic::Ordering::Relaxed);
     let mut takes = true;
-    let handler = passes_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
-    // SAFETY: a handler that makes one call, which is allowed in one.
-    unsafe {
-        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-            libc::signal(signal, handler);
-        }
-    }
+    super::parting::on_a_stop(passes_on);
     noted(&ours);
     super::join::time(its, seconds);
+    TOLD_FIRST.store(its as i32, std::sync::atomic::Ordering::Relaxed);
     if let Some(up) = &up {
-        TOLD_FIRST.store(its as i32, std::sync::atomic::Ordering::Relaxed);
         let _ = up.set_len(0);
     }
     match proxy::take(&ours) {
@@ -593,7 +587,7 @@ pub fn join(
         }
     }
     if let Some(terminal) = &terminal {
-        terminal.pass(child.id());
+        terminal.pass(child.id(), None);
     }
     let ended = child.wait();
     TOLD_FIRST.store(0, std::sync::atomic::Ordering::Relaxed);

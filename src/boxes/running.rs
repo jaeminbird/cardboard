@@ -22,8 +22,10 @@ pub struct Room {
     pub env: Vec<(String, String)>,
     /// Folders of this machine that the command sees at the same path, read-only.
     pub tools: Vec<PathBuf>,
-    /// The options that were given and that shape the sandbox.
-    pub shaping: Vec<String>,
+    /// The options that were given and that shape the sandbox, each with its value.
+    pub asks: Vec<String>,
+    /// All of them that hold for the command, with what the box is entered with by itself.
+    pub has: Vec<String>,
     /// A command in the box may ask for a host it was not given, and whoever started the box answers.
     pub ask: bool,
     /// What was said beforehand of what the command may come to ask for, which nobody is asked about then.
@@ -33,10 +35,14 @@ pub struct Room {
     pub fits: Option<Fits>,
     /// The box is taken apart as soon as the command is over, and nothing is taken out of it.
     pub passing: bool,
+    /// Whoever waits for the command is let go when it ends, though others that joined it still run.
+    pub lets_go: bool,
 }
 
-/// How a command ends that took longer than it may, whatever it ended with itself: as `timeout` has it.
-const OVER_TIME: i32 = 124;
+/// The name of an option that is kept with its value.
+fn option(asks: &str) -> &str {
+    asks.split(' ').next().unwrap_or_default()
+}
 
 /// The list of hosts a command may reach, with the hosts of its values and of its rules on it: a value is put in,
 /// and a request held against its rules, on the way to its host, so the way has to lead through this program.
@@ -79,6 +85,18 @@ pub(super) struct Begun {
     /// The file for its exit code, where the command was started and is not waited for: whoever joins a box finds no path
     /// of this machine afterwards.
     pub(super) end: Option<fs::File>,
+    /// What it ended with and how many seconds it took, once that is known: the box may go on for others.
+    pub(super) came: Option<(i64, f64)>,
+}
+
+impl Begun {
+    /// Writes the exit code down for whoever asks for it later, once.
+    fn ended(&mut self, code: i64) {
+        self.came = self.came.or(Some((code, self.since.elapsed().as_secs_f64())));
+        if let Some(mut end) = self.end.take() {
+            let _ = std::io::Write::write_all(&mut end, code.to_string().as_bytes());
+        }
+    }
 }
 
 /// Writes into a box's record that a command is about to run.
@@ -125,18 +143,22 @@ pub(super) fn begins(
         None if std::env::var_os(RACED).is_some_and(|step| step == A_CHECK) => None,
         None => std::env::var_os(STARTED).and_then(|_| fs::File::create(end_of(dir, None)).ok()),
     };
-    Ok(Begun { record, id, since: std::time::Instant::now(), end })
+    Ok(Begun { record, id, since: std::time::Instant::now(), end, came: None })
 }
 
 /// Writes into a box's record how a command ended, and beside what it said where it was started and not waited for.
 pub(super) fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
-    if let (Some(end), Some(code)) = (&mut begun.end, how["code"].as_i64()) {
-        let _ = std::io::Write::write_all(end, code.to_string().as_bytes());
+    if let Some(code) = how["code"].as_i64() {
+        begun.ended(code);
     }
-    let seconds = (begun.since.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+    let seconds = begun.came.map_or_else(|| begun.since.elapsed().as_secs_f64(), |(_, seconds)| seconds);
+    let seconds = (seconds * 1000.0).round() / 1000.0;
     let mut line = json!({"id": begun.id, "seconds": seconds});
     if let (Some(line), serde_json::Value::Object(how)) = (line.as_object_mut(), how) {
         line.extend(how);
+        if let Some((code, _)) = begun.came {
+            line.insert("code".to_string(), code.into());
+        }
     }
     if let Err(e) = begun.record.note("ended", line) {
         eprintln!("{name}: how this command ended could not be written into its record: {e}");
@@ -228,13 +250,29 @@ fn end_of(dir: &Path, called: Option<&str>) -> PathBuf {
     called.map_or(dir.join("ended"), |called| of_called(dir, called, "ended"))
 }
 
+/// Whether it is known how such a command ended: whoever ran it may go on for others that joined.
+fn has_ended(dir: &Path, called: Option<&str>) -> bool {
+    fs::metadata(end_of(dir, called)).is_ok_and(|end| end.len() > 0)
+}
+
 /// What a command ended with that was started with `cardboard start`, once it has ended and where that is known.
 pub fn ended_with(name: &str, called: Option<&str>) -> Result<Option<i32>, String> {
-    Ok(fs::read_to_string(end_of(&found(name)?.dir, called)).ok().and_then(|code| code.parse().ok()))
+    let (file, began) = (end_of(&found(name)?.dir, called), std::time::Instant::now());
+    let just_now = || file.metadata().and_then(|is| is.modified()).is_ok() && began.elapsed().as_millis() < 500;
+    loop {
+        let code = fs::read_to_string(&file).unwrap_or_default();
+        if !code.is_empty() || !just_now() {
+            return Ok(code.parse().ok());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// The program that runs such a command, while it does.
 fn runs_called(dir: &Path, called: &str) -> Option<u32> {
+    if has_ended(dir, Some(called)) {
+        return None;
+    }
     sandbox::Stand::still(&dir.join("called"), &format!("{called}.pid")).first().copied()
 }
 
@@ -338,6 +376,9 @@ pub fn goes_on(name: &str, called: Option<&str>) -> Result<bool, String> {
         Some(called) => Ok(runs_called(&found(name)?.dir, called).is_some()),
         None => {
             let dir = found(name)?.dir;
+            if has_ended(&dir, None) {
+                return Ok(false);
+            }
             let Some(pid) = runs(&dir).and_then(|_| fs::read_to_string(dir.join("pid")).ok()) else { return Ok(false) };
             let (said, open) = (dir.join("said"), fs::read_dir(format!("/proc/{}/fd", pid.trim())));
             let said = fs::canonicalize(&said).unwrap_or(said);
@@ -376,7 +417,7 @@ pub fn stop_called(name: &str, called: &str) -> Result<bool, String> {
             "{called} was started first, and whatever {name} runs ends with it: `cardboard stop {name}` ends all of it"
         ));
     }
-    for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
+    for seconds in [sandbox::TO_END.as_secs() + 5, 10] {
         // SAFETY: a signal to a process that was found a moment ago to be the one that is meant.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
         let began = std::time::Instant::now();
@@ -416,7 +457,7 @@ pub fn stop(name: &str) -> Result<bool, String> {
         false
     };
     let mut told = false;
-    for seconds in [sandbox::TO_END as u64 / 1000 + 5, 10] {
+    for seconds in [sandbox::TO_END.as_secs() + 5, 10] {
         let Some(pid) = holder() else {
             return match waited(3) {
                 true => Ok(told),
@@ -426,14 +467,16 @@ pub fn stop(name: &str) -> Result<bool, String> {
             };
         };
         told = true;
-        // SAFETY: a signal to a process that was just read to be this program, holding this box.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+        sandbox::parting::end_all(pid);
         if waited(seconds) {
             return Ok(true);
         }
     }
     Err(format!("{name} was told to end twice and has not ended"))
 }
+
+/// In a box's folder: the options that what it runs was given, so that another command may ask for the same and join.
+const GIVEN: &str = "given";
 
 /// Holds options against what a command takes: whether a box can be entered with them and nothing besides.
 pub type Fits = fn(&[String]) -> Result<(), String>;
@@ -456,7 +499,7 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
         ));
     }
     way_out(room)?;
-    if let Some(option) = room.shaping.iter().find(|option| made.alone() && NOT_ALONE.contains(&option.as_str())) {
+    if let Some(option) = room.asks.iter().map(|asks| option(asks)).find(|name| made.alone() && NOT_ALONE.contains(name)) {
         return Err(format!(
             "{name} is held by Landlock, and such a box has no network and nothing is asked from inside it yet, and its \
              system is this machine's: leave out {option}"
@@ -497,14 +540,38 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     }
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
     let began = std::time::Instant::now();
-    let mut joins_left = 100;
+    let mut joins_left = 150;
     while !taken(&lock) {
         let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
         if let Some(cgroup) = running {
-            if let Some(option) = room.shaping.first() {
+            let _beside = match sandbox::parting::beside(&dir, std::env::var_os(CALLED).is_some()) {
+                sandbox::parting::Beside::Held(file) => file,
+                _ if joins_left > 0 => {
+                    joins_left -= 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
+                sandbox::parting::Beside::Ends => {
+                    return Err(format!("{name} is ending what it ran, which takes long; try again in a moment"));
+                }
+                sandbox::parting::Beside::Unknown => {
+                    return Err(format!(
+                        "what {name} runs was started by another version of cardboard, which this one can't join: `cardboard \
+                         stop {name}` ends it"
+                    ));
+                }
+            };
+            let has: Vec<String> =
+                fs::read(dir.join(GIVEN)).ok().and_then(|given| serde_json::from_slice(&given).ok()).unwrap_or_default();
+            let other = room.asks.iter().find(|asks| !has.contains(asks)).map(|asks| option(asks));
+            if other.is_some() && began.elapsed() < std::time::Duration::from_secs(1) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            }
+            if let Some(option) = other {
                 return Err(format!(
                     "{name} is running a command, and another one joins its sandbox: who it is, its limits and its \
-                     network are the first one's, so leave out {option}"
+                     network are the first one's, which was not given the same {option}, so leave out {option}"
                 ));
             }
             if std::env::var_os(STARTED).is_some() {
@@ -560,7 +627,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             };
             ends(name, begun, line);
             if again {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                std::thread::sleep(std::time::Duration::from_millis(20));
                 continue;
             }
             let joined = joined?;
@@ -585,8 +652,15 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             of.display()
         ));
     }
+    let waited_for = [STARTED, CALLED, RACED].iter().all(|by| std::env::var_os(by).is_none());
+    if room.lets_go && waited_for {
+        sandbox::parting::stand_before();
+    }
     ends_what_was_left(&dir);
     let _ = fs::write(dir.join("pid"), std::process::id().to_string());
+    let of_no_shell = room.has.iter().filter(|has| !["--secret", "--offer"].contains(&option(has))).collect::<Vec<_>>();
+    let given = serde_json::to_vec(&of_no_shell).map_err(|e| e.to_string())?;
+    fs::write(dir.join(GIVEN), given).map_err(|e| format!("{}: {e}", dir.join(GIVEN).display()))?;
     let mut held = found(name)?;
     put_back(&dir, &held.made)?;
     if !alone {
@@ -641,7 +715,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
         allow.as_ref().map(|allow| if room.ask { Listed::asking(allow.clone()) } else { Listed::fixed(allow.clone()) });
     let desk = if room.ask { Some(asking::Desk::open(&dir)?) } else { None };
     let begun = begins(&dir, name, room, allow.as_ref(), command, false, !cg.real())?;
-    let (of_box, id) = (dir.clone(), begun.id.clone());
+    let (of_box, id, id_of_it) = (dir.clone(), begun.id.clone(), begun.id.clone());
     let lines: [std::sync::atomic::AtomicUsize; 2] = Default::default();
     let each: std::sync::Arc<sandbox::secret::Each> = std::sync::Arc::new(move |seen: &sandbox::secret::Seen| {
         let answered = seen.answered.is_some();
@@ -693,7 +767,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
         desk,
         of_box: &dir,
         name,
-        command: &begun.id,
+        command: &id_of_it,
         listed,
         ruled: &ruled,
         rules: &room.requests,
@@ -715,7 +789,17 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             asking::tried(held, place, waits)
         }
     };
+    let begun = std::sync::Mutex::new(begun);
+    let parted = |code: i32| {
+        begun.lock().unwrap_or_else(|e| e.into_inner()).ended(code.into());
+        if [STARTED, CALLED].iter().any(|by| std::env::var_os(by).is_some()) {
+            sandbox::parting::lets_go_of_its_ends();
+        } else if !sandbox::parting::go_on_alone(code) {
+            notice(&format!("{name}: the command has ended with exit code {code}, and this waits for those that joined it"));
+        }
+    };
     let means = Means {
+        parted: Some(&parted),
         limits: &room.limits,
         cpus: room.cpus,
         disk_mb: room.disk_mb,
@@ -759,7 +843,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
         }
         Err(e) => json!({"problem": e}),
     };
-    ends(name, begun, line);
+    ends(name, begun.into_inner().unwrap_or_else(|e| e.into_inner()), line);
     let done = done?;
     let (memory_mb, processes) = *raised.lock().unwrap_or_else(|e| e.into_inner());
     if done.over_memory {

@@ -32,7 +32,7 @@ pub fn once(words: &[String]) -> Result<i32, String> {
         entering.push("--".to_string());
         entering.extend_from_slice(command);
     }
-    let ended = enter(&entering, !take);
+    let ended = enter(&entering, !take, false);
     let apart = |name: &String| {
         if let Err(why) = boxes::drop(std::slice::from_ref(name), None) {
             eprintln!("{name} is still there: {why}. `cardboard drop {name}` takes it apart");

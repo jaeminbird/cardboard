@@ -3,6 +3,7 @@
 //! does.
 
 use super::during;
+use super::parting::READY;
 use super::proxy::pass;
 use std::fs::{self, File};
 use std::io::Read;
@@ -19,11 +20,16 @@ use std::time::{Duration, Instant};
 /// The kernel's request for the user namespace around a user namespace.
 const PARENT: libc::c_ulong = 0xb702;
 
-/// The process that the sandbox's command runs in, by its number out here.
-pub(super) fn command_process(cgroup: &Path) -> Result<u32, String> {
+/// The process that the sandbox's command runs in, by its number out here, where it is there now.
+pub(super) fn command_now(cgroup: &Path) -> Result<u32, String> {
+    now_in(cgroup, "2")
+}
+
+/// The first program in the sandbox, which is there for as long as the sandbox is.
+pub(super) fn first_process(cgroup: &Path) -> Result<u32, String> {
     let began = Instant::now();
     loop {
-        match now_in(cgroup) {
+        match now_in(cgroup, "1") {
             Err(_) if cgroup.exists() && began.elapsed() < Duration::from_secs(3) => {
                 std::thread::sleep(Duration::from_millis(5))
             }
@@ -32,13 +38,33 @@ pub(super) fn command_process(cgroup: &Path) -> Result<u32, String> {
     }
 }
 
-fn now_in(cgroup: &Path) -> Result<u32, String> {
+/// The same once a command may join it, which it says by its name.
+fn ready_process(cgroup: &Path) -> Result<u32, String> {
+    let began = Instant::now();
+    loop {
+        let first = now_in(cgroup, "1").and_then(|pid| {
+            let name = fs::read(format!("/proc/{pid}/comm")).unwrap_or_default();
+            name.starts_with(READY.to_bytes()).then_some(pid).ok_or_else(|| "its sandbox is not up yet".to_string())
+        });
+        if first.is_ok() || !cgroup.exists() || began.elapsed() > Duration::from_secs(10) {
+            return first;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The process that has this number in the sandbox.
+fn now_in(cgroup: &Path, number: &str) -> Result<u32, String> {
     let mut found: Option<(usize, u32)> = None;
     for pid in super::cgroup::processes(cgroup)? {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-        let Some(numbers) = status.lines().find_map(|l| l.strip_prefix("NSpid:")) else { continue };
+        let said = |key: &str| status.lines().find_map(|line| line.strip_prefix(key));
+        if said("State:").is_none_or(|state| state.trim_start().starts_with(['Z', 'X'])) {
+            continue;
+        }
+        let Some(numbers) = said("NSpid:") else { continue };
         let numbers: Vec<&str> = numbers.split_whitespace().collect();
-        if numbers.last() == Some(&"2") && numbers.len() > found.map_or(1, |(depth, _)| depth) {
+        if numbers.last() == Some(&number) && numbers.len() > found.map_or(1, |(depth, _)| depth) {
             found = Some((numbers.len(), pid));
         }
     }
@@ -116,12 +142,12 @@ impl Way {
 /// Listens on a port of this machine and passes every connection on to a port in the sandbox whose cgroup this is,
 /// until that sandbox is gone.
 pub fn forward(cgroup: &Path, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> Result<(), String> {
-    let pid = command_process(cgroup)?;
+    let pid = first_process(cgroup)?;
     let listener =
         TcpListener::bind((Ipv4Addr::LOCALHOST, outside)).map_err(|e| format!("port {outside} of this machine: {e}"))?;
     let port = listener.local_addr().map_err(during("the port"))?.port();
     let way = Way::to(pid, &[("net", libc::CLONE_NEWNET)])?;
-    if command_process(cgroup)? != pid {
+    if first_process(cgroup)? != pid {
         return Err("its sandbox ended meanwhile".into());
     }
     way.go()?;
@@ -197,7 +223,7 @@ extern "C" fn pass_on(signal: libc::c_int) {
         // SAFETY: calls that are allowed in a signal handler. The ten seconds of a stop take the place of its time.
         unsafe {
             libc::signal(libc::SIGALRM, handler);
-            libc::alarm(super::TO_END as libc::c_uint / 1000);
+            libc::alarm(super::TO_END.as_secs() as libc::c_uint);
         }
     }
 }
@@ -242,7 +268,7 @@ extern "C" fn time_is_over(_: libc::c_int) {
         // group's.
         unsafe {
             libc::kill(command, if again { libc::SIGKILL } else { libc::SIGTERM });
-            libc::alarm(super::TO_END as libc::c_uint / 1000);
+            libc::alarm(super::TO_END.as_secs() as libc::c_uint);
         }
     }
 }
@@ -277,15 +303,6 @@ fn stopped_for_memory(events: &File) -> u64 {
     text.lines().find_map(|l| l.strip_prefix("oom_kill ")?.trim().parse().ok()).unwrap_or(0)
 }
 
-/// What one read gives of a process's command line, which is one program's: a second read would go on in the words
-/// of whatever program the process has become meanwhile.
-fn in_one_read(mut line: impl Read) -> Option<Vec<u8>> {
-    let mut words = vec![0u8; 64 << 10];
-    let n = line.read(&mut words).ok().filter(|n| *n > 0)?;
-    words.truncate(n);
-    Some(words)
-}
-
 /// Runs a command in the sandbox whose cgroup this is, with the first command's variables and these on top, and
 /// waits for it, for so many seconds at most where that is limited.
 pub fn join(
@@ -299,32 +316,18 @@ pub fn join(
     super::keep_files_back();
     let (program, args) = command.split_first().ok_or("no command".to_string())?;
     let terminal = super::tty::Terminal::open();
-    let pid = command_process(cgroup).map_err(NotJoined::Gone)?;
-    let gone = |why: String| match command_process(cgroup) {
-        Ok(now) if now == pid => NotJoined::Failed(why),
+    let pid = ready_process(cgroup).map_err(NotJoined::Gone)?;
+    let gone = |why: String| match now_in(cgroup, "1") {
+        Ok(now) if now == pid && fs::read_link(format!("/proc/{pid}/ns/net")).is_ok() => NotJoined::Failed(why),
         _ => NotJoined::Gone(why),
     };
-    let began = Instant::now();
-    let words = |pid: u32| File::open(format!("/proc/{pid}/cmdline")).ok().and_then(in_one_read);
-    let not_yet = |pid: u32| {
-        let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-        let said = |key: &str| status.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
-        let started_by = said("PPid:").and_then(|number| number.parse::<u32>().ok());
-        match words(pid) {
-            Some(its) => its.starts_with(b"/run/inside\0") || started_by.and_then(words).is_some_and(|theirs| theirs == its),
-            None => said("State:").is_some_and(|state| !state.starts_with('Z')),
-        }
-    };
-    while not_yet(pid) && began.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(2));
-    }
     let way = Way::to(pid, &ALL).map_err(gone)?;
     let mut given = vec![];
     let variables = File::open(format!("/proc/{pid}/environ")).map_err(during("its variables")).map_err(gone)?;
     let map = fs::read_to_string(format!("/proc/{pid}/uid_map")).unwrap_or_default();
     let root_inside = map.split_whitespace().next() == Some("0");
     variables.take(1 << 20).read_to_end(&mut given).map_err(during("its variables")).map_err(gone)?;
-    if command_process(cgroup).map_err(NotJoined::Gone)? != pid {
+    if now_in(cgroup, "1").map_err(NotJoined::Gone)? != pid {
         return Err(NotJoined::Gone("its sandbox ended meanwhile".into()));
     }
     let given: Vec<(String, String)> = given
@@ -367,18 +370,12 @@ pub fn join(
     if up.is_some() {
         JOINED.store(-(child.id() as i32), Ordering::Relaxed);
     }
-    let handler = pass_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
-    // SAFETY: the handler only sends a signal to a process by its number.
-    unsafe {
-        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::signal(signal, handler);
-        }
-    }
+    super::parting::on_a_stop(pass_on);
     if let Some(up) = &up {
         let _ = up.set_len(0);
     }
     if let Some(terminal) = &terminal {
-        terminal.pass(child.id());
+        terminal.pass(child.id(), None);
     }
     let status = loop {
         match child.wait() {
@@ -388,7 +385,7 @@ pub fn join(
     };
     if up.is_some() {
         let told = || STOPS.load(Ordering::Relaxed) > 0 || OVER_TIME.load(Ordering::Relaxed);
-        let (began, most) = (Instant::now(), Duration::from_millis(super::TO_END as u64));
+        let (began, most) = (Instant::now(), super::TO_END);
         // SAFETY: asks whether anything is left in the group that this process's own child began.
         let left = || unsafe { libc::kill(-(child.id() as libc::pid_t), 0) } == 0;
         while told() && STOPS.load(Ordering::Relaxed) < 2 && left() && began.elapsed() < most {
@@ -404,27 +401,4 @@ pub fn join(
     let status = status.map_err(during("waiting for the command"))?;
     let over_memory = limit.filter(|_| stopped_for_memory(&events) > before).map(|bytes| bytes >> 20);
     Ok(Joined { code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), over_memory, over_time })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A process that becomes another program between one read of its command line and the next.
-    struct Becomes(Vec<&'static [u8]>);
-
-    impl Read for Becomes {
-        fn read(&mut self, room: &mut [u8]) -> std::io::Result<usize> {
-            let now = if self.0.is_empty() { &[][..] } else { self.0.remove(0) };
-            room[..now.len()].copy_from_slice(now);
-            Ok(now.len())
-        }
-    }
-
-    #[test]
-    fn a_command_line_is_never_the_words_of_two_programs() {
-        let becomes = Becomes(vec![b"bwrap\0--unshare-pid\0", b"--\0sleep\0"]);
-        assert_eq!(in_one_read(becomes).as_deref(), Some(&b"bwrap\0--unshare-pid\0"[..]));
-        assert_eq!(in_one_read(Becomes(vec![])), None);
-    }
 }

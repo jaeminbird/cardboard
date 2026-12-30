@@ -180,7 +180,9 @@ and `tar` say that they could not keep a time, and what a linker writes is not m
 ### How everything of a command's is ended
 
 A box in namespaces ends with the first process of its own namespace, and a cgroup can end everything in it at
-once. A box held by Landlock has no namespace for processes, and inside most containers no cgroup either. What it
+once. That first process is cardboard's own: it starts the command, and when the command has ended it ends whatever the
+command had started and left, waits for the commands that joined and are waited for, and then goes, and the box with it. It
+runs under the same filter and has no more rights than the command. A box held by Landlock has no namespace for processes, and inside most containers no cgroup either. What it
 has from Landlock's sixth version on (a kernel from 6.12) is a warden.
 
 - **The warden is the command's parent,** under a lock of its own that is about nothing but reach. The command
@@ -278,7 +280,7 @@ tree of 15 MB took 0.17 s in every round, which is the copy and its checksums.
 - **A command that joins is held apart from the first.** Each is under a lock of its own, so from Landlock's sixth
   version on neither can signal the other's processes or look into them. They share the files and, where there is
   one, the cgroup. What a command that joined started ends with it, where in namespaces it would stay until the
-  box's own command ends.
+  last command in the box has ended.
 
 ### What such a box does not have
 

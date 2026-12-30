@@ -44,7 +44,8 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
         let whole =
             |v: &String| v.parse::<u64>().ok().filter(|n| *n > 0).ok_or(format!("{w} {v}: give a whole number above 0"));
         if w.starts_with("--") && w != "--env" && w != "--seconds" {
-            room.shaping.push(w.clone());
+            let its = WITH_A_VALUE.contains(&w.as_str()).then(|| words.get(words.len() - before.len())).flatten();
+            room.asks.push(its.map_or(w.clone(), |its| format!("{w} {its}")));
         }
         match w.as_str() {
             "--secret" => read.secrets.push(value(&mut before, w)?.clone()),
@@ -61,7 +62,10 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
             }
             "--tool" => {
                 let v = value(&mut before, w)?;
-                room.tools.push(std::fs::canonicalize(v).map_err(|e| format!("--tool {v}: {e}"))?);
+                let folder = std::fs::canonicalize(v).map_err(|e| format!("--tool {v}: {e}"))?;
+                room.asks.pop();
+                room.asks.push(format!("{w} {}", folder.display()));
+                room.tools.push(folder);
             }
             "--as-root" => room.as_root = true,
             "--ask" => room.ask = true,
@@ -118,7 +122,7 @@ pub fn room(read: Entered) -> Result<boxes::Room, String> {
 
 /// `cardboard in NAME`: one command in a box, waited for.
 pub fn inside(words: &[String]) -> Result<i32, String> {
-    let ended = enter(words, false)?;
+    let ended = enter(words, false, true)?;
     let raced = std::env::var_os(boxes::RACED).is_some() && ended.code == 0;
     if raced && sandbox::stopped() {
         eprintln!("the command was stopped");
@@ -128,7 +132,7 @@ pub fn inside(words: &[String]) -> Result<i32, String> {
 }
 
 /// Runs what the words name in the box they name, which is taken apart after it where it is `passing`.
-pub fn enter(words: &[String], passing: bool) -> Result<boxes::Ended, String> {
+pub fn enter(words: &[String], passing: bool, lets_go: bool) -> Result<boxes::Ended, String> {
     let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
     let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
     if dashes < words.len() && command.is_empty() {
@@ -137,18 +141,28 @@ pub fn enter(words: &[String], passing: bool) -> Result<boxes::Ended, String> {
     let mut given = Entered::default();
     entered(&mut given, before, "in")?;
     let name = given.name.ok_or_else(|| format!("name the box: {}", how("in")))?;
-    let room = boxes::Room { fits: Some(fits), passing, ..with_its_own(&name, before)? };
+    let room = boxes::Room { fits: Some(fits), passing, lets_go, ..with_its_own(&name, before)? };
     boxes::run(&name, &room, command)
+}
+
+/// Of options with their values, those that hold: of a limit that is given twice the later one, and of everything else each.
+fn that_hold(given: Vec<String>) -> Vec<String> {
+    let limits = ["--memory ", "--processes ", "--disk ", "--cpus "];
+    let later = |at: usize, limit: &str| given[at + 1..].iter().any(|other| other.starts_with(limit));
+    let holds = |at: usize| limits.iter().all(|limit| !given[at].starts_with(limit) || !later(at, limit));
+    (0..given.len()).filter(|at| holds(*at)).map(|at| given[at].clone()).collect()
 }
 
 /// What a command in a box is given: what the box is entered with, and these words on top of it.
 pub fn with_its_own(name: &str, words: &[String]) -> Result<boxes::Room, String> {
     let mut all = Entered::default();
     entered(&mut all, &boxes::enters(name)?, "in")?;
-    all.room.shaping.clear();
+    let of_itself = std::mem::take(&mut all.room.asks);
     let of_the_box = all.answers.len();
     entered(&mut all, words, "in")?;
     all.answers.rotate_left(of_the_box);
+    all.room.has = that_hold([&of_itself[..], &all.room.asks].concat());
+    all.room.asks = that_hold(std::mem::take(&mut all.room.asks));
     room(all)
 }
 
