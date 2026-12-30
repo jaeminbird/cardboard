@@ -27,3 +27,16 @@ and limits. What it may reach is in [docs/gate.md](docs/gate.md). In short:
 Don't list folders with credentials under `--tool`. `~/.cargo` can hold a registry token; `~/.cargo/bin` is enough.
 
 Please report a way out of a box privately, through "Report a vulnerability" on the repository's Security tab.
+
+## Checking a release
+
+Each release file after 0.1.0 has a `.sigstore.json` beside it. It says that the file was made by the release workflow of
+this repository, at a tag, and [cosign](https://github.com/sigstore/cosign) checks it:
+
+```console
+$ cosign verify-blob cardboard-VERSION-TARGET.tar.gz --bundle cardboard-VERSION-TARGET.tar.gz.sigstore.json \
+    --certificate-identity-regexp '^https://github.com/jaeminbird/cardboard/\.github/workflows/release\.yml@refs/tags/v' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`install.sh` checks the checksum alone, which comes from the same place as the file.

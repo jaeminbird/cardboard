@@ -5,6 +5,7 @@
 - `cardboard image pull IMAGE --signed-by KEY`, and the same with `make` and `run`: the image is taken only if it was signed
   with `cosign sign --key` by whoever has the other half of the key, and nothing of it is fetched otherwise. Both ways in
   which cosign keeps a signature are read. Signatures made by a sign-in and not with a key are not checked yet.
+- Each file of a release is signed as made by this repository's release workflow; `SECURITY.md` says how to check it.
 - `cardboard mcp`, after Claude Code did a whole task with nothing but its tools: what a tool tells to do next names tools and
   no shell commands, a call that has nothing to show says what it came to, box_said says whether the command still runs,
   and the descriptions say where the folder is, how a file is written, and that a fork and a race seal a mark.

@@ -99,7 +99,9 @@ $ curl -fsSL https://raw.githubusercontent.com/JaeMinBird/cardboard/main/install
 $ cardboard machine                                         # what this machine has, and what to do about the rest
 ```
 
-The script checks the release file against its checksum and puts one program into `~/.local/bin`. It carries a
+The script checks the release file against its checksum and puts one program into `~/.local/bin`. Each file of a release
+after 0.1.0 is also signed as made by this repository's own workflow, which
+[`SECURITY.md`](SECURITY.md#checking-a-release) says how to check. It carries a
 bubblewrap for a system whose own is too old or missing. Or build it from source, with Rust 1.89 or later, which
 uses the system's bubblewrap:
 
