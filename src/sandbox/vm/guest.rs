@@ -1,12 +1,13 @@
 //! The side in the machine: the first program of its kernel, which is this program. It makes the system ready and runs the
 //! commands it is asked for, each as the box's user, under the filter that every box has.
 
-use super::talk::{self, End, Kind, Plan, hear, number, say};
+use super::talk::{self, End, Kind, May, Plan, hear, number, say};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,7 +17,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// Where the box's commands are counted and limited.
-const COMMANDS: &str = "/sys/fs/cgroup/box";
+const COMMANDS: &str = "/dev/cardboard/box";
+
+/// The groups of this machine, in a folder that no command of the box can look into.
+const GROUPS: &str = "/dev/cardboard";
 
 /// The host's number on the line between the two.
 const HOST: u32 = 2;
@@ -42,9 +46,9 @@ fn begins() -> Result<(), String> {
         ("sysfs", "/sys", ""),
         ("devpts", "/dev/pts", "ptmxmode=0666,mode=0620"),
         ("tmpfs", "/dev/shm", "mode=1777"),
-        ("cgroup2", "/sys/fs/cgroup", ""),
+        ("cgroup2", GROUPS, ""),
     ] {
-        if ["/dev/pts", "/dev/shm"].contains(&at) {
+        if at.starts_with("/dev/") {
             let _ = fs::create_dir(at);
         }
         mounts(kind, at, with)?;
@@ -55,11 +59,13 @@ fn begins() -> Result<(), String> {
     let _ = fs::remove_file("/dev/ptmx").and_then(|()| std::os::unix::fs::symlink("pts/ptmx", "/dev/ptmx"));
     loopback_up()?;
     fs::create_dir(COMMANDS).map_err(|e| format!("{COMMANDS}: {e}"))?;
-    for folder in ["/sys/fs/cgroup", COMMANDS] {
-        let _ = fs::write(format!("{folder}/cgroup.subtree_control"), "+pids +memory");
+    for folder in [GROUPS, COMMANDS] {
+        let _ = fs::write(format!("{folder}/cgroup.subtree_control"), "+pids +memory +cpu");
     }
+    shows_its_limits()?;
+    let _ = fs::set_permissions(GROUPS, fs::Permissions::from_mode(0o700));
     std::thread::spawn(lets_go_of_what_ends);
-    super::super::direct::opens_every_port();
+    let _ = fs::write("/proc/sys/vm/overcommit_memory", "1");
     let on_the_line = |e: std::io::Error| format!("the line to this machine's host: {e}");
     super::lines::mirrors().map_err(|e| format!("the network: {e}"))?;
     takes(talk::COMMANDS, |line| serves(File::from(line))).map_err(on_the_line)?;
@@ -94,6 +100,18 @@ pub(super) fn mounts(kind: &str, at: &str, with: &str) -> Result<(), String> {
         0 => Ok(()),
         _ => Err(format!("{at}: {}", std::io::Error::last_os_error())),
     }
+}
+
+/// Shows the box's own group, to be read alone, where a program looks for what it may use.
+fn shows_its_limits() -> Result<(), String> {
+    let [from, to] = [COMMANDS, super::places::LIMITS].map(|text| CString::new(text).unwrap_or_default());
+    let again = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV;
+    // SAFETY: strings that end in a zero and live through both calls.
+    let shown = unsafe {
+        libc::mount(from.as_ptr(), to.as_ptr(), std::ptr::null(), libc::MS_BIND, std::ptr::null()) == 0
+            && libc::mount(std::ptr::null(), to.as_ptr(), std::ptr::null(), again, std::ptr::null()) == 0
+    };
+    if shown { Ok(()) } else { Err(format!("{}: {}", super::places::LIMITS, std::io::Error::last_os_error())) }
 }
 
 /// Switches on the one network the machine has, which leads to itself.
@@ -191,6 +209,16 @@ impl Group {
         let _ = fs::write(self.0.join("cgroup.kill"), "1");
     }
 
+    /// Waits until the last process in it is gone: with that, what it wrote by way of its memory is out of this machine.
+    fn is_left(&self) {
+        for _ in 0..1000 {
+            if self.count("cgroup.events", "populated ") == 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     fn count(&self, file: &str, key: &str) -> u64 {
         let text = fs::read_to_string(self.0.join(file)).unwrap_or_default();
         text.lines().find_map(|line| line.strip_prefix(key)?.trim().parse().ok()).unwrap_or(0)
@@ -209,10 +237,14 @@ struct Ends {
 fn serves(mut line: File) {
     let Some((Kind::Plan, plan)) = hear(&mut line) else { return };
     let Ok(plan) = serde_json::from_slice::<Plan>(&plan) else { return };
-    if plan.first {
+    if let Some(May { memory_mb, processes, low_ports }) = plan.first {
         // SAFETY: a name with its length.
         unsafe { libc::sethostname(plan.host.as_ptr().cast(), plan.host.len()) };
-        let _ = fs::write(format!("{COMMANDS}/pids.max"), plan.processes.to_string());
+        let _ = fs::write(format!("{COMMANDS}/pids.max"), processes.to_string());
+        if low_ports {
+            super::super::direct::opens_every_port();
+        }
+        let _ = fs::write(format!("{COMMANDS}/memory.max"), (memory_mb << 20).to_string());
     }
     let Ok(out) = line.try_clone() else { return };
     let out = Arc::new(Mutex::new(out));
@@ -271,11 +303,10 @@ fn serves(mut line: File) {
         over_memory: group.count("memory.events", "oom_kill ") > 0,
         over_processes: Group(PathBuf::from(COMMANDS)).count("pids.events", "max ") > 0,
     };
-    if plan.first {
+    if plan.first.is_some() {
         group.ends();
+        group.is_left();
     }
-    // SAFETY: a call without arguments that can't fail. What was written has to be out of this machine before it ends.
-    unsafe { libc::sync() };
     ends(&end);
 }
 
@@ -345,7 +376,7 @@ fn starts(plan: &Plan, group: &Group) -> Result<(libc::pid_t, Ends, Receiver<i32
     c.args(args).env_clear().envs(plan.env.iter().cloned()).current_dir(&plan.from);
     let held = match plan.terminal {
         Some(size) => on_a_terminal(&mut c, plan.user, size).map_err(failed("a terminal for the command"))?,
-        None => on_pipes(&mut c).map_err(failed("the command's input and output"))?,
+        None => on_pipes(&mut c, plan.one_output).map_err(failed("the command's input and output"))?,
     };
     let joins = File::options().write(true).open(group.0.join("cgroup.procs")).map_err(failed("the command's group"))?;
     let (user, of_users) = (plan.user, plan.group);
@@ -355,6 +386,7 @@ fn starts(plan: &Plan, group: &Group) -> Result<(libc::pid_t, Ends, Receiver<i32
     unsafe {
         c.pre_exec(move || {
             let own = libc::write(joins.as_raw_fd(), c"0".as_ptr().cast(), 1) == 1
+                && libc::unshare(libc::CLONE_NEWCGROUP) == 0
                 && libc::setrlimit(libc::RLIMIT_NOFILE, &raw const files) == 0
                 && libc::setgroups(0, std::ptr::null()) == 0
                 && libc::setresgid(of_users, of_users, of_users) == 0
@@ -377,10 +409,18 @@ fn starts(plan: &Plan, group: &Group) -> Result<(libc::pid_t, Ends, Receiver<i32
     Ok((pid, held, waits))
 }
 
-fn on_pipes(c: &mut Command) -> std::io::Result<Ends> {
-    let ((takes, input), (output, out), (errors, err)) = (std::io::pipe()?, std::io::pipe()?, std::io::pipe()?);
+fn on_pipes(c: &mut Command, one_output: bool) -> std::io::Result<Ends> {
+    let ((takes, input), (output, out)) = (std::io::pipe()?, std::io::pipe()?);
+    let mut outputs = vec![(Kind::Output, OwnedFd::from(output))];
+    let err = match one_output {
+        true => out.try_clone()?,
+        false => {
+            let (errors, err) = std::io::pipe()?;
+            outputs.push((Kind::Errors, OwnedFd::from(errors)));
+            err
+        }
+    };
     c.stdin(Stdio::from(takes)).stdout(Stdio::from(out)).stderr(Stdio::from(err));
-    let outputs = vec![(Kind::Output, OwnedFd::from(output)), (Kind::Errors, OwnedFd::from(errors))];
     Ok(Ends { input: input.into(), outputs, terminal: None })
 }
 

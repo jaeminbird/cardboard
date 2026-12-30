@@ -14,6 +14,7 @@ mod marks;
 mod record;
 mod running;
 mod tools;
+mod vm;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,12 @@ fn built() -> &'static (PathBuf, PathBuf) {
         assert!(o.status.success(), "{needs}\n{}", err(&o));
         (all.join(target).join("debug/cardboard"), probe)
     })
+}
+
+/// Whether these tests are run on boxes with a kernel of their own, which `CARDBOARD_BOUNDARY=vm` asks for. A test that looks
+/// for a box's processes out here, or that takes what such a box does not have, has nothing to look at then.
+fn in_a_vm() -> bool {
+    std::env::var("CARDBOARD_BOUNDARY").is_ok_and(|kind| kind == "vm")
 }
 
 fn out(o: &Output) -> String {

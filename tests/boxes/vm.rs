@@ -1,0 +1,148 @@
+//! A box with a kernel of its own: what is different of it, and that it is a box like any other in all else. Every other test
+//! runs on such boxes too with `CARDBOARD_BOUNDARY=vm`.
+
+use super::*;
+use std::time::{Duration, Instant};
+
+/// Whether this machine can hold such a box. Where it was asked for, it has to.
+fn there(dir: &Path) -> bool {
+    let said = out(&cardboard(dir, &["doctor"]));
+    let there = said.contains("ok       a box with a kernel of its own");
+    assert!(there || !in_a_vm(), "{said}");
+    if !there {
+        eprintln!("this machine can hold no box with a kernel of its own, so none was held here");
+    }
+    there
+}
+
+fn sh(dir: &Path, options: &[&str], line: &str) -> (String, Option<i32>) {
+    inside(dir, "v", options, &["sh", "-c", line])
+}
+
+#[test]
+fn a_box_has_a_kernel_of_its_own_and_is_a_box_in_all_else() {
+    let dir = base("vm");
+    if !there(&dir) {
+        return;
+    }
+    let folder = dir.join("repo");
+    let folder = folder.to_str().unwrap();
+    assert!(cardboard(&dir, &["create", "v", "--dir", folder, "--boundary", "vm"]).status.success());
+    assert!(out(&cardboard(&dir, &["list"])).contains("with a kernel of its own"));
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let (theirs, code) = sh(&dir, &[], "uname -r");
+    assert!(code == Some(0) && !theirs.is_empty() && theirs != kernel.trim(), "{theirs}");
+    // It is this user with nothing more, in the box's own name, and what it reads, writes and ends with is its own.
+    // SAFETY: only reads a number.
+    let user = unsafe { libc_getuid() };
+    let script = "id -u; hostname; cat said; grep CapEff /proc/self/status; echo by the box > said; echo new > made; exit 3";
+    let expected = format!("{user}\nv\nfrom the folder\nCapEff:\t0000000000000000");
+    assert_eq!(sh(&dir, &[], script), (expected, Some(3)));
+    assert_eq!(fs::read_to_string(dir.join("repo/said")).unwrap(), "from the folder\n");
+    assert_eq!(out(&cardboard(&dir, &["status", "v"])), "added    /work/made\nchanged  /work/said\n");
+    let much: Vec<u8> = (0..5_000_000u32).flat_map(|n| n.to_le_bytes()).collect();
+    assert!(fed(&dir, "v", &["cat"], &much).stdout == much, "what went through it came out as something else");
+    // What a program writes by way of its memory is there once it has ended, also where it was killed.
+    let by_memory = "import mmap, os\nf = open('mapped', 'wb+'); f.truncate(1 << 20); m = mmap.mmap(f.fileno(), 0)\n\
+                     m[:] = b'x' * (1 << 20); os.kill(os.getpid(), 9)";
+    assert_eq!(inside(&dir, "v", &[], &["python3", "-c", by_memory]).1, Some(137));
+    let mapped = dir.join("data/cardboard/boxes/v/files/mapped");
+    assert!(fs::read(&mapped).unwrap() == vec![b'x'; 1 << 20], "what was written by way of memory is lost");
+    assert_eq!(sh(&dir, &[], "rm mapped"), (String::new(), Some(0)));
+    // Marks, forks and going back are what they are.
+    assert_eq!(out(&cardboard(&dir, &["tape", "v"])), "v@1\n");
+    assert_eq!(sh(&dir, &[], "rm made; echo more >> said"), (String::new(), Some(0)));
+    assert!(cardboard(&dir, &["fork", "v", "w"]).status.success());
+    assert!(cardboard(&dir, &["restore", "v", "1"]).status.success());
+    assert_eq!(sh(&dir, &[], "cat said made"), ("by the box\nnew".into(), Some(0)));
+    assert_eq!(inside(&dir, "w", &[], &["cat", "said"]).0, "by the box\nmore");
+    assert!(cardboard(&dir, &["unpack", "w"]).status.success());
+    assert_eq!(fs::read_to_string(dir.join("repo/said")).unwrap(), "by the box\nmore\n");
+    let o = cardboard(&dir, &["exec", "v", "--network", "--", "true"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("--allow '*'"), "{}", err(&o));
+    assert!(cardboard(&dir, &["rm", "v", "w"]).status.success());
+}
+
+#[test]
+fn the_machine_of_a_box_shows_it_the_box_and_nothing_around_it() {
+    let dir = base("vm-around");
+    if !there(&dir) {
+        return;
+    }
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    // The parts of the machine, its sockets and the processor's own way to run one lie around it.
+    let script = "ls /run; ls /run/ask /run/vm /dev/kvm /box 2>&1 | grep -c 'No such'; ls /proc/1/root 2>&1 | tail -1";
+    let (said, _) = sh(&dir, &[], script);
+    assert_eq!(said, "ask\nbin\ninside\n3\n/proc/1/root", "{said}");
+    assert!(cardboard(&dir, &["create", "i", "--image", "small", "--boundary", "vm"]).status.success());
+    let (said, code) = inside(&dir, "i", &["--as-root"], &["/bin/probe", "id"]);
+    assert!(said.contains("0") && code == Some(0), "{said} {code:?}");
+}
+
+#[test]
+fn the_machine_ends_with_its_box_however_that_ends_and_holds_it_to_its_limits() {
+    let dir = base("vm-ends");
+    if !there(&dir) {
+        return;
+    }
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    let kept = dir.join("data/cardboard/boxes/v");
+    let beats = || fs::metadata(kept.join("home/beats")).map_or(0, |is| is.len());
+    let beating = "while :; do echo >> ~/beats; sleep 0.02; done";
+    for killed in [false, true] {
+        let _ = fs::remove_file(kept.join("home/beats"));
+        let mut runs = started(&dir, "v", &[], &["sh", "-c", beating]);
+        until("the command to run", || beats() > 2);
+        // A second one runs beside it in the same machine.
+        assert_eq!(sh(&dir, &[], "test -s ~/beats && echo beside"), ("beside".into(), Some(0)));
+        match killed {
+            true => runs.kill().unwrap(),
+            false => assert!(cardboard(&dir, &["stop", "v"]).status.success()),
+        }
+        runs.wait().unwrap();
+        until("the box to be idle", || !kept.join("cgroup").exists() || killed);
+        std::thread::sleep(Duration::from_millis(300));
+        let then = beats();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(beats(), then, "it goes on after its box has ended");
+    }
+    let began = Instant::now();
+    assert_eq!(sh(&dir, &["--timeout", "1"], "sleep 30").1, Some(124));
+    assert!(began.elapsed() < Duration::from_secs(10));
+    let (said, code) = sh(&dir, &["--memory", "100"], "python3 -c 'x = bytearray(300 << 20)'");
+    assert!(code == Some(137) && said.contains("went over its 100 MB of memory"), "{said} {code:?}");
+    let (said, _) = sh(&dir, &["--processes", "20"], "for i in $(seq 40); do sleep 1 & done; wait");
+    assert!(said.contains("went over its 20 processes"), "{said}");
+}
+
+#[test]
+fn the_gate_stands_outside_the_machine() {
+    let dir = base("vm-gate");
+    let Some(address) = an_address_of_this_machine().filter(|_| there(&dir)) else { return };
+    let listener = std::net::TcpListener::bind((address.as_str(), 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for one in listener.incoming().flatten() {
+            let (mut one, mut asked) = (one, [0u8; 1024]);
+            let _ = one.read(&mut asked);
+            let _ = one.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nthere");
+        }
+    });
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    let (host, url) = (format!("{address}:{port}"), format!("http://{address}:{port}/"));
+    let both = format!("curl -sS {url}; echo; curl -sS --noproxy '*' {url}");
+    assert_eq!(sh(&dir, &["--allow", &host], &both), ("there\nthere".into(), Some(0)));
+    let (said, code) = sh(&dir, &[], &both);
+    assert!(code != Some(0) && !said.contains("there"), "{said}");
+    // It is asked for from inside, and given while the command runs.
+    let asks = format!("(cardboard ask host {host} && curl -sS --noproxy '*' {url}) > ~/got 2>&1");
+    let mut runs = started(&dir, "v", &["--ask"], &["sh", "-c", &asks]);
+    until("the asking to be listed", || out(&cardboard(&dir, &["requests", "v"])).contains(&host));
+    assert!(cardboard(&dir, &["approve", "v", "1"]).status.success());
+    let ended = runs.wait().unwrap();
+    let got = fs::read_to_string(dir.join("data/cardboard/boxes/v/home/got")).unwrap();
+    assert!(ended.success() && got.ends_with("as its command runs\nthere"), "{ended} {got}");
+}

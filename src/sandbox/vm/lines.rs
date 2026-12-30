@@ -12,7 +12,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// The ports of the line between the two: what listens out here with the questions for names, a connection to one of those,
@@ -202,7 +202,14 @@ fn says_what_listens(line: UnixStream) {
         }
     });
     let (busy, mut line) = (Arc::new(AtomicUsize::new(0)), line);
-    while let Some((Kind::Question, question)) = hear(&mut line) {
+    while let Some((kind, question)) = hear(&mut line) {
+        if kind == Kind::Now && tells(&said, None, false).is_ok() {
+            let _ = say(&mut said.lock().unwrap_or_else(|e| e.into_inner()).0, Kind::Now, &[]);
+            continue;
+        }
+        if kind != Kind::Question {
+            return;
+        }
         let said = said.clone();
         apart(&busy, QUESTIONS_AT_ONCE, move || {
             if let Some(answer) = asks_for_a_name(&question) {
@@ -227,10 +234,6 @@ fn asks_for_a_name(question: &[u8]) -> Option<Vec<u8>> {
 /// The guest's side: listens for what listens outside, where there is a gate, before any command begins.
 pub fn mirrors() -> io::Result<()> {
     guest::takes(INTO, |line| into_the_machine(File::from(line)))?;
-    if let Ok(asks) = guest::connects(ASKS) {
-        drop(asks);
-        asks_outside()?;
-    }
     let Ok(line) = guest::connects(LISTENS) else { return Ok(()) };
     let (mut line, busy) = (File::from(line), Arc::new(AtomicUsize::new(0)));
     let mut open = HashMap::new();
@@ -239,7 +242,13 @@ pub fn mirrors() -> io::Result<()> {
     }
     let names = Arc::new(UdpSocket::bind(NAMES)?);
     let asked: Arc<Mutex<HashMap<u32, SocketAddr>>> = Arc::default();
-    let (to, from, by) = (Mutex::new(line.try_clone()?), names.clone(), asked.clone());
+    let to = Arc::new(Mutex::new(line.try_clone()?));
+    let known = Arc::new((Mutex::new(0u64), Condvar::new()));
+    if let Ok(asks) = guest::connects(ASKS) {
+        drop(asks);
+        asks_outside(to.clone(), known.clone())?;
+    }
+    let (from, by) = (names.clone(), asked.clone());
     std::thread::spawn(move || {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let mut question = [0u8; 1500];
@@ -259,6 +268,10 @@ pub fn mirrors() -> io::Result<()> {
         while let Some((kind, bytes)) = hear(&mut line) {
             match kind {
                 Kind::Listens => opens(&bytes, &mut open, &busy),
+                Kind::Now => {
+                    *known.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+                    known.1.notify_all();
+                }
                 Kind::Answer => {
                     let Some((known_by, answer)) = bytes.split_at_checked(4) else { continue };
                     let who = number(known_by).and_then(|n| asked.lock().unwrap_or_else(|e| e.into_inner()).remove(&n));
@@ -294,8 +307,9 @@ fn opens(all: &[u8], open: &mut HashMap<SocketAddrV4, ()>, busy: &Arc<AtomicUsiz
     }
 }
 
-/// Puts the socket by which a command asks for something where it is looked for, and passes it on.
-fn asks_outside() -> io::Result<()> {
+/// Puts the socket by which a command asks for something where it is looked for, and passes it on. An answer is given once what
+/// it opened is open in here: `line` is asked for that, and `known` counts how often it was done.
+fn asks_outside(line: Arc<Mutex<File>>, known: Arc<(Mutex<u64>, Condvar)>) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let folder = Path::new(ASK).parent().unwrap_or(Path::new("/"));
     guest::mounts("tmpfs", &folder.to_string_lossy(), "mode=0755").map_err(io::Error::other)?;
@@ -304,10 +318,37 @@ fn asks_outside() -> io::Result<()> {
     let busy = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
         for one in listener.incoming().flatten() {
-            apart(&busy, AT_ONCE, move || _ = guest::connects(ASKS).map(|there| joins(one, File::from(there))));
+            let (line, known) = (line.clone(), known.clone());
+            apart(&busy, AT_ONCE, move || _ = asks_and_waits(one, &line, &known));
         }
     });
     Ok(())
+}
+
+/// Hands a question on and its answer back. Whoever goes away meanwhile has the other side hear of it.
+fn asks_and_waits(mut asker: UnixStream, line: &Mutex<File>, known: &(Mutex<u64>, Condvar)) -> io::Result<()> {
+    let there = File::from(guest::connects(ASKS)?);
+    let mut question = vec![];
+    asker.another()?.take(64 << 10).read_to_end(&mut question)?;
+    there.another()?.write_all(&question)?;
+    there.has_said_all();
+    let (gone, end) = (asker.another()?, there.another()?);
+    std::thread::spawn(move || {
+        let mut left = libc::pollfd { fd: gone.as_raw_fd(), events: 0, revents: 0 };
+        // SAFETY: one entry, as said, and then a call on an open socket. It waits for the asker to go or to be let go.
+        unsafe {
+            libc::poll(&raw mut left, 1, -1);
+            libc::shutdown(end.as_raw_fd(), libc::SHUT_RDWR);
+        }
+    });
+    let mut answer = vec![];
+    there.another()?.read_to_end(&mut answer)?;
+    let before = *known.0.lock().unwrap_or_else(|e| e.into_inner());
+    say(&mut *line.lock().unwrap_or_else(|e| e.into_inner()), Kind::Now, &[])?;
+    let now = known.0.lock().unwrap_or_else(|e| e.into_inner());
+    drop(known.1.wait_timeout_while(now, Duration::from_secs(2), |now| *now == before));
+    asker.write_all(&answer)?;
+    asker.shutdown(Shutdown::Both)
 }
 
 /// A connection from outside to a port in the machine.

@@ -49,7 +49,8 @@ BOXES
                       doctor` says whether this machine can hold such a box
     --boundary vm     for code that may be hostile: the box has a kernel of its own, in a small virtual machine
                       that itself runs in a box like any other. Everything else is as in other boxes, but
-                      for --network, in place of which --allow '*' opens every host. It takes a processor that runs virtual machines, and
+                      for --network, in place of which --allow '*' opens every host. It takes a
+                      processor that runs virtual machines, and
                       `cardboard doctor` says whether this one does and what it lacks. With
                       CARDBOARD_BOUNDARY=vm set, every box is created so that names no boundary
     OPTIONS           any option of `cardboard exec`, such as --allow HOST or --memory MB. The box keeps them,

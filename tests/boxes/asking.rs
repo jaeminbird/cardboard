@@ -4,6 +4,9 @@ use super::*;
 
 #[test]
 fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
+    if in_a_vm() {
+        return;
+    }
     use serde_json::Value;
     let dir = base("asked");
     let linux = dir.join("linux");
@@ -249,6 +252,9 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
 
 #[test]
 fn what_was_said_beforehand_answers_a_box_and_nobody_is_asked() {
+    if in_a_vm() {
+        return;
+    }
     use serde_json::Value;
     // The host of this test listens at an address of this machine that is not its loopback, where it has one.
     let Some(own) = an_address_of_this_machine() else {

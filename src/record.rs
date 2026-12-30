@@ -353,7 +353,7 @@ pub fn told(kept: &str) -> String {
                 format!(", as a fork of {} at {at}", from.get("box").and_then(Value::as_str).unwrap_or("a box"))
             });
             let kernel = if text("boundary") == Some("vm") { ", with a kernel of its own" } else { "" };
-            format!("created on {system}{kernel}, with {work}{from}")
+            format!("created on {system}, with {work}{kernel}{from}")
         }
         Some("command") => {
             let words: Vec<String> = line

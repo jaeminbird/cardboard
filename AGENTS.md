@@ -55,6 +55,10 @@ src/sandbox/mod.rs     one sandbox: what it is given (`Place`, `System`, `Means`
                        says when it is over (`Stayed`)
 src/sandbox/stay.rs    a box's sandbox from its start to its end: what is mounted, who watches its limits, who is told
 src/sandbox/bwrap.rs   the bubblewrap command line, the bubblewrap that is used (the system's or the carried one)
+src/sandbox/vm.rs      a box with a kernel of its own, out here: the sandbox around its machine, and a command that runs in there
+src/sandbox/vm/guest.rs  the first program in the machine, which is this one: its system, its limits, its commands
+src/sandbox/vm/lines.rs  its network: what listens around the machine is listened for in it, and passed on
+src/sandbox/vm/talk.rs  what the two sides say to each other
 src/sandbox/inside.rs  the first program in a sandbox, which is this program: who the command is, the filter, exec
 src/sandbox/filter.rs  the filter on calls, written out as BPF for x86-64, ARM64 and 32-bit x86
 src/sandbox/places.rs  every place a box mounts something, made real in the box's top before a command

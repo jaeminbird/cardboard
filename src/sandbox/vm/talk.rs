@@ -36,15 +36,26 @@ pub enum Kind {
     /// A question for a name and the answer to it, each after four bytes by which the guest knows it.
     Question,
     Answer,
+    /// Asks to be told what listens by now, and says that this was done.
+    Now,
 }
 
 impl Kind {
     fn of(byte: u8) -> Option<Kind> {
         use Kind::*;
-        [Plan, Input, Took, Output, Errors, Signal, Size, End, Listens, Question, Answer]
+        [Plan, Input, Took, Output, Errors, Signal, Size, End, Listens, Question, Answer, Now]
             .into_iter()
             .find(|kind| *kind as u8 == byte)
     }
+}
+
+/// What a box may have.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
+pub struct May {
+    pub memory_mb: u64,
+    pub processes: u64,
+    /// Its programs may listen on the ports below 1024 though they are not root's.
+    pub low_ports: bool,
 }
 
 /// A command for the guest to run.
@@ -58,12 +69,12 @@ pub struct Plan {
     pub group: u32,
     /// The rows and columns of its terminal, where it has one.
     pub terminal: Option<(u16, u16)>,
+    /// Its output and its errors go to one place, in the order in which it writes them.
+    pub one_output: bool,
     /// The box's own name.
     pub host: String,
-    /// How many processes the box may have.
-    pub processes: u64,
-    /// It is the command the box began with: what it leaves running ends with it.
-    pub first: bool,
+    /// For the command the box began with, what the box may have. What this command leaves running ends with it.
+    pub first: Option<May>,
 }
 
 /// How a command ended.

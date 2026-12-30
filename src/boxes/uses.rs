@@ -8,7 +8,8 @@ pub fn usage(found: &Found) -> Option<serde_json::Value> {
     let group = runs(&found.dir)?;
     let uses = sandbox::uses(&group).ok()?;
     let note = found.dir.join("cgroup");
-    let most = |of| sandbox::bound(&note, of).filter(|most| *most != sandbox::NO_LIMIT);
+    let its_own = |of, most| if found.made.vm() { sandbox::vm::less_the_machine(of, most) } else { most };
+    let most = |of| sandbox::bound(&note, of).filter(|most| *most != sandbox::NO_LIMIT).map(|most| its_own(of, most));
     let tops = ["files", "home", "tmp", "said", "called", "caches", "system/top"].map(|part| found.dir.join(part));
     Some(json!({
         "name": found.name,

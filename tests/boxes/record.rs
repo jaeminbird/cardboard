@@ -113,7 +113,7 @@ fn a_box_keeps_one_record_of_what_it_did() {
     let told: Vec<&str> = told.lines().collect();
     assert_eq!(told.len(), lines.len());
     assert!(told.iter().all(|line| line.starts_with("20") && &line[19..21] == "  "), "{told:?}");
-    assert!(told[0].ends_with(&format!("created on the image small, with {} at /work", repo.display())), "{}", told[0]);
+    assert!(told[0].contains(&format!("created on the image small, with {} at /work", repo.display())), "{}", told[0]);
     assert!(told[3].ends_with("began: /bin/probe write /usr/bin/tool installed  (as root)"), "{}", told[3]);
     assert!(told[9].ends_with("mark 1 \"set up\", over the start: 2 files written, 1 deleted"), "{}", told[9]);
     assert!(told[13].ends_with("; asked for and refused: pypi.org:443"), "{}", told[13]);

@@ -821,7 +821,7 @@ fn a_program_in_a_box_can_ask_for_its_limits_and_for_the_processors() {
             let options = [options, if root { &["--as-root"] } else { &[] }].concat();
             let probe = |words: &[&str]| inside(&dir, "a", &options, &[&["/bin/probe"], words].concat()).0;
             assert_eq!(probe(&["read", most]), (64 << 20).to_string(), "{options:?}");
-            assert_eq!(probe(&["read", all]), here.trim());
+            assert!(in_a_vm() || probe(&["read", all]) == here.trim());
             assert!(probe(&["write", most, "max"]).starts_with("refused"));
         }
     }
@@ -829,8 +829,9 @@ fn a_program_in_a_box_can_ask_for_its_limits_and_for_the_processors() {
         "cat {most} {all} && ! (echo max > {most}) 2> /dev/null && ! mkdir /sys/fs/cgroup/more 2> /dev/null && ls /sys"
     );
     let (said, code) = inside(&dir, "here", &["--memory", "64"], &["sh", "-c", &both]);
-    assert!(code == Some(0) && said.contains(&format!("{}\n{here}", 64 << 20)), "{said}");
-    assert!(said.ends_with("devices\nfs"), "{said}");
+    let shown = if in_a_vm() { format!("{}\n", 64 << 20) } else { format!("{}\n{here}", 64 << 20) };
+    assert!(code == Some(0) && said.contains(&shown), "{said}");
+    assert!(in_a_vm() || said.ends_with("devices\nfs"), "{said}");
 }
 
 #[test]

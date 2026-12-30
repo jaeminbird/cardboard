@@ -10,6 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use talk::{End, Kind, Plan, hear, number, say};
+use talk::{End, Kind, May, Plan, hear, number, say};
 
 /// The variable that names the folder in which the parts of a virtual machine lie.
 pub const PARTS: &str = "CARDBOARD_VM";
@@ -40,8 +41,11 @@ pub const BOX: &str = "/box";
 const WENT_OVER: &str = "/run/ask";
 
 /// What the programs around a machine take besides what the box may have: megabytes, and threads.
-const BESIDES_MB: u64 = 192;
+const BESIDES_MB: u64 = KERNELS_MB + 192;
 const BESIDES_THREADS: u64 = 128;
+
+/// What the machine's kernel is given for itself, so that the box has all that it may.
+const KERNELS_MB: u64 = 128;
 
 /// How many thousandths of a second a guest has to come up, on however slow a machine.
 const UP_WITHIN: u64 = 60_000;
@@ -60,25 +64,37 @@ pub struct Shape {
     /// There is a gate outside, and somebody to ask.
     pub gate: bool,
     pub asks: bool,
+    /// Its programs may listen on the ports below 1024 though they are not root's.
+    pub low_ports: bool,
 }
 
 impl Shape {
     /// For a box with these limits, and with so many processors' worth of time where that is said.
-    pub fn of(limits: &super::Limits, cpus: Option<f64>, asks: bool) -> Shape {
+    pub fn of(limits: &super::Limits, cpus: Option<f64>, asks: bool, low_ports: bool) -> Shape {
         let here = std::thread::available_parallelism().map_or(1, usize::from);
         let processors = cpus.map_or(here.min(PROCESSORS_MOST), |cpus| (cpus.ceil() as usize).clamp(1, here)) as u64;
-        Shape { memory_mb: limits.memory_mb, processes: limits.processes, processors, as_root: false, gate: false, asks }
+        Shape {
+            memory_mb: limits.memory_mb,
+            processes: limits.processes,
+            processors,
+            as_root: false,
+            gate: false,
+            asks,
+            low_ports,
+        }
     }
 
     fn words(&self) -> String {
-        [self.memory_mb, self.processes, self.processors, self.asks.into()].map(|n| n.to_string()).join(",")
+        [self.memory_mb, self.processes, self.processors, self.asks.into(), self.low_ports.into()]
+            .map(|n| n.to_string())
+            .join(",")
     }
 
     /// The same as the first program in the sandbox is told it.
     pub fn read(words: &str, as_root: bool, gate: bool) -> Option<Shape> {
         let numbers: Vec<u64> = words.split(',').map(str::parse).collect::<Result<_, _>>().ok()?;
-        let [memory_mb, processes, processors, asks] = numbers.try_into().ok()?;
-        Some(Shape { memory_mb, processes, processors, as_root, gate, asks: asks == 1 })
+        let [memory_mb, processes, processors, asks, low_ports] = numbers.try_into().ok()?;
+        Some(Shape { memory_mb, processes, processors, as_root, gate, asks: asks == 1, low_ports: gate || low_ports == 1 })
     }
 }
 
@@ -288,7 +304,7 @@ impl Machine {
         let mut c = Command::new(format!("{HERE}/{RUNS}"));
         c.arg("--kernel").arg(format!("{HERE}/{KERNEL}"));
         c.arg("--cpus").arg(format!("boot={}", self.shape.processors));
-        c.arg("--memory").arg(format!("size={}M,shared=on", self.shape.memory_mb));
+        c.arg("--memory").arg(format!("size={}M,shared=on", self.shape.memory_mb + KERNELS_MB));
         c.arg("--fs").arg(format!("tag=box,socket={FILES},num_queues=1,queue_size=1024"));
         c.arg("--vsock").arg(format!("cid=3,socket={TALK}"));
         c.args(["--balloon", "size=0,free_page_reporting=on", "--console", "off", "--serial", "off"]);
@@ -315,7 +331,9 @@ impl Machine {
             eprintln!("the box's virtual machine did not start: {why}");
             return 125;
         }
-        runs(command, &self.from, Some(self.shape.processes))
+        // SAFETY: this process has one thread, and becomes nothing but the command's end out here.
+        unsafe { super::tty::take() };
+        runs(command, &self.from, Some(&self.shape))
     }
 }
 
@@ -329,9 +347,9 @@ fn stays_open(file: RawFd) -> std::io::Result<()> {
 }
 
 /// Asks the machine of the sandbox this process is in to run a command, and is that command to whoever started this process:
-/// its input, its outputs, the signals it is sent and what it ends with. `processes` is given for a box's first command.
-pub fn runs(command: &[String], from: &str, processes: Option<u64>) -> i32 {
-    match asks_for(command, from, processes) {
+/// its input, its outputs, the signals it is sent and what it ends with. `first` is given for a box's first command.
+pub fn runs(command: &[String], from: &str, first: Option<&Shape>) -> i32 {
+    match asks_for(command, from, first) {
         Ok(end) => end,
         Err(why) => {
             eprintln!("the box's virtual machine is gone: {why}");
@@ -368,7 +386,7 @@ fn reaches_for_a_command() -> std::io::Result<UnixStream> {
     }
 }
 
-fn asks_for(command: &[String], from: &str, processes: Option<u64>) -> Result<i32, String> {
+fn asks_for(command: &[String], from: &str, first: Option<&Shape>) -> Result<i32, String> {
     let there = reaches_for_a_command().map_err(during("reaching it"))?;
     let hears = signals()?;
     let terminal = Raw::on();
@@ -383,8 +401,8 @@ fn asks_for(command: &[String], from: &str, processes: Option<u64>) -> Result<i3
         group,
         terminal: terminal.as_ref().map(|_| size()),
         host: super::own_name(),
-        processes: processes.unwrap_or_default(),
-        first: processes.is_some(),
+        first: first.map(|&Shape { memory_mb, processes, low_ports, .. }| May { memory_mb, processes, low_ports }),
+        one_output: goes_to_one_place(),
     };
     let plan = serde_json::to_vec(&plan).map_err(during("the command"))?;
     let out = Arc::new(Mutex::new(there.try_clone().map_err(during("its line"))?));
@@ -408,7 +426,7 @@ fn asks_for(command: &[String], from: &str, processes: Option<u64>) -> Result<i3
             Kind::End => {
                 let end: End = serde_json::from_slice(&bytes).map_err(during("how the command ended"))?;
                 drop(terminal);
-                went_over(&end, processes.is_some());
+                went_over(&end, first.is_some());
                 return Ok(end.code);
             }
             _ => break,
@@ -512,6 +530,12 @@ fn passes_signals(hears: &OwnedFd, to: &Mutex<UnixStream>) {
             return;
         }
     }
+}
+
+/// Whether this process's output and its errors are one file.
+fn goes_to_one_place() -> bool {
+    let [out, err] = [1, 2].map(|end| fs::metadata(format!("/proc/self/fd/{end}")).map(|is| (is.dev(), is.ino())));
+    out.ok().is_some_and(|out| err.ok() == Some(out))
 }
 
 /// How large the terminal is that this process has.
