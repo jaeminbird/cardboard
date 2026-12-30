@@ -344,7 +344,7 @@ pub fn told(kept: &str) -> String {
             if text("boundary") == Some("landlock") {
                 let of = text("of").map_or("an empty folder".to_string(), |of| format!("a copy of {of}"));
                 return format!(
-                    "put up to be held by Landlock, on this machine's programs, with {of} at {}",
+                    "created to be held by Landlock, on this machine's programs, with {of} at {}",
                     text("shown").unwrap_or("?")
                 );
             }
@@ -352,7 +352,7 @@ pub fn told(kept: &str) -> String {
                 let at = mark(from.get("mark").and_then(Value::as_u64));
                 format!(", as a fork of {} at {at}", from.get("box").and_then(Value::as_str).unwrap_or("a box"))
             });
-            format!("put up on {system}, with {work}{from}")
+            format!("created on {system}, with {work}{from}")
         }
         Some("command") => {
             let words: Vec<String> = line
@@ -490,7 +490,7 @@ pub fn told(kept: &str) -> String {
         Some("with") => {
             let words = line.get("enters").and_then(Value::as_array).map(|words| words.iter().filter_map(Value::as_str));
             let words: Vec<&str> = words.into_iter().flatten().collect();
-            format!("entered from here on with: {}", safe(&words.join(" ")))
+            format!("every command from here on runs with: {}", safe(&words.join(" ")))
         }
         Some("image") => {
             let home = if line["home"] == true { ", with its home folder" } else { "" };
@@ -498,7 +498,7 @@ pub fn told(kept: &str) -> String {
         }
         Some("forgot") => {
             let marks = crate::count::of(number("marks").unwrap_or(0) as usize, "mark");
-            format!("{marks} given up, all but {} and what came from it", mark(number("up_to")))
+            format!("{marks} deleted, all but {} and what came from it", mark(number("up_to")))
         }
         Some("cached") => {
             format!("what it added to the cache {} was put into it, for others to read", text("cache").unwrap_or("?"))
@@ -564,7 +564,7 @@ mod tests {
         assert!(at.len() == 24 && at.ends_with('Z') && at.as_bytes()[10] == b'T', "{at}");
         assert_eq!(first.as_object().unwrap().keys().collect::<Vec<_>>(), ["at", "what", "image", "after"]);
         assert!(
-            told(&lines[0]).ends_with("  put up on the image small, with an empty folder at /work"),
+            told(&lines[0]).ends_with("  created on the image small, with an empty folder at /work"),
             "{}",
             told(&lines[0])
         );
@@ -659,7 +659,7 @@ mod tests {
         let made = json!({"what": "made", "of": "/home/me/app", "shown": "/home/me/app", "from": {"box": "a", "mark": 2}});
         assert_eq!(
             line(made),
-            "2026-12-28 13:03:22  put up on this machine's programs, with /home/me/app at its own path, as a fork of a at mark 2"
+            "2026-12-28 13:03:22  created on this machine's programs, with /home/me/app at its own path, as a fork of a at mark 2"
         );
         let began = json!({"what": "command", "id": "c2", "words": ["agent", ""], "joined": true, "network": "hosts",
             "allow": ["api.example.com", "example.org:8080"], "values": ["GH_TOKEN"]});
@@ -727,7 +727,7 @@ mod tests {
         );
         assert_eq!(
             line(json!({"what": "forgot", "up_to": 3, "marks": 2})),
-            "2026-12-28 13:03:22  2 marks given up, all but mark 3 and what came from it"
+            "2026-12-28 13:03:22  2 marks deleted, all but mark 3 and what came from it"
         );
         assert_eq!(line(json!({"what": "forked", "to": "b", "mark": 4})), "2026-12-28 13:03:22  forked to b at mark 4");
         assert_eq!(

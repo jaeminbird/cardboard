@@ -9,7 +9,7 @@ if pid == 0:
     # A test that was started behind a shell has Ctrl-C ignored, and so would whatever it starts.
     for sent in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP):
         signal.signal(sent, signal.SIG_DFL)
-    os.execv(program, [program, "in", box, "--", "bash", "--norc", "-i"])
+    os.execv(program, [program, "exec", box, "--", "bash", "--norc", "-i"])
 
 
 def size(lines, columns):

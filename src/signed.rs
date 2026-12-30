@@ -106,7 +106,7 @@ pub fn held_against(image: &crate::image::Image, key: &Key) -> Result<(), String
     match image.signed_by.as_ref() == Some(&key.sum) {
         true => Ok(()),
         false => Err(format!(
-            "the image {0} is here already and was not held against {1} when it was fetched: `cardboard image drop {0}` \
+            "the image {0} is here already and was not held against {1} when it was fetched: `cardboard image rm {0}` \
              removes it, and then it is fetched again and held against the key",
             image.name,
             Path::new(&key.file).display()

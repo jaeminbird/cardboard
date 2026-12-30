@@ -3,13 +3,13 @@
 use super::*;
 
 /// What the command in a box asks for now and waits to be answered, the oldest first.
-pub fn asked(name: &str) -> Result<Vec<serde_json::Value>, String> {
+pub fn requests(name: &str) -> Result<Vec<serde_json::Value>, String> {
     Ok(asking::waiting(&found(name)?.dir))
 }
 
 /// The same, waited for: comes back as soon as something is asked, and with nothing when so many seconds have gone
 /// by or the box runs no command that could ask.
-pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>, bool), String> {
+pub fn requests_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>, bool), String> {
     let found = found(name)?;
     let began = std::time::Instant::now();
     loop {
@@ -22,7 +22,7 @@ pub fn asked_within(name: &str, seconds: u64) -> Result<(Vec<serde_json::Value>,
 }
 
 /// Hands on each asking of a box once, as soon as it waits, until the box runs no command or `each` or `still` says no.
-pub fn asked_on(
+pub fn requests_on(
     name: &str,
     each: &mut dyn FnMut(&serde_json::Value) -> bool,
     still: &dyn Fn() -> bool,
@@ -45,8 +45,8 @@ pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Op
     let dir = found(name)?.dir;
     if fs::File::open(dir.join("lock")).is_ok_and(|lock| nobody_holds(&lock)) {
         return Err(format!(
-            "{name} runs no command now, so asking {n} is nobody's any more; `cardboard asked {name}` lists what it \
-             asks for while a command runs"
+            "{name} runs no command now, so nobody waits for number {n} any more; `cardboard requests {name}` lists \
+             what it asks for while a command runs"
         ));
     }
     let asked = asking::answer(&dir, name, n, yes, always)?;
@@ -57,7 +57,7 @@ pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Op
 /// Adds an option and its value to what a box is entered with, by whoever runs the box's command and so holds the
 /// box: nobody else writes it down meanwhile.
 pub(super) fn entered_with_more(dir: &Path, name: &str, words: &[String], fits: Option<Fits>) -> Result<(), String> {
-    let [option, value] = words else { return Err("it is nothing a box is entered with".into()) };
+    let [option, value] = words else { return Err("it is no option of a box".into()) };
     let mut made = found(name)?.made;
     if made.enters.windows(2).any(|pair| &pair[0] == option && &pair[1] == value) {
         return Ok(());
@@ -68,7 +68,7 @@ pub(super) fn entered_with_more(dir: &Path, name: &str, words: &[String], fits: 
         None => made.enters.extend(words.iter().cloned()),
     }
     if let Some(fits) = fits {
-        fits(&made.enters).map_err(|why| format!("no command could be entered with it then: {why}"))?;
+        fits(&made.enters).map_err(|why| format!("no command could run with it then: {why}"))?;
     }
     save(dir, &made)?;
     keep(dir, name, "with", json!({"enters": made.enters}));

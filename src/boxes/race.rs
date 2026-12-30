@@ -16,7 +16,7 @@ pub struct Race<'a> {
     pub check: Option<&'a str>,
     /// Every way goes on to its end, and every box is kept.
     pub all: bool,
-    /// The options each command is entered with, as `cardboard in` takes them.
+    /// The options each command is entered with, as `cardboard exec` takes them.
     pub options: &'a [String],
     pub command: &'a [String],
 }
@@ -52,7 +52,7 @@ pub struct Raced {
     pub stopped: bool,
 }
 
-/// Set for the `cardboard in` of a way: a command that ended with 0 since it was stopped, or that went over a limit
+/// Set for the `cardboard exec` of a way: a command that ended with 0 since it was stopped, or that went over a limit
 /// meanwhile, did not pass, and that program ends with 125 then.
 pub const RACED: &str = "CARDBOARD_RACED";
 
@@ -63,7 +63,7 @@ extern "C" fn told(_: libc::c_int) {
     TOLD.store(true, Ordering::Relaxed);
 }
 
-/// `cardboard race NAME`: forks the box once for each way, runs the command in all of them, and says of each what it
+/// `cardboard race BOX`: forks the box once for each way, runs the command in all of them, and says of each what it
 /// came to as soon as that is known.
 pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Raced, String> {
     let found = found(name)?;
@@ -71,7 +71,7 @@ pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Rac
     for way in &ways {
         stays(way)?;
         if at(way)?.join("box.json").exists() {
-            return Err(format!("there is a box called {way} already; `cardboard drop {way}` takes it apart"));
+            return Err(format!("there is a box called {way} already; `cardboard rm {way}` removes it"));
         }
     }
     // SAFETY: the handler only sets a flag.
@@ -148,7 +148,7 @@ fn is_there(way: &str) -> bool {
 fn apart(ways: &[String]) -> Vec<String> {
     let mut left = vec![];
     for way in ways.iter().filter(|way| is_there(way)) {
-        if let Err(why) = drop(std::slice::from_ref(way), None) {
+        if let Err(why) = remove(std::slice::from_ref(way), None) {
             eprintln!("{way} is still there, or a part of it: {}", record::safe(&why));
             left.extend(is_there(way).then(|| way.clone()));
         }
@@ -187,7 +187,7 @@ fn step(
     use std::os::unix::process::CommandExt;
     let two = out.try_clone().and_then(|one| Ok((one, out.try_clone()?))).map_err(|e| format!("{way}: {e}"))?;
     let mut c = Command::new(sandbox::this_program()?);
-    c.arg("in").arg(way).args(options).arg("--env").arg(format!("CARDBOARD_WAY={n}"));
+    c.arg("exec").arg(way).args(options).arg("--env").arg(format!("CARDBOARD_WAY={n}"));
     if !command.is_empty() {
         c.arg("--").args(command);
     }

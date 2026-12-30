@@ -38,9 +38,9 @@ The work of a box is written by programs you do not trust, and taking it out is 
 
 - **What you run of it runs as you.** A test, a build file, a script in `package.json`, an editor's tasks: read what
   `cardboard diff` shows before you run it outside a box, or run it in one.
-- **What git would run by itself is left out** of `cardboard take`, unless you ask with `--git-settings`: hooks, the
+- **What git would run by itself is left out** of `cardboard unpack`, unless you ask with `--git-settings`: hooks, the
   configuration and the like in any `.git`, and [links there](agents.md) stop it. Other programs have such files too, `.envrc` and `.vscode` among them.
-  Those are taken, since they are part of a project, and `cardboard changed` lists them.
+  Those are taken, since they are part of a project, and `cardboard status` lists them.
 - **A repository without a `.git`,** which git calls bare, can lie in any folder, and git takes its settings when it is
   started in that folder. cardboard does not look for one.
 - **What a box prints** goes to your terminal as it is when its command runs there. What cardboard itself says of a
@@ -62,7 +62,7 @@ The work of a box is written by programs you do not trust, and taking it out is 
 
 - **Nobody outside this project has reviewed it.** Two ways by which a box could reach outside
   were found and closed on 2026-12-29: files that whoever started cardboard had open, which were open in the box from
-  the beginning, and what git runs of a repository, which `cardboard take` brought out from its first day. That is a
+  the beginning, and what git runs of a repository, which `cardboard unpack` brought out from its first day. That is a
   reason to expect others.
 - **Tried by tests on every change, from inside real boxes:** files, processes and folders outside, open files that were
   handed on, hosts, requests and values that were not given, the table of what Landlock does not hold, and what git would

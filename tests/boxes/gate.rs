@@ -9,7 +9,7 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
     let (trusted, port, got) = a_host_that_is_read(&dir);
     let host = format!("127.0.0.1:{port}");
     // A box on this machine's programs, for its curl.
-    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    assert!(cardboard(&dir, &["create", "a"]).status.success());
     let (rule, secret) = (format!("GET {host}/ok/*"), format!("TOKEN@{host}"));
     // One request that may be made, with a value in it that the box never holds, and one that is on no rule.
     let line = format!(
@@ -18,7 +18,7 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
            echo "in the box: $TOKEN""#
     );
     let mut c = Command::new(&built().0);
-    c.args(["in", "a", "--request", &rule, "--secret", &secret, "--", "sh", "-c", &line]);
+    c.args(["exec", "a", "--request", &rule, "--secret", &secret, "--", "sh", "-c", &line]);
     c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
     let o = c.env("TOKEN", "the real value").env("SSL_CERT_FILE", &trusted).output().unwrap();
     let (said, told) = (out(&o), err(&o));
@@ -31,7 +31,7 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
     assert!(told.contains(&format!("1 request was not passed on, being on no --request: POST {host}/other")), "{told}");
 
     // The record has a line for each: what was asked for, without what follows the `?`, and what was done with it.
-    let record = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let record = out(&cardboard(&dir, &["audit", "a", "--json"]));
     let lines: Vec<Value> = record.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let command = lines.iter().find(|line| line["what"] == "command").unwrap();
     let requests: Vec<&Value> = lines.iter().filter(|line| line["what"] == "request").collect();
@@ -64,11 +64,11 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
     let kept: String = requests.iter().map(|line| line.to_string()).collect();
     assert!(!kept.contains("page=2") && !kept.contains("Bearer") && !kept.contains("stand-in"), "{kept}");
     // And for a person.
-    let told = out(&cardboard(&dir, &["log", "a"]));
+    let told = out(&cardboard(&dir, &["audit", "a"]));
     assert!(told.contains(&format!("asked {host} for GET /ok/1: sent on, with TOKEN put in")), "{told}");
     assert!(told.contains(&format!("had 200 from {host} for GET /ok/1")), "{told}");
     assert!(told.contains(&format!("asked {host} for POST /other: not sent on: 403 Forbidden")), "{told}");
-    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a"]).status.success());
 }
 
 /// Ubuntu's AppArmor profile for pasta lets it start what lies in /usr/bin and /bin and nothing else, and this program
@@ -79,7 +79,7 @@ fn pasta_is_given_no_program_that_its_profile_keeps_it_from() {
     let dir = base("profile");
     let Ok(found) = Command::new("sh").args(["-c", "command -v pasta"]).output() else { return };
     if !found.status.success() {
-        eprintln!("this machine has no pasta, so no box with the whole network was put up");
+        eprintln!("this machine has no pasta, so no box with the whole network was created");
         return;
     }
     let bin = dir.join("bin");
@@ -105,10 +105,10 @@ fn pasta_is_given_no_program_that_its_profile_keeps_it_from() {
 fn a_box_with_the_whole_network_does_not_reach_where_a_cloud_tells_a_machine_its_secrets() {
     let dir = base("metadata");
     if Command::new("pasta").arg("--version").output().is_err() {
-        eprintln!("this machine has no pasta, so no box with the whole network was put up");
+        eprintln!("this machine has no pasta, so no box with the whole network was created");
         return;
     }
-    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    assert!(cardboard(&dir, &["create", "a"]).status.success());
     let script = "
 import errno, socket
 for address in ['169.254.169.254', '169.254.170.2', '168.63.129.16', '100.100.100.200', 'fd00:ec2::254']:
@@ -116,18 +116,18 @@ for address in ['169.254.169.254', '169.254.170.2', '168.63.129.16', '100.100.10
     try: s.connect((address, 80)); print(address, 'reached')
     except OSError as e: print(address, errno.errorcode.get(e.errno, e))
 ";
-    let o = cardboard(&dir, &["in", "a", "--network", "--", "python3", "-c", script]);
+    let o = cardboard(&dir, &["exec", "a", "--network", "--", "python3", "-c", script]);
     let (said, code) = (out(&o), o.status.code());
     let closed = |line: &str| ["EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL"].iter().any(|why| line.ends_with(why));
     assert!(code == Some(0) && said.lines().count() == 5 && said.lines().all(closed), "{code:?}: {said}{}", err(&o));
     assert!(said.starts_with("169.254.169.254 EHOSTUNREACH"), "{said}");
-    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a"]).status.success());
 }
 
 #[test]
 fn a_star_opens_every_host_by_its_name_and_neither_this_machine_nor_an_address() {
     let dir = base("every-host");
-    assert!(cardboard(&dir, &["make", "a", "--of", dir.join("repo").to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["create", "a", "--dir", dir.join("repo").to_str().unwrap()]).status.success());
     // Something listens on this machine, at its loopback and at whatever other address it has.
     let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -147,7 +147,7 @@ fn a_star_opens_every_host_by_its_name_and_neither_this_machine_nor_an_address()
     assert!(code == Some(0) && lines[places.len()..].starts_with(&["True", "no name"]), "{said}");
     assert!(lines[..places.len()].iter().all(|status| ["403", "502"].contains(status)), "{places:?}: {said}");
     assert!(listener.accept().is_err(), "something in the box reached this machine");
-    let began = out(&cardboard(&dir, &["log", "a", "--json"]));
+    let began = out(&cardboard(&dir, &["audit", "a", "--json"]));
     assert!(began.contains(r#""network":"hosts""#) && began.contains(r#""allow":["*:*"]"#), "{began}");
     // A value goes to a host that has a name, and rules hold a host that is not open already.
     for (options, why) in [

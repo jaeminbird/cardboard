@@ -219,13 +219,13 @@ pub(super) fn shown(dir: &Path, made: &Made) -> Result<Vec<sandbox::Cached>, Str
     Ok(all)
 }
 
-/// `cardboard cache add CACHE --from-box NAME`: what the box added to the cache is in it from now on, for every box. Says
+/// `cardboard cache add CACHE --from-box BOX`: what the box added to the cache is in it from now on, for every box. Says
 /// whether there was anything.
 pub fn add_to_cache(cache: &str, name: &str) -> Result<bool, String> {
     store::named("a cache", cache)?;
     let (found, _held) = idle(name, "add what it fetched to a cache")?;
     if !found.made.caches.iter().any(|shows| shows.cache == cache) {
-        return Err(format!("{name} shows no cache called {cache}: a box shows one that it was put up with, by --cache"));
+        return Err(format!("{name} shows no cache called {cache}: a box shows those it was created with, by --cache"));
     }
     put_back_added(&found.dir)?;
     let [top, _, on] = of_a_box(&found.dir, cache);
@@ -292,8 +292,8 @@ fn laid_together(is: &mut Cache, file: &Path) -> Result<(), String> {
     })
 }
 
-/// `cardboard cache drop CACHE`: boxes that show it find it empty from their next command on, but for what they added.
-pub fn drop_cache(cache: &str) -> Result<(), String> {
+/// `cardboard cache rm CACHE`: boxes that show it find it empty from their next command on, but for what they added.
+pub fn remove_cache(cache: &str) -> Result<(), String> {
     store::named("a cache", cache)?;
     if kept_of(cache)?.is_none() {
         return Err(format!("no cache called {cache}; `cardboard cache list` says which there are"));

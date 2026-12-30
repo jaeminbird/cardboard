@@ -213,7 +213,7 @@ impl Claimed {
 pub fn claimed(name: &str) -> Result<Claimed, String> {
     let dir = at(name)?;
     let there = || dir.join("image.json").exists();
-    let already = format!("there is an image called {name} already; `cardboard image drop {name}` removes it");
+    let already = format!("there is an image called {name} already; `cardboard image rm {name}` removes it");
     if there() {
         return Err(already);
     }
@@ -229,7 +229,7 @@ pub fn claimed(name: &str) -> Result<Claimed, String> {
     Ok(Claimed { name: name.to_string(), dir, _held: held })
 }
 
-/// Held by whoever puts a box up on an image, from when it is known to be there until the box is written down: no
+/// Held by whoever creates a box on an image, from when it is known to be there until the box is written down: no
 /// image is removed meanwhile.
 pub fn standing() -> Result<fs::File, String> {
     locked("images", false)?.ok_or("the images could not be held".to_string())
@@ -248,7 +248,7 @@ pub fn supersedes(agent: &Installed) -> Result<(), String> {
         for over in images.iter().filter(|image| image.agent.is_some() && image.over.as_deref() == Some(name)) {
             with_what_is_over_it(&over.name, images);
         }
-        let _ = drop(name);
+        let _ = remove(name);
     }
     let images = all()?;
     for image in &images {
@@ -382,7 +382,7 @@ pub fn save(name: &str, to: &str) -> Result<(), String> {
 
 /// Sends an image to a registry, as one part that holds all of it and with what it says of itself. Gives its checksum
 /// there.
-pub fn push(name: &str, to: &crate::fetch::Reference) -> Result<String, String> {
+pub fn ship(name: &str, to: &crate::fetch::Reference) -> Result<String, String> {
     if to.version.starts_with("sha256:") {
         return Err("an image is sent under a tag, and its checksum is what comes of it: write HOST/PATH:TAG".into());
     }
@@ -415,7 +415,7 @@ pub fn push(name: &str, to: &crate::fetch::Reference) -> Result<String, String> 
             "User": settings.user.unwrap_or_default(), "Volumes": named(settings.volumes),
             "ExposedPorts": named(settings.ports)},
         "rootfs": {"type": "layers", "diff_ids": [unpacked]},
-        "history": [{"created_by": "cardboard image push"}],
+        "history": [{"created_by": "cardboard image ship"}],
     });
     let said = room.0.join("config");
     fs::write(&said, config.to_string()).map_err(during)?;
@@ -779,10 +779,10 @@ pub fn all() -> Result<Vec<Image>, String> {
 }
 
 /// Removes an image that no box and no other image stands on, and the parts and layers that nothing else is made of.
-pub fn drop(name: &str) -> Result<(), String> {
+pub fn remove(name: &str) -> Result<(), String> {
     found(name)?;
     let Some(_alone) = locked("images", true)? else {
-        return Err("a box is being put up on an image or an image is written out at this moment, so none was removed; try again after it".into());
+        return Err("a box is being created on an image or an image is written out at this moment, so none was removed; try again after it".into());
     };
     let boxes = crate::boxes::all()?.into_iter().filter(|b| b.made.image.as_deref() == Some(name)).map(|b| b.name);
     let images = all()?.into_iter().filter(|image| image.over.as_deref() == Some(name)).map(|image| image.name);

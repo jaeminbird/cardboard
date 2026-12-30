@@ -17,8 +17,8 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     };
     let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
-    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
-    assert_eq!(said(&["changed", "a"]), ("nothing was changed".into(), Some(0)));
+    assert!(cardboard(&dir, &["create", "a", "--image", "small", "--dir", repo.to_str().unwrap()]).status.success());
+    assert_eq!(said(&["status", "a"]), ("nothing was changed".into(), Some(0)));
 
     // A file changed, one added, one deleted, and something installed. A command that changes nothing adds nothing,
     // and neither does what the sandbox lays into the box's system for itself.
@@ -28,20 +28,20 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     assert_eq!(probe(&["read", "/work/kept"]), "as it was");
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
     let first = "added    /usr/bin/tool\nadded    /work/new\nchanged  /work/src/a\ndeleted  /work/src/b";
-    assert_eq!(said(&["changed", "a"]).0, first);
+    assert_eq!(said(&["status", "a"]).0, first);
     let for_a_program = "{\"how\":\"added\",\"path\":\"/usr/bin/tool\"}\n{\"how\":\"added\",\"path\":\"/work/new\"}\n\
                          {\"how\":\"changed\",\"path\":\"/work/src/a\"}\n{\"how\":\"deleted\",\"path\":\"/work/src/b\"}";
-    assert_eq!(said(&["changed", "a", "--json"]).0, for_a_program);
+    assert_eq!(said(&["status", "a", "--json"]).0, for_a_program);
     // Sealed by a mark it is the same list. What is written after the mark is told apart from what came before.
-    assert_eq!(said(&["mark", "a"]).0, "a@1");
-    assert_eq!(said(&["changed", "a"]).0, first);
+    assert_eq!(said(&["tape", "a"]).0, "a@1");
+    assert_eq!(said(&["status", "a"]).0, first);
     assert_eq!(probe(&["write", "/work/new", "newer\n"]), "written");
     assert_eq!(probe(&["write", "/work/src/b", "back\n"]), "written");
-    assert_eq!(said(&["changed", "a", "1"]).0, "changed  /work/new\nadded    /work/src/b");
-    assert_eq!(said(&["changed", "a", "0", "1"]).0, first);
-    // Since it was put up: a file that was deleted and written again is one that changed.
+    assert_eq!(said(&["status", "a", "1"]).0, "changed  /work/new\nadded    /work/src/b");
+    assert_eq!(said(&["status", "a", "0", "1"]).0, first);
+    // Since it was created: a file that was deleted and written again is one that changed.
     let all = "added    /usr/bin/tool\nadded    /work/new\nchanged  /work/src/a\nchanged  /work/src/b";
-    assert_eq!(said(&["changed", "a"]).0, all);
+    assert_eq!(said(&["status", "a"]).0, all);
 
     // The work as a patch, which applies to a copy of the folder and makes of it what the box holds. What the
     // box's system gained is no part of it, and is said beside it.
@@ -74,13 +74,13 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     assert_eq!(fs::read_to_string(repo.join("src/a")).unwrap(), "one\ntwo\nthree\n");
 
     // Gone back to the mark, what was sealed on the way is on another branch: nothing leads from it to now.
-    assert!(said(&["back", "a", "1"]).0.ends_with("What it held before is mark 2"));
-    assert_eq!(said(&["changed", "a", "1"]), ("nothing was changed".into(), Some(0)));
-    assert_eq!(said(&["changed", "a", "1", "2"]).0, "changed  /work/new\nadded    /work/src/b");
+    assert!(said(&["restore", "a", "1"]).0.ends_with("What it held before is mark 2"));
+    assert_eq!(said(&["status", "a", "1"]), ("nothing was changed".into(), Some(0)));
+    assert_eq!(said(&["status", "a", "1", "2"]).0, "changed  /work/new\nadded    /work/src/b");
     for (words, why) in [
-        (vec!["changed", "a", "2"], "mark 2 of a does not lead up to what it holds now"),
-        (vec!["changed", "a", "2", "1"], "mark 2 of a does not lead up to mark 1"),
-        (vec!["changed", "a", "9"], "a has no mark 9"),
+        (vec!["status", "a", "2"], "mark 2 of a does not lead up to what it holds now"),
+        (vec!["status", "a", "2", "1"], "mark 2 of a does not lead up to mark 1"),
+        (vec!["status", "a", "9"], "a has no mark 9"),
         (vec!["diff", "a", "first"], "is not the number of a mark"),
         (vec!["diff", "nope"], "no box called nope"),
     ] {
@@ -93,11 +93,11 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     until("the first command to run", || running.exists());
     let (text, code) = said(&["diff", "a"]);
     assert!(code == Some(4) && text.contains("a is running a command; ask for its patch once it has ended"), "{text}");
-    assert_eq!(said(&["changed", "a", "1"]), ("nothing was changed".into(), Some(0)));
+    assert_eq!(said(&["status", "a", "1"]), ("nothing was changed".into(), Some(0)));
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
-    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a"]).status.success());
 }
 
 #[test]
@@ -113,19 +113,19 @@ fn a_boxes_work_is_taken_into_its_folder_or_into_another() {
     };
     let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
-    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["create", "a", "--image", "small", "--dir", repo.to_str().unwrap()]).status.success());
     // Work in the box: a file changed, one made in a new folder, one deleted, and something installed.
     assert_eq!(probe(&["write", "/work/src/a", "by the box\n"]), "written");
     assert_eq!(probe(&["write", "/work/new", "new\n"]), "written");
     assert_eq!(probe(&["remove", "/work/said"]), "removed");
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
-    assert_eq!(said(&["mark", "a"]).0, "a@1");
+    assert_eq!(said(&["tape", "a"]).0, "a@1");
     assert_eq!(probe(&["write", "/work/later", "after the mark\n"]), "written");
 
     // Into another folder, which is then what the box's work is, and the box's own folder is as it was.
     let holds = |folder: &Path, file: &str| fs::read_to_string(folder.join(file)).ok();
-    let taken = format!("taken out of a into {}: 3 files written, 1 deleted", other.display());
-    assert_eq!(said(&["take", "a", "--to", other.to_str().unwrap()]), (taken, Some(0)));
+    let taken = format!("unpacked a into {}: 3 files written, 1 deleted", other.display());
+    assert_eq!(said(&["unpack", "a", "--to", other.to_str().unwrap()]), (taken, Some(0)));
     assert_eq!((holds(&other, "src/a").as_deref(), holds(&other, "new").as_deref()), (Some("by the box\n"), Some("new\n")));
     assert_eq!((holds(&other, "later").as_deref(), holds(&other, "said")), (Some("after the mark\n"), None));
     assert_eq!(
@@ -134,26 +134,26 @@ fn a_boxes_work_is_taken_into_its_folder_or_into_another() {
     );
     // What came up to the mark alone, into the box's own folder. Then nothing of that differs any more, the box
     // still holds what it held, and what came after the mark and what was installed are left.
-    let taken = format!("taken out of a into {}: 2 files written, 1 deleted", repo.display());
-    assert_eq!(said(&["take", "a", "0", "1"]), (taken, Some(0)));
+    let taken = format!("unpacked a into {}: 2 files written, 1 deleted", repo.display());
+    assert_eq!(said(&["unpack", "a", "0", "1"]), (taken, Some(0)));
     assert_eq!(
         (holds(&repo, "src/a").as_deref(), holds(&repo, "said"), holds(&repo, "later")),
         (Some("by the box\n"), None, None)
     );
-    assert_eq!(said(&["changed", "a"]).0, "added    /usr/bin/tool\nadded    /work/later");
+    assert_eq!(said(&["status", "a"]).0, "added    /usr/bin/tool\nadded    /work/later");
     assert_eq!((probe(&["read", "/work/src/a"]), probe(&["there", "/work/said"])), ("by the box".into(), "false".into()));
     assert!(!repo.join("usr").exists() && !other.join("usr").exists());
 
-    assert!(cardboard(&dir, &["make", "plain"]).status.success());
+    assert!(cardboard(&dir, &["create", "plain"]).status.success());
     let running = dir.join("data/cardboard/boxes/a/cgroup");
     let mut first = started(&dir, "a", &[], &["/bin/probe", "wait", "30"]);
     until("the first command to run", || running.exists());
     for (words, why) in [
-        (vec!["take", "a"], "a is running a command; take its work out once it has ended"),
-        (vec!["take", "plain"], "plain works on no folder of yours, so say where its work is to go"),
-        (vec!["take", "plain", "--to", "/no/such/folder"], "/no/such/folder is no folder; make it first"),
-        (vec!["take", "plain", "--into", "x"], "don't know `--into`"),
-        (vec!["take", "nope"], "no box called nope"),
+        (vec!["unpack", "a"], "a is running a command; unpack its work once it has ended"),
+        (vec!["unpack", "plain"], "plain works on no folder of yours, so say where its work is to go"),
+        (vec!["unpack", "plain", "--to", "/no/such/folder"], "/no/such/folder is no folder; make it first"),
+        (vec!["unpack", "plain", "--into", "x"], "don't know `--into`"),
+        (vec!["unpack", "nope"], "no box called nope"),
     ] {
         let (text, code) = said(&words);
         assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
@@ -161,7 +161,7 @@ fn a_boxes_work_is_taken_into_its_folder_or_into_another() {
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
-    assert!(cardboard(&dir, &["drop", "a", "plain"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a", "plain"]).status.success());
 }
 
 #[test]
@@ -177,16 +177,16 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     };
     let sees = |name: &str, line: &str| inside(&dir, name, &[], &["sh", "-c", line]).0;
     let folder = repo.to_str().unwrap();
-    let (_, told, code) = all(&["make", "none", "--frozen"]);
-    assert!(code == Some(4) && told.contains("name the folder with --of"), "{told}");
+    let (_, told, code) = all(&["create", "none", "--frozen"]);
+    assert!(code == Some(4) && told.contains("name the folder with --dir"), "{told}");
     // A folder that holds the store itself would be copied into its own copy, and is not copied at all.
-    let (_, told, code) = all(&["make", "none", "--of", dir.to_str().unwrap(), "--frozen"]);
+    let (_, told, code) = all(&["create", "none", "--dir", dir.to_str().unwrap(), "--frozen"]);
     assert!(code == Some(4) && told.contains("holds cardboard's own store"), "{told}");
     assert!(
         !dir.join("data/cardboard/layers").exists()
             || fs::read_dir(dir.join("data/cardboard/layers")).unwrap().next().is_none()
     );
-    assert_eq!(all(&["make", "a", "--of", folder, "--frozen"]).0, "made: a\n");
+    assert_eq!(all(&["create", "a", "--dir", folder, "--frozen"]).0, "created: a\n");
     let listed: serde_json::Value = serde_json::from_str(&all(&["list", "--json"]).0).unwrap();
     assert_eq!((listed["of"].as_str(), listed["frozen"].as_bool()), (Some(folder), Some(true)));
     assert!(all(&["list"]).0.contains(&format!("with a copy of {folder} at /work")));
@@ -195,13 +195,13 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     fs::write(repo.join("src/lib"), "changed out here\n").unwrap();
     fs::write(repo.join("new"), "made out here\n").unwrap();
     fs::remove_file(repo.join("said")).unwrap();
-    // The box holds it as it was when the box was put up, hidden files too.
+    // The box holds it as it was when the box was created, hidden files too.
     let as_it_was = "as it was\nfrom the folder\nhidden\nnothing new";
     let reads = "cat /work/src/lib /work/said /work/.hidden; test -e /work/new || echo nothing new";
     assert_eq!(sees("a", reads), as_it_was);
     // What the box writes is its own and is listed against the copy, and a fork stands on the same copy.
     assert_eq!(sees("a", "echo from the box > /work/src/lib && echo made > /work/made && echo done"), "done");
-    assert_eq!(all(&["changed", "a"]).0, "added    /work/made\nchanged  /work/src/lib\n");
+    assert_eq!(all(&["status", "a"]).0, "added    /work/made\nchanged  /work/src/lib\n");
     assert_eq!(all(&["fork", "a", "b"]).2, Some(0));
     assert_eq!(
         sees("b", "cat /work/src/lib /work/said; test -e /work/new || echo nothing new"),
@@ -212,14 +212,14 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     // The copy and the mark the fork was made at.
     assert_eq!(layers(), 2);
     // Taken out, the box's work is written into the folder as it is now: what the box did not touch stays as it is.
-    assert_eq!(all(&["take", "a"]).2, Some(0));
+    assert_eq!(all(&["unpack", "a"]).2, Some(0));
     let holds = |file: &str| fs::read_to_string(repo.join(file)).ok();
     assert_eq!((holds("src/lib").as_deref(), holds("made").as_deref()), (Some("from the box\n"), Some("made\n")));
     assert_eq!((holds("new").as_deref(), holds("said")), (Some("made out here\n"), None));
     // The copy stays for as long as a box stands on it, and goes with the last one that does.
-    assert_eq!(all(&["drop", "a"]).2, Some(0));
+    assert_eq!(all(&["rm", "a"]).2, Some(0));
     assert_eq!(sees("b", "cat /work/said"), "from the folder");
-    assert!(all(&["log", "b"]).0.contains(&format!("a copy of {folder} at /work, as it was then")));
+    assert!(all(&["audit", "b"]).0.contains(&format!("a copy of {folder} at /work, as it was then")));
     // What was left in the store by a clearing that was cut short, and by a copy whose maker is gone, goes at the
     // next clearing. A copy that is being made by a program that is still there stays: no box knows it yet.
     let (gone, dead) = (store.join(".gone-0123456789abcdef"), store.join(".making-0123456789abcdef"));
@@ -232,7 +232,7 @@ fn a_box_on_a_frozen_copy_of_a_folder_does_not_see_what_the_folder_becomes() {
     let held = fs::File::open(&live).unwrap();
     // SAFETY: an open folder of this test's own.
     assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&held), libc::LOCK_EX | libc::LOCK_NB) }, 0);
-    assert_eq!(all(&["drop", "b"]).2, Some(0));
+    assert_eq!(all(&["rm", "b"]).2, Some(0));
     assert!(!gone.exists() && !dead.exists() && live.join("work/file").exists());
     assert_eq!(layers(), 1);
 }
@@ -247,14 +247,14 @@ fn a_folder_that_a_box_made_or_removed_is_listed_and_taken_out_with_its_work() {
         let o = cardboard(&dir, words);
         (out(&o), err(&o), o.status.code())
     };
-    assert_eq!(all(&["make", "a", "--of", repo.to_str().unwrap()]).0, "made: a\n");
+    assert_eq!(all(&["create", "a", "--dir", repo.to_str().unwrap()]).0, "created: a\n");
     // A folder with nothing in it is made, one with a file in it, and a folder is removed with all it held.
     let does = "mkdir -p /work/build/out /work/src && echo x > /work/src/new && rm -r /work/old && echo done";
     assert_eq!(inside(&dir, "a", &[], &["sh", "-c", does]).0, "done");
     // The empty folder is named for itself, the removed one too, and the one with a file by its file.
     let listed = "added    /work/build/out/\ndeleted  /work/old/\ndeleted  /work/old/deep/file\nadded    /work/src/new\n";
-    assert_eq!(all(&["changed", "a"]).0, listed);
-    let for_a_program = all(&["changed", "a", "--json"]).0;
+    assert_eq!(all(&["status", "a"]).0, listed);
+    let for_a_program = all(&["status", "a", "--json"]).0;
     assert!(
         for_a_program.starts_with("{\"how\":\"added\",\"path\":\"/work/build/out/\",\"folder\":true}\n"),
         "{for_a_program}"
@@ -268,11 +268,11 @@ fn a_folder_that_a_box_made_or_removed_is_listed_and_taken_out_with_its_work() {
     );
     assert!(beside.contains("old/ is a folder that was removed, which a patch does not carry"), "{beside}");
     // Sealed by a mark it is the same list, and taken out the folder is what the box holds.
-    assert_eq!(all(&["mark", "a"]).0, "a@1\n");
-    assert_eq!(all(&["changed", "a", "0", "1"]).0, listed);
-    assert_eq!(all(&["take", "a"]).2, Some(0));
+    assert_eq!(all(&["tape", "a"]).0, "a@1\n");
+    assert_eq!(all(&["status", "a", "0", "1"]).0, listed);
+    assert_eq!(all(&["unpack", "a"]).2, Some(0));
     assert!(repo.join("build/out").is_dir() && !repo.join("old").exists() && repo.join("src/new").is_file());
-    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a"]).status.success());
 }
 
 /// The two places a person applies a patch in: the top of a repository in which the box has committed, and a folder
@@ -294,7 +294,7 @@ fn a_patch_out_of_a_box_is_applied_by_git_at_the_top_of_a_repository_and_below_i
     };
     git(&repo, "git init -q . && git add -A && git -c user.name=x -c user.email=x commit -qm one");
     for (name, at, file) in [("top", repo.clone(), "sub/said"), ("below", repo.join("sub"), "sub/said")] {
-        assert!(cardboard(&dir, &["make", name, "--of", at.to_str().unwrap()]).status.success());
+        assert!(cardboard(&dir, &["create", name, "--dir", at.to_str().unwrap()]).status.success());
         let commits = "git -c user.name=x -c user.email=x commit -qam two";
         let line = format!("echo two >> {file}; echo new > new; test {name} = below || {commits}");
         assert_eq!(inside(&dir, name, &[], &["sh", "-c", &line]), (String::new(), Some(0)));
@@ -306,7 +306,7 @@ fn a_patch_out_of_a_box_is_applied_by_git_at_the_top_of_a_repository_and_below_i
         assert_eq!(fs::read_to_string(at.join(file)).unwrap(), "one\ntwo\n", "{name}");
         assert_eq!(fs::read_to_string(at.join("new")).unwrap(), "new\n", "{name}");
         git(&repo, "git checkout -q . && git clean -qfd");
-        assert!(cardboard(&dir, &["drop", name]).status.success());
+        assert!(cardboard(&dir, &["rm", name]).status.success());
     }
 }
 
@@ -329,7 +329,7 @@ fn what_git_would_run_is_not_taken_out_of_a_box_unasked() {
         git(&["add", "said"]);
         git(&["commit", "-qm", "first"]);
         let folder = repo.to_str().unwrap();
-        assert!(cardboard(&dir, &[&["make", name, "--of", folder][..], boundary].concat()).status.success());
+        assert!(cardboard(&dir, &[&["create", name, "--dir", folder][..], boundary].concat()).status.success());
         let ran = dir.join(format!("{name}-ran"));
         let work = format!(
             "export GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com
@@ -341,20 +341,20 @@ fn what_git_would_run_is_not_taken_out_of_a_box_unasked() {
         let (said, code) = inside(&dir, name, &[], &["sh", "-c", &work]);
         assert!(code == Some(0) || !boundary.is_empty(), "{said}");
         let before = fs::read_to_string(repo.join(".git/config")).unwrap();
-        let o = cardboard(&dir, &["take", name]);
+        let o = cardboard(&dir, &["unpack", name]);
         assert!(o.status.success(), "{}", err(&o));
-        assert!(err(&o).contains(".git/config, .git/hooks/post-checkout. With --git-settings"), "{}", err(&o));
+        assert!(err(&o).contains(".git/config, .git/hooks/post-checkout. --git-settings unpacks it too"), "{}", err(&o));
         assert_eq!(git(&["log", "--format=%s"]), "second\nfirst");
         assert_eq!((git(&["status", "--short"]), git(&["checkout", "-q", "other"])), (String::new(), String::new()));
         git(&["checkout", "-q", "main"]);
         git(&["fsck", "--strict"]);
         assert!(!ran.exists() && !repo.join(".git/hooks/post-checkout").exists());
         assert_eq!(fs::read_to_string(repo.join(".git/config")).unwrap(), before);
-        let o = cardboard(&dir, &["take", name, "--git-settings"]);
+        let o = cardboard(&dir, &["unpack", name, "--git-settings"]);
         assert!(o.status.success() && !err(&o).contains("left out"), "{}", err(&o));
         assert!(repo.join(".git/hooks/post-checkout").exists(), "{name}: what was left out is still there to be taken");
         assert_ne!(fs::read_to_string(repo.join(".git/config")).unwrap(), before);
-        assert!(cardboard(&dir, &["drop", name]).status.success());
+        assert!(cardboard(&dir, &["rm", name]).status.success());
     }
 }
 
@@ -421,16 +421,16 @@ fn git_says_the_same_outside_as_in_the_box() {
                     here(&format!("{begin}\n{before}"));
                     let was = here(look);
                     assert!(
-                        cardboard(dir, &["make", &name, "--of", repo.to_str().unwrap(), "--same-path"]).status.success()
+                        cardboard(dir, &["create", &name, "--dir", repo.to_str().unwrap(), "--same-path"]).status.success()
                     );
                     let both = |words: &str| {
-                        let o = cardboard(dir, &["in", &name, "--", "sh", "-c", &format!("{who}{words}")]);
+                        let o = cardboard(dir, &["exec", &name, "--", "sh", "-c", &format!("{who}{words}")]);
                         format!("{}{}", out(&o), err(&o)).trim().to_string()
                     };
                     let did = both(does);
                     let inside = both(look);
                     assert!(!was.is_empty() && inside != was || torn.is_some(), "{does}: did nothing: {did}");
-                    let o = cardboard(dir, &["take", &name]);
+                    let o = cardboard(dir, &["unpack", &name]);
                     match torn {
                         None => {
                             assert!(o.status.success(), "{does}: {}", err(&o));
@@ -441,7 +441,7 @@ fn git_says_the_same_outside_as_in_the_box() {
                             assert_eq!(here(look), was, "{does}: something was written");
                         }
                     }
-                    assert!(cardboard(dir, &["drop", &name]).status.success());
+                    assert!(cardboard(dir, &["rm", &name]).status.success());
                 }
             });
         }
@@ -478,17 +478,17 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                     let (name, repo) = (format!("{kind}-{case}"), dir.join(format!("{kind}-{case}")).join("repo"));
                     fs::create_dir_all(&repo).unwrap();
                     sh(&repo, &format!("git init -q -b main .; {}; {}; git branch old", commit("a"), commit("b")));
-                    let mut words = vec!["make", &name, "--of", repo.to_str().unwrap()];
+                    let mut words = vec!["create", &name, "--dir", repo.to_str().unwrap()];
                     words.extend(&more);
                     assert!(cardboard(dir, &words).status.success());
                     (name, repo)
                 };
                 let inside = |name: &str, words: &str| {
-                    let o = cardboard(dir, &["in", name, "--", "sh", "-c", &format!("{who}{words}")]);
+                    let o = cardboard(dir, &["exec", name, "--", "sh", "-c", &format!("{who}{words}")]);
                     assert!(o.status.success(), "{kind}: {words}: {}", err(&o));
                 };
                 let take = |words: &[&str], why: Option<&str>| {
-                    let o = cardboard(dir, &[&["take"], words].concat());
+                    let o = cardboard(dir, &[&["unpack"], words].concat());
                     match why {
                         None => assert!(o.status.success(), "{kind}: take {words:?}: {}", err(&o)),
                         Some(why) => {
@@ -544,7 +544,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 if kind != "landlock" {
                     let (name, repo) = put_up("from-a-mark");
                     inside(&name, "echo box > new");
-                    assert!(cardboard(dir, &["mark", &name]).status.success());
+                    assert!(cardboard(dir, &["tape", &name]).status.success());
                     inside(&name, &commit("one"));
                     sh(&repo, &format!("{}; cp -a . ../try", commit("own")));
                     take(&[&name, "1"], Some(gone));
@@ -558,7 +558,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 let (name, repo) = put_up("part");
                 sh(&repo, &format!("mkdir part; cd part; git init -q -b main .; {}", commit("p")));
                 let other = format!("{name}-2");
-                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                let mut words = vec!["create", &other, "--dir", repo.to_str().unwrap()];
                 words.extend(&more);
                 assert!(cardboard(dir, &words).status.success());
                 inside(&other, "rm -rf part");
@@ -601,18 +601,18 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 let (name, repo) = put_up("less");
                 sh(&repo, "git init -q part; cd part; git commit -q --allow-empty -m p");
                 let other = format!("{name}-2");
-                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                let mut words = vec!["create", &other, "--dir", repo.to_str().unwrap()];
                 words.extend(&more);
                 assert!(cardboard(dir, &words).status.success());
                 inside(&other, "echo box > new");
-                assert!(cardboard(dir, &["mark", &other]).status.success());
+                assert!(cardboard(dir, &["tape", &other]).status.success());
                 inside(&other, "rm -rf part; git branch -D old");
                 take(&[&other, "1"], None);
                 assert!(!repo.join("part/.git/HEAD").exists() && sh(&repo, "git branch") == "* main", "{kind}");
 
                 let (name, repo) = put_up("tag-from-a-mark");
                 inside(&name, &commit("one"));
-                assert!(cardboard(dir, &["mark", &name]).status.success());
+                assert!(cardboard(dir, &["tape", &name]).status.success());
                 inside(&name, "git tag v1; git branch -D old");
                 take(&[&name, "1"], Some("goes on from a commit that your folder does not have"));
                 take(&[&name], None);
@@ -624,7 +624,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
 
                 let (name, repo) = put_up("said-tag");
                 inside(&name, &commit("one"));
-                assert!(cardboard(dir, &["mark", &name]).status.success());
+                assert!(cardboard(dir, &["tape", &name]).status.success());
                 inside(&name, "git tag -a v1 -m said");
                 take(&[&name, "1"], Some("goes on from a commit that your folder does not have"));
                 take(&[&name, "0", "1"], None);
@@ -632,7 +632,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 assert_eq!(sh(&repo, "git log -1 --format=%s v1"), "one", "{kind}");
                 let (name, repo) = put_up("another-branch");
                 inside(&name, &format!("git checkout -q -b topic; {}; git checkout -q main", commit("one")));
-                assert!(cardboard(dir, &["mark", &name]).status.success());
+                assert!(cardboard(dir, &["tape", &name]).status.success());
                 inside(&name, &format!("git checkout -q topic; {}", commit("two")));
                 take(&[&name, "1"], Some("goes on from a commit that your folder does not have"));
                 take(&[&name], None);
@@ -640,11 +640,11 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 let (name, repo) = put_up("merge-from-a-mark");
                 sh(&repo, "git checkout -q old; echo x > a; git commit -qam x; git checkout -q main");
                 let other = format!("{name}-2");
-                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                let mut words = vec!["create", &other, "--dir", repo.to_str().unwrap()];
                 words.extend(&more);
                 assert!(cardboard(dir, &words).status.success());
                 inside(&other, "echo y > a; git commit -qam y");
-                assert!(cardboard(dir, &["mark", &other]).status.success());
+                assert!(cardboard(dir, &["tape", &other]).status.success());
                 inside(&other, "git merge -q old || true; test -e .git/MERGE_HEAD");
                 take(&[&other, "1"], None);
                 assert!(!repo.join(".git/MERGE_HEAD").exists(), "{kind}: a merge without its index");
@@ -657,13 +657,13 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
 
                 let (name, repo) = put_up("files-alone");
                 inside(&name, &commit("one"));
-                assert!(cardboard(dir, &["mark", &name]).status.success());
+                assert!(cardboard(dir, &["tape", &name]).status.success());
                 inside(&name, "echo x > x; git status > /dev/null; git add x; git branch -D old");
                 take(&[&name, "1"], None);
                 assert_eq!(sh(&repo, "cat x; git status --porcelain; git branch"), "x\n?? x\n* main", "{kind}");
                 let (name, repo) = put_up("files-and-own");
                 inside(&name, &commit("one"));
-                assert!(cardboard(dir, &["mark", &name]).status.success());
+                assert!(cardboard(dir, &["tape", &name]).status.success());
                 inside(&name, "echo x > x; git branch -D old");
                 sh(&repo, &format!("git checkout -q old; {}; git checkout -q main", commit("own")));
                 take(&[&name, "1"], Some(gone));
@@ -672,7 +672,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 let (name, repo) = put_up("merging");
                 sh(&repo, "git checkout -q old; echo x > a; git commit -qam x; git checkout -q main; echo y > a; git commit -qam y");
                 let other = format!("{name}-2");
-                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                let mut words = vec!["create", &other, "--dir", repo.to_str().unwrap()];
                 words.extend(&more);
                 assert!(cardboard(dir, &words).status.success());
                 inside(&other, "git merge -q old || true; test -e .git/MERGE_HEAD");
@@ -697,13 +697,13 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
 
                 let (name, repo) = put_up("back");
                 inside(&name, &commit("one"));
-                assert!(cardboard(dir, &["mark", &name]).status.success());
+                assert!(cardboard(dir, &["tape", &name]).status.success());
                 take(&[&name], None);
                 if kind == "plain" {
                     sh(&repo, &commit("own"));
                     let own = sh(&repo, "git rev-parse HEAD");
                     take(&[&name], Some(gone));
-                    assert!(cardboard(dir, &["back", &name, "1"]).status.success());
+                    assert!(cardboard(dir, &["restore", &name, "1"]).status.success());
                     inside(&name, &commit("three"));
                     take(&[&name], Some(gone));
                     assert_eq!(sh(&repo, "git rev-parse HEAD"), own);
@@ -715,7 +715,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
 
                 let (name, repo) = put_up("marked");
                 inside(&name, "echo box > new");
-                assert!(cardboard(dir, &["mark", &name]).status.success());
+                assert!(cardboard(dir, &["tape", &name]).status.success());
                 inside(&name, &commit("one"));
                 sh(&repo, &commit("own"));
                 if kind != "landlock" {
@@ -738,7 +738,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 let (name, repo) = put_up("tree");
                 sh(&repo, "git worktree add -q ../tree old; cd ../tree; echo staged > staged; git add staged");
                 let other = format!("{name}-2");
-                let mut words = vec!["make", &other, "--of", repo.to_str().unwrap()];
+                let mut words = vec!["create", &other, "--dir", repo.to_str().unwrap()];
                 words.extend(&more);
                 assert!(cardboard(dir, &words).status.success());
                 inside(&other, &format!("{}; git worktree prune; git gc -q --prune=now", commit("one")));
@@ -752,7 +752,7 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 fs::create_dir(&empty).unwrap();
                 sh(&repo, "git branch first HEAD~1; git clone -q --single-branch -b first \"file://$PWD\" ../clone");
                 inside(&name, &commit("one"));
-                assert!(cardboard(dir, &["mark", &name]).status.success());
+                assert!(cardboard(dir, &["tape", &name]).status.success());
                 inside(&name, &commit("two"));
                 take(&[&name, "1"], Some(half));
                 take(&[&name, "--to", empty.to_str().unwrap()], Some(into_empty));
@@ -800,26 +800,26 @@ fn a_repository_fetched_into_the_work_does_not_hold_up_the_rest() {
                    git init -q -b main dep; cd dep; echo d > d; git add .
                    git submodule --quiet add \"file://$PWD/../part\" sub; git commit -qm d",
         );
-        let mut words = vec!["make", kind, "--of", repo.to_str().unwrap(), "--same-path"];
+        let mut words = vec!["create", kind, "--dir", repo.to_str().unwrap(), "--same-path"];
         words.extend(more);
         assert!(cardboard(&dir, &words).status.success());
         let inside = |words: &str| {
-            let o = cardboard(&dir, &["in", kind, "--", "sh", "-c", &format!("{who}{words}")]);
+            let o = cardboard(&dir, &["exec", kind, "--", "sh", "-c", &format!("{who}{words}")]);
             assert!(o.status.success(), "{words}: {}", err(&o));
         };
         inside(
             "git clone -q --recurse-submodules \"file://$PWD/from/dep\" build/dep; echo x > x; git add x; git commit -qm box",
         );
-        let o = cardboard(&dir, &["take", kind]);
+        let o = cardboard(&dir, &["unpack", kind]);
         assert!(o.status.success(), "{kind}: {}", err(&o));
         assert!(err(&o).contains("build/dep/.git build/dep/sub/.git".replace(' ', ", ").as_str()), "{}", err(&o));
         assert_eq!(sh(&repo, "git log --format=%s main | tr '\\n' ' '; cat build/dep/d build/dep/sub/p"), "box first d\np");
         assert!(!repo.join("build/dep/.git").exists() && !repo.join("build/dep/sub/.git").exists());
 
-        assert!(cardboard(&dir, &["take", kind, "--git-settings"]).status.success());
+        assert!(cardboard(&dir, &["unpack", kind, "--git-settings"]).status.success());
         assert_eq!(sh(&repo.join("build/dep"), "git submodule status | cut -c1; git status --porcelain"), "");
         inside("echo y > y; git add y; git commit -qm later");
-        let o = cardboard(&dir, &["take", kind]);
+        let o = cardboard(&dir, &["unpack", kind]);
         assert!(o.status.success(), "{kind}, once it was taken: {}", err(&o));
         assert_eq!(sh(&repo, "git log -1 --format=%s main"), "later");
     }
@@ -839,13 +839,13 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
         };
         fs::create_dir_all(&repo).unwrap();
         sh("echo f > f; echo h > h; echo m > m; ln -s f l; mkdir b; echo a > b/a; git init -q -b main .");
-        let mut words = vec!["make", kind, "--of", repo.to_str().unwrap()];
+        let mut words = vec!["create", kind, "--dir", repo.to_str().unwrap()];
         words.extend(&more);
         assert!(cardboard(&dir, &words).status.success());
         let step = |does: &str| {
-            let o = cardboard(&dir, &["in", kind, "--", "sh", "-c", does]);
+            let o = cardboard(&dir, &["exec", kind, "--", "sh", "-c", does]);
             assert!(o.status.success(), "{kind}: {}", err(&o));
-            let o = cardboard(&dir, &["take", kind]);
+            let o = cardboard(&dir, &["unpack", kind]);
             assert!(o.status.success(), "{kind}: {}", err(&o));
         };
         let holds = "cat f; cat g h k 2> /dev/null; readlink l; test -x m && echo runs; cat .git/HEAD";
@@ -890,8 +890,8 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
             let module =
                 "git init -q --separate-git-dir .git/modules/held held; cd held; echo p > p; git add p; git commit -qm p";
             let does = format!("{who}; mkdir -p .git/modules; {module}; rm .git");
-            assert!(cardboard(&dir, &["in", kind, "--", "sh", "-c", &does]).status.success());
-            assert!(cardboard(&dir, &["take", kind, "--git-settings"]).status.success());
+            assert!(cardboard(&dir, &["exec", kind, "--", "sh", "-c", &does]).status.success());
+            assert!(cardboard(&dir, &["unpack", kind, "--git-settings"]).status.success());
             sh(&format!("{who}; export GIT_DIR=.git/modules/held; git commit -q --allow-empty -m own"));
             step("rm -rf .git/modules/held held");
             assert_eq!(
@@ -916,22 +916,22 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
             assert_eq!(sh("cat f g"), "mine\nmine");
         }
         step("true");
-        assert!(cardboard(&dir, &["drop", kind]).status.success());
+        assert!(cardboard(&dir, &["rm", kind]).status.success());
 
         let back = format!("{kind}-back");
         let plain = dir.join(&back);
         fs::create_dir_all(&plain).unwrap();
         fs::write(plain.join("f"), "f\n").unwrap();
-        let mut words = vec!["make", &back, "--of", plain.to_str().unwrap()];
+        let mut words = vec!["create", &back, "--dir", plain.to_str().unwrap()];
         words.extend(&more);
         let all = [
             &words[..],
-            &["in", &back, "--", "sh", "-c", "echo m > m"],
-            &["mark", &back],
-            &["in", &back, "--", "sh", "-c", "echo n > f; echo g > g"],
-            &["take", &back],
-            &["back", &back, "1"],
-            &["take", &back],
+            &["exec", &back, "--", "sh", "-c", "echo m > m"],
+            &["tape", &back],
+            &["exec", &back, "--", "sh", "-c", "echo n > f; echo g > g"],
+            &["unpack", &back],
+            &["restore", &back, "1"],
+            &["unpack", &back],
         ];
         for words in all {
             let o = cardboard(&dir, words);

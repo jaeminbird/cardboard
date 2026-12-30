@@ -4,34 +4,34 @@ A box is made to be the place an agent itself runs. The agent, the tools it star
 are then all in the box and behind [the gate](gate.md), and none of them runs on your machine outside it.
 
 ```console
-$ cardboard make fix --image node:24 --of ~/code/app --same-path --allow api.example.com
-$ cardboard in fix -- agent "Fix the failing test"
+$ cardboard create fix --image node:24 --dir ~/code/app --same-path --allow api.example.com
+$ cardboard exec fix -- agent "Fix the failing test"
 ```
 
 ## A box with the agent in it
 
 ```console
-$ cardboard make fix --agent claude --of ~/code/app
+$ cardboard create fix --agent claude --dir ~/code/app
 fix: git and ripgrep, from Debian
 fix: Claude Code, from npm
 made: fix
 cardboard in fix -- claude
-$ cardboard in fix -- claude
+$ cardboard exec fix -- claude
 ```
 
-`--agent` puts a box up for an agent that cardboard knows, with the agent in it. One is known so far: `claude`,
+`--agent` creates a box for an agent that cardboard knows, with the agent in it. One is known so far: `claude`,
 which is Claude Code.
 
 - **The image** is the one the agent needs, unless you name another with `--image`.
-- **What the box is entered with** is the hosts the agent talks to and no other, and the room it needs. For
+- **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
   Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
   and the two variables that switch off its updates and what it sends that it does not need to. What you give
-  besides comes on top, and `cardboard with NAME` says or sets all of it afterwards.
+  besides comes on top, and `cardboard config BOX` shows or sets all of it afterwards.
 - **What is installed** is fetched from the hosts it comes from and no other, each thing by a command of its own.
   Nothing of yours is there while that runs: no folder, no variable, no value.
 - **It is installed once.** What was installed is kept as an image, which `cardboard image list` names, and the next
   box for the same agent stands on it and is there at once. `--fresh` installs it anew, for a later version, and
-  the image from before is removed with that if no box stands on it. `cardboard back NAME 0` brings a box back to having the
+  the image from before is removed with that if no box stands on it. `cardboard restore BOX 0` brings a box back to having the
   agent and nothing more.
 - **You sign in yourself,** in the box, the first time you start the agent. What it is given lies in the box's
   home folder, which is the box's own and goes with its marks and forks.
@@ -50,7 +50,7 @@ Another agent is described by a file, and `--agent ./mine.json` takes it:
     {"what": "the agent, from npm", "from": ["registry.npmjs.org"], "as_root": true,
      "run": ["npm", "install", "--global", "example-agent"]}
   ],
-  "then": "cardboard in {name} -- example-agent"
+  "then": "cardboard exec {name} -- example-agent"
 }
 ```
 
@@ -69,19 +69,19 @@ such a file checked in gives everybody who works on it the same box, with one co
 ```
 
 ```console
-$ cardboard make fix --agent ./cardboard.json --of .
+$ cardboard create fix --agent ./cardboard.json --dir .
 ```
 
-The box has what both install and is entered with what both say. The image is the first file's unless the second
+The box has what both install and the options of both. The image is the first file's unless the second
 names one, and so is the line that says how to start the agent. What each installs is kept by itself, so that a
 second project on Claude Code installs its own part alone.
 
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
-of yours: a file that says `--tool`, `--secret` or `--offer`, that opens this machine, by `localhost` or by an address it has, also with `--answer`, or that names an image of yours
-with a box's home folder in it, is refused, and you give those with `cardboard make`. What it goes on from lies beside
+of yours: a file that says `--tool`, `--secret` or `--offer`, that opens this machine, by `localhost` or by an address it has, also with `--policy`, or that names an image of yours
+with a box's home folder in it, is refused, and you give those with `cardboard create`. What it goes on from lies beside
 it or below.
 A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
-installing, and is done. The image of the one before stays until you remove it with `cardboard image drop`.
+installing, and is done. The image of the one before stays until you remove it with `cardboard image rm`.
 
 Taken once on the development machine, with the image there already: 13.3 s from the command to a box with Claude
 Code 2.1.358, git and ripgrep in it, and 0.004 s to a second one.
@@ -92,12 +92,12 @@ An agent is one thing to install. What a project needs besides, its compilers an
 box as root, and made an image that other boxes stand on:
 
 ```console
-$ cardboard make setup --image ubuntu:26.04
-$ cardboard in setup --as-root --allow archive.ubuntu.com --allow security.ubuntu.com -- \
+$ cardboard create setup --image ubuntu:26.04
+$ cardboard exec setup --as-root --allow archive.ubuntu.com --allow security.ubuntu.com -- \
     sh -c 'apt-get update && apt-get install -y gcc make'
 $ cardboard image add with-gcc --from-box setup
-$ cardboard drop setup
-$ cardboard make fix --image with-gcc --of ~/code/app
+$ cardboard rm setup
+$ cardboard create fix --image with-gcc --dir ~/code/app
 ```
 
 - **Nothing is copied.** The image stands on the layers the box had sealed, over the image that box stood on. That
@@ -109,8 +109,8 @@ $ cardboard make fix --image with-gcc --of ~/code/app
   belongs to the system, and `cargo login` on Rust's image keeps its word in one: `image add` names each that holds a file.
 - **What a box may reach is no part of an image.** No host, limit or value goes with it: those are said with each
   box, and a fork of a box has them.
-- **It goes to others through a registry:** `cardboard image push with-gcc ghcr.io/me/with-gcc:1` sends it, and there
-  `cardboard make NAME --image ghcr.io/me/with-gcc:1` stands on it. It goes as one part with all that is in it, so look at
+- **It goes to others through a registry:** `cardboard image ship with-gcc ghcr.io/me/with-gcc:1` sends it, and there
+  `cardboard create BOX --image ghcr.io/me/with-gcc:1` stands on it. It goes as one part with all that is in it, so look at
   what the box left there first. The name and the password that `docker login` keeps are shown to that registry and to no
   other place it names. Docker and Podman take the image too. A home folder that is part of an image stays here.
 - **It goes to another machine as an archive:** `cardboard image save with-gcc --to with-gcc.tar` writes one, and there
@@ -124,10 +124,10 @@ A package manager keeps what it fetched in the home folder, and a new box has a 
 everything again. Show them one cache instead:
 
 ```console
-$ cardboard make fix --image node:24 --of ~/code/app --cache npm --allow registry.npmjs.org
-$ cardboard in fix -- npm ci
-$ cardboard cache add npm --from-box fix          # from now on every box that shows the cache has it
-$ cardboard run --image node:24 --of ~/code/app --cache npm -- npm ci --offline
+$ cardboard create fix --image node:24 --dir ~/code/app --cache npm --allow registry.npmjs.org
+$ cardboard exec fix -- npm ci
+$ cardboard cache add npm --from-box fix  # from now on every box that shows the cache has it
+$ cardboard run --image node:24 --dir ~/code/app --cache npm -- npm ci --offline
 ```
 
 - **`npm`, `pip`, `uv`, `cargo`, `go` and `maven` are known by name:** `~/.npm`, `~/.cache/pip`, `~/.cache/uv`,
@@ -140,36 +140,36 @@ $ cardboard run --image node:24 --of ~/code/app --cache npm -- npm ci --offline
   every package manager holds what it finds in its cache against a checksum, so do not add from a box in which something ran
   that you would not run in the others.
 - **A box that added nothing has the cache as it is when a command starts.** One that did goes on with the cache as it was
-  when it began to, until what it added is put into the cache or the box is dropped.
-- **It is no part of the box's work or history.** A mark does not seal it, `cardboard back` does not change it, an image
+  when it began to, until what it added is put into the cache or the box is removed.
+- **It is no part of the box's work or history.** A mark does not seal it, `cardboard restore` does not change it, an image
   made of the box leaves it out, and a fork begins with what the cache holds. What a box added goes with the box.
 - **What a box deleted of the cache is deleted from it** when the box is added from. Where two boxes have the same file, the
   one that was added last holds. `cardboard cache list` says how large each
-  cache is, and `cardboard cache drop npm` starts anew. A box held by Landlock shows none.
+  cache is, and `cardboard cache rm npm` starts anew. A box held by Landlock shows none.
 
 ## One command, and nothing left
 
 ```console
-$ cardboard run --image python:3.13 --of ~/code/app -- python -m unittest
-$ cardboard run --take --of ~/code/app --seconds 600 --allow registry.npmjs.org -- npm update
+$ cardboard run --image python:3.13 --dir ~/code/app -- python -m unittest
+$ cardboard run --unpack --dir ~/code/app --timeout 600 --allow registry.npmjs.org -- npm update
 written into /home/me/code/app: 2 files, and 0 deleted
 ```
 
-`cardboard run` puts a box up for one command, runs it, ends with its exit code and takes the box apart. It takes
-every option of `cardboard make`, and what the command writes to its output is all that is written there.
+`cardboard run` creates a box for one command, runs it, ends with its exit code and removes the box. It takes
+every option of `cardboard create`, and what the command writes to its output is all that is written there.
 
-- **`--take` is all or nothing.** What the command changed is written into the folder when it ended with 0. When it
+- **`--unpack` is all or nothing.** What the command changed is written into the folder when it ended with 0. When it
   failed, was stopped or went over a limit, the folder is as it was. Every file is laid ready beside the others first
   and then renamed into place, so a disk that is full, a folder that can't be written to, or a folder in the place of
   a file leave yours as it was too, and the work is kept in a box and you are told which. Where nothing was written
   though the command ended with 0, `cardboard` ends with 125. What can still leave it
-  half done is cardboard itself being killed between two renames: the box is there then, and `cardboard take` ends it.
-- **`--seconds N`** ends a command that takes longer: it is told to end, has ten seconds to, and `cardboard` ends
-  with 124. A box can be entered with it too, as with any other limit.
+  half done is cardboard itself being killed between two renames: the box is there then, and `cardboard unpack` ends it.
+- **`--timeout N`** ends a command that takes longer: it is told to end, has ten seconds to, and `cardboard` ends
+  with 124. A box can keep it as an option too, as any other limit.
 
 ## One task, several ways at once
 
-An agent that is given one task twice does it in two ways, and one of them may be wrong. Put a box up, and let it try
+An agent that is given one task twice does it in two ways, and one of them may be wrong. Create a box, and let it try
 as often as you like at the same time:
 
 ```console
@@ -180,53 +180,53 @@ fix-1: stopped after 63.9 s
 fix-4: stopped after 63.9 s
 first: fix-2
 $ cardboard diff fix-2
-$ cardboard take fix-2
+$ cardboard unpack fix-2
 ```
 
 - **Each way is a fork of the box,** `fix-1` to `fix-4`, on the same layers: what was installed in it, its work so far and
   its home folder are in all of them, and nothing is copied. For a box held by Landlock a fork is a whole copy. What
-  the box itself wrote since its last mark is sealed first, as by `cardboard fork`, and it is not changed otherwise.
+  the box itself wrote since its last mark is saved as a mark first, as by `cardboard fork`, and it is not changed otherwise.
 - **`--check` is a line for a shell in the box,** run once the command ended with 0, on the files the command left there,
   but for `/tmp`, which each command of a box finds empty, and with nothing running that it had started. A way
   passed when it ends with 0 too. Without `--check` the command's own exit code says it. The check runs in the box
   because it runs the box's work. So it is only as good as what it runs: a command that may write the tests can make
   them pass. Read what was changed before you take it.
-- **The first that passes ends the race.** The others are told to end, have ten seconds to, and are taken apart with all
+- **The first that passes ends the race.** The others are told to end, have ten seconds to, and are removed with all
   that they did. One in which something runs in that moment, or whose work is being taken, stays and
   is named. A way that somebody stopped, or that went
   over a limit, did not pass, whatever its command ended with. With `--all` each goes on to its end and all are kept, so that you can compare them.
-- **Nothing reaches your folder** until you write `cardboard take` with the way you want.
-- **When none passes, all are kept,** so that you can look at why: `cardboard said fix-1` is what one said, and
-  `cardboard changed fix-1` what it did. `cardboard race` ends with 1 then. It is the same when you stop the race before
+- **Nothing reaches your folder** until you write `cardboard unpack` with the way you want.
+- **When none passes, all are kept,** so that you can look at why: `cardboard logs fix-1` is what one printed, and
+  `cardboard status fix-1` what it changed. `cardboard race` ends with 1 then. It is the same when you stop the race before
   one passed, or with `--all` before each was over. Stopped while the box is still being forked, it leaves nothing.
 - **`CARDBOARD_WAY` is the way's number in its box,** for a command that is to do something else in each: another
   prompt, another model, another seed.
 - **All ways share one sign-in.** Each has a copy of the box's home folder, and with it of the agent's login. An agent
   that finds its login due renews it, and several that do so at once may sign each other out. Before a race in a box
   that has rested for some hours, ask the agent something small in the box itself, such as
-  `cardboard in fix -- claude -p hello`: it renews the login there, and the forks begin with the new one.
-- **Every option of `cardboard in` holds for each way by itself.** Four ways with `--memory 4096` may hold four times that
-  together. In a race with `--ask` each box asks for itself, and `cardboard asked fix-2` lists what the second wants.
+  `cardboard exec fix -- claude -p hello`: it renews the login there, and the forks begin with the new one.
+- **Every option of `cardboard exec` holds for each way by itself.** Four ways with `--memory 4096` may hold four times that
+  together. In a race with `--ask` each box asks for itself, and `cardboard requests fix-2` lists what the second wants.
 
-## What a box is entered with
+## The options a box keeps
 
-A box is put up with any option of `cardboard in`, and is then entered with it by every command: the hosts it may
-reach, its limits, its variables, the values it uses and never holds. `cardboard in NAME -- COMMAND` is then all
+A box is created with any option of `cardboard exec`, and every command in it then runs with it: the hosts it may
+reach, its limits, its variables, the values it uses and never holds. `cardboard exec BOX -- COMMAND` is then all
 that a command takes, whoever gives it: you, a script, or a program that starts boxes.
 
 ```console
-$ cardboard make fix --image node:24 --of ~/code/app --allow api.example.com --memory 4096 --env CI=1
-$ cardboard with fix
-fix is entered with: --allow api.example.com --memory 4096 --env CI=1
-$ cardboard in fix --allow registry.npmjs.org -- npm install     # that host too, for this command
-$ cardboard with fix --allow api.example.com --allow registry.npmjs.org --memory 4096
+$ cardboard create fix --image node:24 --dir ~/code/app --allow api.example.com --memory 4096 --env CI=1
+$ cardboard config fix
+fix runs every command with: --allow api.example.com --memory 4096 --env CI=1
+$ cardboard exec fix --allow registry.npmjs.org -- npm install  # that host too, for this command
+$ cardboard config fix --allow api.example.com --allow registry.npmjs.org --memory 4096
 ```
 
 - **What a command is given besides comes on top.** A list grows by it: hosts, variables, values. Of a limit,
   the command's own holds.
-- **`cardboard with NAME OPTIONS` says it anew,** as a whole, for the commands from then on. It is refused while a
+- **`cardboard config BOX OPTIONS` sets them anew,** as a whole, for the commands from then on. It is refused while a
   command runs in the box.
-- **A fork is entered with what its box is.**
+- **A fork starts with the options of its box.**
 - **A value is kept by its name,** as `--secret NAME@HOST` names it, and read from your shell when a command
   starts. What it holds is written nowhere.
 - **Why.** Without it, what a box may reach is said again with every command, and a command that leaves it out
@@ -236,7 +236,7 @@ $ cardboard with fix --allow api.example.com --allow registry.npmjs.org --memory
 
 ## The folder at its own path
 
-`cardboard make NAME --of DIR --same-path` shows the folder at the path it has on your machine, in place of
+`cardboard create BOX --dir DIR --same-path` shows the folder at the path it has on your machine, in place of
 `/work`, and commands start there.
 
 - **Why.** An editor that starts an agent sends it paths as the editor knows them. An agent writes paths into its
@@ -257,17 +257,17 @@ A box's work lies over your folder as the folder is, with nothing copied. That h
 still. An overlay does not say what a box sees of a file that is changed under it once the box has read it: the
 old file, the new one, or neither. You go on working in the folder while an agent works for an hour in a box.
 
-`cardboard make NAME --of DIR --frozen` puts the box on a copy of the folder as it is at that moment.
+`cardboard create BOX --dir DIR --frozen` puts the box on a copy of the folder as it is at that moment.
 
 - **What you change in the folder afterwards is not seen in the box,** and what the box writes still never
   reaches the folder. `--same-path` shows the copy at the folder's own path all the same.
 - **The copy costs what the file system makes it cost.** Where two files can share what they hold (Btrfs, XFS,
   bcachefs), only names are written. On ext4 it is a whole copy, with the time and the room of one.
 - **It is a layer, as a mark's is.** A fork stands on the same copy, and the copy goes when the last box that
-  stands on it is dropped.
-- **Taking the work out writes into the folder as it is by then.** `cardboard take` writes the files the box
+  stands on it is removed.
+- **Taking the work out writes into the folder as it is by then.** `cardboard unpack` writes the files the box
   changed, and leaves alone what the box did not touch, your later changes among them. Where both of you changed
-  one file, the box's is written. `cardboard diff NAME | git apply -p1` is the way that refuses instead. Commits are
+  one file, the box's is written. `cardboard diff BOX | git apply -p1` is the way that refuses instead. Commits are
   [not written over](#what-it-changed-and-taking-its-work-out).
 
 ## A program that speaks over standard input and output
@@ -289,11 +289,11 @@ a protocol. In a box that is the same command line with a few words in front:
   has no terminal of its own reach cardboard as a signal, and the command is sent the same one. It then has ten seconds to
   write down what it has to and end by itself, which is what a container has under `docker stop`. After that, or
   at a second stop, it is ended.
-- **Such a stop is for one command,** the one whose `cardboard in` it was sent to. Whatever else runs in the box goes on.
+- **Such a stop is for one command,** the one whose `cardboard exec` it was sent to. Whatever else runs in the box goes on.
   `cardboard stop fix` ends all of it, and tells each command first.
 - **A terminal of its own, when there is one.** If cardboard's input and output are both a terminal, the command
   gets a terminal of the box's own. If either is a pipe or a file, it gets them as they are.
-- **A second command joins.** While the agent runs, `cardboard in fix -- COMMAND` runs beside it: the same files,
+- **A second command joins.** While the agent runs, `cardboard exec fix -- COMMAND` runs beside it: the same files,
   the same network, the same limits.
 - **Commands may be sent all at once,** as agents do with calls that don't depend on each other. Each runs to its own end and
   comes back with its own exit code then, whichever was first and whichever ends first. The box is idle again when the last
@@ -319,28 +319,28 @@ a protocol. In a box that is the same command line with a few words in front:
 What a box writes never reaches your folder. It comes out when you take it out.
 
 ```console
-$ cardboard changed fix
+$ cardboard status fix
 added    /usr/bin/rg
 added    /home/me/code/app/tests/test_parse.py
 changed  /home/me/code/app/src/parse.py
 $ cd ~/code/app && cardboard diff fix | git apply -p1  # as a patch, to read first
-$ cardboard take fix                                   # or all of it, written into the folder
-taken out of fix into /home/me/code/app: 2 files written, 0 deleted
+$ cardboard unpack fix                                 # or all of it, written into the folder
+unpacked fix into /home/me/code/app: 2 files written, 0 deleted
 ```
 
-- **`cardboard changed NAME [FROM [TO]]`** lists the files the box added, changed and deleted, by the paths the box
-  knows, its system's first. Without a mark it is everything since the box was put up, with what it has written
-  since its last mark. `FROM` and `TO` are marks: `cardboard changed fix 2` is what came after mark 2, and
-  `cardboard changed fix 1 2` what lies between the two. It can be asked while a command runs.
-- **`cardboard diff NAME [FROM [TO]]`** writes the same for the box's work as a patch, with paths as a patch for
+- **`cardboard status BOX [FROM [TO]]`** lists the files the box added, changed and deleted, by the paths the box
+  knows, its system's first. Without a mark it is everything since the box was created, with what it has written
+  since its last mark. `FROM` and `TO` are marks: `cardboard status fix 2` is what came after mark 2, and
+  `cardboard status fix 1 2` what lies between the two. It can be asked while a command runs.
+- **`cardboard diff BOX [FROM [TO]]`** writes the same for the box's work as a patch, with paths as a patch for
   your folder has them, in the form git writes them: with files that hold nothing, with links, and with whether a file
   may be run as a program. `git apply` takes it, and `git apply --3way` where your folder has moved on and git knows of it. `patch -p1` takes
   most of it, and says what it does not. Where your folder lies in a repository and is not its top, git would pass
   over such a patch without a word, so there it is the lines that differ and nothing else, for `git apply -p1`, and links, files that hold
   nothing and who may run a file are said on standard error. It needs the program `diff`, and a box in which
   no command is running.
-- **`cardboard take NAME [FROM [TO]] [--to DIR]`** writes the box's work into its folder, or into `DIR`: every
-  file `changed` lists of the work is written there as the box has it or deleted there, with its mode, and a link
+- **`cardboard unpack BOX [FROM [TO]] [--to DIR]`** writes the box's work into its folder, or into `DIR`: every
+  file `status` lists of the work is written there as the box has it or deleted there, with its mode, and a link
   as the link it is. A file or a folder that the box closed to reading is not left out: nothing is written, and the
   command that opens it is said. Of a mark that is so in every fork that shares it. It carries what a patch does not. Nothing is written through a link in the folder, and where
   the box has a file and the folder still has a folder with files in it, nothing is thrown away and it says so.
@@ -360,31 +360,31 @@ taken out of fix into /home/me/code/app: 2 files written, 0 deleted
   taken, as with submodules of its own, its files are taken and its `.git` is left out and named.
 - **What you committed meanwhile is not written over.** Where you committed, stashed or moved a branch in the folder and
   the box did not know of it, a take that would move that branch writes nothing and says so. The box knows of a commit
-  when it is in the box's own reflog, so without reflogs it refuses more often. After `cardboard back` it knows what it
+  when it is in the box's own reflog, so without reflogs it refuses more often. After `cardboard restore` it knows what it
   knew at that mark, so that work which you took from it after the mark counts as yours. To have both, bring the box's work over
-  with `cardboard diff NAME | git apply --3way`. What you staged since stays where the box itself committed nothing, and
+  with `cardboard diff BOX | git apply --3way`. What you staged since stays where the box itself committed nothing, and
   then what the box staged is not taken; where it did commit, the box's index is written, and your files stay.
 - **Commits and worktrees are never deleted.** When the box ran `git gc` or `git worktree prune`, your folder keeps what
   it had, and git clears it at its next `gc`. A repository in a folder below the top goes when the box deleted it,
   unless you went on with it meanwhile: then nothing is written.
-- **`cardboard take NAME --git-settings` takes all of it as it is,** and moves your branches to where the box has them. It
+- **`cardboard unpack BOX --git-settings` takes all of it as it is,** and moves your branches to where the box has them. It
   still deletes no commits and no worktree, and leaves what you staged where the box committed nothing.
-  Look at it first: `cardboard changed NAME` lists it.
+  Look at it first: `cardboard status BOX` lists it.
 - **What a patch does not carry is said on standard error:** a file that is not text, a folder that holds nothing, and
-  what git keeps in `.git`: `take` brings a commit that was made in the box. Nothing a link leads to is ever read. What the box's system gained is no part of a
-  patch for your folder; `changed` names it.
+  what git keeps in `.git`: `unpack` brings a commit that was made in the box. Nothing a link leads to is ever read. What the box's system gained is no part of a
+  patch for your folder; `status` names it.
 - **A file that was written again with what it held is no change,** and a file whose mode changed is one.
-- **From one mark to another only where the one leads up to the other.** After `cardboard back`, what was sealed
-  on the way lies on another branch, and `changed` says so.
+- **From one mark to another only where the one leads up to the other.** After `cardboard restore`, what was sealed
+  on the way lies on another branch, and `status` says so.
 - **A folder of the work is named for itself where no file names it:** an empty folder that the box made, and a
   folder that it removed, each with a `/` at its end. Of folders that were removed one inside the other, the
-  highest is named. `take` makes the one and removes the other. A folder goes once the files that `changed`
+  highest is named. `unpack` makes the one and removes the other. A folder goes once the files that `status`
   lists under it are deleted, from the deepest folder up and only while each is empty, and stays where it holds
   a file that is not on that list. With a box on a frozen copy, or with `--to` another folder, that is every file
   the box never had. A box that stands on the folder itself sees the folder as it is now: a file that you put
   into a folder the box had removed is hidden from the box with the rest, is listed as deleted, and is deleted
-  by `take`. `cardboard changed` says so beforehand. A patch carries neither kind of folder, and says so. A
-  folder that only lost its files is still there, in the box and after `take`. Of a box's system, folders are
+  by `unpack`. `cardboard status` says so beforehand. A patch carries neither kind of folder, and says so. A
+  folder that only lost its files is still there, in the box and after `unpack`. Of a box's system, folders are
   not named.
 
 ## A command that goes on
@@ -395,46 +395,46 @@ A server, a build that takes an hour, or nothing but a box that stands for the c
 ```console
 $ cardboard start fix --allow registry.npmjs.org -- npm run dev
 started: fix
-$ cardboard said fix --last 2
+$ cardboard logs fix --last 2
 > dev
 ready on http://localhost:3000
-$ cardboard in fix -- npm test
+$ cardboard exec fix -- npm test
 $ cardboard stop fix
 stopped: fix
 it ended with exit code 143
 ```
 
-- **It is `cardboard in`, not waited for.** The options are the same, and so is everything else: who the command
+- **It is `cardboard exec`, not waited for.** The options are the same, and so is everything else: who the command
   is, its limits, what it may reach, its line in the record. It reads nothing, and it goes on when the terminal it
   was started from is closed.
 - **`start` comes back when the box runs the command.** What could not be started, or was over at once, is said
   right there, with its exit code.
-- **What it ended with is known afterwards.** `cardboard said NAME` says it on standard error once the command is over, and
+- **What it ended with is known afterwards.** `cardboard logs BOX` says it on standard error once the command is over, and
   `cardboard stop` when it is what ended it. 143 is a command that ended because it was told to.
 - **What it says is kept** in a file of the box, standard output and standard error as they came, and
-  `cardboard said NAME` prints it, or with `--last N` its last lines, and with `--follow` goes on printing what
+  `cardboard logs BOX` prints it, or with `--last N` its last lines, and with `--follow` goes on printing what
   comes until the box's command is over, or with a name until the one of that name is. It is kept until the next `start` in that
-  box, or until the box is dropped. It counts as what the box holds on disk: with `--disk`, a command that says
+  box, or until the box is removed. It counts as what the box holds on disk: with `--disk`, a command that says
   more than the box may hold is ended, as one that writes more is. Without `--disk` nothing bounds it but the
   disk, as nothing bounds what the box writes.
-- **Several at once have names.** `cardboard start fix --called db -- postgres -D data` and then
-  `cardboard start fix --called web -- npm run dev` run beside each other in one box, on one `localhost`, and so does
-  whatever `cardboard in fix` runs. `cardboard said fix db` and `cardboard stop fix db` are about that one. To stop
+- **Several at once have names.** `cardboard start fix --name db -- postgres -D data` and then
+  `cardboard start fix --name web -- npm run dev` run beside each other in one box, on one `localhost`, and so does
+  whatever `cardboard exec fix` runs. `cardboard logs fix db` and `cardboard stop fix db` are about that one. To stop
   one ends what it had started too, all of it told and given ten seconds, but for what made itself a session of its own. In a
   box held by Landlock the command alone is told, and what it had started ends with it.
-  When the command that was started first has ended, and no `cardboard in` runs any more, the others end too. So start the
-  one that is to last first, or `sleep infinity`. `cardboard stop fix` ends it and all the others, and `cardboard stop fix NAME` is refused
+  When the command that was started first has ended, and no `cardboard exec` runs any more, the others end too. So start the
+  one that is to last first, or `sleep infinity`. `cardboard stop fix` ends it and all the others, and `cardboard stop fix WORD` is refused
   for it. Who the commands are, the limits and the network are the first one's. `cardboard list --json` has the names of
   those that run, as `called`.
 - **Commands join it** as they join any running box, and a box that runs something already is not started in without
-  `--called`.
-  `cardboard start NAME -- sleep infinity` keeps a box standing, and every `cardboard in` after it joins, with no
-  sandbox to put up: [`measured.md`](measured.md) has what twenty commands in a box that stands took.
-- **`cardboard stop NAME` ends it,** and any command of a box, however it was started: the command is told to
+  `--name`.
+  `cardboard start BOX -- sleep infinity` keeps a box running, and every `cardboard exec` after it joins, with no
+  sandbox to set up: [`measured.md`](measured.md) has what twenty commands in a box that stands took.
+- **`cardboard stop BOX` ends it,** and any command of a box, however it was started: the command is told to
   end and has ten seconds, as with a stop from a terminal. The box, and what it wrote, stay. A box that runs
-  nothing is not an error. `cardboard drop NAME --stop` does this and takes the box apart, which is otherwise refused
+  nothing is not an error. `cardboard rm BOX --stop` does this and removes the box, which is otherwise refused
   while a command runs in it.
-- **No program of cardboard's is left behind to watch.** What goes on is the one `cardboard in` of that box, and
+- **No program of cardboard's is left behind to watch.** What goes on is the one `cardboard exec` of that box, and
   it ends with its command.
 
 ## A port of the box, from this machine
@@ -459,36 +459,36 @@ fix: port 3000 of the box is at 127.0.0.1:41873 until its command ends
 ## A database for the agent, in a box of its own
 
 ```console
-$ cardboard make db --image postgres:18
-$ cardboard start db --env POSTGRES_PASSWORD=secret     # the image's own command; the data is the box's
-$ cardboard port db 5432 --at 5432 --stay               # at 127.0.0.1 of this machine, and nowhere else
-$ cardboard in fix --allow 127.0.0.1:5432 -- npm test   # the agent, or its tests, find it at 127.0.0.1:5432
+$ cardboard create db --image postgres:18
+$ cardboard start db --env POSTGRES_PASSWORD=secret      # the image's own command; the data is the box's
+$ cardboard port db 5432 --at 5432 --stay                # at 127.0.0.1 of this machine, and nowhere else
+$ cardboard exec fix --allow 127.0.0.1:5432 -- npm test  # the agent, or its tests, find it at 127.0.0.1:5432
 ```
 
 - **The agent's box reaches that one port of this machine** and nothing else of it. In both boxes the database is at
   `127.0.0.1:5432`.
-- **It is there once `cardboard in db -- pg_isready -h 127.0.0.1` ends with 0.** After a `stop` and a `start`,
+- **It is there once `cardboard exec db -- pg_isready -h 127.0.0.1` ends with 0.** After a `stop` and a `start`,
   `cardboard port` is said again, since a port lasts as long as the command it leads to.
 - **The data is kept with the box** through `stop` and `start`, and can be marked and forked like any work: stop the
-  database once it holds what a test needs, `cardboard mark db ready`, and `cardboard fork db db-2` is a second one that
-  copied nothing. `cardboard back db 1` has the data as it was.
-- **So do most images that serve something:** `cardboard make web --image nginx`, then `cardboard start web`. What is started
+  database once it holds what a test needs, `cardboard tape db ready`, and `cardboard fork db db-2` is a second one that
+  copied nothing. `cardboard restore db 1` has the data as it was.
+- **So do most images that serve something:** `cardboard create web --image nginx`, then `cardboard start web`. What is started
   is the image's own command, as you, and [`boundary.md`](boundary.md#root-in-a-box) says what it may do.
 
 ## What it needs and was not given
 
-Enter the box with `--ask`, and the agent can ask for a host while it works,
+Give the box `--ask`, and the agent can ask for a host while it works,
 `cardboard ask host HOST --why WORDS`, for one kind of request to a host and nothing else of it,
 `cardboard ask request 'POST HOST/PATH'`, for more memory or more processes than the box was given, and for the
 use of a value you offered with `--offer NAME@HOST`, which is then put in for that host and no other. The
 refusal it gets for a host that is not on its list names the command to ask with, so an agent that reads what
-its tools print finds it by itself. You answer with `cardboard answer`.
+its tools print finds it by itself. You answer with `cardboard approve` or `deny`.
 See [`gate.md`](gate.md#asking-from-inside).
 
 ## What it did
 
 Everything above is written down as it happens, outside the box: each command with how it ended, the hosts it
-asked for, the values that were put in, and each mark with the files it sealed. `cardboard log NAME` reads it.
+asked for, the values that were put in, and each mark with the files it sealed. `cardboard audit BOX` reads it.
 See [`record.md`](record.md).
 
 ## For a program that starts boxes
@@ -498,25 +498,25 @@ line, with what has nothing in it left out:
 
 | Command | One line for each |
 |---|---|
-| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `frozen`, `boundary`, `enters` (what it is entered with), `caches`, `at` (the mark its tops lie over), `marks`, `running` while a command runs in it, and `called`, the names of the started ones that have one |
-| `cardboard history NAME --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
-| `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
-| `cardboard usage [NAME...] --json` | box that runs a command: `name`, `memory_mb` and `processes` with `of_memory_mb` and `of_processes`, what it may have, `cpu_seconds` since its command began, and `disk_mb`, what it holds that no mark has sealed, which for a box held by Landlock is its whole copy. Memory is without what the kernel keeps of files. [Without a cgroup](boundary.md#where-no-cgroup-is-to-be-had) `cpu_seconds` leaves out commands that joined and are over |
+| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `frozen`, `boundary`, `enters` (the options it keeps), `caches`, `at` (the mark its tops lie over), `marks`, `running` while a command runs in it, and `called`, the names of the started ones that have one |
+| `cardboard history BOX --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
+| `cardboard status BOX [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
+| `cardboard usage [BOX...] --json` | box that runs a command: `name`, `memory_mb` and `processes` with `of_memory_mb` and `of_processes`, what it may have, `cpu_seconds` since its command began, and `disk_mb`, what it holds that no mark has saved, which for a box held by Landlock is its whole copy. Memory is without what the kernel keeps of files. [Without a cgroup](boundary.md#where-no-cgroup-is-to-be-had) `cpu_seconds` leaves out commands that joined and are over |
 | `cardboard cache list --json` | cache: `name`, `when` it was last added to, and `mb` |
-| `cardboard disk --json` | box, image and cache: `box`, `image` or `cache` with its name, `own_mb`, what goes with it when it is dropped, `shared_mb`, what others are made of too, and `closed` where a folder in it can't be read. The last line has `all_mb` and the folder they are `in` |
-| `cardboard log NAME --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is dropped or nobody reads any more |
-| `cardboard asked NAME --json [--wait SECONDS \| --follow]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one; with `--follow`, each once as it comes, until the box's command ends |
+| `cardboard disk --json` | box, image and cache: `box`, `image` or `cache` with its name, `own_mb`, what goes with it when it is removed, `shared_mb`, what others are made of too, and `closed` where a folder in it can't be read. The last line has `all_mb` and the folder they are `in` |
+| `cardboard audit BOX --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is removed or nobody reads any more |
+| `cardboard requests BOX --json [--wait SECONDS \| --follow]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one; with `--follow`, each once as it comes, until the box's command ends |
 | `cardboard image list --json` | image: `name`, `made`, `from`, `checksum`, `signed_by`, the checksum of the key it was held against, `over`, the image it stands on, and `home` where a box's home folder is in it |
-| `cardboard machine --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `boxes` and `by_landlock`, each true or false |
+| `cardboard doctor --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `boxes` and `by_landlock`, each true or false |
 
-A command in a box is `cardboard in`: its output is the command's, its exit code the command's, and what else there
+A command in a box is `cardboard exec`: its output is the command's, its exit code the command's, and what else there
 is to know of it is in the record under the command's `id`. What a command lists is no interface to build on
 without `--json`: the words may change.
 
 ## As tools, for an agent that speaks the Model Context Protocol
 
 `cardboard mcp` serves most of these commands as tools, over standard input and output. Images and caches are
-added, sent and removed from a shell, and so are `with` and `disk` used. An editor or a harness is told
+added, sent and removed from a shell, and so are `config` and `disk` used. An editor or a harness is told
 of it as of any such server, and its agent then works in boxes of its own making:
 
 ```json
@@ -525,32 +525,32 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_make` | `cardboard make`: `name`, `image`, `signed_by`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, `caches`, and `with` for what the box is entered with by every command |
+| `box_create` | `cardboard create`: `name`, `image`, `signed_by`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, `caches`, and `options` for those that every command in the box runs with |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
-| `box_start`, `box_said`, `box_stop` | each with `called` for one of several; `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
-| `box_once` | `cardboard run`: `command`, `image`, `signed_by`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
-| `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
-| `box_race` | `cardboard race`: `name`, `ways`, `check`, `all`, and all that `box_run` takes but `input`. `seconds` is for the command and for the check, each |
-| `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_drop`, with `stop` to end what they run first |
-| `box_list`, `box_usage`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking, `box_log` takes `last`, and `box_changed` takes `from` and `to` |
-| `box_diff`, `box_take` | the box's work as a patch, and written into its folder, or `into` another: both take `from` and `to` |
-| `box_answer` | `cardboard answer`: `name`, `asking`, `yes`, `always` |
+| `box_start`, `box_logs`, `box_stop` | each with `command_name` for one of several; `cardboard start` with what `box_exec` takes but `input` and `timeout`; `cardboard logs` with `last`, 200 lines unless given; `cardboard stop` |
+| `box_run` | `cardboard run`: `command`, `image`, `signed_by`, `folder`, `same_path`, `unpack`, and all that `box_exec` takes but `name` |
+| `box_exec` | `cardboard exec`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `policy`, `ask`, `env`, `memory_mb`, `processes`, `timeout`, which is in seconds |
+| `box_race` | `cardboard race`: `name`, `ways`, `check`, `all`, and all that `box_exec` takes but `input`. `timeout` is for the command and for the check, each |
+| `box_tape`, `box_fork`, `box_restore`, `box_prune`, `box_rm` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_rm`, with `stop` to end what they run first |
+| `box_list`, `box_usage`, `box_history`, `box_status`, `box_audit`, `box_requests`, `image_list`, `doctor` | what those commands print with `--json`. `box_requests` takes `wait`, the seconds to wait for an asking, `box_audit` takes `last`, and `box_status` takes `from` and `to` |
+| `box_diff`, `box_unpack` | the box's work as a patch, and written into its folder, or `into` another: both take `from` and `to` |
+| `box_approve`, `box_deny` | `cardboard approve` and `deny`: `name`, `request`, the number that `box_requests` gives, and for a yes `always` |
 
 - **A tool is the command.** Each call starts cardboard again with the words you would type, so a tool does what
   the command does and nothing more, and the record of a box has it as it has any command.
-- **`box_once` is for one command and `box_run` for several.** The first puts a box up, runs the command and takes the
-  box apart, with `take` for all that it changed or none. The second goes on in a box from `box_make`.
+- **`box_run` is for one command and `box_exec` for several.** The first creates a box, runs the command and removes the
+  box, with `unpack` for all that it changed or none. The second goes on in a box from `box_create`.
 - **Both give what the command wrote and how it ended:** as text, and as `code`, `out`, `err` and
   `stopped_for_time`. A command that ends with another code than 0 is no error of the tool. No more than the last
-  100 kB of each output is handed back. After `seconds`, 600 unless given, the command is stopped as a stop
+  100 kB of each output is handed back. After `timeout` seconds, 600 unless given, the command is stopped as a stop
   stops it.
 - **A command that is to go on is started with `box_start`,** which comes back at once: a server, or what takes
-  longer than a call should. `box_said` reads what it has said so far, `box_run` runs commands beside it,
+  longer than a call should. `box_logs` reads what it has printed so far, `box_exec` runs commands beside it,
   `box_port` says where a port of it is reached from this machine, and `box_stop` ends it.
 - **A tool that could not do what it was asked says so as its result,** in the words the command says it in. Only
   a tool that is not there is an error of the protocol.
 - **Calls run beside each other,** so a command in a box that asks for a host waits while another call,
-  `box_answer`, gives the answer. A call that the client takes back is stopped and gets no answer.
+  `box_approve` or `box_deny`, gives the answer. A call that the client takes back is stopped and gets no answer.
 - **Values stay where they are.** `secrets` names variables of the server's own surroundings. No value is ever a
   tool's argument or in its result.
 - **Both eras of the protocol are spoken.** The revision of 2026-07-28 has no handshake: a request names its

@@ -9,29 +9,29 @@ way, what is built of it and what comes next.
 src/main.rs        the `cardboard` command: where it begins, and the exit code for each kind of error
 src/command/mod.rs       which command is which, and what they share: lines said to a person or to a program
 src/command/usage.rs     the usage text, and how each command is written, which is read from that text
-src/command/entering.rs  the options a box is entered with, `in` and `with`
-src/command/making.rs    `make` and `run`: a box put up, with an agent in it where one is named
+src/command/entering.rs  the options a command in a box takes: `open`, `exec` and `config`
+src/command/making.rs    `create` and `run`: a new box, with an agent in it where one is named
 src/command/images.rs    `image` and `cache`
-src/command/started.rs   `start`, `said`, `stop` and `port`
-src/command/marks.rs     `mark`, `fork`, `back`, `forget` and `history`
+src/command/started.rs   `start`, `logs`, `stop` and `port`
+src/command/marks.rs     `tape`, `fork`, `restore`, `prune` and `history`
 src/command/race.rs      `race`
-src/command/work.rs      `changed`, `diff` and `take`
-src/command/asked.rs     `asked` and `answer`
-src/command/log.rs       `log`
-src/command/lists.rs     `list`, `usage`, `disk` and `drop`
-src/command/machine.rs   `machine`
+src/command/work.rs      `status`, `diff` and `unpack`
+src/command/requests.rs  `requests`, `approve` and `deny`
+src/command/audit.rs     `audit`
+src/command/lists.rs     `list`, `usage`, `disk` and `rm`
+src/command/doctor.rs    `doctor`
 src/command/completions.rs  `completions`: what a shell offers at the Tab key
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
 src/boxes/mod.rs       a box as it is written down and found: what it stands on, its marks, its lock, list, drop
-src/boxes/making.rs    putting a box up: on an image, on a folder or a copy of one, with an agent in it
+src/boxes/making.rs    creating a box: on an image, on a folder or a copy of one, with an agent in it
 src/boxes/running.rs   a command in a box: what it is given, starting, joining, stopping, what it said
-src/boxes/marks.rs     mark, fork, back, history: a layer sealed by a rename, or a whole copy under Landlock
+src/boxes/marks.rs     tape, fork, restore, prune, history: a layer sealed by a rename, or a whole copy under Landlock
 src/boxes/race.rs      one command tried several ways at once, each in a fork, and the first that passes kept
 src/boxes/stands.rs    the layers a box stands on: how many one mount takes, and a mark stopped midway
 src/boxes/changes.rs   what a box changed between any two of its moments
 src/boxes/caches.rs    caches of packages that boxes read together, and what one box added kept for all
 src/boxes/uses.rs      what the boxes use: memory, processes and time while they run, and the disk
-src/boxes/asked.rs     what a box asks for and how it is answered, from this side of the desk
+src/boxes/requests.rs  what a box asks for and how it is answered, from this side of the desk
 src/together.rs    several layers written out as the one layer that reads the same, for a box with many marks
 src/changed.rs     what a box changed: layers read as an overlay reads them, the files that differ, a patch,
                    and the same written into a folder
@@ -49,6 +49,7 @@ src/kept.rs        the cache folder, for what can be made again
 src/agents.rs      what it takes to put a known agent into a box, as a file describes it; `src/agents/` holds
                    the file for each agent this program knows
 src/count.rs       a number with its noun, in the singular when there is one
+src/renamed.rs     what commands and options were called up to 0.1.1, which still work
 src/near.rs        the name that was meant, where one is near to what was written
 src/sandbox/mod.rs     one sandbox: what it is given (`Place`, `System`, `Means`), how it is started and what it
                        says when it is over (`Stayed`)
@@ -99,7 +100,7 @@ cargo test --locked
 
 The tests start real sandboxes. They need bubblewrap 0.11 or later, pasta, python3, curl, tar, diff, git,
 `systemd-run --user` and Rust's musl target (`rustup target add x86_64-unknown-linux-musl`), with which they build
-the static program that runs in a box. `cardboard machine` says whether a machine has what they need. Run them in
+the static program that runs in a box. `cardboard doctor` says whether a machine has what they need. Run them in
 a tree that is a git repository: the tests' folders lie under `target/`.
 
 The lint needs Linux too: one dependency, ring, has C code.

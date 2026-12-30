@@ -1,22 +1,22 @@
 //! A box: a system of its own at `/`, from an image, and a folder of yours at `/work`, each with a top that takes
 //! what the box's commands write and belongs to the box alone.
 
-mod asked;
 mod caches;
 mod changes;
 mod making;
 mod marks;
 mod race;
+mod requests;
 mod running;
 mod stands;
 mod uses;
 
-pub use self::asked::*;
 pub use self::caches::*;
 pub use self::changes::*;
 pub use self::making::*;
 pub use self::marks::*;
 pub use self::race::*;
+pub use self::requests::*;
 pub use self::running::*;
 pub(crate) use self::stands::clear_layers;
 use self::stands::*;
@@ -43,13 +43,13 @@ const AGREED: &str = "agreed";
 /// What is said of a box that is held by Landlock when it is asked for what such a box does not have yet.
 fn not_alone(name: &str, what: &str) -> String {
     format!(
-        "{name} is held by Landlock, and such a box has {what}. What it wrote is in its copy of the folder: `cardboard changed`, `diff` and `take` read it"
+        "{name} is held by Landlock, and such a box has {what}. What it wrote is in its copy of the folder: `cardboard status`, `diff` and `unpack` read it"
     )
 }
 
 /// What takes a network of the box's own, a gate, or a system of its own, none of which a box that is held by
 /// Landlock has yet.
-const NOT_ALONE: [&str; 8] = ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask", "--answer"];
+const NOT_ALONE: [&str; 8] = ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask", "--policy"];
 
 /// Refuses options that a box held by Landlock can't be entered with, where a box is to keep them.
 fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {
@@ -62,14 +62,14 @@ fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {
     }
 }
 
-/// `cardboard with NAME`: the options a box is entered with by every command.
+/// `cardboard config BOX`: the options a box is entered with by every command.
 pub fn enters(name: &str) -> Result<Vec<String>, String> {
     Ok(found(name)?.made.enters)
 }
 
-/// `cardboard with NAME OPTIONS`: sets what a box is entered with from here on.
-pub fn enter_with(name: &str, enters: &[String]) -> Result<(), String> {
-    let (found, _held) = idle(name, "say what it is entered with")?;
+/// `cardboard config BOX OPTIONS`: sets what a box is entered with from here on.
+pub fn configure(name: &str, enters: &[String]) -> Result<(), String> {
+    let (found, _held) = idle(name, "set its options")?;
     if found.made.alone() {
         not_for_a_box_alone(name, enters)?;
     }
@@ -90,15 +90,15 @@ pub struct Made {
     /// Where that folder is shown in the box, when it is not `/work`: the path it has on this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<PathBuf>,
-    /// The layer that holds that folder as it was when the box was put up, for a box that stands on such a copy and
+    /// The layer that holds that folder as it was when the box was created, for a box that stands on such a copy and
     /// not on the folder itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frozen: Option<String>,
     /// What holds the box, when it is not namespaces: `landlock`, for a machine that forbids them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
-    /// The options of `cardboard in` that the box is entered with by every command, as they were given.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// The options of `cardboard exec` that the box is entered with by every command, as they were given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::renamed::kept")]
     pub enters: Vec<String>,
     /// The caches it shows in its home folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -239,14 +239,14 @@ pub fn found(name: &str) -> Result<Found, String> {
         let there = there.iter().map(String::as_str).filter(|one| passing(one).is_none());
         return Err(match crate::near::of(name, there) {
             Some(near) => format!("no box called {name}; did you mean `{near}`? `cardboard list` shows them all"),
-            None => format!("no box called {name}; `cardboard list` shows them, `cardboard make` puts one up"),
+            None => format!("no box called {name}; `cardboard list` shows them, `cardboard create` makes one"),
         });
     };
     let made = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", dir.join("box.json").display()))?;
     Ok(Found { name: name.to_string(), dir, made })
 }
 
-/// A name that a box is being put up under, held by whoever does that until the box is there.
+/// A name that a box is being created under, held by whoever does that until the box is there.
 struct Claimed {
     at: PathBuf,
     _held: fs::File,
@@ -265,9 +265,9 @@ fn claimed(name: &str) -> Result<Claimed, String> {
     let held = store::held(&at)?;
     let claimed = held.map(|held| Claimed { at, _held: held });
     if dir.join("box.json").exists() {
-        return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
+        return Err(format!("there is a box called {name} already; `cardboard rm {name}` removes it"));
     }
-    claimed.ok_or_else(|| format!("a box called {name} is being put up at this moment by another command"))
+    claimed.ok_or_else(|| format!("a box called {name} is being created at this moment by another command"))
 }
 
 /// Takes the values of variables out of what a box is entered with, and leaves their names.
@@ -340,7 +340,7 @@ pub fn record(name: &str) -> Result<PathBuf, String> {
     Ok(record::file(&found(name)?.dir))
 }
 
-/// The number of the process a box was put up for that is gone with it, by its name: `run-` for one command and
+/// The number of the process a box was created for that is gone with it, by its name: `run-` for one command and
 /// `installing-` for an agent's image, then when, in thousandths of a second, then the number.
 pub fn passing(name: &str) -> Option<u32> {
     let rest = name.strip_prefix("run-").or(name.strip_prefix("installing-"))?;
@@ -358,12 +358,12 @@ fn written_ago(at: &Path) -> std::time::Duration {
 pub fn stays(name: &str) -> Result<(), String> {
     match passing(name) {
         None => Ok(()),
-        Some(_) => Err(format!("`{name}` is how a box is called that is put up for one command: give it another name")),
+        Some(_) => Err(format!("`{name}` is the name of a box that is created for one command: give it another name")),
     }
 }
 
-/// Takes apart the boxes that were put up for a process which is gone, and after an hour also those it did not finish
-/// making or taking apart. A process in another container that shares this store looks as if it were gone: its box is
+/// Removes the boxes that were created for a process which is gone, and after an hour also those it did not finish
+/// creating or removing. A process in another container that shares this store looks as if it were gone: its box is
 /// held while its command runs, and has a second before that.
 pub fn clear_passing() {
     let Ok(home) = store::home() else { return };
@@ -388,7 +388,7 @@ pub fn clear_passing() {
             continue;
         }
         if whole {
-            let _ = drop(&[name], None);
+            let _ = remove(&[name], None);
         } else if fs::File::open(dir.join("lock")).map_or(true, |lock| taken(&lock)) {
             store::remove(&dir);
         }
@@ -422,10 +422,10 @@ pub fn all() -> Result<Vec<Found>, String> {
 
 /// Copies the record of each box into a folder, as a file by the box's name: all of them or none, and over no file.
 fn records(boxes: &[(PathBuf, fs::File)], into: &Path) -> Result<(), String> {
-    let during = |e: std::io::Error| format!("{}: {e}, so nothing was taken apart", into.display());
+    let during = |e: std::io::Error| format!("{}: {e}, so nothing was removed", into.display());
     let real = fs::canonicalize(into).map_err(during)?;
     if boxes.iter().any(|(dir, _)| fs::canonicalize(dir).is_ok_and(|dir| real.starts_with(dir))) {
-        return Err(format!("{} goes with the box, so nothing was taken apart: name another folder", into.display()));
+        return Err(format!("{} goes with the box, so nothing was removed: name another folder", into.display()));
     }
     let mut written: Vec<PathBuf> = vec![];
     let done = boxes.iter().try_for_each(|(dir, _)| {
@@ -436,7 +436,7 @@ fn records(boxes: &[(PathBuf, fs::File)], into: &Path) -> Result<(), String> {
         let mut to = into.join(dir.file_name().unwrap_or_default()).into_os_string();
         to.push(".jsonl");
         let to = PathBuf::from(to);
-        let during = |e: std::io::Error| format!("{}: {e}, so nothing was taken apart", to.display());
+        let during = |e: std::io::Error| format!("{}: {e}, so nothing was removed", to.display());
         let mut new = fs::OpenOptions::new().write(true).create_new(true).open(&to).map_err(during)?;
         written.push(to.clone());
         let text = record::text(&record::file(dir)).map_err(during)?;
@@ -450,15 +450,15 @@ fn records(boxes: &[(PathBuf, fs::File)], into: &Path) -> Result<(), String> {
 }
 
 /// Takes boxes apart: all of them or none, with a copy of their records laid into a folder first where one is named.
-pub fn drop(names: &[String], keep: Option<&Path>) -> Result<(), String> {
+pub fn remove(names: &[String], keep: Option<&Path>) -> Result<(), String> {
     let mut held = vec![];
     for name in names {
         let Found { dir, .. } = found(name)?;
         let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
         if !taken_soon(&lock) {
             return Err(format!(
-                "{name} is running a command, so nothing was taken apart; `cardboard stop {name}` ends it, and `cardboard \
-                 drop --stop` does both"
+                "{name} is running a command, so nothing was removed; `cardboard stop {name}` ends it, and `cardboard \
+                 rm --stop` does both"
             ));
         }
         ends_what_was_left(&dir);

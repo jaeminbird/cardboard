@@ -4,12 +4,12 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// An agent, as a box is put up for it.
+/// An agent, as a box is created for it.
 #[derive(Debug)]
 pub struct Agent {
     /// The image the box stands on, unless another is named with the box.
     pub image: String,
-    /// What the box is entered with by every command: options of `cardboard in`, as they are written.
+    /// What the box is entered with by every command: options of `cardboard exec`, as they are written.
     pub with: Vec<String>,
     /// What is installed, one lot on top of the other: each is kept as an image, for whoever installs the same again.
     pub lots: Vec<Lot>,
@@ -32,7 +32,7 @@ struct Described {
     on: Option<String>,
     /// Needed where it goes on from no other.
     image: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::renamed::kept")]
     with: Vec<String>,
     #[serde(default)]
     steps: Vec<Step>,
@@ -108,8 +108,8 @@ fn described(named: &str) -> Result<(String, Described), String> {
         let yours = ["--tool", "--secret", "--offer"];
         if let Some(option) = agent.with.iter().find(|word| yours.contains(&word.as_str())) {
             return Err(format!(
-                "--agent {what}: it is entered with {option}, which gives a box something of yours. A file does not say \
-                 that: leave it out there, and give {option} to `cardboard make` yourself"
+                "--agent {what}: it has {option}, which gives a box something of yours. A file does not say \
+                 that: leave it out there, and give {option} to `cardboard create` yourself"
             ));
         }
         let mut hosts: Vec<&str> = agent.steps.iter().flat_map(|step| step.from.iter().map(String::as_str)).collect();
@@ -117,7 +117,7 @@ fn described(named: &str) -> Result<(String, Described), String> {
             match two[0].as_str() {
                 "--allow" => hosts.push(&two[1]),
                 "--request" => hosts.extend(two[1].split_whitespace().nth(1).and_then(|place| place.split('/').next())),
-                "--answer" => {
+                "--policy" => {
                     let place = two[1].split_whitespace().last().filter(|_| two[1].trim_start().starts_with("yes"));
                     hosts.extend(place.and_then(|place| place.split('/').next()));
                 }
@@ -127,7 +127,7 @@ fn described(named: &str) -> Result<(String, Described), String> {
         if let Some(host) = hosts.into_iter().find(|host| crate::sandbox::proxy::of_this_machine(host)) {
             return Err(format!(
                 "--agent {what}: it opens {host}, which is this machine itself. A file does not say that: leave it out \
-                 there, and give it to `cardboard make` yourself"
+                 there, and give it to `cardboard create` yourself"
             ));
         }
         match agent.steps.iter().find(|step| step.run.is_empty()) {
@@ -190,8 +190,8 @@ mod tests {
         for with in [
             r#"["--allow", "localhost:5432"]"#,
             r#"["--request", "GET 127.0.0.1:80/x"]"#,
-            r#"["--ask", "--answer", "yes host 127.0.0.1:80"]"#,
-            r#"["--ask", "--answer", "yes request * localhost/x"]"#,
+            r#"["--ask", "--policy", "yes host 127.0.0.1:80"]"#,
+            r#"["--ask", "--policy", "yes request * localhost/x"]"#,
         ] {
             std::fs::write(&file, format!(r#"{{"image": "small", "with": {with}}}"#)).unwrap();
             assert!(read(file.to_str().unwrap()).unwrap_err().contains("this machine itself"), "{with}");

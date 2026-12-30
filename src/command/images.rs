@@ -41,13 +41,13 @@ pub fn images(words: &[String]) -> Result<i32, String> {
             image::pull(&name, &reference, image, key.as_ref())?;
             say(&format!("image: {name}"));
         }
-        [verb, name, to] if verb == "push" => {
+        [verb, name, to] if verb == "ship" => {
             let reference = cardboard::fetch::Reference::read(to)?;
             if !to.split_once('/').is_some_and(|(host, _)| host.contains(['.', ':']) || host == "localhost") {
                 return Err(format!("`{to}` names no registry: write its host first, as ghcr.io/me/tools:1"));
             }
-            let sum = image::push(name, &reference)?;
-            say(&format!("pushed: {to}@{sum}"));
+            let sum = image::ship(name, &reference)?;
+            say(&format!("shipped: {to}@{sum}"));
         }
         [verb, rest @ ..] if verb == "list" && (rest.is_empty() || rest == ["--json"]) => {
             let all = image::all()?;
@@ -66,7 +66,7 @@ pub fn images(words: &[String]) -> Result<i32, String> {
                 });
             }
         }
-        [verb, names @ ..] if verb == "drop" && !names.is_empty() => {
+        [verb, names @ ..] if verb == "rm" && !names.is_empty() => {
             drops_all(names)?;
         }
         _ => {
@@ -80,7 +80,7 @@ pub fn images(words: &[String]) -> Result<i32, String> {
 /// keeps any of them is said for each.
 fn drops_all(names: &[String]) -> Result<(), String> {
     if let Some(option) = names.iter().find(|name| name.starts_with('-')) {
-        return Err(does_not_know(option, "image drop"));
+        return Err(does_not_know(option, "image rm"));
     }
     let mut left: Vec<(&String, Option<String>)> = vec![];
     for name in names {
@@ -90,9 +90,9 @@ fn drops_all(names: &[String]) -> Result<(), String> {
     }
     while !left.is_empty() {
         let before = left.len();
-        left.retain_mut(|(name, why)| match image::drop(name) {
+        left.retain_mut(|(name, why)| match image::remove(name) {
             Ok(()) => {
-                say(&format!("dropped: the image {name}"));
+                say(&format!("removed: the image {name}"));
                 false
             }
             Err(e) => {
@@ -119,7 +119,7 @@ pub fn caches(words: &[String]) -> Result<i32, String> {
             let all = boxes::caches()?;
             if all.is_empty() && rest.is_empty() {
                 eprintln!(
-                    "no cache holds anything: `cardboard cache add npm --from-box NAME` puts what a box fetched into one"
+                    "no cache holds anything: `cardboard cache add npm --from-box BOX` puts what a box fetched into one"
                 );
             }
             for cache in all {
@@ -130,9 +130,9 @@ pub fn caches(words: &[String]) -> Result<i32, String> {
                 });
             }
         }
-        [verb, cache] if verb == "drop" => {
-            boxes::drop_cache(cache)?;
-            say(&format!("dropped: the cache {cache}"));
+        [verb, cache] if verb == "rm" => {
+            boxes::remove_cache(cache)?;
+            say(&format!("removed: the cache {cache}"));
         }
         _ => {
             return Err(write_it_as("cache"));

@@ -112,10 +112,10 @@ pub(super) fn lacking(why: String) -> String {
 pub(super) fn by_landlock(why: String) -> String {
     lacking(match sandbox::landlock::there() {
         Ok(_) => format!(
-            "{why}. This machine can hold a box by Landlock: put it up with `--boundary landlock`. `cardboard machine` \
+            "{why}. This machine can hold a box by Landlock: create it with `--boundary landlock`. `cardboard doctor` \
              says what such a box lacks, and what this machine does"
         ),
-        Err(_) => format!("{why}. `cardboard machine` says what this machine lacks, and what to do about it"),
+        Err(_) => format!("{why}. `cardboard doctor` says what this machine lacks, and what to do about it"),
     })
 }
 
@@ -170,7 +170,7 @@ fn on_an_overlay(folder: &Path) -> bool {
     }
 }
 
-/// What was asked of a box, where nothing speaks against putting it up.
+/// What was asked of a box, where nothing speaks against creating it.
 pub struct Asked {
     /// Landlock alone is to hold it.
     alone: bool,
@@ -191,7 +191,7 @@ pub fn askable(
 ) -> Result<Asked, String> {
     let dir = at(name)?;
     if dir.join("box.json").exists() {
-        return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
+        return Err(format!("there is a box called {name} already; `cardboard rm {name}` removes it"));
     }
     let alone = match boundary {
         None | Some("namespaces") => false,
@@ -217,9 +217,9 @@ pub fn askable(
     }
     let of = match of {
         Some(folder) => {
-            let real = fs::canonicalize(folder).map_err(|e| format!("--of {}: {e}", folder.display()))?;
+            let real = fs::canonicalize(folder).map_err(|e| format!("--dir {}: {e}", folder.display()))?;
             if !real.is_dir() {
-                return Err(format!("--of {}: a box's work is a folder", folder.display()));
+                return Err(format!("--dir {}: a box's work is a folder", folder.display()));
             }
             Some(real)
         }
@@ -232,7 +232,7 @@ pub fn askable(
             Some(folder.clone())
         }
         (true, None) => {
-            return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
+            return Err("--same-path shows a folder at the path it has on this machine: name the folder with --dir".into());
         }
     };
     beside_each_other(caches, shown.as_deref())?;
@@ -240,7 +240,7 @@ pub fn askable(
     let store = fs::canonicalize(&store).unwrap_or(store);
     match &of {
         _ if !frozen => {}
-        None => return Err("--frozen is a copy of the folder as it is now: name the folder with --of".into()),
+        None => return Err("--frozen is a copy of the folder as it is now: name the folder with --dir".into()),
         Some(folder) if store.starts_with(folder) => {
             return Err(format!(
                 "--frozen: {} holds cardboard's own store, so a copy of it would hold itself; name a folder beside it or \
@@ -259,8 +259,8 @@ pub struct On<'a> {
     pub signed_by: Option<&'a crate::signed::Key>,
 }
 
-/// Puts a box up.
-pub fn make(
+/// Creates a box.
+pub fn create(
     name: &str,
     on: Option<On>,
     of: Option<&Path>,
@@ -368,12 +368,12 @@ pub fn make(
     }
     changes::Agreed { first: begun, since: begun, gave }.keep(&dir)?;
     save(&dir, &made)?;
-    keep(&dir, name, "made", put_up(&made));
+    keep(&dir, name, "made", as_created(&made));
     Ok(())
 }
 
-/// What a record says of a box that was put up: what it stands on.
-pub(super) fn put_up(made: &Made) -> serde_json::Value {
+/// What a record says of a box that was created: what it stands on.
+pub(super) fn as_created(made: &Made) -> serde_json::Value {
     let path = |path: &Option<PathBuf>| path.as_ref().map(|path| path.display().to_string());
     let enters = (!made.enters.is_empty()).then_some(&made.enters);
     json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown), "frozen": made.frozen.is_some().then_some(true),

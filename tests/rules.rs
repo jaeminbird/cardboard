@@ -311,3 +311,40 @@ fn the_layout_in_agents_md_names_every_file_of_the_program() {
         missing.join("\n")
     );
 }
+
+/// The program without what comes after the first test of a file, and without its doc comments.
+fn program() -> String {
+    let of_the_program = |file: &String| {
+        let text = read(file);
+        let own = text
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .and_then(|own| own.split("#[test]").next())
+            .unwrap_or_default()
+            .to_string();
+        own.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+    };
+    files("src").iter().filter(|file| file.ends_with(".rs")).map(of_the_program).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn every_function_has_a_caller() {
+    let program = program();
+    let words: Vec<&str> =
+        program.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty()).collect();
+    let mut wrong = vec![];
+    let defined: Vec<&str> = words.windows(2).filter(|two| two[0] == "fn").map(|two| two[1]).collect();
+    for name in &defined {
+        let written = words.iter().filter(|word| *word == name).count();
+        let called_by_the_language = ["main", "eq", "drop", "fmt"].contains(name);
+        if written <= defined.iter().filter(|other| *other == name).count() && !called_by_the_language {
+            wrong.push(*name);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "Nothing in the program calls these, which the compiler does not say of what is `pub`. Take them out, and what \
+         only they used:\n{}",
+        wrong.join("\n")
+    );
+}

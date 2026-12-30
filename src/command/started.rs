@@ -1,9 +1,9 @@
-//! A command that is not waited for, and a port of its box: `cardboard start`, `said`, `stop` and `port`.
+//! A command that is not waited for, and a port of its box: `cardboard start`, `logs`, `stop` and `port`.
 
 use super::*;
 use std::io::Read;
 
-/// `cardboard start NAME`: a command in the box that goes on when this program is over.
+/// `cardboard start BOX`: a command in the box that goes on when this program is over.
 pub fn start(words: &[String]) -> Result<i32, String> {
     let Some((name, words)) = words.split_first().filter(|(name, _)| !name.starts_with('-')) else {
         return Err(write_it_as("start"));
@@ -14,8 +14,8 @@ pub fn start(words: &[String]) -> Result<i32, String> {
     }
     let (mut called, mut words) = (None, words.to_vec());
     let options = words.iter().position(|word| word == "--").unwrap_or(words.len());
-    if let Some(at) = words[..options].iter().position(|word| word == "--called") {
-        let word = words.get(at + 1).filter(|word| *word != "--").ok_or("--called needs a name for the command")?;
+    if let Some(at) = words[..options].iter().position(|word| word == "--name") {
+        let word = words.get(at + 1).filter(|word| *word != "--").ok_or("--name needs a name for the command")?;
         called = Some(word.clone());
         words.drain(at..at + 2);
     }
@@ -26,7 +26,7 @@ pub fn start(words: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         Some(code) => {
-            let said = boxes::said(name, called).and_then(|said| std::fs::read(&said).map_err(|e| e.to_string()))?;
+            let said = boxes::logs(name, called).and_then(|said| std::fs::read(&said).map_err(|e| e.to_string()))?;
             let _ = std::io::stderr().write_all(&said);
             if code == 0 {
                 eprintln!("the command in {name} is over already");
@@ -36,24 +36,24 @@ pub fn start(words: &[String]) -> Result<i32, String> {
     }
 }
 
-/// `cardboard said NAME`: what a started command has said so far.
-pub fn said(words: &[String]) -> Result<i32, String> {
+/// `cardboard logs BOX`: what a started command has said so far.
+pub fn logs(words: &[String]) -> Result<i32, String> {
     let (mut name, mut called, mut last, mut follow) = (None, None, None, false);
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
             "--last" => {
                 let n = value(&mut words, w)?;
-                last = Some(n.parse::<usize>().map_err(|_| format!("--last {n}: give a number of lines: {}", how("said")))?);
+                last = Some(n.parse::<usize>().map_err(|_| format!("--last {n}: give a number of lines: {}", how("logs")))?);
             }
             "--follow" => follow = true,
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ if !w.starts_with('-') && called.is_none() => called = Some(w.as_str()),
-            _ => return Err(does_not_know(w, "said")),
+            _ => return Err(does_not_know(w, "logs")),
         }
     }
-    let name = name.ok_or_else(|| write_it_as("said"))?;
-    let file = boxes::said(name, called)?;
+    let name = name.ok_or_else(|| write_it_as("logs"))?;
+    let file = boxes::logs(name, called)?;
     let mut more = std::fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut said = vec![];
     more.read_to_end(&mut said).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -94,7 +94,7 @@ pub fn said(words: &[String]) -> Result<i32, String> {
         }
     }
     match (boxes::goes_on(name, called)?, boxes::ended_with(name, called)?) {
-        (true, _) if nothing => eprintln!("the command is still running, and has said nothing yet"),
+        (true, _) if nothing => eprintln!("the command is still running, and has printed nothing yet"),
         (true, _) => {}
         (false, Some(code)) => eprintln!("the command has ended with exit code {code}"),
         (false, None) => eprintln!("the command has ended"),
@@ -102,7 +102,7 @@ pub fn said(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `cardboard stop NAME`: the end of what a box runs, or of one command in it.
+/// `cardboard stop BOX`: the end of what a box runs, or of one command in it.
 pub fn stop(words: &[String]) -> Result<i32, String> {
     let (name, called) = match words {
         [name] => (name, None),
@@ -130,7 +130,7 @@ pub fn stop(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `cardboard port NAME PORT`: a port of the box, reached from this machine.
+/// `cardboard port BOX PORT`: a port of the box, reached from this machine.
 pub fn port(words: &[String]) -> Result<i32, String> {
     let port = |word: &String| {
         word.parse::<u16>().ok().filter(|port| *port > 0).ok_or_else(|| format!("`{word}` is not a port: {}", how("port")))
@@ -157,7 +157,7 @@ pub fn port(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `cardboard port NAME PORT --stay`: the same command without `--stay`, in a session of its own.
+/// `cardboard port BOX PORT --stay`: the same command without `--stay`, in a session of its own.
 fn staying(name: &str, inside: u16, outside: u16) -> Result<i32, String> {
     use std::io::BufRead;
     use std::os::unix::process::CommandExt;

@@ -20,6 +20,7 @@ pub(crate) mod kept;
 pub mod mcp;
 pub mod near;
 pub mod record;
+pub mod renamed;
 pub mod sandbox;
 pub mod signed;
 pub mod store;

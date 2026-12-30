@@ -44,7 +44,7 @@ A layer is a folder of files and a few lines about it. There are three kinds:
 A box is a short list of mounts. Each mount is a place in the box (`/`, `/work`, the home folder), a stack of
 layers, and a top that takes the writes and belongs to the box alone.
 
-- **Putting a box up** is writing down its stacks. Nothing is copied.
+- **Creating a box** is writing down its stacks. Nothing is copied.
 - **Forking** is a new box over the same stacks.
 - **A mark** seals the tops: each becomes a step layer and a new, empty top is laid over it. Between two commands
   that is a rename. While a command runs the layers under it cannot change, so a mark then is a copy of what
@@ -65,7 +65,7 @@ layers, and a top that takes the writes and belongs to the box alone.
 | A machine of its own | A small virtual machine on KVM | Where `/dev/kvm` can be opened | Not measured yet |
 
 The same box, the same commands, the same gate. A box says which boundary it wants, or takes the first that this
-machine has. `cardboard machine` says which those are.
+machine has. `cardboard doctor` says which those are.
 
 Inside the namespace boundary a command is either the user it is outside, or root: id 0 in a namespace of one id,
 with the filter that answers "done" to `chown` and to becoming another user. That is enough for apt, apk and dnf
@@ -107,7 +107,7 @@ Each one ships by itself and leaves shaketable working.
 
 | Stage | What is built | Done when |
 |---|---|---|
-| 1. Layers and boxes | A crate `cardboard` beside shaketable in one workspace: the layer store, an image by name, a box with `/` and `/work`, a command in it as the user or as root | `cardboard in NAME --image ubuntu:26.04 --as-root -- apt-get install -y git` works on a hosted runner, and the table above has its two new rows |
+| 1. Layers and boxes | A crate `cardboard` beside shaketable in one workspace: the layer store, an image by name, a box with `/` and `/work`, a command in it as the user or as root | `cardboard exec BOX --image ubuntu:26.04 --as-root -- apt-get install -y git` works on a hosted runner, and the table above has its two new rows |
 | 2. Marks, forks and shaketable on top | Marks as sealed layers, fork, going back; shaketable's copies become boxes | shaketable's own tests pass on cardboard, and its history costs a rename where it cost a copy |
 | 3. The Landlock boundary | A box where namespaces are forbidden | The same commands pass inside a Docker container, where a copy does not start |
 | 4. The gate | Requests from inside, and the timeline | An agent asks for a host from inside, is given it, and the timeline shows it |
@@ -117,9 +117,9 @@ Each one ships by itself and leaves shaketable working.
 
 | Stage | State |
 |---|---|
-| 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard machine`. Images are made of boxes, written out and sent to a registry. No systemd is needed: where a machine has no cgroup to give, cardboard [looks after the limits itself](boundary.md#where-no-cgroup-is-to-be-had). A repository of its own since 2026-12-28 |
+| 1. Layers and boxes | Done: images by name or from a folder, their parts kept by checksum and fetched at once, a box with `/` and `/work`, a command as you or as root, joining, `cardboard doctor`. Images are made of boxes, written out and sent to a registry. No systemd is needed: where a machine has no cgroup to give, cardboard [looks after the limits itself](boundary.md#where-no-cgroup-is-to-be-had). A repository of its own since 2026-12-28 |
 | 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Old marks are laid together when a box stands on more layers than one mount takes. Planned: shaketable's copies as boxes |
-| 3. The Landlock boundary | Begun: `cardboard make --boundary landlock` puts up a box in no namespace, on this machine's programs and a whole copy of the folder, held by Landlock, a longer filter, and this program answering the calls about a file that Landlock does not hold; see [`boundary.md`](boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock). It runs inside a Docker container, as root and with no cgroup. Marks, forks and going back are whole copies there. Planned: a network through the gate |
+| 3. The Landlock boundary | Begun: `cardboard create --boundary landlock` creates a box in no namespace, on this machine's programs and a whole copy of the folder, held by Landlock, a longer filter, and this program answering the calls about a file that Landlock does not hold; see [`boundary.md`](boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock). It runs inside a Docker container, as root and with no cgroup. Marks, forks and going back are whole copies there. Planned: a network through the gate |
 | 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did with what each host answered, which can be followed as it is written, and asking from inside for a host, for a request, for a higher limit and for the use of a value that was offered |
 | 5. A machine of its own | Planned |
 
@@ -141,17 +141,17 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | Layers | The store is the user's alone; set-user-ID bits are dropped from a sealed layer; an image's own list is held against its checksum | Done |
 | Layers | Marks by rename, never changing a sealed layer, layers removed by a rename first | Done |
 | For agents | What an image says of itself is honoured: its variables and its command | Done |
-| For agents | The box as the place the agent itself runs: the folder at its outside path, nothing of cardboard's own on standard output | Done, see [`agents.md`](agents.md). A real agent has been run in a box from start to end: Claude Code, which mended three failing tests and committed, and whose commit was in the folder once its work was taken out. What that run showed is built: a box keeps what it is entered with, `cardboard make --agent claude` puts a box up with the agent in it, and `--git-author` gives it the owner's name for commits. Planned: a second and a third agent |
+| For agents | The box as the place the agent itself runs: the folder at its outside path, nothing of cardboard's own on standard output | Done, see [`agents.md`](agents.md). A real agent has been run in a box from start to end: Claude Code, which mended three failing tests and committed, and whose commit was in the folder once its work was taken out. What that run showed is built: a box keeps what it is entered with, `cardboard create --agent claude` creates a box with the agent in it, and `--git-author` gives it the owner's name for commits. Planned: a second and a third agent |
 | For agents | The timeline, as lines of JSON outside the box: commands, file changes, connections, values put in | Done, see [`record.md`](record.md) |
 | For agents | Requests from inside: hosts and requests first, then values, then limits | Done: hosts, requests, the limits on memory, processes, disk and processor time, and values that were offered, see [`gate.md`](gate.md#asking-from-inside) |
-| For agents | One command in a box of its own, with all of its changes or none; and one file that a project checks in for the box its agents work in | Done: `cardboard run --take`, and `make --agent FILE` with `"on"`, see [`agents.md`](agents.md#one-command-and-nothing-left) |
+| For agents | One command in a box of its own, with all of its changes or none; and one file that a project checks in for the box its agents work in | Done: `cardboard run --unpack`, and `create --agent FILE` with `"on"`, see [`agents.md`](agents.md#one-command-and-nothing-left) |
 | For agents | One task tried several ways at once, and the first that passes kept | Done: `cardboard race`, see [`agents.md`](agents.md#one-task-several-ways-at-once). Planned: a judge that compares those that passed |
 | For agents | The same calls for programs: `--json` everywhere, then an MCP server | Done: `--json` on every command that lists or reads, and `cardboard mcp`, see [`agents.md`](agents.md#for-a-program-that-starts-boxes) |
 | Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
-| Layers | A box's set-up as an image that other boxes stand on, so that an agent is installed once | Done: `cardboard image add NAME --from-box BOX`, and `make --agent` keeps what it installed, see [`agents.md`](agents.md#a-set-up-of-your-own-for-every-box) |
-| Layers | A package cache as layers that boxes share, added to on purpose and by no box | Done: `make --cache` and `cardboard cache add`, see [`agents.md`](agents.md#packages-that-boxes-share). What it saves with real package managers was not measured |
+| Layers | A box's set-up as an image that other boxes stand on, so that an agent is installed once | Done: `cardboard image add NAME --from-box BOX`, and `create --agent` keeps what it installed, see [`agents.md`](agents.md#a-set-up-of-your-own-for-every-box) |
+| Layers | A package cache as layers that boxes share, added to on purpose and by no box | Done: `create --cache` and `cardboard cache add`, see [`agents.md`](agents.md#packages-that-boxes-share). What it saves with real package managers was not measured |
 | Layers | Merging old marks into a new layer, with what they delete carried along | Done |
-| Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Done: `make --of DIR --frozen`, see [`agents.md`](agents.md#the-folder-as-it-was) |
+| Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Done: `create --dir DIR --frozen`, see [`agents.md`](agents.md#the-folder-as-it-was) |
 | Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Begun: the filter refuses what namespaces would have held, and what Landlock's version on the machine does not hold yet. Found on the way: Landlock holds no change to a file's mode, owner or times, so those calls are answered outside |
 | Boundaries | libkrun as the first machine to try, with the box's top inside the guest | Planned, stage 5 |
 

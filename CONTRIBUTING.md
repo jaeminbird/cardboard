@@ -2,7 +2,7 @@
 
 The most useful thing you can send is something that did not work in a box and works in a container: an image
 that does not start, a package manager that stops as root, a program that the filter on calls breaks. Say the
-image, the command and what `cardboard machine` prints.
+image, the command and what `cardboard doctor` prints.
 
 For code, [`AGENTS.md`](AGENTS.md) says where things are and what to run. Pull requests written with an AI tool are
 welcome if you say so and have read them.

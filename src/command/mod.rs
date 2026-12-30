@@ -1,26 +1,26 @@
 //! The commands: each takes the words that were typed after its name and says with which exit code the program ends.
 
-mod asked;
+mod audit;
 mod completions;
+mod doctor;
 mod entering;
 mod images;
 mod lists;
-mod log;
-mod machine;
 mod making;
 mod marks;
 mod race;
+mod requests;
 mod started;
 mod usage;
 mod work;
 
 use self::entering::*;
-use self::making::NOT_TAKEN;
+use self::making::NOT_UNPACKED;
 use self::usage::{does_not_know, how, odd_word, put_dashes, write_it_as};
-use self::work::{mark_number, taken_out};
+use self::work::{mark_number, unpacked};
 use cardboard::sandbox::secret::{Rules, Secrets};
 use cardboard::sandbox::{self, Allow, Limits};
-use cardboard::{agents, boxes, image, near};
+use cardboard::{agents, boxes, image, near, renamed};
 use std::io::Write as _;
 use std::path::Path;
 
@@ -80,34 +80,38 @@ pub fn wrong(why: &str) {
 fn help(words: &[String]) -> Result<i32, String> {
     let said = match words {
         [] => usage::USAGE.to_string(),
-        [verb, ..] => usage::usage_of(verb).ok_or_else(|| unknown(verb))?,
+        [verb, ..] => usage::usage_of(renamed::command(verb)).ok_or_else(|| unknown(verb))?,
     };
     say(said.trim_end());
     Ok(0)
 }
 
 /// What other programs call what a command here does.
-const ELSEWHERE: [(&str, &[&str]); 16] = [
-    ("list", &["ps", "ls", "status"]),
-    ("in", &["exec", "enter", "shell", "attach"]),
-    ("make", &["create", "new", "up", "init"]),
-    ("drop", &["rm", "remove", "delete", "destroy", "down"]),
+const ELSEWHERE: [(&str, &[&str]); 17] = [
+    ("list", &["ps", "ls"]),
+    ("exec", &["enter", "attach"]),
+    ("open", &["shell", "ssh", "sh", "bash"]),
+    ("create", &["new", "up", "init", "build"]),
+    ("rm", &["remove", "delete", "destroy", "down"]),
     ("stop", &["kill", "end"]),
-    ("said", &["logs", "output"]),
-    ("mark", &["commit", "snapshot", "checkpoint"]),
-    ("back", &["restore", "rollback", "reset", "undo"]),
+    ("logs", &["output"]),
+    ("tape", &["seal", "commit", "snapshot", "checkpoint", "save"]),
+    ("restore", &["rollback", "reset", "undo"]),
     ("fork", &["clone", "branch", "copy", "cp"]),
-    ("take", &["apply", "merge", "export"]),
+    ("unpack", &["apply", "merge", "export"]),
     ("usage", &["stats", "top"]),
     ("disk", &["df", "du"]),
-    ("machine", &["doctor", "info", "check"]),
+    ("doctor", &["info", "check"]),
     ("image pull", &["pull", "fetch"]),
-    ("image push", &["push"]),
+    ("image ship", &["push", "ship"]),
     ("image list", &["images"]),
 ];
 
 /// What is said of a word that is no command.
 fn unknown(verb: &str) -> String {
+    if verb == "log" {
+        return renamed::LOG.into();
+    }
     let elsewhere = ELSEWHERE.iter().find(|(_, others)| others.contains(&verb)).map(|(ours, _)| *ours);
     match elsewhere.or_else(|| near::of(verb, usage::commands())) {
         Some(meant) => format!(
@@ -136,50 +140,56 @@ fn apart(words: &[String]) -> Vec<String> {
 
 /// Does what the words say, and hands back the exit code of the program.
 pub fn run(words: &[String]) -> Result<i32, String> {
+    let (words, said) = renamed::words(words);
+    if let Some(said) = said {
+        eprintln!("cardboard: {said}");
+    }
     let Some((verb, rest)) = words.split_first() else {
         eprint!("{}", usage::SHORT);
         return Ok(4);
     };
     let of_the_program = rest.iter().take_while(|word| *word != "--");
     if of_the_program.into_iter().any(|word| word == "--help" || word == "-h")
-        && let Some(said) = usage::usage_of(verb)
+        && let Some(said) = usage::usage_of(renamed::command(verb))
     {
         say(said.trim_end());
         return Ok(0);
     }
     let rest = &match verb.as_str() {
-        "mark" | "ask" => rest.to_vec(),
+        "tape" | "ask" => rest.to_vec(),
         _ => apart(rest),
     }[..];
     match verb.as_str() {
         "image" => images::images(rest),
         "cache" => images::caches(rest),
-        "make" => making::make(rest),
+        "create" => making::create(rest),
         "run" => making::once(rest),
-        "in" => inside(rest),
-        "with" => with(rest),
+        "open" => open(rest),
+        "exec" => exec(rest),
+        "config" => config(rest),
         "start" => started::start(rest),
-        "said" => started::said(rest),
+        "logs" => started::logs(rest),
         "stop" => started::stop(rest),
         "port" => started::port(rest),
-        "mark" => marks::mark(rest),
+        "tape" => marks::tape(rest),
         "fork" => marks::fork(rest),
-        "back" => marks::back(rest),
-        "forget" => marks::forget(rest),
+        "restore" => marks::restore(rest),
+        "prune" => marks::prune(rest),
         "history" => marks::history(rest),
         "race" => race::race(rest),
-        "changed" => work::changed(rest),
+        "status" => work::status(rest),
         "diff" => work::diff(rest),
-        "take" => work::take(rest),
+        "unpack" => work::unpack(rest),
         "ask" => Ok(sandbox::inside::asks(rest)),
-        "asked" => asked::asked(rest),
-        "answer" => asked::answer(rest),
-        "log" => log::log(rest),
+        "requests" => requests::requests(rest),
+        "approve" => requests::approve(rest),
+        "deny" => requests::deny(rest),
+        "audit" => audit::audit(rest),
         "list" => lists::list(rest),
         "usage" => lists::usage(rest),
         "disk" => lists::disk(rest),
-        "drop" => lists::drop(rest),
-        "machine" => machine::machine(rest),
+        "rm" => lists::rm(rest),
+        "doctor" => doctor::doctor(rest),
         "completions" => completions::completions(rest),
         "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
         "mcp" => Err(write_it_as("mcp")),

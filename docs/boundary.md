@@ -86,7 +86,7 @@ An image's parts are unpacked in a sandbox that can write to that part's own fol
 network, and each part is held against the checksum the registry named it by.
 
 A checksum says that an image is the one its registry named, and not whose it is. `--signed-by KEY`, with `cardboard image
-pull`, `make` and `run`, holds it against a key first: KEY is the public half, a file such as `cosign.pub`, and the image is
+pull`, `create` and `run`, holds it against a key first: KEY is the public half, a file such as `cosign.pub`, and the image is
 taken only if a signature by that key names it, as `cosign sign --key` writes one. What is asked and what is not:
 
 - **The signature names a checksum:** that of what the name led to, which for most images is a list of images for several
@@ -132,8 +132,8 @@ that joins, and can't be taken off from inside.
 
 ## Where namespaces are forbidden: a box held by Landlock
 
-Inside most containers no program may make a namespace, and the box above does not start. There a box is put up
-with `cardboard make NAME --of DIR --boundary landlock`. It stands in no namespace and nothing is mounted for it.
+Inside most containers no program may make a namespace, and the box above does not start. There a box is created
+with `cardboard create BOX --dir DIR --boundary landlock`. It stands in no namespace and nothing is mounted for it.
 
 - **Its programs are this machine's,** read and run where they are: `/usr` and what links into it, the few files
   of `/etc` that programs read to find their libraries, certificates, time zone and users, `/proc`, and the
@@ -141,9 +141,9 @@ with `cardboard make NAME --of DIR --boundary landlock`. It stands in no namespa
 - **Its work is a whole copy of `DIR`,** in the folder where the box is kept, and that is where a command starts.
   Where the file system can share what two files hold, nothing is copied but names. Beside it the box has a home
   folder and a folder for temporary files. Those three are all it can write to.
-- **`cardboard changed`, `diff` and `take` tell what the box changed since its copy was made.** The copy is
-  written down when the box is put up, every file with its checksum and with the time the kernel last saw it
-  change, which no program sets. What became of the folder meanwhile is not the box's work: `take` writes the
+- **`cardboard status`, `diff` and `unpack` tell what the box changed since its copy was made.** The copy is
+  written down when the box is created, every file with its checksum and with the time the kernel last saw it
+  change, which no program sets. What became of the folder meanwhile is not the box's work: `unpack` writes the
   box's work into the folder and leaves the rest of it as it is, and then writes the copy down anew, so that
   taking a second time undoes nothing that was done to the folder in between. A file whose mode alone the box
   changed gets that mode where the folder still holds what the copy holds, and is left alone where it was
@@ -200,7 +200,7 @@ chance to name another. Where it led anywhere else, the answer is the one Landlo
 goes for a watch too: on this machine's programs it would tell which of them the rest of the machine opens.
 
 **Where nobody can listen, those calls are refused.** The kernel gives a program one listener for its calls, and
-on some machines every program has one already: WSL 2 is one. `cardboard machine` says which way it is. In a box
+on some machines every program has one already: WSL 2 is one. `cardboard doctor` says which way it is. In a box
 there, no file's mode, owner or times is changed after the file is made, nothing is watched, and a process sets
 limits and priority for itself alone. That holds as much, and less works: `chmod +x` and `touch -d` fail, `cp -a`
 and `tar` say that they could not keep a time, and what a linker writes is not marked as a program. Setting
@@ -216,7 +216,7 @@ and `tar` say that they could not keep a time, and what a linker writes is not m
   connections, its mounts and how its kernel was started.
 - **This machine's own `/etc/passwd`, `/etc/group` and `/etc/hosts`.**
 - **Signals, at a Landlock older than its sixth version** (a kernel before 6.12): a box can send one to any
-  process of your user. `cardboard machine` says so on such a machine.
+  process of your user. `cardboard doctor` says so on such a machine.
 
 ### How everything of a command's is ended
 
@@ -260,8 +260,8 @@ the mark holds, and a fork begins with a copy of what its box holds and knows th
 
 - **What a mark keeps:** files with their modes and the times they were written, links, folders with their
   modes, and pipes. Not that two names were one file, not extended attributes, and no sockets or devices.
-- **How it began is kept by its first mark,** which is taken whatever the box holds: `cardboard mark NAME` before
-  a box's first command. `cardboard back NAME 0` says so, since nothing else keeps the beginning.
+- **How it began is kept by its first mark,** which is taken whatever the box holds: `cardboard tape BOX` before
+  a box's first command. `cardboard restore BOX 0` says so, since nothing else keeps the beginning.
 - **Nothing is lost by going back:** what the box holds and has not marked is marked first, as for any box. Both
   folders are copied before either is put in place, each is put in place in one step, and should the second
   step fail the first is taken back.
@@ -273,14 +273,14 @@ the mark holds, and a fork begins with a copy of what its box holds and knows th
   once more to see that nothing of them is unmarked. A mark where nothing had changed took 0.20 s in every
   round, since what the box has not touched is not read. One box, three forks and three marks of it held
   10.8 GB. Where the file system can share what two files hold, a copy is names alone, which was not run.
-- **After going back, the first `cardboard changed` reads every file** (1.19 to 1.20 s on that box): the files
-  are new copies, and what they were written down as when the box was put up names the old ones.
+- **After going back, the first `cardboard status` reads every file** (1.19 to 1.20 s on that box): the files
+  are new copies, and what they were written down as when the box was created names the old ones.
 - **A file that its owner may not read stops a mark,** which says so and what to write. Nothing is lost by it.
 
 ### Where no cgroup is to be had
 
 A cgroup comes from systemd, and a machine without it has none to give an ordinary user, nor have most containers. A
-box of either kind runs there all the same, and `cardboard machine` says so.
+box of either kind runs there all the same, and `cardboard doctor` says so.
 
 - **Its limits are looked after, and not held.** Four times a second cardboard counts the box's processes and the memory
   that is their own, and ends all of the box once it has more than `--memory` or `--processes` say, or than the 1,024 MB
@@ -292,7 +292,7 @@ box of either kind runs there all the same, and `cardboard machine` says so.
 - **It ends whole.** A process of cardboard's own keeps such a box: it is the parent of the box's first process and of
   whatever loses its own in there, and it ends all of it once the command is over, when told, and when cardboard is gone.
   What is not below it is not the box's, and is neither counted nor ended. Where somebody kills that process with
-  `kill -9` in the few thousandths of a second in which bubblewrap puts the box up, the box can stay behind: seldom, and
+  `kill -9` in the few thousandths of a second in which bubblewrap sets the box up, the box can stay behind: seldom, and
   more often with `--network`. A box held by Landlock has its warden for that.
 - **One program holds one such box at a time.** That is of interest only to a program built on cardboard's own library.
 - **Looking costs a little,** by what there is of the box and not of the machine. Two hundred boxes that did nothing used a
@@ -304,19 +304,19 @@ box of either kind runs there all the same, and `cardboard machine` says so.
 
 **In a container** a box in namespaces also needs the right to make them, which Docker gives with `--privileged`, and a
 place for its boxes that is not the container's own file system, since no overlay lies over another: a volume, with
-`XDG_DATA_HOME` set to a folder on it. `cardboard make` tries both the first time and says what is missing. A box held by
+`XDG_DATA_HOME` set to a folder on it. `cardboard create` tries both the first time and says what is missing. A box held by
 Landlock needs neither.
 
 Taken on 2026-12-28 on the development machine, as root in a Docker container of `ubuntu:26.04` with no network,
 three rounds, all three given, with the calls that Landlock does not hold refused: twenty commands one after the
 other took 0.05, 0.05 and 0.05 s in a box and 0.01, 0.01 and 0.01 s with no sandbox. Making, reading and removing
 5,000 small files took 0.11 s in every round in a box, and 0.10, 0.11 and 0.11 s with none. Reading a tree of
-3,513 files took 0.04, 0.05 and 0.04 s in a box and 0.04 s in every round with none. Putting a box up on that
+3,513 files took 0.04, 0.05 and 0.04 s in a box and 0.04 s in every round with none. Creating a box on that
 tree of 15 MB took 0.17 s in every round, which is the copy and its checksums.
 
 ### Two things that are not as in namespaces
 
-- **A folder of its copy that a box made unreadable stops `changed`, `diff` and `take`,** which say so and how to
+- **A folder of its copy that a box made unreadable stops `status`, `diff` and `unpack`,** which say so and how to
   put it right. What lies under it is not taken for deleted.
 - **A command that joins is held apart from the first.** Each is under a lock of its own, so from Landlock's sixth
   version on neither can signal the other's processes or look into them. They share the files and, where there is
@@ -332,9 +332,9 @@ tree of 15 MB took 0.17 s in every round, which is the copy and its checksums.
 - No memory shared by a name (`/dev/shm`), so Python's `multiprocessing` has no locks, and no terminals of its
   own to hand out.
 
-What was run of this: the tests put up such a box and try the lines of the table from inside, against a file, a
-folder and a process outside, and put one up with no cgroup, with a warden and without. A step of the checks
-that every change goes through puts one up as root inside a Docker container. The answering of calls is
+What was run of this: the tests create such a box and try the lines of the table from inside, against a file, a
+folder and a process outside, and create one with no cgroup, with a warden and without. A step of the checks
+that every change goes through creates one as root inside a Docker container. The answering of calls is
 run on the hosted runners alone, on x86-64 and ARM64: the development machine is WSL 2, where the kernel hands none over. Nothing was run on a kernel
 whose Landlock is older than its seventh version, so what the filter does there in Landlock's place is tested as
 a filter and not as a box.
@@ -347,7 +347,7 @@ a filter and not as a box.
 - **A box in namespaces does not start where user namespaces are forbidden,** such as inside most containers. A
   box held by Landlock needs none, see above, and holds less apart.
 - **`/work` stands on your folder as it is.** Change the folder while a box stands on it and the box sees a mix.
-  What a box writes never reaches the folder. `cardboard make --of DIR --frozen` puts the box on a copy of the
+  What a box writes never reaches the folder. `cardboard create --dir DIR --frozen` puts the box on a copy of the
   folder as it is at that moment instead.
 
-`cardboard machine` says what this machine has for boxes and what to do about what is missing.
+`cardboard doctor` says what this machine has for boxes and what to do about what is missing.

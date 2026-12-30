@@ -20,7 +20,7 @@ pub(super) struct Stands {
     pub(super) home: Vec<PathBuf>,
 }
 
-/// What a box's work lies over: its folder, or the copy of it that was taken when the box was put up.
+/// What a box's work lies over: its folder, or the copy of it that was taken when the box was created.
 pub(super) fn folder(made: &Made) -> Result<Option<PathBuf>, String> {
     match &made.frozen {
         Some(id) => Ok(Some(layer(id)?.join("work"))),
@@ -100,7 +100,7 @@ pub(super) fn make_room(found: &mut Found, more: usize) -> Result<(), String> {
     }
     Err(format!(
         "{} stands on more layers than one top lies over: they are handed to an overlay as one line of text, and the \
-         parts of its image with its marks make too long a one.{why} Go back to an earlier mark, or put a box up on an \
+         parts of its image with its marks make too long a one.{why} Go back to an earlier mark, or create a box on an \
          image of fewer parts",
         found.name
     ))
@@ -140,7 +140,7 @@ pub(super) fn put_back(dir: &Path, made: &Made) -> Result<(), String> {
                     format!(
                         "a mark of this box was stopped midway, and what it had moved could not be put back: {}: {e}. \
                          It is kept in {}, and nothing is done to the box until it lies in {} again: move it there, or \
-                         take the box apart with `cardboard drop`, which gives it up",
+                         remove the box with `cardboard rm`, which gives it up",
                         top.display(),
                         moved.display(),
                         top.display()

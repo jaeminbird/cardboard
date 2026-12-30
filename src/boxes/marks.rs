@@ -123,9 +123,9 @@ pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>
         found.made.marks.retain(|mark| mark.n != n);
         found.made.at = over;
         return Err(match put_back(dir, &found.made) {
-            Ok(()) => format!("{why}. Nothing was sealed: what {} wrote lies where it lay", found.name),
+            Ok(()) => format!("{why}. Nothing was saved: what {} wrote lies where it lay", found.name),
             Err(e) => format!(
-                "{why}. Nothing was sealed, and what {} wrote could not be put back yet ({e}): it is kept, and is put \
+                "{why}. Nothing was saved, and what {} wrote could not be put back yet ({e}): it is kept, and is put \
                  back before the box's next command or mark",
                 found.name
             ),
@@ -143,7 +143,7 @@ pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>
 /// folder in the mark's layer, and the file in which the folder is written down as it was at the mark.
 pub(super) const HELD: [(&str, &str, &str); 2] = [("files", "work", BEGAN), ("home", "home", "began-home")];
 
-/// What such a box's folders were written down as when it was last marked, or when it was put up where it has no
+/// What such a box's folders were written down as when it was last marked, or when it was created where it has no
 /// mark: its work as the copy that was made of the folder, and its home folder empty.
 pub(super) fn written_down(dir: &Path, made: &Made) -> Result<[Vec<crate::changed::Was>; 2], String> {
     let last = made.at.and_then(|at| made.marks.iter().find(|mark| mark.n == at));
@@ -249,8 +249,8 @@ pub(super) fn hold_again(dir: &Path, mark: &Mark) -> Result<(), String> {
     put.map_err(|why| format!("{why}. The box holds what it held before"))
 }
 
-/// `cardboard mark NAME [WORDS]`: seals what the box wrote since its last mark.
-pub fn mark(name: &str, label: Option<&str>) -> Result<String, String> {
+/// `cardboard tape BOX [WORDS]`: seals what the box wrote since its last mark.
+pub fn tape(name: &str, label: Option<&str>) -> Result<String, String> {
     let (mut found, _held) = idle(name, "mark it")?;
     Ok(match (seal(&mut found, label)?, found.made.at) {
         (Some(n), _) => format!("{name}@{n}"),
@@ -259,7 +259,7 @@ pub fn mark(name: &str, label: Option<&str>) -> Result<String, String> {
     })
 }
 
-/// `cardboard fork NAME NEW`: a second box over the same layers.
+/// `cardboard fork BOX NEW`: a second box over the same layers.
 pub fn fork(name: &str, new: &str) -> Result<(), String> {
     let (dir, _claimed) = (at(new)?, claimed(new)?);
     let (mut found, _held) = idle(name, "fork it")?;
@@ -298,21 +298,21 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
         given_up: 0,
     };
     save(&dir, &made)?;
-    let mut line = put_up(&made);
+    let mut line = as_created(&made);
     line["from"] = json!({"box": name, "mark": at});
     keep(&dir, new, "made", line);
     keep(&found.dir, name, "forked", json!({"to": new, "mark": at}));
     Ok(())
 }
 
-/// `cardboard image add IMAGE --from-box NAME`: an image of what a box's system holds, on the layers the box has
+/// `cardboard image add IMAGE --from-box BOX`: an image of what a box's system holds, on the layers the box has
 /// sealed. Says whether the box's home folder holds something that is not in the image.
 pub fn as_image(name: &str, claimed: image::Claimed, home: bool, agent: Option<image::Installed>) -> Result<bool, String> {
     let called = claimed.name.clone();
     let (mut found, _held) = idle(name, "make an image of it")?;
     let Some(over) = found.made.image.clone() else {
         return Err(format!(
-            "{name} has no system of its own, which is what an image is: put a box up with --image, install in it, \
+            "{name} has no system of its own, which is what an image is: create a box with --image, install in it, \
              and make the image of that"
         ));
     };
@@ -364,9 +364,9 @@ fn holds_a_file(folder: &Path) -> bool {
     })
 }
 
-/// `cardboard back NAME N`: the box's tops lie over mark N again, or over nothing but the image and the folder for
+/// `cardboard restore BOX N`: the box's tops lie over mark N again, or over nothing but the image and the folder for
 /// 0.
-pub fn back(name: &str, n: u32) -> Result<String, String> {
+pub fn restore(name: &str, n: u32) -> Result<String, String> {
     let (mut found, _held) = idle(name, "go back")?;
     if n != 0 && !found.made.marks.iter().any(|m| m.n == n) {
         return Err(format!("{name} has no mark {n}; `cardboard history {name}` lists its marks"));
@@ -374,7 +374,7 @@ pub fn back(name: &str, n: u32) -> Result<String, String> {
     if n == 0 && found.made.alone() {
         return Err(format!(
             "{name} is held by Landlock, and such a box keeps what it held at each mark and not how it began, unless \
-             it was marked then: `cardboard history {name}` lists its marks, and `cardboard mark` before a box's \
+             it was marked then: `cardboard history {name}` lists its marks, and `cardboard tape` before a box's \
              first command keeps its beginning as mark 1"
         ));
     }
@@ -396,10 +396,10 @@ pub fn back(name: &str, n: u32) -> Result<String, String> {
     })
 }
 
-/// `cardboard forget NAME N`: the box keeps mark N, with what led up to it laid together as one layer, and the marks
+/// `cardboard prune BOX N`: the box keeps mark N, with what led up to it laid together as one layer, and the marks
 /// that came from it. The others are given up, and what only they stood on is deleted.
-pub fn forget(name: &str, n: u32) -> Result<String, String> {
-    let (mut found, _held) = idle(name, "give up marks of it")?;
+pub fn prune(name: &str, n: u32) -> Result<String, String> {
+    let (mut found, _held) = idle(name, "delete marks of it")?;
     let marks = found.made.marks.clone();
     if !marks.iter().any(|mark| mark.n == n) {
         return Err(format!("{name} has no mark {n}; `cardboard history {name}` lists its marks"));
@@ -408,8 +408,8 @@ pub fn forget(name: &str, n: u32) -> Result<String, String> {
     let kept: Vec<u32> = marks.iter().filter(|mark| came_from(mark)).map(|mark| mark.n).collect();
     if !found.made.at.is_some_and(|at| kept.contains(&at)) {
         return Err(format!(
-            "{name} holds what did not come from mark {n}, so it can't give up all else: go back to a mark that did \
-             first, with `cardboard back {name} {n}`, or name an earlier one"
+            "{name} holds what did not come from mark {n}, so not everything else can be deleted: restore it to a mark that did \
+             first, with `cardboard restore {name} {n}`, or name an earlier one"
         ));
     }
     let given_up = marks.len() - kept.len();
@@ -429,7 +429,7 @@ pub fn forget(name: &str, n: u32) -> Result<String, String> {
     keep(&found.dir, name, "forgot", json!({"up_to": n, "marks": given_up}));
     clear_layers()?;
     let marks = crate::count::of(given_up, "mark");
-    Ok(format!("{name} gave up {marks}, and keeps mark {n} and what came from it"))
+    Ok(format!("{name}: {marks} deleted; mark {n} and what came from it are kept"))
 }
 
 /// The marks of a box as a program reads them: each with the mark it lies over, and whether the box's tops lie over
@@ -447,7 +447,7 @@ pub fn marks(name: &str) -> Result<Vec<serde_json::Value>, String> {
 
 /// A box as a program reads it: what it stands on, the mark its tops lie over, and whether a command runs in it.
 pub fn standing(found: &Found) -> serde_json::Value {
-    let mut line = put_up(&found.made);
+    let mut line = as_created(&found.made);
     let running = runs(&found.dir).is_some();
     line["name"] = json!(found.name);
     line["made"] = json!(found.made.made);
@@ -458,7 +458,7 @@ pub fn standing(found: &Found) -> serde_json::Value {
     line
 }
 
-/// `cardboard history NAME`: the marks of a box, which of them its tops lie over, and whether it has written since.
+/// `cardboard history BOX`: the marks of a box, which of them its tops lie over, and whether it has written since.
 pub fn history(name: &str) -> Result<Vec<String>, String> {
     let found = found(name)?;
     let under: Vec<u32> = found.made.under().iter().map(|m| m.n).collect();
