@@ -383,6 +383,61 @@ impl Drop for Room {
     }
 }
 
+/// How much of an image has come, for whoever waits for it at a terminal.
+struct Comes {
+    bytes: std::sync::atomic::AtomicU64,
+    of: u64,
+}
+
+impl Comes {
+    /// Nothing yet, of the parts that are not here.
+    fn none_of(parts: &[crate::fetch::Part]) -> Comes {
+        let missing = parts.iter().filter(|of| !part(&part_named(of)).is_ok_and(|kept| kept.is_dir()));
+        Comes { bytes: Default::default(), of: missing.map(|part| part.bytes).sum() }
+    }
+
+    /// What is said of it: how much there is, and once that is all, that it is being laid out.
+    fn said(&self) -> String {
+        let (came, mb) = (self.bytes.load(std::sync::atomic::Ordering::Relaxed), |bytes: u64| bytes.div_ceil(1_000_000));
+        match came < self.of {
+            true => format!("{} of {} MB", mb(came), mb(self.of)),
+            false => format!("{} MB, unpacking", mb(self.of)),
+        }
+    }
+
+    /// Says it again and again in one line of a terminal, until `over`, and takes the line away.
+    fn shows(&self, over: &std::sync::mpsc::Receiver<()>) {
+        const EACH: std::time::Duration = std::time::Duration::from_millis(250);
+        // SAFETY: asks about an open file.
+        if self.of == 0 || unsafe { libc::isatty(2) } != 1 {
+            return;
+        }
+        let mut shown = false;
+        while over.recv_timeout(EACH) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            eprint!("\r\x1b[K{}", self.said());
+            shown = true;
+        }
+        if shown {
+            eprint!("\r\x1b[K");
+        }
+    }
+}
+
+/// Hands on what is written, and counts it.
+struct Counts<'a, W>(W, &'a Comes);
+
+impl<W: std::io::Write> std::io::Write for Counts<'_, W> {
+    fn write(&mut self, some: &[u8]) -> std::io::Result<usize> {
+        let n = self.0.write(some)?;
+        self.1.bytes.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 /// Fetches an image by its name from its registry, and nothing of it where it is to be signed by a key and is not.
 pub fn pull(
     name: &str,
@@ -397,16 +452,22 @@ pub fn pull(
         listed.parts = once(std::mem::take(&mut listed.parts));
         let next = std::sync::atomic::AtomicUsize::new(0);
         let wrong = std::sync::Mutex::new(None::<String>);
+        let comes = Comes::none_of(&listed.parts);
         let settings = std::thread::scope(|all| {
+            let (done, over) = std::sync::mpsc::channel::<()>();
             for _ in 0..listed.parts.len().min(6) {
-                all.spawn(|| {
+                let (listed, next, wrong, comes, done) = (&listed, &next, &wrong, &comes, done.clone());
+                all.spawn(move || {
                     while let Some(part) = listed.parts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                        if let Err(e) = take_part(&listed, part) {
+                        if let Err(e) = take_part(listed, part, comes) {
                             wrong.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(e);
                         }
                     }
+                    std::mem::drop(done);
                 });
             }
+            std::mem::drop(done);
+            all.spawn(|| comes.shows(&{ over }));
             listed.settings()
         })?;
         if let Some(e) = wrong.into_inner().unwrap_or_else(|e| e.into_inner()) {
@@ -494,7 +555,7 @@ fn drop_file(at: &Path) {
 
 /// Takes one part of an image into the store, unless it is there: streamed from the registry into a `tar` that
 /// stands in a sandbox which can write to the part's folder alone, held against its checksum as it goes by.
-fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(), String> {
+fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part, comes: &Comes) -> Result<(), String> {
     let hex = part_named(of);
     let kept = part(&hex)?;
     if kept.is_dir() {
@@ -516,7 +577,7 @@ fn take_part(listed: &crate::fetch::Listed, of: &crate::fetch::Part) -> Result<(
         };
         tar.args(["-f", "-"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(said);
         let mut tar = tar.spawn().map_err(|e| format!("bwrap: {e}"))?;
-        let mut feed = tar.stdin.take().ok_or("tar takes nothing in")?;
+        let mut feed = Counts(tar.stdin.take().ok_or("tar takes nothing in")?, comes);
         let streamed = listed.stream(&of.named, &mut feed);
         std::mem::drop(feed);
         let ended = tar.wait().map_err(|e| format!("tar: {e}"))?;
@@ -671,8 +732,18 @@ mod tests {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
     #[test]
+    fn what_has_come_of_an_image_is_told_in_megabytes() {
+        let comes = Comes { bytes: 0.into(), of: 48_300_000 };
+        assert_eq!(comes.said(), "0 of 49 MB");
+        std::io::Write::write_all(&mut Counts(std::io::sink(), &comes), &[0; 1_500_000]).unwrap();
+        assert_eq!(comes.said(), "2 of 49 MB");
+        comes.bytes.store(48_300_000, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(comes.said(), "49 MB, unpacking");
+    }
+
+    #[test]
     fn a_part_named_twice_is_kept_where_it_is_named_last() {
-        let part = |named: &str| Part { named: named.to_string(), packed: Packed::Gzip };
+        let part = |named: &str| Part { named: named.to_string(), packed: Packed::Gzip, bytes: 1 };
         let names = |parts: Vec<Part>| parts.into_iter().map(|part| part.named).collect::<Vec<_>>();
         assert_eq!(
             names(once(vec![part("a"), part("empty"), part("b"), part("empty"), part("c")])),

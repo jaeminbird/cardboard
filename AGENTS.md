@@ -70,6 +70,7 @@ src/sandbox/landlock.rs  a sandbox in no namespace, for where they are forbidden
 src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a file's mode, owner, times, watches
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
+action.yml         the GitHub Action: installs a release on a runner and makes the runner ready
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there, and packs its source and
                    its licences; bwrap-inside.sh is the part that runs in a container
 packaging/notices.py  the licences of every Rust package in the program, for the release file

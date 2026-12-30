@@ -3,6 +3,11 @@
 use std::fs;
 use std::path::Path;
 
+/// The addresses of a sandbox's own names, as `/etc/hosts` has them.
+pub fn hosts(name: &str) -> String {
+    format!("127.0.0.1 localhost {name}\n::1 localhost ip6-localhost {name}\n")
+}
+
 /// Where a box shows the folder it works on, unless it is told to show it at the path the folder has out here.
 pub const WORK: &str = "/work";
 

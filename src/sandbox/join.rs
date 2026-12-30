@@ -349,7 +349,11 @@ pub fn join(
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     way.go()?;
     let mut c = Command::new(program);
-    c.args(args).env_clear().envs(given).envs(env.iter().cloned()).current_dir(work);
+    c.args(args).env_clear();
+    if terminal.is_some() {
+        c.env("PS1", super::prompt(&super::own_name()));
+    }
+    c.envs(given).envs(env.iter().cloned()).current_dir(work);
     if let Some(terminal) = &terminal {
         let [keys, out, err] = terminal.stdio().map_err(during("a terminal for the command"))?;
         c.stdin(keys).stdout(out).stderr(err);

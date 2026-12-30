@@ -310,6 +310,19 @@ impl Drop for Noted {
     }
 }
 
+/// The name a box goes by to the programs in it, which is the box's own where that can be the name of a host, and never this
+/// machine's: that often has its owner's in it.
+fn host_name(keep: &Path) -> String {
+    const MOST: usize = 63;
+    let name = keep.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+    let name: String = name.chars().map(plain).take(MOST).collect();
+    match name.trim_matches('-') {
+        "" | "localhost" => "box".to_string(),
+        name => name.to_string(),
+    }
+}
+
 /// What stands between a sandbox and the hosts it may reach.
 struct Gate {
     /// Who reads the requests to hosts that a value or a rule is for.
@@ -363,6 +376,7 @@ fn variables(
     let mut env = vec![];
     if let Some(kind) = std::env::var("TERM").ok().filter(|_| on_a_terminal) {
         env.push(("TERM".to_string(), kind));
+        env.push(("PS1".to_string(), prompt(&host_name(keep))));
     }
     if gate.passes.is_some() {
         let at = format!("http://127.0.0.1:{}", proxy::PORT);
@@ -413,7 +427,7 @@ impl Shown<'_> {
     fn command(&self, ends: &Option<[OwnedFd; 3]>) -> Result<Command, String> {
         let Shown { place, means, keep, home, tmp, ask, exe, .. } = *self;
         let mut c = bwrap(place, false);
-        c.arg("--as-pid-1");
+        c.args(["--as-pid-1", "--hostname", &host_name(keep)]);
         let as_root = place.system.is_some_and(|system| system.as_root);
         if as_root {
             c.arg("--ro-bind").arg(keep.join(APT)).arg("/run/apt.conf");
@@ -522,7 +536,7 @@ impl Shown<'_> {
             places::real(&system.top, tool, true)?;
         }
         let (hosts, resolver) = (self.keep.join("hosts"), self.keep.join("resolv.conf"));
-        fs::write(&hosts, "127.0.0.1 localhost\n::1 localhost ip6-localhost\n").map_err(during(hosts.display()))?;
+        fs::write(&hosts, places::hosts(&host_name(self.keep))).map_err(during(hosts.display()))?;
         fs::write(&resolver, "").map_err(during(resolver.display()))?;
         c.arg("--ro-bind").arg(&hosts).arg("/etc/hosts").arg("--bind").arg(&resolver).arg("/etc/resolv.conf");
         Ok(())

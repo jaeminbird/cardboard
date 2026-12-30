@@ -15,6 +15,11 @@
   were one call and a refusal.
 - `cardboard completions bash`, `zsh` and `fish`: commands, options, boxes, images, marks and what else fits are finished at
   the Tab key.
+- This repository is a GitHub Action: `uses: JaeMinBird/cardboard@TAG` installs the latest release, or the one that `version`
+  names, and makes a Linux runner ready for boxes, those with `--network` too.
+- A box goes by its own name: `hostname` in the box `fix` says `fix`, that name leads to the box itself, and a shell on a
+  terminal shows it. It was this machine's name before, which often has its owner's in it, and led nowhere.
+- On a terminal, fetching an image shows how much of it has come.
 - What is written wrong is answered with what was meant: `--memroy` with `--memory`, `cardboard ps` with `cardboard list`,
   the name of a box that is not there with one that is, and a command without the `--` before it with the whole line as it
   should be. A command that was given too few words said that it is not something cardboard does; it says how it is written.
