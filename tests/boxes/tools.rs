@@ -122,17 +122,19 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     let said = call(&mut old, "box_said", json!({"name": "a"}));
     assert_eq!(
         (text(&said).as_str(), &said["result"]["content"][1]["text"]),
-        ("nothing so far", &json!("the command is still running"))
+        ("nothing so far", &json!("the command is still running, and has said nothing yet"))
     );
     let busy = call(&mut old, "box_start", json!({"name": "a", "command": ["/bin/probe", "wait", "60"]}));
     assert!(busy["result"]["isError"] == true && text(&busy).contains("`box_stop a`"), "{busy}");
-    assert_eq!(text(&call(&mut old, "box_stop", json!({"name": "a"}))), "stopped: a");
+    assert_eq!(text(&call(&mut old, "box_stop", json!({"name": "a"}))), "stopped: a\nit ended with exit code 143");
     let said = call(&mut old, "box_said", json!({"name": "a"}));
-    assert_eq!(said["result"]["content"][1]["text"], "the command has ended");
+    assert_eq!(said["result"]["content"][1]["text"], "the command has ended with exit code 143");
     let mut another = started(&dir, "a", &[], &["/bin/probe", "wait", "60"]);
     until("another command to run", || dir.join("data/cardboard/boxes/a/cgroup").exists());
     let said = call(&mut old, "box_said", json!({"name": "a"}));
-    assert_eq!(said["result"]["content"][1]["text"], "the command has ended", "what runs now is another");
+    assert_eq!(said["result"]["content"][1]["text"], "the command has ended with exit code 143", "not what runs now");
+    let left = text(&call(&mut old, "box_drop", json!({"names": ["a"]})));
+    assert!(left.contains("nothing was taken apart; `box_stop a` ends it"), "{left}");
     assert_eq!(text(&call(&mut old, "box_stop", json!({"name": "a"}))), "stopped: a");
     another.wait().unwrap();
     assert_eq!(text(&call(&mut old, "box_drop", json!({"names": ["a-1", "a-2"]}))), "taken apart: a-1, a-2");

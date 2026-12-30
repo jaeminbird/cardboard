@@ -18,6 +18,7 @@ pub mod fetch;
 pub mod image;
 pub(crate) mod kept;
 pub mod mcp;
+pub mod near;
 pub mod record;
 pub mod sandbox;
 pub mod signed;

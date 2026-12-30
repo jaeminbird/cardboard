@@ -183,7 +183,7 @@ static TOOLS: [Tool; 24] = [
         name: "box_said",
         title: "What a started command has said",
         says: "What the command that box_start started has written so far, to standard output and standard error, and whether \
-               it still runs. It can be read after the command has ended too, until the next one is started.",
+               it still runs or what it ended with. It can be read until the next one is started.",
         takes: &[NAME, CALLED, Takes("last", "integer", "Only so many of its last lines. 200 unless given.")],
         needs: &["name"],
     },
@@ -264,7 +264,10 @@ static TOOLS: [Tool; 24] = [
         name: "box_drop",
         title: "Take boxes apart",
         says: "Takes boxes apart: what they wrote is deleted, and what they stood on is not touched.",
-        takes: &[Takes("names", "strings", "The boxes to take apart.")],
+        takes: &[
+            Takes("names", "strings", "The boxes to take apart."),
+            Takes("stop", "boolean", "End what they run first. Without it a box that runs a command is left as it is."),
+        ],
         needs: &["names"],
     },
     Tool {
@@ -586,6 +589,9 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             words.push("drop".into());
             words.extend(names);
+            if given.get("stop").and_then(Value::as_bool) == Some(true) {
+                words.push("--stop".into());
+            }
         }
         "box_list" => words.extend(["list".to_string(), "--json".to_string()]),
         "box_usage" => words.extend(["usage".to_string(), "--json".to_string()]),
@@ -723,9 +729,6 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
         Ok(call) => call,
         Err(why) => return failed(why),
     };
-    let started_one = (tool.name == "box_said").then(|| given.get("name").and_then(Value::as_str)).flatten();
-    let goes_on =
-        started_one.map(|name| crate::boxes::goes_on(name, given.get("called").and_then(Value::as_str)).unwrap_or(false));
     let (out, err, code, late) = match started(exe, &call, key, running) {
         Ok(done) => done,
         Err(why) => return failed(why),
@@ -756,14 +759,16 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
     }
     match code {
         0 => {
-            let text = [out.trim_end(), as_tools(&err).trim_end()].iter().filter(|part| !part.is_empty()).fold(
+            let is_of_its_state = tool.name == "box_said";
+            let beside = if is_of_its_state { String::new() } else { as_tools(&err) };
+            let text = [out.trim_end(), beside.trim_end()].iter().filter(|part| !part.is_empty()).fold(
                 String::new(),
                 |text, part| if text.is_empty() { part.to_string() } else { format!("{text}\n{part}") },
             );
-            let text = if text.is_empty() { came_to(tool.name, given) } else { text };
+            let text = if text.is_empty() { came_to(tool.name) } else { text };
             let mut content = vec![json!({"type": "text", "text": text})];
-            if let Some(runs) = goes_on {
-                let state = if runs { "the command is still running" } else { "the command has ended" };
+            if is_of_its_state {
+                let state = if err.trim().is_empty() { "the command is still running" } else { err.trim() };
                 content.push(json!({"type": "text", "text": state}));
             }
             json!({"content": content, "isError": false})
@@ -773,10 +778,8 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
 }
 
 /// What a call that worked and wrote nothing came to.
-fn came_to(tool: &str, given: &Map<String, Value>) -> String {
-    let names = || given.get("names").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+fn came_to(tool: &str) -> String {
     match tool {
-        "box_drop" => format!("taken apart: {}", names().collect::<Vec<_>>().join(", ")),
         "box_list" => "no box is up".into(),
         "box_usage" => "no box runs a command".into(),
         "box_changed" | "box_diff" => "nothing was changed".into(),

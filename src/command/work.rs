@@ -38,6 +38,9 @@ pub fn changed(words: &[String]) -> Result<i32, String> {
                 false => cardboard::record::safe(&format!("{how:<7}  {path}")),
             });
         };
+        if changes.system.is_empty() && changes.work.is_empty() && !json {
+            eprintln!("nothing was changed");
+        }
         changes.system.iter().for_each(|change| line(Path::new("/"), change));
         changes.work.iter().for_each(|change| line(&changes.work_at, change));
         Ok(0)
@@ -63,6 +66,9 @@ pub fn diff(words: &[String]) -> Result<i32, String> {
             })?;
         }
         let _ = std::io::stdout().lock().write_all(&out);
+        if changes.work.is_empty() {
+            eprintln!("nothing was changed in the work");
+        }
         if plain && !out.is_empty() {
             eprintln!("your folder is not the top of its repository: apply this in it with `git apply -p1`");
         }
@@ -92,7 +98,7 @@ pub fn take(words: &[String]) -> Result<i32, String> {
             "--to" => to = Some(PathBuf::from(value(&mut words, w)?)),
             "--git-settings" => git_settings = true,
             _ if !w.starts_with('-') => plain.push(w),
-            _ => return Err(format!("don't know `{w}`: {}", how("take"))),
+            _ => return Err(does_not_know(w, "take")),
         }
     }
     let (name, from, till) = between(&plain, "take")?;

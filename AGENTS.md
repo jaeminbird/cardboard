@@ -48,6 +48,7 @@ src/kept.rs        the cache folder, for what can be made again
 src/agents.rs      what it takes to put a known agent into a box, as a file describes it; `src/agents/` holds
                    the file for each agent this program knows
 src/count.rs       a number with its noun, in the singular when there is one
+src/near.rs        the name that was meant, where one is near to what was written
 src/sandbox/mod.rs     one sandbox: what it is given (`Place`, `System`, `Means`), how it is started and what it
                        says when it is over (`Stayed`)
 src/sandbox/bwrap.rs   the bubblewrap command line, the bubblewrap that is used (the system's or the carried one)

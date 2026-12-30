@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- What is written wrong is answered with what was meant: `--memroy` with `--memory`, `cardboard ps` with `cardboard list`,
+  the name of a box that is not there with one that is, and a command without the `--` before it with the whole line as it
+  should be. A command that was given too few words said that it is not something cardboard does; it says how it is written.
+- An option and its value may be one word: `--memory=2048`.
+- `cardboard said` says on standard error what a started command ended with, or that it still runs where it has said nothing,
+  and `cardboard stop` what the command that it stopped ended with. `box_said` and `box_stop` say the same.
+- `cardboard start` looks a tenth of a second longer whether the command goes on, and so says of one that fails at once what
+  it ended with, where it mostly said `started`.
+- `cardboard list` says whether a box runs a command. A list that has nothing in it says so, and what fills it, on standard
+  error; with `--json` it stays empty.
+- `cardboard drop NAME --stop` ends what the box runs first. `drop`, `image drop` and `cache drop` say what they did.
+- `cardboard version` and `-V` are `--version`.
+
 ## 0.1.1, 2026-12-30
 
 Update if you use images from more than one registry: 0.1.0 could take one for another. The command that installs

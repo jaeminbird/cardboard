@@ -18,7 +18,7 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     let probe = |words: &[&str]| inside(&dir, "a", &[], &[&["/bin/probe"][..], words].concat()).0;
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
     assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
-    assert_eq!(said(&["changed", "a"]), (String::new(), Some(0)));
+    assert_eq!(said(&["changed", "a"]), ("nothing was changed".into(), Some(0)));
 
     // A file changed, one added, one deleted, and something installed. A command that changes nothing adds nothing,
     // and neither does what the sandbox lays into the box's system for itself.
@@ -75,7 +75,7 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
 
     // Gone back to the mark, what was sealed on the way is on another branch: nothing leads from it to now.
     assert!(said(&["back", "a", "1"]).0.ends_with("What it held before is mark 2"));
-    assert_eq!(said(&["changed", "a", "1"]), (String::new(), Some(0)));
+    assert_eq!(said(&["changed", "a", "1"]), ("nothing was changed".into(), Some(0)));
     assert_eq!(said(&["changed", "a", "1", "2"]).0, "changed  /work/new\nadded    /work/src/b");
     for (words, why) in [
         (vec!["changed", "a", "2"], "mark 2 of a does not lead up to what it holds now"),
@@ -93,7 +93,7 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     until("the first command to run", || running.exists());
     let (text, code) = said(&["diff", "a"]);
     assert!(code == Some(4) && text.contains("a is running a command; ask for its patch once it has ended"), "{text}");
-    assert_eq!(said(&["changed", "a", "1"]), (String::new(), Some(0)));
+    assert_eq!(said(&["changed", "a", "1"]), ("nothing was changed".into(), Some(0)));
     assert!(Command::new("kill").arg(first.id().to_string()).status().unwrap().success());
     let _ = first.wait();
     until("the box to be idle", || !running.exists());

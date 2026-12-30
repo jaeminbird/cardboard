@@ -17,7 +17,7 @@ pub fn asked(words: &[String]) -> Result<i32, String> {
                     Some(most.ok_or(format!("--wait {seconds}: give the seconds to wait, 3600 at most: {}", how("asked")))?);
             }
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
-            _ => return Err(format!("don't know `{w}`: {}", how("asked"))),
+            _ => return Err(does_not_know(w, "asked")),
         }
     }
     let name = name.ok_or_else(|| write_it_as("asked"))?;

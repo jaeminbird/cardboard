@@ -75,7 +75,13 @@ fn at(name: &str) -> Result<PathBuf, String> {
 /// An image that is here, by its name.
 pub fn found(name: &str) -> Result<Image, String> {
     let read = fs::read(at(name)?.join("image.json")).ok().and_then(|text| serde_json::from_slice(&text).ok());
-    read.ok_or(format!("no image called {name}; `cardboard image list` shows them, `cardboard image pull` fetches one"))
+    read.ok_or_else(|| {
+        let there = store::home().map(|home| store::folders(&home.join("images"))).unwrap_or_default();
+        match crate::near::of(name, there.iter().map(String::as_str)) {
+            Some(near) => format!("no image called {name}; did you mean `{near}`? `cardboard image list` shows them all"),
+            None => format!("no image called {name}; `cardboard image list` shows them, `cardboard image pull` fetches one"),
+        }
+    })
 }
 
 /// What a box's system stands on with this image, the lowest first: its parts, or the one folder of its files, or

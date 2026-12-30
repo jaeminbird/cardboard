@@ -50,7 +50,11 @@ pub fn images(words: &[String]) -> Result<i32, String> {
             say(&format!("pushed: {to}@{sum}"));
         }
         [verb, rest @ ..] if verb == "list" && (rest.is_empty() || rest == ["--json"]) => {
-            for i in image::all()? {
+            let all = image::all()?;
+            if all.is_empty() && rest.is_empty() {
+                eprintln!("no image is here: `cardboard image pull ubuntu:26.04` fetches one");
+            }
+            for i in all {
                 say(&match rest.is_empty() {
                     true => {
                         let over = i.over.map_or(String::new(), |over| format!(", over {over}"));
@@ -62,7 +66,10 @@ pub fn images(words: &[String]) -> Result<i32, String> {
                 });
             }
         }
-        [verb, name] if verb == "drop" => image::drop(name)?,
+        [verb, name] if verb == "drop" => {
+            image::drop(name)?;
+            say(&format!("dropped: the image {name}"));
+        }
         _ => {
             return Err(how("image"));
         }
@@ -78,7 +85,13 @@ pub fn caches(words: &[String]) -> Result<i32, String> {
             false => eprintln!("{name} has added nothing to the cache {cache}"),
         },
         [verb, rest @ ..] if verb == "list" && (rest.is_empty() || rest == ["--json"]) => {
-            for cache in boxes::caches()? {
+            let all = boxes::caches()?;
+            if all.is_empty() && rest.is_empty() {
+                eprintln!(
+                    "no cache holds anything: `cardboard cache add npm --from-box NAME` puts what a box fetched into one"
+                );
+            }
+            for cache in all {
                 let mb = (boxes::cache_takes(&cache)? as f64 / 104_857.6).round() / 10.0;
                 say(&match rest.is_empty() {
                     true => format!("{}  {}  {mb:.1} MB", cache.name, cache.when),
@@ -86,7 +99,10 @@ pub fn caches(words: &[String]) -> Result<i32, String> {
                 });
             }
         }
-        [verb, cache] if verb == "drop" => boxes::drop_cache(cache)?,
+        [verb, cache] if verb == "drop" => {
+            boxes::drop_cache(cache)?;
+            say(&format!("dropped: the cache {cache}"));
+        }
         _ => {
             return Err(how("cache"));
         }

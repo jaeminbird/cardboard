@@ -20,7 +20,7 @@ pub fn log(words: &[String]) -> Result<i32, String> {
             }
             "--file" => file = Some(words.next().ok_or(format!("--file needs a file: {}", how("log")))?),
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
-            _ => return Err(format!("don't know `{w}`: {}", how("log"))),
+            _ => return Err(does_not_know(w, "log")),
         }
     }
     let (name, record) = match (name, file) {

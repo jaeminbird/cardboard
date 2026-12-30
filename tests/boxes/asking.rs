@@ -786,7 +786,7 @@ fn askings_and_the_record_are_followed_as_they_come() {
     assert!(lines.next().is_none() && log.wait().unwrap().success());
     for (words, why) in [
         (["log", "a", "--follow", "--check"], "goes without --follow"),
-        (["asked", "a", "--follow", "--wait=1"], "don't know `--wait=1`"),
+        (["asked", "a", "--follow", "--wait=1"], "so it goes without --wait"),
     ] {
         let o = cardboard(&dir, &words);
         assert!(!o.status.success() && (err(&o).contains(why) || err(&o).contains("no box called a")), "{}", err(&o));

@@ -235,7 +235,12 @@ fn at(name: &str) -> Result<PathBuf, String> {
 pub fn found(name: &str) -> Result<Found, String> {
     let dir = at(name)?;
     let Ok(text) = fs::read(dir.join("box.json")) else {
-        return Err(format!("no box called {name}; `cardboard list` shows them, `cardboard make` puts one up"));
+        let there = store::folders(&store::home()?.join("boxes"));
+        let there = there.iter().map(String::as_str).filter(|one| passing(one).is_none());
+        return Err(match crate::near::of(name, there) {
+            Some(near) => format!("no box called {name}; did you mean `{near}`? `cardboard list` shows them all"),
+            None => format!("no box called {name}; `cardboard list` shows them, `cardboard make` puts one up"),
+        });
     };
     let made = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", dir.join("box.json").display()))?;
     Ok(Found { name: name.to_string(), dir, made })
@@ -276,7 +281,7 @@ fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
     let found = found(name)?;
     let lock = fs::File::create(found.dir.join("lock")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
     if !taken(&lock) {
-        return Err(format!("{name} is running a command; {to} once it has ended"));
+        return Err(format!("{name} is running a command; {to} once it has ended, or end it with `cardboard stop {name}`"));
     }
     let found = self::found(name)?;
     ends_what_was_left(&found.dir);
@@ -408,7 +413,10 @@ pub fn drop(names: &[String], keep: Option<&Path>) -> Result<(), String> {
         let Found { dir, .. } = found(name)?;
         let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
         if !taken(&lock) {
-            return Err(format!("{name} is running a command, so nothing was taken apart"));
+            return Err(format!(
+                "{name} is running a command, so nothing was taken apart; `cardboard stop {name}` ends it, and `cardboard \
+                 drop --stop` does both"
+            ));
         }
         ends_what_was_left(&dir);
         held.push((dir, lock));

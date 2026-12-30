@@ -1,5 +1,7 @@
 //! How each command is written, as `cardboard help` says it and as somebody is told who wrote it otherwise.
 
+use cardboard::near;
+
 /// What is said to somebody who names no command.
 pub const SHORT: &str = "\
 cardboard: boxes for coding agents, quick to put up and take apart
@@ -143,7 +145,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
       was started first ends
   cardboard said NAME [WORD] [--last N] [--follow]
       what the command that was started has said so far, or the last N lines of it. With --follow, also
-      what it says from then on, as it says it, until the box's command is over, or with WORD that one
+      what it says from then on, as it says it, until the box's command is over, or with WORD that one.
+      Once the command has ended, what it ended with is said on standard error
   cardboard stop NAME [WORD]
       end the command the box is running, however it was started, and all beside it: it is told to end and
       has ten seconds. With the WORD that a command was started under, that one alone
@@ -217,14 +220,17 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard disk [--json]
       what each box, image and cache takes on disk: what goes with it when it is dropped, and what others
       are made of too, such as the marks that a box and its forks have in common
-  cardboard drop NAME... [--records DIR]
+  cardboard drop NAME... [--stop] [--records DIR]
       take boxes apart: what they wrote is deleted, and what they stood on is not touched. With --records,
-      the record of each is kept in that folder, as NAME.jsonl
+      the record of each is kept in that folder, as NAME.jsonl. A box that runs a command is left alone, and
+      with --stop the command is ended first, as `cardboard stop` does
   cardboard machine [--json]
       what this machine has for boxes, and what to do about what is missing
   cardboard mcp
       serve these commands as tools to a program that speaks the Model Context Protocol, over standard
       input and output, until its input ends: an editor or a harness starts it as it starts any such server
+
+An option and its value may also be written as one word: --memory=2048.
 
 With --json, what a command lists is written for a program to read: one JSON object in a line, with what has
 nothing in it left out. `log` and `asked` take it too. --help prints this, `cardboard help COMMAND` what is said
@@ -254,6 +260,11 @@ pub fn usage_of(verb: &str) -> Option<String> {
         }
     }
     (!said.is_empty()).then_some(said)
+}
+
+/// Every command, by the word it begins with.
+pub fn commands() -> impl Iterator<Item = &'static str> {
+    USAGE.lines().filter_map(|line| line.strip_prefix("  cardboard ")?.split(' ').next())
 }
 
 /// The ways in which a command is written, each in one line, as the usage text has them before it says what they do.
@@ -286,6 +297,43 @@ pub fn how(verb: &str) -> String {
         return last;
     }
     format!("{}, or {}", ways.join(", "), last.trim_start_matches("cardboard ")).replace(", cardboard ", ", ")
+}
+
+/// The options that a command takes, as the usage text names them.
+fn options(verb: &str) -> Vec<String> {
+    let as_in = ["make", "run", "with", "start", "race"].contains(&verb).then(|| usage_of("in")).flatten();
+    let said = usage_of(verb).unwrap_or_default() + &as_in.unwrap_or_default();
+    let words = said.split(|c: char| !c.is_ascii_lowercase() && c != '-');
+    words.filter(|word| word.len() > 2 && word.starts_with("--")).map(str::to_string).collect()
+}
+
+/// Whether an option is followed by a value: the usage text then has what the value is right after it.
+pub fn takes_a_value(option: &str) -> bool {
+    let after = |at: usize| USAGE[at + option.len()..].strip_prefix(' ').and_then(|rest| rest.chars().next());
+    let whole = |at: usize| !USAGE[..at].ends_with('-');
+    option.len() > 2
+        && USAGE
+            .match_indices(option)
+            .filter(|(at, _)| whole(*at))
+            .filter_map(|(at, _)| after(at))
+            .any(|first| first.is_ascii_uppercase() || first == '\'' || option == "--boundary")
+}
+
+/// What is said of a word that a command does not take.
+pub fn does_not_know(word: &str, verb: &str) -> String {
+    let options = options(verb);
+    match near::of(word, options.iter().map(String::as_str)).filter(|_| word.starts_with('-')) {
+        Some(near) => format!("don't know `{word}`; did you mean `{near}`? `cardboard help {verb}` says all it takes"),
+        None => format!("don't know `{word}`: {}", how(verb)),
+    }
+}
+
+/// What is said where a command to run stands without the `--` before it, which is the word at `at`.
+pub fn put_dashes(verb: &str, words: &[String], at: usize) -> String {
+    let (before, command) = words.split_at(at);
+    let before = [&["cardboard".to_string(), verb.to_string()], before].concat();
+    let typed = cardboard::record::as_typed;
+    format!("put `--` before the command: `{} -- {}`", typed(&before), typed(command))
 }
 
 /// What is said where a command has too few words, or too many.
@@ -328,5 +376,49 @@ mod tests {
         );
         assert_eq!(how("cache"), "cardboard cache add CACHE --from-box BOX, cache list [--json], or cache drop CACHE");
         assert_eq!(write_it_as("fork"), "write it as `cardboard fork NAME NEW`");
+    }
+
+    #[test]
+    fn an_option_takes_a_value_where_the_usage_text_names_one() {
+        let every: std::collections::BTreeSet<String> = USAGE
+            .split(|c: char| !c.is_ascii_lowercase() && c != '-')
+            .filter(|word| word.len() > 2 && word.starts_with("--") && *word != "--key")
+            .map(str::to_string)
+            .collect();
+        let without: Vec<&str> = every.iter().map(String::as_str).filter(|option| !takes_a_value(option)).collect();
+        assert_eq!(
+            without,
+            [
+                "--all",
+                "--as-root",
+                "--ask",
+                "--follow",
+                "--fresh",
+                "--frozen",
+                "--git-author",
+                "--git-settings",
+                "--help",
+                "--json",
+                "--network",
+                "--same-path",
+                "--stay",
+                "--stop",
+                "--take",
+                "--version",
+                "--with-home"
+            ]
+        );
+        assert!(!takes_a_value("--") && !takes_a_value("--nothing") && !takes_a_value("--mem"));
+    }
+
+    #[test]
+    fn a_word_that_is_not_taken_is_answered_with_the_one_that_was_meant() {
+        assert!(does_not_know("--memroy", "make").starts_with("don't know `--memroy`; did you mean `--memory`? "));
+        assert!(does_not_know("--colour", "with").ends_with("`--colour`: cardboard with NAME [OPTIONS]"));
+        let words = ["fix", "--memory", "512", "sh", "-c", "ls | wc"].map(str::to_string);
+        assert_eq!(
+            put_dashes("in", &words, 3),
+            "put `--` before the command: `cardboard in fix --memory 512 -- sh -c 'ls | wc'`"
+        );
     }
 }

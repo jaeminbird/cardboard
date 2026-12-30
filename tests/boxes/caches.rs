@@ -22,7 +22,7 @@ fn what_one_box_fetched_is_there_for_every_box_and_none_can_change_it() {
         ok(&["make", name, "--of", repo.to_str().unwrap(), "--cache", "npm", "--cache", "mine:.cache/mine"]);
     }
     assert_eq!(said(&["cache", "add", "npm", "--from-box", "a"]).0, "a has added nothing to the cache npm");
-    assert_eq!(ok(&["cache", "list"]), "");
+    assert!(ok(&["cache", "list"]).starts_with("no cache holds anything"));
 
     // What one box writes there is its own, until it is added.
     assert_eq!(sh("a", "echo one > ~/.npm/one; mkdir ~/.npm/in; echo two > ~/.npm/in/two; echo x > ~/.cache/mine/x"), "");
@@ -47,7 +47,7 @@ fn what_one_box_fetched_is_there_for_every_box_and_none_can_change_it() {
 
     // It is no part of what a box is marked, forked, changed or made an image of, and a fork shows it.
     assert_eq!(ok(&["mark", "a"]), "a has written nothing yet, so there is nothing to mark");
-    assert_eq!(ok(&["changed", "a"]), "");
+    assert_eq!(ok(&["changed", "a"]), "nothing was changed");
     ok(&["fork", "a", "c"]);
     assert_eq!(sh("c", "cat ~/.npm/three"), "three");
     let listed = ok(&["list", "--json"]);

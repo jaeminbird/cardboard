@@ -45,7 +45,7 @@ pub fn said(words: &[String]) -> Result<i32, String> {
             "--follow" => follow = true,
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
             _ if !w.starts_with('-') && called.is_none() => called = Some(w.as_str()),
-            _ => return Err(format!("don't know `{w}`: {}", how("said"))),
+            _ => return Err(does_not_know(w, "said")),
         }
     }
     let name = name.ok_or_else(|| write_it_as("said"))?;
@@ -63,6 +63,7 @@ pub fn said(words: &[String]) -> Result<i32, String> {
     };
     let mut out = std::io::stdout();
     let _ = out.write_all(&said[from..]).and_then(|()| out.flush());
+    let mut nothing = said.is_empty();
     if follow {
         loop {
             let running = boxes::goes_on(name, called)?;
@@ -79,6 +80,7 @@ pub fn said(words: &[String]) -> Result<i32, String> {
                 more = new;
                 let _ = more.read_to_end(&mut some);
             }
+            nothing &= some.is_empty();
             if out.write_all(&some).and_then(|()| out.flush()).is_err() || (some.is_empty() && !running) {
                 break;
             }
@@ -87,21 +89,37 @@ pub fn said(words: &[String]) -> Result<i32, String> {
             }
         }
     }
+    match (boxes::goes_on(name, called)?, boxes::ended_with(name, called)?) {
+        (true, _) if nothing => eprintln!("the command is still running, and has said nothing yet"),
+        (true, _) => {}
+        (false, Some(code)) => eprintln!("the command has ended with exit code {code}"),
+        (false, None) => eprintln!("the command has ended"),
+    }
     Ok(0)
 }
 
 /// `cardboard stop NAME`: the end of what a box runs, or of one command in it.
 pub fn stop(words: &[String]) -> Result<i32, String> {
-    match words {
-        [name] => match boxes::stop(name)? {
-            true => say(&format!("stopped: {name}")),
-            false => eprintln!("{name} was running no command"),
-        },
-        [name, called] => match boxes::stop_called(name, called)? {
-            true => say(&format!("stopped: {name} {called}")),
-            false => eprintln!("{name} was running nothing called {called}"),
-        },
+    let (name, called) = match words {
+        [name] => (name, None),
+        [name, called] => (name, Some(called.as_str())),
         _ => return Err(write_it_as("stop")),
+    };
+    let was_started = boxes::goes_on(name, called)?;
+    let which = called.map_or(name.clone(), |called| format!("{name} {called}"));
+    let stopped = match called {
+        Some(called) => boxes::stop_called(name, called)?,
+        None => boxes::stop(name)?,
+    };
+    match (stopped, called) {
+        (true, _) => {
+            say(&format!("stopped: {which}"));
+            if let Some(code) = boxes::ended_with(name, called)?.filter(|_| was_started) {
+                eprintln!("it ended with exit code {code}");
+            }
+        }
+        (false, None) => eprintln!("{name} was running no command"),
+        (false, Some(called)) => eprintln!("{name} was running nothing called {called}"),
     }
     Ok(0)
 }
@@ -121,7 +139,7 @@ pub fn port(words: &[String]) -> Result<i32, String> {
         match w.as_str() {
             "--at" => outside = port(value(&mut more, w)?)?,
             "--stay" => stay = true,
-            _ => return Err(format!("don't know `{w}`: {}", how("port"))),
+            _ => return Err(does_not_know(w, "port")),
         }
     }
     if stay {

@@ -15,11 +15,11 @@ mod work;
 
 use self::entering::*;
 use self::making::NOT_TAKEN;
-use self::usage::{how, write_it_as};
+use self::usage::{does_not_know, how, put_dashes, write_it_as};
 use self::work::{mark_number, taken_out};
 use cardboard::sandbox::secret::{Rules, Secrets};
 use cardboard::sandbox::{self, Allow, Limits};
-use cardboard::{agents, boxes, image};
+use cardboard::{agents, boxes, image, near};
 use std::io::Write as _;
 use std::path::Path;
 
@@ -86,9 +86,52 @@ fn help(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+/// What other programs call what a command here does.
+const ELSEWHERE: [(&str, &[&str]); 16] = [
+    ("list", &["ps", "ls", "status"]),
+    ("in", &["exec", "enter", "shell", "attach"]),
+    ("make", &["create", "new", "up", "init"]),
+    ("drop", &["rm", "remove", "delete", "destroy", "down"]),
+    ("stop", &["kill", "end"]),
+    ("said", &["logs", "output"]),
+    ("mark", &["commit", "snapshot", "checkpoint"]),
+    ("back", &["restore", "rollback", "reset", "undo"]),
+    ("fork", &["clone", "branch", "copy", "cp"]),
+    ("take", &["apply", "merge", "export"]),
+    ("usage", &["stats", "top"]),
+    ("disk", &["df", "du"]),
+    ("machine", &["doctor", "info", "check"]),
+    ("image pull", &["pull", "fetch"]),
+    ("image push", &["push"]),
+    ("image list", &["images"]),
+];
+
 /// What is said of a word that is no command.
 fn unknown(verb: &str) -> String {
-    format!("`{verb}` is not something cardboard does; `cardboard help` says what is")
+    let elsewhere = ELSEWHERE.iter().find(|(_, others)| others.contains(&verb)).map(|(ours, _)| *ours);
+    match elsewhere.or_else(|| near::of(verb, usage::commands())) {
+        Some(meant) => format!(
+            "`{verb}` is not something cardboard does; did you mean `cardboard {meant}`? `cardboard help` says all it does"
+        ),
+        None => format!("`{verb}` is not something cardboard does; `cardboard help` says what is"),
+    }
+}
+
+/// The words of a command with each option apart from its value, where the two were written as one: `--memory=2048`.
+fn apart(words: &[String]) -> Vec<String> {
+    let own = words.iter().position(|word| word == "--").unwrap_or(words.len());
+    let mut all: Vec<String> = vec![];
+    let mut is_a_value = false;
+    for word in &words[..own] {
+        let pair = word.split_once('=').filter(|(option, _)| option.starts_with("--") && usage::takes_a_value(option));
+        match pair.filter(|_| !is_a_value) {
+            Some((option, value)) => all.extend([option.to_string(), value.to_string()]),
+            None => all.push(word.clone()),
+        }
+        is_a_value = !is_a_value && usage::takes_a_value(word);
+    }
+    all.extend_from_slice(&words[own..]);
+    all
 }
 
 /// Does what the words say, and hands back the exit code of the program.
@@ -104,6 +147,10 @@ pub fn run(words: &[String]) -> Result<i32, String> {
         say(said.trim_end());
         return Ok(0);
     }
+    let rest = &match verb.as_str() {
+        "mark" | "ask" => rest.to_vec(),
+        _ => apart(rest),
+    }[..];
     match verb.as_str() {
         "image" => images::images(rest),
         "cache" => images::caches(rest),
@@ -136,7 +183,7 @@ pub fn run(words: &[String]) -> Result<i32, String> {
         "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
         "mcp" => Err(write_it_as("mcp")),
         "help" | "--help" | "-h" => help(rest),
-        "--version" => {
+        "--version" | "-V" | "version" => {
             say(&format!("cardboard {}", env!("CARGO_PKG_VERSION")));
             Ok(0)
         }

@@ -98,6 +98,7 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
     let (mut take, mut git_settings, mut signed_by) = (false, false, None);
     let (mut agent, mut git_author, mut fresh) = (None, false, false);
     let (mut with, mut caches): (Vec<String>, Vec<boxes::Shows>) = (vec![], vec![]);
+    let all = words;
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
@@ -115,9 +116,11 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
             "--fresh" => fresh = true,
             "--take" if once.is_some() => take = true,
             "--git-settings" if once.is_some() => git_settings = true,
-            _ if !w.starts_with('-') && once.is_some() => return Err(format!("put `--` before the command: {}", how(verb))),
+            _ if !w.starts_with('-') && once.is_some() => {
+                return Err(put_dashes(verb, all, all.len() - words.len() - 1));
+            }
             _ if !w.starts_with('-') && name.is_none() => name = Some(w),
-            _ => return Err(format!("don't know `{w}`: {}", how(verb))),
+            _ => return Err(does_not_know(w, verb)),
         }
     }
     if let (None, Some(name)) = (&once, name) {

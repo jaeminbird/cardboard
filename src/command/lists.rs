@@ -5,16 +5,23 @@ use super::*;
 /// `cardboard list`: the boxes that are up.
 pub fn list(words: &[String]) -> Result<i32, String> {
     let json = json_alone("list", words)?;
-    for b in boxes::all()? {
+    let all = boxes::all()?;
+    if all.is_empty() && !json {
+        eprintln!("no box is up: `cardboard make NAME --of DIR` puts one up");
+    }
+    let wide = all.iter().map(|b| b.name.len()).max().unwrap_or(0);
+    for b in all {
         if json {
             say(&told(boxes::standing(&b)));
             continue;
         }
+        let state = if boxes::running(&b.name)? { "running" } else { "idle   " };
+        let begins = format!("{:<wide$}  {state}  {}", b.name, b.made.made);
         let system = b.made.image.as_deref().map_or("this machine's programs".to_string(), |i| format!("the image {i}"));
         if b.made.alone() {
             let of = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("a copy of {}", of.display()));
             let at = b.made.work().display();
-            say(&format!("{}  {}  held by Landlock, on this machine's programs, with {of} at {at}", b.name, b.made.made));
+            say(&format!("{begins}  held by Landlock, on this machine's programs, with {of} at {at}"));
             continue;
         }
         let copied = if b.made.frozen.is_some() { "a copy of " } else { "" };
@@ -25,7 +32,7 @@ pub fn list(words: &[String]) -> Result<i32, String> {
         };
         let work = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));
         let at = if b.made.shown.is_some() { "its own path".to_string() } else { b.made.work().display().to_string() };
-        say(&format!("{}  {}  on {system}, with {work} at {at}{with}", b.name, b.made.made));
+        say(&format!("{begins}  on {system}, with {work} at {at}{with}"));
     }
     Ok(0)
 }
@@ -34,13 +41,15 @@ pub fn list(words: &[String]) -> Result<i32, String> {
 pub fn usage(words: &[String]) -> Result<i32, String> {
     let (names, json) = for_a_program(words);
     if let Some(odd) = names.iter().find(|name| name.starts_with('-')) {
-        return Err(format!("don't know `{odd}`: {}", how("usage")));
+        return Err(does_not_know(odd, "usage"));
     }
     let named: Vec<boxes::Found> = names.iter().map(|name| boxes::found(name)).collect::<Result<_, _>>()?;
+    let mut none_runs = names.is_empty() && !json;
     for found in if names.is_empty() { boxes::all()? } else { named } {
         match boxes::usage(&found) {
             Some(uses) if json => say(&told(uses)),
             Some(uses) => {
+                none_runs = false;
                 let of = |what: &str| uses[what].as_u64().map_or(String::new(), |most| format!(" of {most}"));
                 let disk = uses["disk_mb"].as_u64().map_or("a folder it closed".into(), |mb| format!("{mb} MB"));
                 say(&format!(
@@ -56,6 +65,9 @@ pub fn usage(words: &[String]) -> Result<i32, String> {
             None if names.is_empty() => {}
             None => eprintln!("{} runs no command now", found.name),
         }
+    }
+    if none_runs {
+        eprintln!("no box runs a command now; `cardboard list` shows the boxes");
     }
     Ok(0)
 }
@@ -87,16 +99,24 @@ pub fn disk(words: &[String]) -> Result<i32, String> {
 
 /// `cardboard drop NAME...`: boxes taken apart.
 pub fn drop(words: &[String]) -> Result<i32, String> {
-    let (mut names, mut keep) = (vec![], None);
+    let (mut names, mut keep, mut stop) = (vec![], None, false);
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
             "--records" => keep = Some(words.next().ok_or("--records needs a folder to keep them in")?),
+            "--stop" => stop = true,
+            _ if w.starts_with('-') => return Err(does_not_know(w, "drop")),
             _ => names.push(w.clone()),
         }
     }
     if names.is_empty() {
         return Err(format!("name the boxes: {}", how("drop")));
     }
-    boxes::drop(&names, keep.map(Path::new)).map(|()| 0)
+    if stop {
+        names.iter().try_for_each(|name| boxes::found(name).map(|_| ()))?;
+        names.iter().try_for_each(|name| boxes::stop(name).map(|_| ()))?;
+    }
+    boxes::drop(&names, keep.map(Path::new))?;
+    say(&format!("taken apart: {}", names.join(", ")));
+    Ok(0)
 }

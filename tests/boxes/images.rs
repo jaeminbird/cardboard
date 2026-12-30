@@ -256,7 +256,7 @@ fn an_image_that_wants_a_password_is_fetched_with_the_one_that_is_kept_for_its_r
     assert!(code == Some(4) && told.contains("does not take the name and password that are kept for it"), "{told}");
     let (told, code) = with(None, &["image", "pull", &each_time]);
     assert!(code == Some(4) && told.contains("to the name that is logged in there"), "{told}");
-    assert_eq!(with(None, &["image", "list"]).0, "");
+    assert_eq!(with(None, &["image", "list", "--json"]).0, "");
     // The one it takes: shown where the registry hands out passes, and the image is fetched with the pass for it.
     fs::write(settings.join("config.json"), keeps(right)).unwrap();
     assert_eq!(with(None, &["make", "a", "--image", &private]), (format!("made: a\nfetching {private}"), Some(0)));
@@ -322,7 +322,7 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
         assert_eq!(probe(name, &["there", "/work/private"]), "false");
         assert_eq!(probe(name, &["there", "/home/user/token"]), home);
         // It has changed nothing yet: what the first box did is the image's.
-        assert_eq!(fine(&["changed", name]), "");
+        assert_eq!(fine(&["changed", name]), "nothing was changed");
     }
     assert!(fine(&["image", "list"]).contains("from the box a, over small"), "{}", fine(&["image", "list"]));
     assert!(fine(&["log", "a"]).contains("made the image ready of what it held at mark 2"), "{}", fine(&["log", "a"]));
