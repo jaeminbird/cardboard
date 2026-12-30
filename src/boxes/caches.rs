@@ -4,7 +4,7 @@
 use super::*;
 
 /// The caches of package managers that are known by their name alone, and where each keeps it in a home folder.
-const KNOWN: [(&str, &str); 6] = [
+pub const KNOWN_CACHES: [(&str, &str); 6] = [
     ("npm", ".npm"),
     ("pip", ".cache/pip"),
     ("uv", ".cache/uv"),
@@ -27,11 +27,11 @@ impl Shows {
     /// Reads `npm`, or `NAME:PATH` with a path in the box's home folder.
     pub fn read(word: &str) -> Result<Shows, String> {
         use std::path::Component;
-        let known = || KNOWN.map(|(name, _)| name).join(", ");
+        let known = || KNOWN_CACHES.map(|(name, _)| name).join(", ");
         let (name, at) = match word.split_once(':') {
             Some((name, at)) => (name, at.strip_prefix("~/").or(at.strip_prefix("/home/user/")).unwrap_or(at)),
             None => {
-                let its = KNOWN.iter().find(|(name, _)| *name == word);
+                let its = KNOWN_CACHES.iter().find(|(name, _)| *name == word);
                 (
                     word,
                     its.ok_or(format!("--cache {word}: known by their name are {}; write any other as NAME:PATH", known()))?

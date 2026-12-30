@@ -57,7 +57,7 @@ pub struct Step {
 }
 
 /// The agents this program knows, each with its file.
-const KNOWN: [(&str, &str); 1] = [("claude", include_str!("agents/claude.json"))];
+pub const KNOWN: [(&str, &str); 1] = [("claude", include_str!("agents/claude.json"))];
 
 /// An agent by the name it is known by, or by the path of a file that describes one.
 pub fn read(named: &str) -> Result<Agent, String> {

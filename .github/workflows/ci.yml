@@ -80,6 +80,22 @@ jobs:
           done
           time "$cardboard" drop ubuntu alpine fedora
           test -z "$("$cardboard" list)"
+      # bash is on every machine and has a test of its own. These two are put into a box, where cardboard is on the PATH.
+      - name: zsh and fish finish what is typed
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          "$cardboard" make shells --image "$LIBRARY"/ubuntu:26.04
+          "$cardboard" in shells --as-root --network -- sh -c 'apt-get update -q && apt-get install -y -q zsh fish > /dev/null'
+          "$cardboard" in shells -- fish -c 'cardboard completions fish | source; complete -C "cardboard in fix --mem"' | tee fish.txt
+          grep -qx -- --memory fish.txt
+          "$cardboard" in shells -- fish -c 'cardboard completions fish | source; complete -C "cardboard ma"' | tee fish.txt
+          test "$(tr '\n' ' ' < fish.txt)" = "machine make mark "
+          "$cardboard" in shells -- zsh -c '
+            autoload -U compinit; compinit -u; source <(cardboard completions zsh)
+            compadd() { print -l -- "$said[@]" }
+            words=(cardboard in fix --mem); CURRENT=4; _cardboard' | tee zsh.txt
+          grep -qx -- --memory zsh.txt
+          "$cardboard" drop shells
       - name: From an image's name to a command in it, beside Docker, with the image not yet fetched
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard

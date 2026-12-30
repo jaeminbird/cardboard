@@ -352,11 +352,20 @@ fn with_no_cgroup(test: &str, warden: bool) {
     // Without one, what the command started is still found, by the session it began and the home folder it was
     // given, and is ended by whoever next asks after the box.
     let fourth = &mine(if warden { "414." } else { "424." });
-    let mut holds = quiet(&mut with(&["in", "a", "--", "sh", "-c", &format!("sleep {fourth} & sleep {fourth}")]));
-    until("the first command to run", || running.exists() && asleep(fourth) == 2);
-    let holder = fs::read_to_string(running.with_file_name("pid")).unwrap();
-    assert!(Command::new("kill").args(["-KILL", holder.trim()]).status().unwrap().success());
-    holds.wait().unwrap();
+    let two = format!("sleep {fourth} & sleep {fourth}");
+    let kill_the_holder = || {
+        until("the first command to run", || running.exists() && asleep(fourth) == 2);
+        let holder = fs::read_to_string(running.with_file_name("pid")).unwrap();
+        assert!(Command::new("kill").args(["-KILL", holder.trim()]).status().unwrap().success());
+    };
+    // Where somebody waits for the command, whoever waits ends what is left.
+    let mut waits = quiet(&mut with(&["in", "a", "--", "sh", "-c", &two]));
+    kill_the_holder();
+    assert_eq!(waits.wait().unwrap().code(), Some(137));
+    until("what was left to end", || asleep(fourth) == 0);
+    // And where nobody does:
+    assert_eq!(said(&["start", "a", "--", "sh", "-c", &two]).1, Some(0));
+    kill_the_holder();
     match warden {
         true => until("the warden to end what was left", || asleep(fourth) == 0),
         false => assert!(asleep(fourth) > 0, "nothing was left running, so nothing is shown here"),

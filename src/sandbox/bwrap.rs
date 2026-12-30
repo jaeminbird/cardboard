@@ -1,7 +1,7 @@
 //! The bubblewrap command line: the host's programs and libraries, or those of a root that was handed over, and
 //! none of the host's settings or homes.
 
-use super::Place;
+use super::{Place, places};
 use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -340,7 +340,8 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
         }
     }
     c.args(["--proc", "/proc", "--dev", "/dev"]);
-    for &f in place.of_the_host(&["/etc/ld.so.cache", "/etc/alternatives", "/etc/ssl"]).iter().chain(&["/etc/localtime"]) {
+    let zone: &[&str] = if place.system.is_some_and(|system| system.as_root) { &[] } else { &[places::ZONE] };
+    for &f in place.of_the_host(&["/etc/ld.so.cache", "/etc/alternatives", "/etc/ssl"]).iter().chain(zone) {
         c.args(["--ro-bind-try", f, f]);
     }
     if network {

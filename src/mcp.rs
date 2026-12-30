@@ -661,6 +661,40 @@ fn stop(process: u32) {
     unsafe { libc::kill(process as libc::pid_t, libc::SIGTERM) };
 }
 
+/// How long the output of a command that has ended is waited for: what it left running may hold it open.
+const READ_AFTER: Duration = Duration::from_millis(500);
+
+/// What a command writes, read to its end by a thread of its own. What comes once it was asked for is thrown away.
+struct Reads {
+    all: std::sync::Arc<Mutex<Option<Vec<u8>>>>,
+    ends: std::sync::mpsc::Receiver<()>,
+}
+
+impl Reads {
+    fn all_of(mut from: impl Read + Send + 'static) -> Reads {
+        let (all, (over, ends)) = (std::sync::Arc::new(Mutex::new(Some(vec![]))), std::sync::mpsc::channel());
+        let into = all.clone();
+        std::thread::spawn(move || {
+            let mut some = [0u8; 16 << 10];
+            while let Ok(n) = from.read(&mut some)
+                && n > 0
+            {
+                if let Some(all) = into.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    all.extend_from_slice(&some[..n]);
+                }
+            }
+            let _ = over.send(());
+        });
+        Reads { all, ends }
+    }
+
+    /// All of it, or what there is at that moment.
+    fn so_far(self, until: Instant) -> Vec<u8> {
+        let _ = self.ends.recv_timeout(until.saturating_duration_since(Instant::now()));
+        self.all.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default()
+    }
+}
+
 /// Starts this program again with the words of a command and waits for it: what it wrote, how it ended, and whether
 /// it had to be stopped for taking too long.
 fn started(
@@ -677,47 +711,37 @@ fn started(
     if running.taken_back.lock().unwrap_or_else(|e| e.into_inner()).contains(key) {
         stop(child.id());
     }
-    let (mut out, mut err) = (child.stdout.take().ok_or("no output")?, child.stderr.take().ok_or("no output")?);
+    let (out, err) = (child.stdout.take().ok_or("no output")?, child.stderr.take().ok_or("no output")?);
     let (input, feed) = (call.input.clone(), child.stdin.take());
-    let done = std::thread::scope(|all| {
-        all.spawn(move || {
-            if let (Some(mut feed), Some(input)) = (feed, input) {
-                let _ = feed.write_all(input.as_bytes());
-            }
-        });
-        let read_out = all.spawn(move || {
-            let mut all = vec![];
-            let _ = out.read_to_end(&mut all);
-            all
-        });
-        let read_err = all.spawn(move || {
-            let mut all = vec![];
-            let _ = err.read_to_end(&mut all);
-            all
-        });
-        let until = call.seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-        let (mut late, mut stopped_at) = (false, None::<Instant>);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
-                Ok(None) => {}
-                Err(e) => break Err(format!("waiting for the command: {e}")),
-            }
-            if until.is_some_and(|until| Instant::now() >= until) && stopped_at.is_none() {
-                late = true;
-                stop(child.id());
-                stopped_at = Some(Instant::now());
-            }
-            if stopped_at.is_some_and(|at| at.elapsed() > Duration::from_secs(15)) {
-                let _ = child.kill();
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        };
-        let (out, err) = (read_out.join().unwrap_or_default(), read_err.join().unwrap_or_default());
-        status.map(|status| {
-            use std::os::unix::process::ExitStatusExt;
-            (out, err, status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), late)
-        })
+    let read = [Reads::all_of(out), Reads::all_of(err)];
+    std::thread::spawn(move || {
+        if let (Some(mut feed), Some(input)) = (feed, input) {
+            let _ = feed.write_all(input.as_bytes());
+        }
+    });
+    let until = call.seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let (mut late, mut stopped_at) = (false, None::<Instant>);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(e) => break Err(format!("waiting for the command: {e}")),
+        }
+        if until.is_some_and(|until| Instant::now() >= until) && stopped_at.is_none() {
+            late = true;
+            stop(child.id());
+            stopped_at = Some(Instant::now());
+        }
+        if stopped_at.is_some_and(|at| at.elapsed() > Duration::from_secs(15)) {
+            let _ = child.kill();
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    let until = Instant::now() + READ_AFTER;
+    let [out, err] = read.map(|read| read.so_far(until));
+    let done = status.map(|status| {
+        use std::os::unix::process::ExitStatusExt;
+        (out, err, status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), late)
     });
     running.started.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
     done

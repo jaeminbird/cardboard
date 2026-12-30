@@ -383,8 +383,9 @@ pub fn join(
             status => break status,
         }
     };
+    let told = || STOPS.load(Ordering::Relaxed) > 0 || OVER_TIME.load(Ordering::Relaxed);
+    let was_told = told();
     if up.is_some() {
-        let told = || STOPS.load(Ordering::Relaxed) > 0 || OVER_TIME.load(Ordering::Relaxed);
         let (began, most) = (Instant::now(), super::TO_END);
         // SAFETY: asks whether anything is left in the group that this process's own child began.
         let left = || unsafe { libc::kill(-(child.id() as libc::pid_t), 0) } == 0;
@@ -393,7 +394,7 @@ pub fn join(
         }
     }
     let over_time = timed();
-    if up.is_some() {
+    if up.is_some() || was_told {
         // SAFETY: a signal to the group that this process's own child began, which is its number until the last of it ends.
         unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
     }

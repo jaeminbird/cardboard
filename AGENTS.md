@@ -20,6 +20,7 @@ src/command/asked.rs     `asked` and `answer`
 src/command/log.rs       `log`
 src/command/lists.rs     `list`, `usage`, `disk` and `drop`
 src/command/machine.rs   `machine`
+src/command/completions.rs  `completions`: what a shell offers at the Tab key
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
 src/boxes/mod.rs       a box as it is written down and found: what it stands on, its marks, its lock, list, drop
 src/boxes/making.rs    putting a box up: on an image, on a folder or a copy of one, with an agent in it
@@ -51,6 +52,7 @@ src/count.rs       a number with its noun, in the singular when there is one
 src/near.rs        the name that was meant, where one is near to what was written
 src/sandbox/mod.rs     one sandbox: what it is given (`Place`, `System`, `Means`), how it is started and what it
                        says when it is over (`Stayed`)
+src/sandbox/stay.rs    a box's sandbox from its start to its end: what is mounted, who watches its limits, who is told
 src/sandbox/bwrap.rs   the bubblewrap command line, the bubblewrap that is used (the system's or the carried one)
 src/sandbox/inside.rs  the first program in a sandbox, which is this program: who the command is, the filter, exec
 src/sandbox/filter.rs  the filter on calls, written out as BPF for x86-64, ARM64 and 32-bit x86
