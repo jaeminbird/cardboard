@@ -845,7 +845,11 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     let serves =
         r#"{"workdir": "/opt/app", "volumes": ["/var/lib/db", "/var/lib/new", "/", "/usr/../etc"], "ports": ["80/tcp"]}"#;
     let starts = r#"{"workdir": "/srv/www", "ports": ["8080/tcp"]}"#;
-    for (image, said) in [("serves", serves), ("starts", starts)] {
+    let its_own = r#"{"command": ["/bin/probe", "where"], "workdir": "/"}"#;
+    let of_root = r#"{"command": ["/bin/probe", "end", "9"]}"#;
+    let of_somebody = r#"{"command": ["/bin/probe", "end", "9"], "user": "1000:1000"}"#;
+    let all = [("serves", serves), ("starts", starts), ("own", its_own), ("of-root", of_root), ("of-somebody", of_somebody)];
+    for (image, said) in all {
         assert!(cardboard(&dir, &["image", "add", image, "--from", linux.to_str().unwrap()]).status.success());
         let file = dir.join("data/cardboard/images").join(image).join("image.json");
         let mut is: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -875,6 +879,19 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
         assert_eq!(of(name, &[], &["write", file, "x"]) == "written", open, "{name} {file}");
     }
     assert_eq!(of("on-serves", &["--as-root"], &["read", "/var/lib/db/new"]), "x");
+    // An image's own command starts where the image says, from the top on, and one that is given in /work.
+    assert_eq!(out(&cardboard(&dir, &["in", "on-own"])).trim(), "/");
+    assert_eq!(of("on-own", &[], &["where"]), "/work");
+    // One that is meant for root, and ends badly when it is run by somebody else, is told of.
+    for (words, told) in [
+        (&["in", "on-of-root"][..], true),
+        (&["in", "on-of-root", "--as-root"], false),
+        (&["in", "on-of-root", "--", "/bin/probe", "end", "9"], false),
+        (&["in", "on-of-somebody"], false),
+    ] {
+        let o = cardboard(&dir, words);
+        assert_eq!((o.status.code(), err(&o).contains("--as-root runs it so")), (Some(9), told), "{words:?}: {}", err(&o));
+    }
     // Root listens on any port of the box, and so does a command in an image that names a port below 1024.
     for (name, options, port, may) in [
         ("on-serves", &[][..], "80", true),

@@ -756,6 +756,8 @@ struct Ready {
     command: Vec<String>,
     start: Option<PathBuf>,
     caches: Vec<sandbox::Cached>,
+    /// The command is the image's own, which the image means root to run, and it is run by somebody else.
+    wants_root: bool,
 }
 
 impl Ready {
@@ -782,13 +784,19 @@ impl Ready {
         let named = |pair: &String| pair.split_once('=').map(|(name, value)| (name.to_string(), value.to_string()));
         let of_the_image = settings.env.iter().filter_map(named).filter(|(name, _)| name != "HOME");
         let env = of_the_image.chain(room.env.iter().cloned()).collect();
+        let is_a_shell = matches!(&settings.command[..], [only] if only.ends_with("sh"));
+        let its_own = command.is_empty() && !settings.command.is_empty() && !is_a_shell;
+        let by_root =
+            settings.user.as_deref().is_none_or(|user| ["root", "0"].contains(&user.split(':').next().unwrap_or(user)));
         let command = match (command.is_empty(), settings.command.is_empty()) {
             (false, _) => command.to_vec(),
             (true, false) => settings.command,
             (true, true) => vec!["sh".to_string()],
         };
-        let (start, caches) = (made.start(), shown(dir, &made)?);
-        Ok(Ready { made, stands, env, command, start, caches })
+        let of_no_folder = its_own && made.of.is_none();
+        let start = made.start().or_else(|| of_no_folder.then(|| PathBuf::from("/")));
+        let caches = shown(dir, &made)?;
+        Ok(Ready { made, stands, env, command, start, caches, wants_root: its_own && by_root && !room.as_root })
     }
 
     /// The box's own system, where it is on an image.
@@ -943,6 +951,12 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let done = done?;
     let (memory_mb, processes) = *raised.lock().unwrap_or_else(|e| e.into_inner());
     says_what_came(name, &done, (memory_mb, processes, disk_now()));
+    if ready.wants_root && (1..=127).contains(&done.code) && !done.over_time {
+        eprintln!(
+            "{name}: the image's own command, which it means root to run, ended with {}; --as-root runs it so",
+            done.code
+        );
+    }
     if let Some(ended) = over_its_time(name, room, done.over_time) {
         return Ok(ended);
     }
