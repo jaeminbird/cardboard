@@ -221,11 +221,11 @@ fn a_shell_finishes_what_is_typed() {
     assert!(cardboard(&dir, &["mark", "fix"]).status.success());
     let bin = built().0.parent().unwrap();
     // What bash hands to such a function: the line, and its words, which end at a colon and at an equals sign too.
-    let finished = |line: &str| {
-        let words = line.replace(':', " : ").replace('=', " = ");
+    let finished = |line: &str, breaks: &str| {
+        let words = breaks.chars().fold(line.to_string(), |line, end| line.replace(end, &format!(" {end} ")));
         let last = if line.ends_with(' ') { " ''" } else { "" };
         let script = format!(
-            "eval \"$(cardboard completions bash)\"; COMP_LINE='{line}'; COMP_POINT=${{#COMP_LINE}}; COMP_WORDS=({words}{last}); \
+            "eval \"$(cardboard completions bash)\"; COMP_WORDBREAKS=' {breaks}'; COMP_LINE='{line}'; COMP_POINT=${{#COMP_LINE}}; COMP_WORDS=({words}{last}); \
              COMP_CWORD=$((${{#COMP_WORDS[@]}} - 1)); _cardboard; echo \"${{COMPREPLY[*]}}\""
         );
         let mut c = Command::new("bash");
@@ -253,8 +253,10 @@ fn a_shell_finishes_what_is_typed() {
         ("cardboard help im", "image"),
         ("cardboard nothing ", ""),
     ] {
-        assert_eq!(finished(line), may_be, "{line}");
+        assert_eq!(finished(line, ":="), may_be, "{line}");
     }
+    // Somebody who has taken the colon out of what ends a word gets the whole name.
+    assert_eq!(finished("cardboard image drop small:", "="), "small:1 small:2");
     for shell in ["zsh", "fish"] {
         assert!(out(&cardboard(&dir, &["completions", shell])).contains("cardboard completions words --"));
     }

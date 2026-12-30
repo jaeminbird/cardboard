@@ -688,9 +688,9 @@ impl Reads {
         Reads { all, ends }
     }
 
-    /// All of it, or what there was once so much time has gone by.
-    fn so_far(self, most: Duration) -> Vec<u8> {
-        let _ = self.ends.recv_timeout(most);
+    /// All of it, or what there is at that moment.
+    fn so_far(self, until: Instant) -> Vec<u8> {
+        let _ = self.ends.recv_timeout(until.saturating_duration_since(Instant::now()));
         self.all.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default()
     }
 }
@@ -714,35 +714,34 @@ fn started(
     let (out, err) = (child.stdout.take().ok_or("no output")?, child.stderr.take().ok_or("no output")?);
     let (input, feed) = (call.input.clone(), child.stdin.take());
     let read = [Reads::all_of(out), Reads::all_of(err)];
-    let done = std::thread::scope(|all| {
-        all.spawn(move || {
-            if let (Some(mut feed), Some(input)) = (feed, input) {
-                let _ = feed.write_all(input.as_bytes());
-            }
-        });
-        let until = call.seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-        let (mut late, mut stopped_at) = (false, None::<Instant>);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
-                Ok(None) => {}
-                Err(e) => break Err(format!("waiting for the command: {e}")),
-            }
-            if until.is_some_and(|until| Instant::now() >= until) && stopped_at.is_none() {
-                late = true;
-                stop(child.id());
-                stopped_at = Some(Instant::now());
-            }
-            if stopped_at.is_some_and(|at| at.elapsed() > Duration::from_secs(15)) {
-                let _ = child.kill();
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        };
-        let [out, err] = read.map(|read| read.so_far(READ_AFTER));
-        status.map(|status| {
-            use std::os::unix::process::ExitStatusExt;
-            (out, err, status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), late)
-        })
+    std::thread::spawn(move || {
+        if let (Some(mut feed), Some(input)) = (feed, input) {
+            let _ = feed.write_all(input.as_bytes());
+        }
+    });
+    let until = call.seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let (mut late, mut stopped_at) = (false, None::<Instant>);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(e) => break Err(format!("waiting for the command: {e}")),
+        }
+        if until.is_some_and(|until| Instant::now() >= until) && stopped_at.is_none() {
+            late = true;
+            stop(child.id());
+            stopped_at = Some(Instant::now());
+        }
+        if stopped_at.is_some_and(|at| at.elapsed() > Duration::from_secs(15)) {
+            let _ = child.kill();
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    let until = Instant::now() + READ_AFTER;
+    let [out, err] = read.map(|read| read.so_far(until));
+    let done = status.map(|status| {
+        use std::os::unix::process::ExitStatusExt;
+        (out, err, status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), late)
     });
     running.started.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
     done

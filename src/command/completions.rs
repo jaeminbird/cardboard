@@ -12,13 +12,13 @@ const BASH: &str = r#"_cardboard() {
     said=$(cardboard completions words -- "${before[@]:1}" "$typed" 2> /dev/null)
     if [ "$said" = ":files" ]; then
         compopt -o filenames 2> /dev/null
-        COMPREPLY=($(compgen -f -- "$word"))
+        mapfile -t COMPREPLY < <(compgen -f -- "$word")
         return
     fi
     COMPREPLY=($(compgen -W "$said" -- "$typed"))
-    case "$typed" in
-        *:*) COMPREPLY=("${COMPREPLY[@]#"${typed%"${typed##*:}"}"}") ;;
-    esac
+    if [[ $typed == *:* && $COMP_WORDBREAKS == *:* ]]; then
+        COMPREPLY=("${COMPREPLY[@]#"${typed%"${typed##*:}"}"}")
+    fi
 }
 complete -F _cardboard cardboard
 "#;
@@ -29,7 +29,8 @@ _cardboard() {
     if [[ "$said[1]" == ":files" ]]; then
         _files
     else
-        compadd -a said
+        said=(${said:#})
+        (( $#said )) && compadd -a said
     fi
 }
 compdef _cardboard cardboard

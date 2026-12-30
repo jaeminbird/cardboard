@@ -590,7 +590,7 @@ pub fn join(
         terminal.pass(child.id(), None);
     }
     let ended = child.wait();
-    TOLD_FIRST.store(0, std::sync::atomic::Ordering::Relaxed);
+    let was_told = TOLD_FIRST.swap(0, std::sync::atomic::Ordering::Relaxed) == 0;
     let over_time = super::join::timed();
     PASSED_ON.store(0, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: puts back what a signal does when nothing is said about it.
@@ -603,7 +603,7 @@ pub fn join(
         calls::releases();
     }
     let ended = ended.map_err(during("waiting for the command"))?;
-    if up.is_some() && warden == 0 {
+    if (up.is_some() || was_told || over_time) && warden == 0 {
         // SAFETY: a signal to the group that this process's own child began, which is its number until the last of it ends.
         unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
     }

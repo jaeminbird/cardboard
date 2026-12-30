@@ -7,7 +7,7 @@
   first is let go when it ends, and the box goes on until the last has ended. Ctrl-C, `kill` and `--seconds` end the command
   they are for and not those beside it. `cardboard stop` ends all, and each has ten seconds to end by itself. A command that
   was started with a name still ends with the box.
-- A command that joined and is stopped takes what it had started with it, and a tool call that ends is answered at once though
+- A command that joined and is stopped takes the processes of its group with it, and a tool call that ends is answered at once though
   something it left behind holds its output open.
 - A command that joins a running box may be given the options that the first was given. Two calls at once with `--network` each
   were one call and a refusal.
@@ -26,7 +26,8 @@
 - `cardboard drop NAME --stop` ends what the box runs first. `drop`, `image drop` and `cache drop` say what they did.
 - `image add` from a file that is no archive says that it is none, and the record says of a command that may ask for hosts and
   was given none that it has a way to no host yet.
-- With `--network` on Ubuntu, a box whose holder was killed outright is ended at once, and not when somebody next uses it.
+- With `--network` on Ubuntu, what `cardboard in` runs ends at once where the process that holds the box is killed outright,
+  and not when somebody next uses the box.
 - `cardboard version` and `-V` are `--version`.
 - Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
   wrote over each other, and each said that it had made it.
