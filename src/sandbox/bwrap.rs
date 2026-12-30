@@ -446,6 +446,7 @@ mod tests {
             home: &[],
             caches: &[],
             alone: false,
+            vm: None,
         };
         let want = "--ro-bind /usr /usr\n--symlink usr/bin /bin\n--symlink usr/sbin /sbin\n--symlink usr/lib /lib\n\
                     --symlink usr/lib64 /lib64\n--proc /proc\n--dev /dev\n--ro-bind-try /etc/ld.so.cache /etc/ld.so.cache\n\
@@ -498,6 +499,7 @@ mod tests {
             home: &[],
             caches: &[],
             alone: false,
+            vm: None,
         };
         let d = dir.display();
         let want = format!(
@@ -532,6 +534,7 @@ mod tests {
             home: &[],
             caches: &[],
             alone: false,
+            vm: None,
         };
         let shown = mounts(&bwrap(&place, false));
         assert!(shown.contains("\n--dir /srv\n--ro-bind") && !shown.contains("--symlink var"), "{shown}");

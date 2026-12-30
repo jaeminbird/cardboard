@@ -190,7 +190,7 @@ pub fn forward(cgroup: &Path, inside: u16, outside: u16, ready: impl FnOnce(u16)
 
 /// Drops every capability, for good: the command is to be what the first one is, an ordinary program of this user,
 /// under the same filter on what it may ask the kernel for.
-fn plain(filter: &[super::filter::Step]) -> std::io::Result<()> {
+pub(super) fn plain(filter: &[super::filter::Step]) -> std::io::Result<()> {
     // SAFETY: only async-signal-safe calls, on numbers and on two arrays that live through the call.
     unsafe {
         libc::setsid();

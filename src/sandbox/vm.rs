@@ -1,0 +1,469 @@
+//! A box with a kernel of its own: a small virtual machine that runs in the sandbox of a box in namespaces, sees the box's
+//! files through a server in there, and starts the box's commands. This is the side outside the machine.
+
+pub mod guest;
+mod talk;
+
+use super::{during, places};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{BufReader, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use talk::{End, Kind, Plan, hear, number, say};
+
+/// The variable that names the folder in which the parts of a virtual machine lie.
+pub const PARTS: &str = "CARDBOARD_VM";
+
+/// The parts, by their names in that folder: what runs the machine, what serves it the box's files, and its kernel.
+const RUNS: &str = "cloud-hypervisor";
+const SERVES: &str = "virtiofsd";
+const KERNEL: &str = "kernel";
+
+/// Where the sandbox around a machine has the parts, the sockets by which they talk, and the box's files.
+const HERE: &str = "/run/vm";
+const FILES: &str = "/run/vm/files";
+const TALK: &str = "/run/vm/talk";
+const LOG: &str = "/run/vm/log";
+pub const BOX: &str = "/box";
+
+/// Where the sandbox says out here what the box went over: the guest never sees this folder.
+const WENT_OVER: &str = "/run/ask";
+
+/// What the programs around a machine take besides what the box may have: megabytes, and threads.
+const BESIDES_MB: u64 = 192;
+const BESIDES_THREADS: u64 = 128;
+
+/// How many thousandths of a second a guest has to come up, on however slow a machine.
+const UP_WITHIN: libc::c_int = 60_000;
+
+/// The parts of a virtual machine that lie on this one.
+#[derive(Debug, Clone)]
+pub struct Parts(PathBuf);
+
+/// The parts, where this machine has them and may run a virtual one.
+pub fn there() -> Result<Parts, String> {
+    runs_machines()?;
+    let folder = match std::env::var_os(PARTS).filter(|named| !named.is_empty()) {
+        Some(named) => PathBuf::from(named),
+        None => crate::store::home()?.join("vm"),
+    };
+    let lacks: Vec<&str> = [RUNS, SERVES, KERNEL].into_iter().filter(|part| !folder.join(part).is_file()).collect();
+    match lacks.is_empty() {
+        true => Ok(Parts(fs::canonicalize(&folder).map_err(during(folder.display()))?)),
+        false => {
+            Err(format!("the parts of a virtual machine are not here: {} has no {}", folder.display(), lacks.join(", no ")))
+        }
+    }
+}
+
+/// Whether the kernel here runs virtual machines for this user.
+fn runs_machines() -> Result<(), String> {
+    match fs::OpenOptions::new().read(true).write(true).open("/dev/kvm") {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err("this user may not run virtual machines: `sudo usermod -aG kvm $USER` allows it from the next login on"
+                .to_string())
+        }
+        Err(_) => {
+            Err("this machine runs no virtual machines: it has no /dev/kvm. A processor that can, with that switched on, \
+                       gives it one, and a virtual machine has it only where its host lets it nest others"
+                .to_string())
+        }
+    }
+}
+
+/// What the sandbox around a machine may use, for a box that may use so much.
+pub fn around(limits: &super::Limits) -> super::Limits {
+    super::Limits {
+        memory_mb: limits.memory_mb + BESIDES_MB,
+        processes: limits.processes + BESIDES_THREADS,
+        seconds: limits.seconds,
+    }
+}
+
+/// How many words of bubblewrap's follow an option, and whether the last of them is a place in the sandbox.
+fn takes(option: &OsStr) -> Option<(usize, bool)> {
+    Some(match option.to_str()? {
+        "--unshare-all" | "--unshare-user" | "--disable-userns" | "--die-with-parent" | "--new-session" | "--clearenv"
+        | "--as-pid-1" => (0, false),
+        "--cap-drop" | "--hostname" | "--uid" | "--gid" | "--overlay-src" => (1, false),
+        "--setenv" => (2, false),
+        "--proc" | "--dev" | "--dir" | "--tmpfs" | "--ro-overlay" | "--chdir" => (1, true),
+        "--ro-bind" | "--ro-bind-try" | "--bind" | "--symlink" => (2, true),
+        "--overlay" => (3, true),
+        _ => return None,
+    })
+}
+
+/// The command line of a box's sandbox, made into that of the sandbox around its machine: what the box would see lies in a
+/// folder that the machine is served, and beside it are the parts of the machine and nothing else.
+pub fn sandbox(of_box: &Command, parts: &Parts, limits: &super::Limits) -> Result<Command, String> {
+    let mut words = of_box.get_args().map(OsStr::to_os_string);
+    let mut c = Command::new(of_box.get_program());
+    c.env_clear().envs(of_box.get_envs().filter_map(|(name, value)| Some((name, value?))));
+    let (mut starts_in, mut inside, mut asks) = (OsString::from("/"), None, None);
+    let at = |place: &OsStr| Path::new(BOX).join(Path::new(place).strip_prefix("/").unwrap_or(Path::new(place)));
+    while let Some(option) = words.next().filter(|word| word != "--") {
+        let (count, a_place) =
+            takes(&option).ok_or_else(|| format!("a sandbox with {} has no place for a machine", option.display()))?;
+        let mut its: Vec<OsString> = words.by_ref().take(count).collect();
+        let last = its.last().cloned().unwrap_or_default();
+        match option.to_str().unwrap_or_default() {
+            "--chdir" => {
+                starts_in = last;
+                continue;
+            }
+            "--proc" | "--dev" => {
+                c.arg("--dir").arg(at(&last));
+                continue;
+            }
+            "--bind" if last == WENT_OVER => {
+                asks = its.into_iter().next();
+                continue;
+            }
+            _ if a_place && [places::PROCESSORS, places::LIMITS].iter().any(|of_this| last == *of_this) => continue,
+            "--ro-bind" if last == "/run/inside" => inside = its.first().cloned(),
+            _ => {}
+        }
+        if a_place && let Some(place) = its.last_mut() {
+            *place = at(place).into_os_string();
+        }
+        c.arg(option).args(its);
+    }
+    let (inside, asks) = inside.zip(asks).ok_or("a sandbox without cardboard in it has no place for a machine")?;
+    c.arg("--dir").arg(at(OsStr::new("/sys")));
+    c.args(["--proc", "/proc", "--dev", "/dev", "--dev-bind", "/dev/kvm", "/dev/kvm", "--tmpfs", "/tmp", "--tmpfs", HERE]);
+    for part in [RUNS, SERVES, KERNEL] {
+        c.arg("--ro-bind").arg(parts.0.join(part)).arg(Path::new(HERE).join(part));
+    }
+    c.arg("--ro-bind").arg(inside).arg("/run/inside").arg("--bind").arg(asks).arg(WENT_OVER).args(["--chdir", "/", "--"]);
+    let mut rest = words.peekable();
+    c.args(rest.by_ref().take(2));
+    while rest.peek().is_some() {
+        c.args(rest.by_ref().take(1));
+    }
+    c.args(["--vm", &limits.memory_mb.to_string(), &limits.processes.to_string()]).arg(starts_in);
+    Ok(c)
+}
+
+/// The words by which a command joins a box's machine, for a process that has entered the sandbox around it.
+pub fn joining(from: &Path, command: &[String]) -> Vec<String> {
+    let begins = ["/run/inside", "inside", "--in-vm"].map(String::from);
+    begins.into_iter().chain([from.display().to_string(), "--".to_string()]).chain(command.iter().cloned()).collect()
+}
+
+/// A machine that the first program of a sandbox is about to start.
+pub struct Machine {
+    memory_mb: u64,
+    processes: u64,
+    from: String,
+    /// Where the guest says that it is up, and where the server of files is reached.
+    up: UnixListener,
+    files: UnixListener,
+    /// A pipe that is held open by what runs the machine and by nobody else.
+    lives: (RawFd, RawFd),
+}
+
+impl Machine {
+    pub fn ready(memory_mb: u64, processes: u64, from: &str) -> Result<Machine, String> {
+        let listener = |at: String| UnixListener::bind(&at).map_err(during(at));
+        let mut lives = [0; 2];
+        // SAFETY: room for two numbers. Both files are closed by whoever has no use for them.
+        if unsafe { libc::pipe2(lives.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return Err(format!("a pipe for the machine: {}", std::io::Error::last_os_error()));
+        }
+        Ok(Machine {
+            memory_mb,
+            processes,
+            from: from.to_string(),
+            up: listener(format!("{TALK}_{}", talk::UP))?,
+            files: listener(FILES.to_string())?,
+            lives: (lives[0], lives[1]),
+        })
+    }
+
+    /// Starts the server of files and the machine, which end with the sandbox.
+    pub fn starts(&self) {
+        let log = || File::options().create(true).append(true).open(LOG).map_or(Stdio::null(), Stdio::from);
+        let begun = self.serves(&log).and_then(|()| self.runs(&log));
+        // SAFETY: closes this process's own two ends, which nothing else here has.
+        unsafe {
+            libc::close(self.lives.0);
+            libc::close(self.lives.1);
+        }
+        if let Err(why) = begun {
+            let _ = File::options().create(true).append(true).open(LOG).and_then(|mut log| writeln!(log, "{why}"));
+        }
+    }
+
+    fn serves(&self, log: &dyn Fn() -> Stdio) -> Result<(), String> {
+        let files = self.files.as_raw_fd();
+        let mut c = Command::new(format!("{HERE}/{SERVES}"));
+        c.args(["--fd", &files.to_string(), "--shared-dir", BOX, "--sandbox", "none", "--announce-submounts"]);
+        c.args(["--inode-file-handles=never", "--cache=auto", "--rlimit-nofile=0", "--log-level=error"]);
+        c.env_clear().stdin(Stdio::null()).stdout(log()).stderr(log());
+        // SAFETY: fcntl is async-signal-safe. The server is to find this file open.
+        unsafe { c.pre_exec(move || stays_open(files)) };
+        c.spawn().map(|_| ()).map_err(during(SERVES))
+    }
+
+    fn runs(&self, log: &dyn Fn() -> Stdio) -> Result<(), String> {
+        let lives = self.lives.1;
+        let processors = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut c = Command::new(format!("{HERE}/{RUNS}"));
+        c.arg("--kernel").arg(format!("{HERE}/{KERNEL}"));
+        c.arg("--cpus").arg(format!("boot={processors}"));
+        c.arg("--memory").arg(format!("size={}M,shared=on", self.memory_mb));
+        c.arg("--fs").arg(format!("tag=box,socket={FILES},num_queues=1,queue_size=1024"));
+        c.arg("--vsock").arg(format!("cid=3,socket={TALK}"));
+        c.args(["--balloon", "size=0,free_page_reporting=on", "--console", "off", "--serial", "off"]);
+        c.args([
+            "--cmdline",
+            "root=box rootfstype=virtiofs rw quiet loglevel=0 panic=-1 reboot=t init=/run/inside -- inside --guest",
+        ]);
+        c.env_clear().stdin(Stdio::null()).stdout(log()).stderr(log());
+        // SAFETY: as above.
+        unsafe { c.pre_exec(move || stays_open(lives)) };
+        c.spawn().map(|_| ()).map_err(during(RUNS))
+    }
+
+    /// Waits until the guest is up and runs the box's first command in it.
+    pub fn begins(&self, command: &[String]) -> i32 {
+        // SAFETY: closes the end that is for what runs the machine, in the process that is to hear when that is gone.
+        unsafe { libc::close(self.lives.1) };
+        let mut either = [self.up.as_raw_fd(), self.lives.0].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        // SAFETY: two entries, as said.
+        while unsafe { libc::poll(either.as_mut_ptr(), 2, UP_WITHIN) } < 0 {}
+        if either[0].revents == 0 {
+            let log = fs::read_to_string(LOG).unwrap_or_default();
+            let why = log.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("it said nothing of why");
+            eprintln!("the box's virtual machine did not start: {why}");
+            return 125;
+        }
+        runs(command, &self.from, Some(self.processes))
+    }
+}
+
+/// Lets a program that this one starts have a file.
+fn stays_open(file: RawFd) -> std::io::Result<()> {
+    // SAFETY: changes a flag of one open file.
+    match unsafe { libc::fcntl(file, libc::F_SETFD, 0) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// Asks the machine of the sandbox this process is in to run a command, and is that command to whoever started this process:
+/// its input, its outputs, the signals it is sent and what it ends with. `processes` is given for a box's first command.
+pub fn runs(command: &[String], from: &str, processes: Option<u64>) -> i32 {
+    match asks_for(command, from, processes) {
+        Ok(end) => end,
+        Err(why) => {
+            eprintln!("the box's virtual machine is gone: {why}");
+            125
+        }
+    }
+}
+
+/// Connects to the port at which the guest takes commands.
+fn reaches_the_guest() -> std::io::Result<UnixStream> {
+    let mut there = UnixStream::connect(TALK)?;
+    writeln!(there, "CONNECT {}", talk::COMMANDS)?;
+    let mut answer = vec![];
+    let mut one = [0u8; 1];
+    while answer.last() != Some(&b'\n') && answer.len() < 64 {
+        there.read_exact(&mut one)?;
+        answer.push(one[0]);
+    }
+    match answer.starts_with(b"OK ") {
+        true => Ok(there),
+        false => Err(std::io::Error::other("it takes no command")),
+    }
+}
+
+fn asks_for(command: &[String], from: &str, processes: Option<u64>) -> Result<i32, String> {
+    let there = reaches_the_guest().map_err(during("reaching it"))?;
+    let hears = signals()?;
+    let terminal = Raw::on();
+    // SAFETY: these only read numbers and can't fail.
+    let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
+    let plan = Plan {
+        command: command.to_vec(),
+        env: std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect(),
+        from: from.to_string(),
+        user,
+        group,
+        terminal: terminal.as_ref().map(|_| size()),
+        host: super::own_name(),
+        processes: processes.unwrap_or_default(),
+        first: processes.is_some(),
+    };
+    let plan = serde_json::to_vec(&plan).map_err(during("the command"))?;
+    let out = Arc::new(Mutex::new(there.try_clone().map_err(during("its line"))?));
+    let tells = |kind: Kind, bytes: &[u8]| say(&mut *out.lock().unwrap_or_else(|e| e.into_inner()), kind, bytes);
+    tells(Kind::Plan, &plan).map_err(during("the command"))?;
+    let on_its_way = Arc::new((Mutex::new(0usize), Condvar::new()));
+    let (to, waits) = (out.clone(), on_its_way.clone());
+    std::thread::spawn(move || passes_input(&to, &waits));
+    let to = out.clone();
+    std::thread::spawn(move || passes_signals(&hears, &to));
+    let mut from_it = BufReader::with_capacity(64 << 10, there);
+    while let Some((kind, bytes)) = hear(&mut from_it) {
+        match kind {
+            Kind::Output => _ = std::io::stdout().write_all(&bytes).and_then(|()| std::io::stdout().flush()),
+            Kind::Errors => _ = std::io::stderr().write_all(&bytes),
+            Kind::Took => {
+                let mut ahead = on_its_way.0.lock().unwrap_or_else(|e| e.into_inner());
+                *ahead = ahead.saturating_sub(number(&bytes).unwrap_or_default() as usize);
+                on_its_way.1.notify_all();
+            }
+            Kind::End => {
+                let end: End = serde_json::from_slice(&bytes).map_err(during("how the command ended"))?;
+                drop(terminal);
+                went_over(&end, processes.is_some());
+                return Ok(end.code);
+            }
+            _ => break,
+        }
+    }
+    drop(terminal);
+    Err("it ended while the command ran".to_string())
+}
+
+/// Says that the box went over a limit: to whoever holds it where this is its first command, and else to whoever reads this.
+fn went_over(end: &End, first: bool) {
+    for (what, over) in [("memory", end.over_memory), ("processes", end.over_processes)] {
+        match (over, first) {
+            (true, true) => _ = File::create(Path::new(WENT_OVER).join(what)),
+            (true, false) => eprintln!("the box went over the {what} it may have"),
+            (false, _) => {}
+        }
+    }
+}
+
+/// Whether the machine of a box said that it went over a limit, in the folder that the sandbox around it was given.
+pub fn said_over(asks: &Path, what: &str) -> bool {
+    asks.join(what).exists()
+}
+
+/// Hands what this process is given as input on to the guest, no more of it ahead of the command than has a place there.
+fn passes_input(to: &Mutex<UnixStream>, (ahead, took): &(Mutex<usize>, Condvar)) {
+    let mut buffer = vec![0u8; 32 << 10];
+    loop {
+        {
+            let mut now = ahead.lock().unwrap_or_else(|e| e.into_inner());
+            while *now >= talk::AHEAD {
+                now = took.wait(now).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        // SAFETY: reads into a buffer that is alive, and no more than it holds.
+        let n = unsafe { libc::read(0, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        let read = usize::try_from(n).unwrap_or_default();
+        *ahead.lock().unwrap_or_else(|e| e.into_inner()) += read;
+        let said = say(&mut *to.lock().unwrap_or_else(|e| e.into_inner()), Kind::Input, &buffer[..read]);
+        if read == 0 || said.is_err() {
+            return;
+        }
+    }
+}
+
+/// Where a signal is noted, for the thread that hands them on.
+static HEARD: AtomicI32 = AtomicI32::new(-1);
+static LOST: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn heard(signal: libc::c_int) {
+    // SAFETY: write is allowed in a signal handler, and the file is open for as long as this process is.
+    if unsafe { libc::write(HEARD.load(Ordering::Relaxed), [signal as u8].as_ptr().cast(), 1) } != 1 {
+        LOST.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Hears every signal that a command could be sent, and gives the pipe they come through.
+fn signals() -> Result<OwnedFd, String> {
+    let mut pipe = [0; 2];
+    // SAFETY: room for two numbers. The first file is taken here, and the second is the handler's for good.
+    let hears = unsafe {
+        if libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+            return Err(format!("a pipe for signals: {}", std::io::Error::last_os_error()));
+        }
+        OwnedFd::from_raw_fd(pipe[0])
+    };
+    HEARD.store(pipe[1], Ordering::Relaxed);
+    let handler = heard as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in PASSED_ON.into_iter().chain([libc::SIGWINCH]) {
+        // SAFETY: the handler makes only a call that is allowed in one.
+        unsafe { libc::signal(signal, handler) };
+    }
+    Ok(hears)
+}
+
+const PASSED_ON: [libc::c_int; 7] =
+    [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGUSR1, libc::SIGUSR2, libc::SIGCONT];
+
+fn passes_signals(hears: &OwnedFd, to: &Mutex<UnixStream>) {
+    let mut one = [0u8; 1];
+    loop {
+        // SAFETY: reads one byte into a variable of this function's own.
+        match unsafe { libc::read(hears.as_raw_fd(), one.as_mut_ptr().cast(), 1) } {
+            1 => {}
+            -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => continue,
+            _ => return,
+        }
+        let mut to = to.lock().unwrap_or_else(|e| e.into_inner());
+        let said = match i32::from(one[0]) {
+            libc::SIGWINCH => {
+                let (rows, columns) = size();
+                say(&mut *to, Kind::Size, &[rows.to_le_bytes(), columns.to_le_bytes()].concat())
+            }
+            signal => say(&mut *to, Kind::Signal, &(signal as u32).to_le_bytes()),
+        };
+        if said.is_err() {
+            return;
+        }
+    }
+}
+
+/// How large the terminal is that this process has.
+fn size() -> (u16, u16) {
+    // SAFETY: zeroes are a valid size, and the kernel writes one into it.
+    let size = unsafe {
+        let mut size: libc::winsize = std::mem::zeroed();
+        libc::ioctl(0, libc::TIOCGWINSZ, &raw mut size);
+        size
+    };
+    (size.ws_row, size.ws_col)
+}
+
+/// This process's terminal, set to hand every key on as it is: the guest has the one that acts on them.
+struct Raw(libc::termios);
+
+impl Raw {
+    fn on() -> Option<Raw> {
+        // SAFETY: every call is given memory that lives through it.
+        unsafe {
+            let mut was: libc::termios = std::mem::zeroed();
+            if libc::isatty(0) != 1 || libc::isatty(1) != 1 || libc::tcgetattr(0, &raw mut was) != 0 {
+                return None;
+            }
+            let mut raw = was;
+            libc::cfmakeraw(&raw mut raw);
+            (libc::tcsetattr(0, libc::TCSANOW, &raw const raw) == 0).then_some(Raw(was))
+        }
+    }
+}
+
+impl Drop for Raw {
+    fn drop(&mut self) {
+        // SAFETY: the settings are the ones read from this terminal.
+        unsafe { libc::tcsetattr(0, libc::TCSADRAIN, &raw const self.0) };
+    }
+}

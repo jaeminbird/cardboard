@@ -179,6 +179,9 @@ pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> R
     if found.made.alone() {
         return Err(not_alone(name, "no network of its own, so there is no port of it to reach, and it may open none yet"));
     }
+    if found.made.vm() {
+        return Err(format!("{name} has a kernel of its own, and a port of such a box can't be reached yet"));
+    }
     let noted = fs::read_to_string(found.dir.join("cgroup")).map(|cgroup| PathBuf::from(cgroup.trim()));
     let Some(cgroup) = noted.ok().filter(|cgroup| cgroup.exists()) else {
         return Err(format!(
@@ -532,6 +535,9 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
              system is this machine's: leave out {option}"
         ));
     }
+    if made.vm() {
+        not_for_a_vm(name, room.asks.iter().map(|asks| option(asks)))?;
+    }
     let work = made.work();
     if let Some(tool) = room.tools.iter().find(|tool| tool.starts_with(work) || work.starts_with(tool)) {
         return Err(format!(
@@ -696,7 +702,14 @@ fn joins(
                 stood_on(made).is_ok_and(|on| sandbox::opened::can_start_in(&on.system, &dir.join("system/top"), start))
             };
             let start = made.start().filter(can);
-            sandbox::join(cgroup, start.as_deref().unwrap_or(made.work()), &room.env, command, room.seconds, up)
+            let start = start.as_deref().unwrap_or(made.work());
+            match made.vm() {
+                true => {
+                    let command = sandbox::vm::joining(start, command);
+                    sandbox::join(cgroup, Path::new("/"), &room.env, &command, room.seconds, up)
+                }
+                false => sandbox::join(cgroup, start, &room.env, command, room.seconds, up),
+            }
         }
         true => joins_alone(dir, made, cgroup, room, command, up).map_err(sandbox::NotJoined::Failed),
     };
@@ -747,6 +760,7 @@ fn joins_alone(
         home: &[],
         caches: &[],
         alone: true,
+        vm: None,
     };
     sandbox::landlock::join(cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds, up)
 }
@@ -887,6 +901,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let (allow, ready) = (way_out(room)?, Ready::of(name, dir, room, command)?);
     let (system, layers, command) =
         (ready.system(dir, room)?, ready.stands.work.iter().collect::<Vec<_>>(), &ready.command[..]);
+    let vm = ready.made.vm().then(sandbox::vm::there).transpose().map_err(|why| lacking(format!("{name}: {why}")))?;
     let place = Place {
         layers: &layers,
         tools: &room.tools,
@@ -898,6 +913,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         home: &ready.stands.home,
         caches: &ready.caches,
         alone: ready.made.alone(),
+        vm: vm.as_ref(),
     };
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(dir, variable))?;

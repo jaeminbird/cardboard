@@ -34,6 +34,23 @@ use std::path::{Path, PathBuf};
 /// The boundary for a machine that forbids namespaces, as it is named.
 pub const LANDLOCK: &str = "landlock";
 
+/// The boundary that gives a box a kernel of its own, as it is named.
+pub const VM: &str = "vm";
+
+/// What leads out of a box, which one with a kernel of its own does not have yet.
+const NOT_IN_A_VM: [&str; 7] = ["--network", "--allow", "--secret", "--request", "--offer", "--ask", "--policy"];
+
+/// Refuses options that a box with a kernel of its own can't be entered with.
+fn not_for_a_vm<'a>(name: &str, mut options: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    match options.find(|option| NOT_IN_A_VM.contains(option)) {
+        Some(option) => Err(format!(
+            "{name} has a kernel of its own, and such a box has no network and nothing is asked from inside it yet: leave out \
+             {option}"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// In the folder of a box that is held by it: what its copy of the folder held when it was made.
 const BEGAN: &str = "began";
 
@@ -73,6 +90,9 @@ pub fn configure(name: &str, enters: &[String]) -> Result<(), String> {
     if found.made.alone() {
         not_for_a_box_alone(name, enters)?;
     }
+    if found.made.vm() {
+        not_for_a_vm(name, enters.iter().map(String::as_str))?;
+    }
     let mut made = found.made;
     made.enters = enters.to_vec();
     save(&found.dir, &made)?;
@@ -94,7 +114,7 @@ pub struct Made {
     /// not on the folder itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frozen: Option<String>,
-    /// What holds the box, when it is not namespaces: `landlock`, for a machine that forbids them.
+    /// What holds the box, when it is not namespaces alone: `landlock`, for a machine that forbids them, or `vm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
     /// The options of `cardboard exec` that the box is entered with by every command, as they were given.
@@ -153,6 +173,11 @@ impl Made {
     /// Whether the box is held by Landlock and the filter alone, in no namespace of its own.
     pub fn alone(&self) -> bool {
         self.boundary.as_deref() == Some(LANDLOCK)
+    }
+
+    /// Whether the box has a kernel of its own, in a virtual machine.
+    pub fn vm(&self) -> bool {
+        self.boundary.as_deref() == Some(VM)
     }
 
     /// Where the box shows what it works on, and where its commands start when it works on a folder.
