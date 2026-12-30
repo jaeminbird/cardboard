@@ -19,6 +19,10 @@ pub const WITH_A_VALUE: [&str; 12] = [
 ];
 pub const WITHOUT: [&str; 3] = ["--as-root", "--ask", "--network"];
 
+/// The least share of a processor and the most processes that the kernel takes for a limit.
+const LEAST_CPUS: f64 = 0.01;
+const MOST_PROCESSES: u64 = 4_194_304;
+
 /// What the words before a command say of how a box is entered, as far as they were read.
 #[derive(Default)]
 pub struct Entered {
@@ -51,8 +55,9 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
             "--disk" => room.disk_mb = Some(whole(value(&mut before, w)?)?),
             "--cpus" => {
                 let v = value(&mut before, w)?;
-                let given = v.parse::<f64>().ok().filter(|n| *n > 0.0);
-                room.cpus = Some(given.ok_or(format!("--cpus {v}: give a number above 0"))?);
+                let given = v.parse::<f64>().ok().filter(|n| (LEAST_CPUS..1e6).contains(n));
+                room.cpus =
+                    Some(given.ok_or(format!("--cpus {v}: give how many, such as 2 or 0.5, and {LEAST_CPUS} at least"))?);
             }
             "--tool" => {
                 let v = value(&mut before, w)?;
@@ -63,7 +68,14 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
             "--network" => room.network = true,
             "--allow" => read.allow.push(value(&mut before, w)?.clone()),
             "--memory" => room.limits = Limits { memory_mb: whole(value(&mut before, w)?)?, ..room.limits },
-            "--processes" => room.limits = Limits { processes: whole(value(&mut before, w)?)?, ..room.limits },
+            "--processes" => {
+                let v = value(&mut before, w)?;
+                let processes = whole(v)?;
+                if processes > MOST_PROCESSES {
+                    return Err(format!("--processes {v}: {MOST_PROCESSES} is as many as the kernel has at all"));
+                }
+                room.limits = Limits { processes, ..room.limits };
+            }
             "--env" => {
                 let v = value(&mut before, w)?;
                 let (key, value) =

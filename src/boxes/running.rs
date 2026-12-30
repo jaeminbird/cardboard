@@ -443,6 +443,13 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
             "{name} has no system of its own, and root in a box is root over the box's own system: put it up with --image"
         ));
     }
+    if let Some(of) = made.of.as_ref().filter(|of| made.frozen.is_none() && !made.alone() && !of.is_dir()) {
+        return Err(format!(
+            "{name} works on the folder {}, which is not there any more: put it back. `cardboard take {name} --to DIR` writes \
+             what the box wrote into another",
+            of.display()
+        ));
+    }
     way_out(room)?;
     if let Some(option) = room.shaping.iter().find(|option| made.alone() && NOT_ALONE.contains(&option.as_str())) {
         return Err(format!(
@@ -485,6 +492,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     }
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
     let began = std::time::Instant::now();
+    let mut joins_left = 100;
     while !taken(&lock) {
         let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
         if let Some(cgroup) = running {
@@ -526,9 +534,17 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                     let shell = ["sh".to_string()];
                     let command = if command.is_empty() { &shell[..] } else { command };
                     sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds, up)
+                        .map_err(sandbox::NotJoined::Failed)
                 }
-            }
-            .map_err(|e| format!("joining {name}: {e}"));
+            };
+            let (joined, again) = match joined {
+                Ok(joined) => (Ok(joined), false),
+                Err(sandbox::NotJoined::Failed(why)) => (Err(format!("joining {name}: {why}")), false),
+                Err(sandbox::NotJoined::Gone(why)) => {
+                    joins_left -= 1;
+                    (Err(format!("the box's command ended before this one had joined it: {why}")), joins_left > 0)
+                }
+            };
             let line = match &joined {
                 Ok(joined) => {
                     let over = [("memory", joined.over_memory.is_some()), ("time", joined.over_time)];
@@ -538,6 +554,10 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                 Err(e) => json!({"problem": e}),
             };
             ends(name, begun, line);
+            if again {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            }
             let joined = joined?;
             if let Some(mb) = joined.over_memory {
                 eprintln!("{name} went over its {mb} MB of memory");

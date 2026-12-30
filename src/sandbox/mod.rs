@@ -16,7 +16,7 @@ pub mod tty;
 
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
 pub use cgroup::{Bound, CGROUP, Cgroups, NO_LIMIT, Stand, bound, free_mb, raise, sleep, uses, wake, words};
-pub use join::{Joined, forward, join};
+pub use join::{Joined, NotJoined, forward, join};
 pub use proxy::{Allow, Listed};
 
 use bwrap::bwrap;

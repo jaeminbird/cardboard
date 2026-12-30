@@ -246,6 +246,30 @@ pub fn found(name: &str) -> Result<Found, String> {
     Ok(Found { name: name.to_string(), dir, made })
 }
 
+/// A name that a box is being put up under, held by whoever does that until the box is there.
+struct Claimed {
+    at: PathBuf,
+    _held: fs::File,
+}
+
+impl Drop for Claimed {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.at);
+    }
+}
+
+/// Claims the name of a box that is not there yet.
+fn claimed(name: &str) -> Result<Claimed, String> {
+    let dir = at(name)?;
+    let at = store::home()?.join("claimed").join(name);
+    let held = store::held(&at)?;
+    let claimed = held.map(|held| Claimed { at, _held: held });
+    if dir.join("box.json").exists() {
+        return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
+    }
+    claimed.ok_or_else(|| format!("a box called {name} is being put up at this moment by another command"))
+}
+
 /// Takes the values of variables out of what a box is entered with, and leaves their names.
 fn without_values(enters: &mut [serde_json::Value]) {
     let mut names_one = false;

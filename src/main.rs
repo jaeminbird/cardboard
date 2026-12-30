@@ -6,7 +6,10 @@ mod command;
 use cardboard::{boxes, sandbox};
 
 fn main() {
-    let words = sandbox::words();
+    let words = sandbox::words().unwrap_or_else(|why| {
+        command::wrong(&why);
+        std::process::exit(4);
+    });
     if let Some((inside, rest)) = words.split_first()
         && inside == "inside"
     {

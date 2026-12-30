@@ -247,10 +247,7 @@ pub fn mark(name: &str, label: Option<&str>) -> Result<String, String> {
 
 /// `cardboard fork NAME NEW`: a second box over the same layers.
 pub fn fork(name: &str, new: &str) -> Result<(), String> {
-    let dir = at(new)?;
-    if dir.join("box.json").exists() {
-        return Err(format!("there is a box called {new} already; `cardboard drop {new}` takes it apart"));
-    }
+    let (dir, _claimed) = (at(new)?, claimed(new)?);
     let (mut found, _held) = idle(name, "fork it")?;
     seal(&mut found, Some(&format!("before the fork to {new}")))?;
     store::remove(&dir);

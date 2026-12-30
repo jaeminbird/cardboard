@@ -60,7 +60,7 @@ fn a_second_command_joins_a_running_box_and_a_value_stays_outside() {
             "on the list of hosts as a whole and under --request",
         ),
         (vec!["--secret", "MISSING@api.example.com"], "this shell has no variable MISSING"),
-        (vec!["--cpus", "none"], "give a number above 0"),
+        (vec!["--cpus", "none"], "--cpus none: give how many"),
     ] {
         let mut c = Command::new(&built().0);
         c.args([&["in", "a"][..], &options, &["--", "/bin/probe", "id"]].concat());
@@ -200,6 +200,65 @@ fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
     for word in ["version", "-V", "--version"] {
         assert_eq!(said(&[word]).0, format!("cardboard {}\n", env!("CARGO_PKG_VERSION")));
     }
+}
+
+#[test]
+fn one_name_is_one_box_however_many_put_it_up_at_once() {
+    let dir = base("at-once");
+    let repo = dir.join("repo");
+    let at_once = |words: &[&str]| -> Vec<(String, Option<i32>)> {
+        std::thread::scope(|all| {
+            let one = || {
+                let o = cardboard(&dir, words);
+                (format!("{}{}", out(&o), err(&o)), o.status.code())
+            };
+            let each: Vec<_> = (0..16).map(|_| all.spawn(one)).collect();
+            each.into_iter().map(|one| one.join().unwrap()).collect()
+        })
+    };
+    let one_alone = |said: Vec<(String, Option<i32>)>, what: &str| {
+        let made = said.iter().filter(|(_, code)| *code == Some(0)).count();
+        let refused = |text: &str| text.contains("there is a box called") || text.contains("is being put up at this moment");
+        assert!(made == 1 && said.iter().all(|(text, code)| *code == Some(0) || refused(text)), "{what}: {said:?}");
+    };
+    one_alone(at_once(&["make", "a", "--of", repo.to_str().unwrap()]), "make");
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo kept > new; cat new"]).0, "kept");
+    let forked = at_once(&["fork", "a", "b"]);
+    assert_eq!(forked.iter().filter(|(_, code)| *code == Some(0)).count(), 1, "{forked:?}");
+    assert_eq!(inside(&dir, "b", &[], &["cat", "new"]).0, "kept");
+    assert_eq!(fs::read_dir(dir.join("data/cardboard/claimed")).unwrap().count(), 0);
+}
+
+#[test]
+fn what_a_command_can_not_be_given_is_said_in_words() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = base("not-given");
+    let folder = dir.join("goes");
+    fs::create_dir(&folder).unwrap();
+    assert!(cardboard(&dir, &["make", "a", "--of", folder.to_str().unwrap()]).status.success());
+    for (options, why) in [
+        (["--cpus", "0.0001"], "--cpus 0.0001: give how many, such as 2 or 0.5, and 0.01 at least"),
+        (["--cpus", "inf"], "--cpus inf: give how many"),
+        (["--processes", "99999999999"], "4194304 is as many as the kernel has at all"),
+    ] {
+        let o = cardboard(&dir, &["in", "a", options[0], options[1], "--", "true"]);
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{options:?}: {}", err(&o));
+    }
+    // A word that is no text is said to be none, in place of a crash.
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--", "echo"]).arg(std::ffi::OsStr::from_bytes(b"\xffx"));
+    let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
+    assert!(o.status.code() == Some(4) && err(&o).contains(r#""\xFFx" is not text in UTF-8"#), "{}", err(&o));
+    // The folder a box works on is gone: said by name, and what the box wrote still comes out.
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo mine > new; echo done"]).0, "done");
+    fs::remove_dir(&folder).unwrap();
+    let o = cardboard(&dir, &["in", "a", "--", "true"]);
+    let why = format!("a works on the folder {}, which is not there any more", folder.display());
+    assert!(o.status.code() == Some(4) && err(&o).contains(&why), "{}", err(&o));
+    let other = dir.join("other");
+    fs::create_dir(&other).unwrap();
+    let o = cardboard(&dir, &["take", "a", "--to", other.to_str().unwrap()]);
+    assert!(o.status.success() && fs::read_to_string(other.join("new")).unwrap() == "mine\n", "{}", err(&o));
 }
 
 #[test]

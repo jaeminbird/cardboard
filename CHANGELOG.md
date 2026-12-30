@@ -14,6 +14,13 @@
   error; with `--json` it stays empty.
 - `cardboard drop NAME --stop` ends what the box runs first. `drop`, `image drop` and `cache drop` say what they did.
 - `cardboard version` and `-V` are `--version`.
+- Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
+  wrote over each other, and each said that it had made it.
+- A command that was about to join a box at the moment when the box's command ended starts in the box by itself. It failed
+  with `its net namespace: No such file or directory`.
+- A box whose folder is not there any more says so. It showed an error of bubblewrap's and ended with 1, as a command might.
+- A word that is not text in UTF-8 is refused with a sentence and not with a crash, and `--cpus` and `--processes` say
+  what they take where the kernel would not take what was given.
 
 ## 0.1.1, 2026-12-30
 

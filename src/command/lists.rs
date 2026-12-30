@@ -21,7 +21,9 @@ pub fn list(words: &[String]) -> Result<i32, String> {
         if b.made.alone() {
             let of = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("a copy of {}", of.display()));
             let at = b.made.work().display();
-            say(&format!("{begins}  held by Landlock, on this machine's programs, with {of} at {at}"));
+            say(&cardboard::record::safe(&format!(
+                "{begins}  held by Landlock, on this machine's programs, with {of} at {at}"
+            )));
             continue;
         }
         let copied = if b.made.frozen.is_some() { "a copy of " } else { "" };
@@ -32,7 +34,7 @@ pub fn list(words: &[String]) -> Result<i32, String> {
         };
         let work = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));
         let at = if b.made.shown.is_some() { "its own path".to_string() } else { b.made.work().display().to_string() };
-        say(&format!("{begins}  on {system}, with {work} at {at}{with}"));
+        say(&cardboard::record::safe(&format!("{begins}  on {system}, with {work} at {at}{with}")));
     }
     Ok(0)
 }

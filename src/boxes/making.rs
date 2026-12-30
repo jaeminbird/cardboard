@@ -236,7 +236,7 @@ pub fn make(
 ) -> Result<(), String> {
     let (image, signed_by) = on.map_or((None, None), |on| (Some(on.image), on.signed_by));
     let Asked { alone, of, shown } = askable(name, image, of, (same_path, frozen), boundary, (enters, caches))?;
-    let dir = at(name)?;
+    let (dir, _claimed) = (at(name)?, claimed(name)?);
     let begun = changes::moment()?;
     let gave = of.as_deref().map(crate::changed::stands).unwrap_or_default();
     let image = match image {
