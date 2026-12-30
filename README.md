@@ -69,7 +69,8 @@ $ cardboard drop fix                                     # the box is gone, and 
 - **Your files are not written to until you say so.** A box works over a layer of its own. `cardboard changed` lists what it
   did, `cardboard diff` gives it as a patch, and `cardboard take` writes it into your folder when you say so.
 - **Snapshots and forks that copy nothing.** `cardboard mark` seals what a box wrote, `cardboard back` returns to
-  any mark, and `cardboard fork` starts a second box on the same layers.
+  any mark, and `cardboard fork` starts a second box on the same layers. A database in a box is forked with all its data
+  [the same way](docs/agents.md#a-database-for-the-agent-in-a-box-of-its-own), one for each try.
 - **One task, several tries at once.** `cardboard race fix --ways 4 --check 'npm test' -- claude -p "Fix it"` runs an agent in
   four forks of a box and keeps the first whose work passes the check. The others leave nothing.
 - **Set up once.** `cardboard image add NAME --from-box BOX` makes what was installed in one box an image for
