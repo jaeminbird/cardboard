@@ -116,6 +116,35 @@ $ cardboard make fix --image with-gcc --of ~/code/app
   is root's in it, none runs as its owner, and a home folder that was put in is left out, as is what an image says of
   itself: its variables, its command, its folder. It is sent to no registry.
 
+## Packages that boxes share
+
+A package manager keeps what it fetched in the home folder, and a new box has a home folder of its own, so each would fetch
+everything again. Show them one cache instead:
+
+```console
+$ cardboard make fix --image node:24 --of ~/code/app --cache npm --allow registry.npmjs.org
+$ cardboard in fix -- npm ci
+$ cardboard cache add npm --from-box fix          # from now on every box that shows the cache has it
+$ cardboard run --image node:24 --of ~/code/app --cache npm -- npm ci --offline
+```
+
+- **`npm`, `pip`, `uv`, `cargo`, `go` and `maven` are known by name:** `~/.npm`, `~/.cache/pip`, `~/.cache/uv`,
+  `~/.cargo/registry`, `~/go/pkg/mod` and `~/.m2/repository`. Any other is `--cache NAME:PATH`, with a path in the box's
+  home folder. An image that tells its package manager to use another folder, as Rust's and Go's do with `CARGO_HOME` and
+  `GOPATH`, needs a variable that says otherwise, such as `--env GOPATH=/home/user/go`.
+- **A box reads a cache and never changes it.** What it adds, replaces or deletes there is its own. So one agent can't hand
+  files to another through a cache.
+- **You add to it, from a box you trust.** From then on every box that shows the cache reads what that box wrote there. Not
+  every package manager holds what it finds in its cache against a checksum, so do not add from a box in which something ran
+  that you would not run in the others.
+- **A box that added nothing has the cache as it is when a command starts.** One that did goes on with the cache as it was
+  when it began to, until what it added is put into the cache or the box is dropped.
+- **It is no part of the box's work or history.** A mark does not seal it, `cardboard back` does not change it, an image
+  made of the box leaves it out, and a fork begins with what the cache holds. What a box added goes with the box.
+- **What a box deleted of the cache is deleted from it** when the box is added from. Where two boxes have the same file, the
+  one that was added last holds. `cardboard cache list` says how large each
+  cache is, and `cardboard cache drop npm` starts anew. A box held by Landlock shows none.
+
 ## One command, and nothing left
 
 ```console
@@ -266,7 +295,8 @@ a protocol. In a box that is the same command line with a few words in front:
 - **Its home folder,** `/home/user`, is the box's own, as its work and its system are. An agent keeps what it
   knows of its own work there. A mark seals what was written to it, a fork has it as the first box had it, and
   going back to a mark brings it back as it was then, so that what the agent remembers and what the files hold
-  are of the same moment. It is in no list of what changed and in no patch: those are about your folder. An
+  are of the same moment. The place of a [cache that boxes share](#packages-that-boxes-share) is left out of all three. The home
+  folder is in no list of what changed and in no patch: those are about your folder. An
   image that names another home (`HOME=/root`) means its own user's, which is not followed: `HOME` in a box is
   `/home/user` unless you give another with `--env`.
 - **A key for its model** is best named with `--secret NAME@HOST`: the agent then holds a stand-in, and the value
@@ -434,11 +464,12 @@ line, with what has nothing in it left out:
 
 | Command | One line for each |
 |---|---|
-| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `frozen`, `boundary`, `enters` (what it is entered with), `at` (the mark its tops lie over), `marks`, `running` while a command runs in it, and `called`, the names of the started ones that have one |
+| `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `frozen`, `boundary`, `enters` (what it is entered with), `caches`, `at` (the mark its tops lie over), `marks`, `running` while a command runs in it, and `called`, the names of the started ones that have one |
 | `cardboard history NAME --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
 | `cardboard changed NAME [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
 | `cardboard usage [NAME...] --json` | box that runs a command: `name`, `memory_mb` and `processes` with `of_memory_mb` and `of_processes`, what it may have, `cpu_seconds` since its command began, and `disk_mb`, what it holds that no mark has sealed, which for a box held by Landlock is its whole copy. Memory is without what the kernel keeps of files. [Without a cgroup](boundary.md#where-no-cgroup-is-to-be-had) `cpu_seconds` leaves out commands that joined and are over |
-| `cardboard disk --json` | box and each image: `box` or `image` with its name, `own_mb`, what goes with it when it is dropped, `shared_mb`, what others are made of too, and `closed` where a folder in it can't be read. The last line has `all_mb` and the folder they are `in` |
+| `cardboard cache list --json` | cache: `name`, `when` it was last added to, and `mb` |
+| `cardboard disk --json` | box, image and cache: `box`, `image` or `cache` with its name, `own_mb`, what goes with it when it is dropped, `shared_mb`, what others are made of too, and `closed` where a folder in it can't be read. The last line has `all_mb` and the folder they are `in` |
 | `cardboard log NAME --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is dropped or nobody reads any more |
 | `cardboard asked NAME --json [--wait SECONDS \| --follow]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one; with `--follow`, each once as it comes, until the box's command ends |
 | `cardboard image list --json` | image: `name`, `made`, `from`, `checksum`, `over`, the image it stands on, and `home` where a box's home folder is in it |
@@ -460,7 +491,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, and `with` for what the box is entered with by every command |
+| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, `caches`, and `with` for what the box is entered with by every command |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_said`, `box_stop` | each with `called` for one of several; `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |

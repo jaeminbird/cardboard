@@ -41,6 +41,33 @@ fn starts_anew(at: &Path) -> io::Result<()> {
     }
 }
 
+/// Takes the note that it starts anew off each folder of a layer that nothing the layer lay over had: some kernels put it on
+/// every folder that is made, and it would hide what others lay under the layer later. `over` has the highest first.
+pub fn starts_only_what_was_there(layer: &Path, over: &[PathBuf]) -> Result<(), String> {
+    fn within(at: &Path, folder: &Path, over: &Stack) -> io::Result<()> {
+        for entry in fs::read_dir(at)?.collect::<io::Result<Vec<_>>>()? {
+            let (at, folder, is) = (entry.path(), folder.join(entry.file_name()), entry.path().symlink_metadata()?);
+            if !is.is_dir() {
+                continue;
+            }
+            opened(&at, &is, || {
+                if crate::boxes::made_anew(&at) && over.find(&folder).is_none() {
+                    fs::set_permissions(&at, fs::Permissions::from_mode(0o700))?;
+                    let name = named(&at)?;
+                    // SAFETY: two strings that end in a zero.
+                    if unsafe { libc::lremovexattr(name.as_ptr(), c"user.overlay.opaque".as_ptr()) } != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                within(&at, &folder, over)
+            })?;
+            fs::set_permissions(&at, is.permissions())?;
+        }
+        Ok(())
+    }
+    within(layer, Path::new(""), &Stack::of(over)).map_err(|e| format!("{}: {e}", layer.display()))
+}
+
 /// Whether a folder of a layer was there below the layer before the box changed something in it: the kernel notes that
 /// on what it copies up, and not on a folder that the box made.
 fn was_below(at: &Path) -> bool {
@@ -196,6 +223,27 @@ pub fn lay(layers: &[PathBuf], below: &[PathBuf], into: &Path) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_that_a_box_made_hides_nothing_that_is_laid_under_it_later() {
+        let dir = std::env::temp_dir().join(format!("cardboard-anew-{}", std::process::id()));
+        store::remove(&dir);
+        let (below, layer) = (dir.join("below"), dir.join("layer"));
+        for folder in [below.join("had"), layer.join("had/in"), layer.join("made/in")] {
+            fs::create_dir_all(&folder).unwrap();
+        }
+        for folder in ["had", "had/in", "made", "made/in"] {
+            starts_anew(&layer.join(folder)).unwrap();
+        }
+        fs::set_permissions(layer.join("made/in"), fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(layer.join("made"), fs::Permissions::from_mode(0o000)).unwrap();
+        starts_only_what_was_there(&layer, &[below]).unwrap();
+        assert_eq!(layer.join("made").metadata().unwrap().permissions().mode() & 0o777, 0);
+        fs::set_permissions(layer.join("made"), fs::Permissions::from_mode(0o700)).unwrap();
+        let anew = ["had", "had/in", "made", "made/in"].map(|folder| crate::boxes::made_anew(&layer.join(folder)));
+        assert_eq!(anew, [true, false, false, false]);
+        store::remove(&dir);
+    }
 
     #[test]
     fn what_was_deleted_is_noted_only_where_something_lies_below() {

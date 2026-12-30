@@ -32,9 +32,10 @@ pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) {
 
 /// Takes out of a home folder's top the folders the sandbox made there to show the work at, or to start commands
 /// in, where the box put nothing in them.
-pub(super) fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 2]) {
-    let own = shown.into_iter().flatten().filter_map(|folder| folder.strip_prefix("/home/user").ok());
-    let mut folders: Vec<PathBuf> = own.flat_map(|folder| folder.ancestors().map(PathBuf::from)).collect();
+pub(super) fn without_the_place_of_the_work(home: &Path, shown: impl IntoIterator<Item = Option<PathBuf>>) {
+    let own = shown.into_iter().flatten().filter_map(|folder| folder.strip_prefix("/home/user").map(PathBuf::from).ok());
+    let mut folders: Vec<PathBuf> =
+        own.flat_map(|folder| folder.ancestors().map(PathBuf::from).collect::<Vec<_>>()).collect();
     folders.retain(|folder| !folder.as_os_str().is_empty());
     folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
     folders.dedup();
@@ -48,7 +49,7 @@ pub(super) fn without_the_place_of_the_work(home: &Path, shown: [Option<&Path>; 
 
 /// Gives the top of what a box holds its owner's bits again where the box took them off: it is cardboard's own folder,
 /// and nothing in it could be moved into a mark.
-fn opened(top: &Path) -> Result<(), String> {
+pub(super) fn opened(top: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let during = |e: std::io::Error| format!("{}: {e}", top.display());
     let mode = top.symlink_metadata().map_err(during)?.permissions().mode() & 0o7777;
@@ -69,7 +70,9 @@ pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>
         opened(top)?;
     }
     without_the_sandboxes_own(&system, &found.made);
-    without_the_place_of_the_work(&home, [Some(found.made.work()), found.made.start().as_deref()]);
+    let of_caches = found.made.caches.iter().map(|shows| Some(shows.place()));
+    let shown = [Some(found.made.work().to_path_buf()), found.made.start()];
+    without_the_place_of_the_work(&home, shown.into_iter().chain(of_caches));
     let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some());
     let (has_system, has_work, has_home) = (holds(&system), holds(&work), holds(&home));
     if !has_system && !has_work && !has_home {
@@ -267,7 +270,7 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
         agreed.keep(&dir)?;
     }
     let marks = found.made.under().into_iter().cloned().collect();
-    let Made { image, of, shown, frozen, boundary, enters, at, .. } = &found.made;
+    let Made { image, of, shown, frozen, boundary, enters, caches, at, .. } = &found.made;
     let (image, of, frozen, enters) = (image.clone(), of.clone(), frozen.clone(), enters.clone());
     let shown = if found.made.alone() { Some(dir.join("files")) } else { shown.clone() };
     let made = Made {
@@ -277,6 +280,7 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
         frozen,
         boundary: boundary.clone(),
         enters,
+        caches: caches.clone(),
         made: store::now(),
         marks,
         at: *at,

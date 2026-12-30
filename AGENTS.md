@@ -15,6 +15,7 @@ src/boxes/marks.rs     mark, fork, back, history: a layer sealed by a rename, or
 src/boxes/race.rs      one command tried several ways at once, each in a fork, and the first that passes kept
 src/boxes/stands.rs    the layers a box stands on: how many one mount takes, and a mark stopped midway
 src/boxes/changes.rs   what a box changed between any two of its moments
+src/boxes/caches.rs    caches of packages that boxes read together, and what one box added kept for all
 src/boxes/uses.rs      what the boxes use: memory, processes and time while they run, and the disk
 src/boxes/asked.rs     what a box asks for and how it is answered, from this side of the desk
 src/together.rs    several layers written out as the one layer that reads the same, for a box with many marks
@@ -52,8 +53,8 @@ src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
-tests/boxes/        real boxes, a file for each area (images, running, marks, changes, gate, asking, record,
-                   tools, landlock) and main.rs for what they share: the built program, a folder for each
+tests/boxes/        real boxes, a file for each area (images, running, marks, caches, changes, gate, asking,
+                   record, tools, landlock) and main.rs for what they share: the built program, a folder for each
                    test, a registry of their own (registry.py), a small static program that is run inside
                    (probe.rs), a TLS host of their own, and what is tried from inside a box that Landlock
                    holds (alone.py)

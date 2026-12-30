@@ -62,7 +62,7 @@ will come.
 
 | `what` | When | What it holds |
 |---|---|---|
-| `made` | The box was put up | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), `frozen`, `boundary` (`landlock`), `enters` (what it is entered with), and for a fork `from` with `box` and `mark` |
+| `made` | The box was put up | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), `frozen`, `boundary` (`landlock`), `enters` (what it is entered with), `caches`, the names of those it shows, and for a fork `from` with `box` and `mark` |
 | `with` | What the box is entered with was set, by `cardboard with` or by an answer of `always` | `enters`, the options as they were given, without the values of variables |
 | `command` | A command is about to start | `id`, `called`, the name it was started under where it has one, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`, `ask` when the box took askings, and `offers`, the values that were offered and not given. Where the box ran with no cgroup, `watched` is there: its memory and its processes were looked at four times a second, and not held by the kernel. A command that joined a running one has `joined` in place of those, which are the running one's |
 | `ended` | That command has ended | `id`, `code`, `seconds`, `over`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |
@@ -72,6 +72,7 @@ will come.
 | `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
 | `forgot` | Marks were given up | `up_to`, the mark that was kept with what came from it, and `marks`, how many were given up |
 | `forked` | A second box was made over this one's layers | `to`, `mark` |
+| `cached` | What the box added to a cache was put into it, for others to read, by `cardboard cache add` | `cache`, its name, `layer` |
 | `raced` | A command was tried several ways in forks of this box, by `cardboard race`, and that is over | `ways`, `first`, the box that passed first, `passed`, how many did, and `stopped` where the race was stopped. One that was stopped before every way was forked has no line |
 | `image` | An image was made of what the box held | `image`, its name, `mark`, and `home` where the home folder is in it |
 | `laid_together` | A box stood on more layers than one mount takes, and its older marks were laid together | `up_to` (the last mark that is in it), `layers` (how many were laid together), `layer` |

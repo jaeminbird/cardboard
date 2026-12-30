@@ -50,7 +50,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image drop NAME
 
   cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE] [--of DIR [--same-path] [--frozen]]
-                      [--git-author] [--boundary landlock] [OPTIONS]
+                      [--git-author] [--cache CACHE]... [--boundary landlock] [OPTIONS]
       put a box up. Its system is the image's, with what the box installs kept on top, or this machine's
       programs, read-only, without one. An image that is not here yet is fetched by its name. DIR is shown
       at /work, under what the box writes. Nothing is copied
@@ -60,6 +60,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       is seen in it. Without it, change nothing in DIR that the box has read while a command
                       runs. The copy shares what the files hold with DIR where the file system can do that,
                       and is a whole copy where it can't
+    --cache CACHE     show a cache that boxes share, in the box's home folder: npm, pip, uv, cargo, go or maven,
+                      or NAME:PATH for another, such as mine:.cache/mine. The box reads what is in it and
+                      can't change that. What the box adds is its own, until you write `cardboard cache add`
     --boundary landlock  for a machine that forbids namespaces, such as the inside of most containers: the
                       box is held by Landlock and a filter on calls, and nothing is mounted. It runs this
                       machine's programs, works on a whole copy of DIR at the path where the box is kept,
@@ -76,6 +79,12 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       that describes another. It says what to write to start the agent. What was installed is
                       kept as an image, and the next box for the same agent has it at once
     --fresh           install the agent anew, for a later version of it, and keep that for the next box
+  cardboard cache add CACHE --from-box BOX
+      put what a box added to a cache into it: packages that one box fetched are then there for every box
+      that shows it and added none of its own, also with no network. They all read what this one wrote
+      there, so add from a box that you trust
+  cardboard cache list [--json]
+  cardboard cache drop CACHE
   cardboard run [--take] [OPTIONS of make] [-- COMMAND [ARG]...]
       run one command in a box that is put up for it and taken apart after it, and end with its exit code.
       Every option of `cardboard make` says what the box is, such as --image, --of, --agent and --allow
@@ -209,8 +218,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
       what each box that runs a command uses now: memory and processes, each beside what it may have, the
       processor time since its command began, and what it holds on disk that no mark has sealed
   cardboard disk [--json]
-      what each box and each image takes on disk: what goes with it when it is dropped, and what other
-      boxes and images are made of too, such as the marks that a box and its forks have in common
+      what each box, image and cache takes on disk: what goes with it when it is dropped, and what others
+      are made of too, such as the marks that a box and its forks have in common
   cardboard drop NAME... [--records DIR]
       take boxes apart: what they wrote is deleted, and what they stood on is not touched. With --records,
       the record of each is kept in that folder, as NAME.jsonl
@@ -380,6 +389,30 @@ fn images(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+/// `cardboard cache`: what boxes share of what they fetched.
+fn caches(words: &[String]) -> Result<i32, String> {
+    match words {
+        [verb, cache, flag, name] if verb == "add" && flag == "--from-box" => match boxes::add_to_cache(cache, name)? {
+            true => say(&format!("cache: {cache}, with what {name} added")),
+            false => eprintln!("{name} has added nothing to the cache {cache}"),
+        },
+        [verb, rest @ ..] if verb == "list" && (rest.is_empty() || rest == ["--json"]) => {
+            for cache in boxes::caches()? {
+                let mb = (boxes::cache_takes(&cache)? as f64 / 104_857.6).round() / 10.0;
+                say(&match rest.is_empty() {
+                    true => format!("{}  {}  {mb:.1} MB", cache.name, cache.when),
+                    false => told(serde_json::json!({"name": cache.name, "when": cache.when, "mb": mb})),
+                });
+            }
+        }
+        [verb, cache] if verb == "drop" => boxes::drop_cache(cache)?,
+        _ => {
+            return Err("cardboard cache add CACHE --from-box BOX, cache list [--json], or cache drop CACHE".into());
+        }
+    }
+    Ok(0)
+}
+
 /// `cardboard make NAME`: a box that stays.
 fn make(words: &[String]) -> Result<i32, String> {
     let PutUp { name, then, .. } = put_up(words, None)?;
@@ -473,15 +506,16 @@ const HOW_RUN: &str = "cardboard run [--take] [OPTIONS of make] [-- COMMAND [ARG
 
 /// Puts a box up as the words say: under the name among them, or for one command, under the name it is given.
 fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
-    let how = "cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--boundary landlock] [OPTIONS of in]";
+    let how = "cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE] [--of DIR [--same-path] [--frozen]] [--cache CACHE]... [--boundary landlock] [OPTIONS of in]";
     let how = if once.is_some() { HOW_RUN } else { how };
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
     let (mut take, mut git_settings) = (false, false);
     let (mut agent, mut git_author, mut fresh) = (None, false, false);
-    let mut with: Vec<String> = vec![];
+    let (mut with, mut caches): (Vec<String>, Vec<boxes::Shows>) = (vec![], vec![]);
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
+            "--cache" => caches.push(boxes::Shows::read(value(&mut words, w)?)?),
             option if WITH_A_VALUE.contains(&option) => with.extend([w.clone(), value(&mut words, w)?.clone()]),
             option if WITHOUT.contains(&option) => with.push(w.clone()),
             "--image" => image = Some(value(&mut words, w)?),
@@ -519,7 +553,7 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
             return Err("--fresh installs an agent anew: name it with --agent".into());
         }
         let with = kept(&with, how)?;
-        boxes::make(name, image.map(String::as_str), folder, flags, boundary, &with)?;
+        boxes::make(name, image.map(String::as_str), folder, flags, boundary, (&with, &caches))?;
         return Ok(PutUp { name: name.clone(), then: String::new(), take, git_settings });
     };
     let with = kept(&[agent.with.clone(), with].concat(), how)?;
@@ -535,7 +569,7 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
         lots.push((lot, steps));
     }
     let base = image.map_or(agent.image.as_str(), String::as_str);
-    boxes::askable(name, Some(base), folder, flags, boundary, &with)?;
+    boxes::askable(name, Some(base), folder, flags, boundary, (&with, &caches))?;
     if image.is_none() && image::of_somebody(base) {
         return Err(format!(
             "--agent: it names your image {base}, which has the home folder of a box in it. A file does not say that: \
@@ -552,7 +586,7 @@ fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
         standing.push(held);
         installed.push(agent);
     }
-    boxes::make(name, Some(&on), folder, flags, boundary, &with)?;
+    boxes::make(name, Some(&on), folder, flags, boundary, (&with, &caches))?;
     drop(standing);
     for agent in installed.iter().rev() {
         image::supersedes(agent)?;
@@ -579,7 +613,7 @@ fn with_agent(
     _ = sandbox::Cgroups::for_a_box(Path::new(""))?;
     boxes::clear_passing();
     let installing = &format!("installing-{}-{}", agent.when, std::process::id());
-    boxes::make(installing, Some(base), None, (false, false), None, &[])?;
+    boxes::make(installing, Some(base), None, (false, false), None, (&[], &[]))?;
     let install = || -> Result<(String, std::fs::File), String> {
         for (step, room) in steps {
             eprintln!("{name}: {}", step.what);
@@ -1090,6 +1124,7 @@ fn run(words: &[String]) -> Result<i32, String> {
     }
     match verb.as_str() {
         "image" => images(rest),
+        "cache" => caches(rest),
         "make" => make(rest),
         "in" => enter(rest, false).map(|ended| match std::env::var_os(boxes::RACED) {
             Some(_) if ended.code == 0 && sandbox::stopped() => {
@@ -1168,14 +1203,14 @@ fn run(words: &[String]) -> Result<i32, String> {
             for one in takes {
                 if !rest.is_empty() {
                     let mut line = serde_json::json!({"own_mb": mb(one.own), "shared_mb": mb(one.shared)});
-                    line[one.box_or_image] = one.name.into();
+                    line[one.kind] = one.name.into();
                     line["closed"] = (!one.whole).then_some(true).into();
                     say(&told(line));
                     continue;
                 }
                 let shared = if one.shared > 0 { format!(", {:.1} MB shared", mb(one.shared)) } else { String::new() };
                 let least = if one.whole { "" } else { ", and folders it closed to reading" };
-                say(&format!("{}  {}  {:.1} MB of its own{shared}{least}", one.box_or_image, one.name, mb(one.own)));
+                say(&format!("{}  {}  {:.1} MB of its own{shared}{least}", one.kind, one.name, mb(one.own)));
             }
             let home = cardboard::store::home()?;
             say(&match rest.is_empty() {

@@ -44,6 +44,17 @@ pub const FILES: [&str; 8] = [
     "etc/localtime",
 ];
 
+/// Gives the folder that a place lies in its owner's bits again, where a box took them off.
+fn reachable(at: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(folder) = at.parent() else { return Ok(()) };
+    let opened = folder.symlink_metadata().and_then(|is| {
+        let mode = is.permissions().mode() & 0o7777;
+        if is.is_dir() { fs::set_permissions(folder, fs::Permissions::from_mode(mode | 0o700)) } else { Ok(()) }
+    });
+    opened.map_err(|e| format!("{}: {e}", folder.display()))
+}
+
 /// Makes a place under `top` what it has to be: every folder on the way a real folder, and the place itself a real
 /// folder or a real file.
 pub fn real(top: &Path, place: impl AsRef<Path>, folder: bool) -> Result<(), String> {
@@ -64,6 +75,9 @@ pub fn real(top: &Path, place: impl AsRef<Path>, folder: bool) -> Result<(), Str
     let mut at = top.to_path_buf();
     for (n, part) in parts.iter().enumerate() {
         at.push(part);
+        if at.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
+            reachable(&at)?;
+        }
         let is = at.symlink_metadata().ok().map(|is| is.file_type());
         let want_folder = folder || n + 1 < parts.len();
         match (is, want_folder) {
@@ -75,10 +89,15 @@ pub fn real(top: &Path, place: impl AsRef<Path>, folder: bool) -> Result<(), Str
                     Some(_) => fs::remove_file(&at).map_err(during(&at))?,
                     None => {}
                 }
-                match want_folder {
-                    true => fs::create_dir(&at).map_err(during(&at))?,
-                    false => fs::write(&at, "").map_err(during(&at))?,
-                }
+                let make = || if want_folder { fs::create_dir(&at) } else { fs::write(&at, "") };
+                let made = match make() {
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                        reachable(&at)?;
+                        make()
+                    }
+                    made => made,
+                };
+                made.map_err(during(&at))?;
             }
         }
     }
@@ -137,6 +156,12 @@ mod tests {
         assert!(real(&top_of_box, "../outside/x", true).is_err());
         real(&top_of_box, Path::new("/srv/code/app"), true).unwrap();
         assert!(top_of_box.join("srv/code/app").is_dir());
+        for mode in [0o600, 0o500, 0o000] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(top_of_box.join("srv/code"), fs::Permissions::from_mode(mode)).unwrap();
+            real(&top_of_box, Path::new("/srv/code/app"), true).unwrap();
+            real(&top_of_box, Path::new(&format!("/srv/code/by-{mode:o}")), true).unwrap();
+        }
         fs::write(top_of_box.join("etc/hosts"), "x").unwrap();
         assert!(plain_file(&top_of_box, "/etc/hosts") && !plain_file(&top_of_box, "/etc/none"));
         symlink(top_of_box.join("etc"), top_of_box.join("linked")).unwrap();

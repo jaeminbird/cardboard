@@ -120,6 +120,11 @@ static TOOLS: [Tool; 24] = [
             ),
             Takes("fresh", "boolean", "Install the agent anew, in place of taking it as it was last installed."),
             Takes(
+                "caches",
+                "strings",
+                "Caches of packages that boxes share, shown in the box's home folder: npm, pip, uv, cargo, go, maven, or NAME:PATH. What the box adds is its own.",
+            ),
+            Takes(
                 "boundary",
                 "string",
                 "`landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image and no network. A mark of it is a whole copy.",
@@ -441,6 +446,9 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             if flag("fresh")? {
                 words.push("--fresh".into());
+            }
+            for cache in list("caches")? {
+                words.extend(["--cache".to_string(), cache]);
             }
             words.extend(list("with")?);
         }

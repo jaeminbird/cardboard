@@ -147,7 +147,7 @@ pub fn askable(
     of: Option<&Path>,
     (same_path, frozen): (bool, bool),
     boundary: Option<&str>,
-    enters: &[String],
+    (enters, caches): (&[String], &[Shows]),
 ) -> Result<Asked, String> {
     let dir = at(name)?;
     if dir.join("box.json").exists() {
@@ -162,6 +162,7 @@ pub fn askable(
         let cant = match (image.is_some(), same_path, frozen) {
             (true, _, _) => Some("--image: an image is a system of the box's own at /, which takes namespaces to show"),
             (_, true, _) => Some("--same-path: such a box works on a copy of the folder, which lies where the box is kept"),
+            _ if !caches.is_empty() => Some("--cache: nothing is mounted in such a box"),
             (_, _, true) => Some("--frozen: such a box is always on a copy of the folder as it is now"),
             _ => None,
         };
@@ -172,7 +173,7 @@ pub fn askable(
         sandbox::landlock::there().map_err(lacking)?;
     } else {
         sandbox::check().map_err(by_landlock)?;
-        starts_here(image.is_some() || of.is_some())?;
+        starts_here(image.is_some() || of.is_some() || !caches.is_empty())?;
     }
     let of = match of {
         Some(folder) => {
@@ -194,6 +195,7 @@ pub fn askable(
             return Err("--same-path shows a folder at the path it has on this machine: name the folder with --of".into());
         }
     };
+    beside_each_other(caches, shown.as_deref())?;
     let store = store::home()?;
     let store = fs::canonicalize(&store).unwrap_or(store);
     match &of {
@@ -218,9 +220,9 @@ pub fn make(
     of: Option<&Path>,
     (same_path, frozen): (bool, bool),
     boundary: Option<&str>,
-    enters: &[String],
+    (enters, caches): (&[String], &[Shows]),
 ) -> Result<(), String> {
-    let Asked { alone, of, shown } = askable(name, image, of, (same_path, frozen), boundary, enters)?;
+    let Asked { alone, of, shown } = askable(name, image, of, (same_path, frozen), boundary, (enters, caches))?;
     let dir = at(name)?;
     let begun = changes::moment()?;
     let gave = of.as_deref().map(crate::changed::stands).unwrap_or_default();
@@ -300,8 +302,12 @@ pub fn make(
         }
     };
     let boundary = alone.then(|| LANDLOCK.to_string());
-    let enters = enters.to_vec();
-    let made = Made { image, of, shown, frozen, boundary, enters, made: store::now(), marks: vec![], at: None, given_up: 0 };
+    let (enters, caches, now) = (enters.to_vec(), caches.to_vec(), store::now());
+    let made = Made { image, of, shown, frozen, boundary, enters, caches, made: now, marks: vec![], at: None, given_up: 0 };
+    if let Err(why) = not_over_the_start(&made.caches, made.start().as_deref()) {
+        store::remove(&dir);
+        return Err(why);
+    }
     changes::Agreed { first: begun, since: begun, gave }.keep(&dir)?;
     save(&dir, &made)?;
     keep(&dir, name, "made", put_up(&made));
@@ -313,5 +319,10 @@ pub(super) fn put_up(made: &Made) -> serde_json::Value {
     let path = |path: &Option<PathBuf>| path.as_ref().map(|path| path.display().to_string());
     let enters = (!made.enters.is_empty()).then_some(&made.enters);
     json!({"image": made.image, "of": path(&made.of), "shown": path(&made.shown), "frozen": made.frozen.is_some().then_some(true),
-        "boundary": made.boundary, "enters": enters})
+        "boundary": made.boundary, "enters": enters, "caches": of_caches(made)})
+}
+
+/// The caches a box shows, by name.
+pub(super) fn of_caches(made: &Made) -> Option<Vec<&str>> {
+    (!made.caches.is_empty()).then(|| made.caches.iter().map(|shows| shows.cache.as_str()).collect())
 }

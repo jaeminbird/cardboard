@@ -19,6 +19,9 @@ has been a repository of its own since 2026-12-28.
 - What a box changed is told sooner where there are many files: a folder is looked up once, and not once for each file.
 - The record says what a host answered to a request that is read: a line `answered` with the number, as 200 or 404. Each
   answer is followed to its end, so that a box can't pass a part of one off as another.
+- **`cardboard make NAME --cache npm` shows a cache of packages that boxes share,** and `cardboard cache add npm --from-box
+  NAME` puts what one box fetched into it for all, so that the next box has it at once and without a network. A box can't
+  change what others read. `cardboard cache list` and `cache drop` are about them, and `cardboard disk` counts them.
 - **`cardboard race NAME --ways N -- COMMAND` tries a command several ways at once** and keeps the first that passes. The box
   is forked for each way, which copies nothing, `--check LINE` says in each box whether it passed, and the others are
   told to end and are taken apart. `--all` lets every way go on and keeps them all. In a box `CARDBOARD_WAY` is the way's
