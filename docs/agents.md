@@ -394,6 +394,7 @@ ready on http://localhost:3000
 $ cardboard in fix -- npm test
 $ cardboard stop fix
 stopped: fix
+it ended with exit code 143
 ```
 
 - **It is `cardboard in`, not waited for.** The options are the same, and so is everything else: who the command
@@ -401,6 +402,8 @@ stopped: fix
   was started from is closed.
 - **`start` comes back when the box runs the command.** What could not be started, or was over at once, is said
   right there, with its exit code.
+- **What it ended with is known afterwards.** `cardboard said NAME` says it on standard error once the command is over, and
+  `cardboard stop` when it is what ended it. 143 is a command that ended because it was told to.
 - **What it says is kept** in a file of the box, standard output and standard error as they came, and
   `cardboard said NAME` prints it, or with `--last N` its last lines, and with `--follow` goes on printing what
   comes until the box's command is over, or with a name until the one of that name is. It is kept until the next `start` in that
@@ -422,7 +425,8 @@ stopped: fix
   sandbox to put up: [`measured.md`](measured.md) has what twenty commands in a box that stands took.
 - **`cardboard stop NAME` ends it,** and any command of a box, however it was started: the command is told to
   end and has ten seconds, as with a stop from a terminal. The box, and what it wrote, stay. A box that runs
-  nothing is not an error.
+  nothing is not an error. `cardboard drop NAME --stop` does this and takes the box apart, which is otherwise refused
+  while a command runs in it.
 - **No program of cardboard's is left behind to watch.** What goes on is the one `cardboard in` of that box, and
   it ends with its command.
 
@@ -501,7 +505,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | `box_once` | `cardboard run`: `command`, `image`, `signed_by`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_race` | `cardboard race`: `name`, `ways`, `check`, `all`, and all that `box_run` takes but `input`. `seconds` is for the command and for the check, each |
-| `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_drop` |
+| `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_drop`, with `stop` to end what they run first |
 | `box_list`, `box_usage`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking, `box_log` takes `last`, and `box_changed` takes `from` and `to` |
 | `box_diff`, `box_take` | the box's work as a patch, and written into its folder, or `into` another: both take `from` and `to` |
 | `box_answer` | `cardboard answer`: `name`, `asking`, `yes`, `always` |

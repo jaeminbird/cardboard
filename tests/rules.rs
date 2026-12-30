@@ -212,6 +212,9 @@ fn no_file_has_an_emoji_in_it() {
     );
 }
 
+/// The file that holds the usage text.
+const USAGE: &str = "src/command/usage.rs";
+
 /// What stands in the program between a line that begins with `start` and the first `end` after it.
 fn between(text: &str, start: &str, end: &str) -> String {
     let from = text.find(start).unwrap_or_else(|| panic!("nothing begins with `{start}`"));
@@ -237,17 +240,17 @@ fn options(text: &str) -> Vec<String> {
 
 #[test]
 fn an_option_is_in_the_usage_text_in_a_document_and_in_the_changelog() {
-    let main = read("src/main.rs");
-    let usage = between(&main, "const USAGE: &str = \"", "\";");
+    let program: String = files("src/command").iter().map(|file| read(file)).collect();
+    let usage = between(&read(USAGE), "const USAGE: &str = \"", "\";");
     let documents: String = files("docs").iter().chain([&"README.md".to_string()]).map(|file| read(file)).collect();
     let changelog = read("CHANGELOG.md");
     let mut wrong = vec![];
-    for (at, _) in main.match_indices("\"--") {
-        let option: String = main[at + 1..].chars().take_while(|c| *c != '"').collect();
-        let read_as_one = main[at + 1 + option.len() + 1..].trim_start().starts_with(['=', '|']);
+    for (at, _) in program.match_indices("\"--") {
+        let option: String = program[at + 1..].chars().take_while(|c| *c != '"').collect();
+        let read_as_one = program[at + 1 + option.len() + 1..].trim_start().starts_with(['=', '|']);
         let is_one = option.len() > 2 && option[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-');
         if read_as_one && is_one && !options(&usage).contains(&option) {
-            wrong.push(format!("{option} is read in src/main.rs and is not in its usage text"));
+            wrong.push(format!("{option} is read in src/command/ and is not in the usage text in {USAGE}"));
         }
     }
     for option in options(&usage) {
@@ -263,7 +266,7 @@ fn an_option_is_in_the_usage_text_in_a_document_and_in_the_changelog() {
 
 #[test]
 fn a_command_is_in_a_document_and_in_the_changelog() {
-    let usage = between(&read("src/main.rs"), "const USAGE: &str = \"", "\";");
+    let usage = between(&read(USAGE), "const USAGE: &str = \"", "\";");
     let documents: String = files("docs").iter().chain([&"README.md".to_string()]).map(|file| read(file)).collect();
     let changelog = read("CHANGELOG.md");
     let mut commands: Vec<&str> =

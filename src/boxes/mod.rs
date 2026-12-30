@@ -235,10 +235,39 @@ fn at(name: &str) -> Result<PathBuf, String> {
 pub fn found(name: &str) -> Result<Found, String> {
     let dir = at(name)?;
     let Ok(text) = fs::read(dir.join("box.json")) else {
-        return Err(format!("no box called {name}; `cardboard list` shows them, `cardboard make` puts one up"));
+        let there = store::folders(&store::home()?.join("boxes"));
+        let there = there.iter().map(String::as_str).filter(|one| passing(one).is_none());
+        return Err(match crate::near::of(name, there) {
+            Some(near) => format!("no box called {name}; did you mean `{near}`? `cardboard list` shows them all"),
+            None => format!("no box called {name}; `cardboard list` shows them, `cardboard make` puts one up"),
+        });
     };
     let made = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", dir.join("box.json").display()))?;
     Ok(Found { name: name.to_string(), dir, made })
+}
+
+/// A name that a box is being put up under, held by whoever does that until the box is there.
+struct Claimed {
+    at: PathBuf,
+    _held: fs::File,
+}
+
+impl Drop for Claimed {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.at);
+    }
+}
+
+/// Claims the name of a box that is not there yet.
+fn claimed(name: &str) -> Result<Claimed, String> {
+    let dir = at(name)?;
+    let at = store::home()?.join("claimed").join(name);
+    let held = store::held(&at)?;
+    let claimed = held.map(|held| Claimed { at, _held: held });
+    if dir.join("box.json").exists() {
+        return Err(format!("there is a box called {name} already; `cardboard drop {name}` takes it apart"));
+    }
+    claimed.ok_or_else(|| format!("a box called {name} is being put up at this moment by another command"))
 }
 
 /// Takes the values of variables out of what a box is entered with, and leaves their names.
@@ -276,7 +305,7 @@ fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
     let found = found(name)?;
     let lock = fs::File::create(found.dir.join("lock")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
     if !taken(&lock) {
-        return Err(format!("{name} is running a command; {to} once it has ended"));
+        return Err(format!("{name} is running a command; {to} once it has ended, or end it with `cardboard stop {name}`"));
     }
     let found = self::found(name)?;
     ends_what_was_left(&found.dir);
@@ -325,7 +354,14 @@ pub fn stays(name: &str) -> Result<(), String> {
 /// making or taking apart. A process in another container that shares this store looks as if it were gone: its box is
 /// held while its command runs, and has a second before that.
 pub fn clear_passing() {
-    let Ok(boxes) = store::home().map(|home| home.join("boxes")) else { return };
+    let Ok(home) = store::home() else { return };
+    let (boxes, claimed) = (home.join("boxes"), home.join("claimed"));
+    for name in store::folders(&claimed) {
+        let left = claimed.join(name);
+        if fs::File::open(&left).is_ok_and(|left| taken(&left)) {
+            let _ = fs::remove_dir(&left);
+        }
+    }
     for name in store::folders(&boxes) {
         if passing(&name).is_none_or(|pid| Path::new("/proc").join(pid.to_string()).exists()) {
             continue;
@@ -408,7 +444,10 @@ pub fn drop(names: &[String], keep: Option<&Path>) -> Result<(), String> {
         let Found { dir, .. } = found(name)?;
         let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
         if !taken(&lock) {
-            return Err(format!("{name} is running a command, so nothing was taken apart"));
+            return Err(format!(
+                "{name} is running a command, so nothing was taken apart; `cardboard stop {name}` ends it, and `cardboard \
+                 drop --stop` does both"
+            ));
         }
         ends_what_was_left(&dir);
         held.push((dir, lock));

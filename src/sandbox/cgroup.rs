@@ -23,10 +23,15 @@ const AGAIN: &str = "CARDBOARD_WORDS";
 const WORD: &str = "CARDBOARD_WORD_";
 static STARTED_AGAIN: AtomicBool = AtomicBool::new(false);
 
-/// The words this program was started with.
-pub fn words() -> Vec<String> {
+/// The words this program was started with, or what is said of one that is not text.
+pub fn words() -> Result<Vec<String>, String> {
     let Some(count) = std::env::var(AGAIN).ok().and_then(|n| n.parse::<usize>().ok()) else {
-        return std::env::args().skip(1).collect();
+        let text = |word: std::ffi::OsString| {
+            word.into_string().map_err(|word| {
+                format!("{word:?} is not text in UTF-8, which every word given to cardboard has to be; a script in the box may use it")
+            })
+        };
+        return std::env::args_os().skip(1).map(text).collect();
     };
     let words = (0..count).map(|i| std::env::var(format!("{WORD}{i}")).unwrap_or_default()).collect();
     STARTED_AGAIN.store(true, Ordering::Relaxed);
@@ -37,7 +42,7 @@ pub fn words() -> Vec<String> {
             std::env::remove_var(format!("{WORD}{i}"));
         }
     }
-    words
+    Ok(words)
 }
 
 /// The cgroup this process has taken to divide up, once it has, and the number of the next child in it.

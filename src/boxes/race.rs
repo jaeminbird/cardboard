@@ -136,6 +136,9 @@ pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Rac
     Ok(Raced { passed, kept, stopped })
 }
 
+/// What `RACED` holds for the check of a way, whose end is not the command's.
+pub(super) const A_CHECK: &str = "check";
+
 fn is_there(way: &str) -> bool {
     at(way).is_ok_and(|dir| dir.join("box.json").exists())
 }
@@ -158,14 +161,14 @@ fn tried(way: &str, n: usize, race: &Race, over: &dyn Fn() -> bool) -> Result<Ca
     let said = at(way)?.join("said");
     let out =
         fs::OpenOptions::new().create(true).append(true).open(&said).map_err(|e| format!("{}: {e}", said.display()))?;
-    match step(way, n, race.options, race.command, &out, over)? {
+    match step(way, (n, "1"), race.options, race.command, &out, over)? {
         None => return Ok(Came::Stopped),
         Some(0) => {}
         Some(code) => return Ok(Came::Ended(code)),
     }
     let Some(check) = race.check else { return Ok(Came::Passed) };
     let check = ["sh", "-c", check].map(String::from);
-    Ok(match step(way, n, race.options, &check, &out, over)? {
+    Ok(match step(way, (n, A_CHECK), race.options, &check, &out, over)? {
         None => Came::Stopped,
         Some(0) => Came::Passed,
         Some(code) => Came::Unchecked(code),
@@ -175,7 +178,7 @@ fn tried(way: &str, n: usize, race: &Race, over: &dyn Fn() -> bool) -> Result<Ca
 /// Runs one command in the box of a way: its exit code, or nothing where it was told to end.
 fn step(
     way: &str,
-    n: usize,
+    (n, which): (usize, &str),
     options: &[String],
     command: &[String],
     out: &fs::File,
@@ -189,7 +192,7 @@ fn step(
         c.arg("--").args(command);
     }
     c.stdin(Stdio::null()).stdout(two.0).stderr(two.1);
-    c.env_remove(CALLED).env(STARTED, "1").env(RACED, "1");
+    c.env_remove(CALLED).env(STARTED, "1").env(RACED, which);
     let me = std::process::id() as libc::pid_t;
     // SAFETY: three calls that are allowed between fork and exec.
     unsafe {

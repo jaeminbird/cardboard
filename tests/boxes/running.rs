@@ -60,7 +60,7 @@ fn a_second_command_joins_a_running_box_and_a_value_stays_outside() {
             "on the list of hosts as a whole and under --request",
         ),
         (vec!["--secret", "MISSING@api.example.com"], "this shell has no variable MISSING"),
-        (vec!["--cpus", "none"], "give a number above 0"),
+        (vec!["--cpus", "none"], "--cpus none: give how many"),
     ] {
         let mut c = Command::new(&built().0);
         c.args([&["in", "a"][..], &options, &["--", "/bin/probe", "id"]].concat());
@@ -149,6 +149,164 @@ fn a_folder_is_shown_at_its_own_path_and_a_commands_input_and_output_are_its_own
     }
     assert!(cardboard(&dir, &["drop", "a", "b", "plain", "t"]).status.success());
     fs::remove_dir_all(&tmp).unwrap();
+}
+
+#[test]
+fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
+    let dir = base("written-wrong");
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)), o.status.code())
+    };
+    for (words, why) in [
+        (&["list"][..], "no box is up: `cardboard make NAME --of DIR` puts one up"),
+        (&["image", "list"], "no image is here"),
+        (&["cache", "list"], "no cache holds anything"),
+        (&["usage"], "no box runs a command now"),
+    ] {
+        let (text, code) = said(words);
+        assert!(code == Some(0) && text.starts_with(why), "{words:?}: {text}");
+        let json = said(&[words, &["--json"]].concat());
+        assert_eq!(json, (String::new(), Some(0)), "{words:?}, for a program");
+    }
+    assert!(cardboard(&dir, &["make", "fix", "--memory=512", "--env=A=b=c"]).status.success());
+    assert_eq!(said(&["with", "fix"]).0.trim(), "fix is entered with: --memory 512 --env A=b=c");
+    let (text, _) = said(&["list"]);
+    assert!(text.starts_with("fix  idle     2"), "{text}");
+    for (words, why) in [
+        (&["mark"][..], "write it as `cardboard mark NAME [WORDS]...`"),
+        (&["fork", "fix"], "write it as `cardboard fork NAME NEW`"),
+        (&["list", "fix"], "write it as `cardboard list [--json]`"),
+        (&["mcp", "x"], "write it as `cardboard mcp`"),
+        (&["mrak", "fix"], "did you mean `cardboard mark`?"),
+        (&["ps"], "did you mean `cardboard list`?"),
+        (&["paint"], "`paint` is not something cardboard does; `cardboard help` says what is"),
+        (&["in", "fxi", "--", "true"], "no box called fxi; did you mean `fix`?"),
+        (&["in", "fix", "--memroy", "5", "--", "true"], "don't know `--memroy`; did you mean `--memory`?"),
+        (&["in", "fix", "--env=A=b", "ls", "-l"], "put `--` before the command: `cardboard in fix --env A=b -- ls -l`"),
+        (&["run", "--memory", "512", "ls"], "put `--` before the command: `cardboard run --memory 512 -- ls`"),
+        (&["start", "fix", "--called", "web", "npm", "run"], "`cardboard start fix --called web -- npm run`"),
+        (&["start", "fix", "--memroy", "5", "--", "true"], "`cardboard help start` says all it takes"),
+        (&["with", "fix", "memory", "2048"], "don't know `memory`: cardboard with NAME [OPTIONS]"),
+        (&["race", "fix", "--ways", "2", "a", "b", "--", "true"], "don't know `a`: cardboard race NAME"),
+        (&["help", "image", "pull"], "cardboard image pull IMAGE"),
+        (&["log", "--check", "--file=/no/such"], "/no/such is not a file"),
+        (&["drop", "fix", "--force"], "don't know `--force`: cardboard drop NAME..."),
+        (&["changed", "fix"], "nothing was changed"),
+    ] {
+        let (text, _) = said(words);
+        assert!(text.contains(why), "{words:?}: {text}");
+    }
+    // What stands after `--`, after an option as its value, or in the words of a mark is left as it was written.
+    assert_eq!(said(&["in", "fix", "--env", "--memory=5", "--", "sh", "-c", "env"]).1, Some(0));
+    assert_eq!(said(&["in", "fix", "--", "echo", "--memory=5"]).0, "--memory=5\n");
+    assert_eq!(said(&["in", "fix", "--", "sh", "-c", "echo > new"]).1, Some(0));
+    assert_eq!(said(&["mark", "fix", "with", "--memory=5"]).0, "fix@1\n");
+    assert!(said(&["history", "fix"]).0.contains("\"with --memory=5\""));
+    for word in ["version", "-V", "--version"] {
+        assert_eq!(said(&[word]).0, format!("cardboard {}\n", env!("CARGO_PKG_VERSION")));
+    }
+}
+
+#[test]
+fn one_name_is_one_box_however_many_put_it_up_at_once() {
+    let dir = base("at-once");
+    let repo = dir.join("repo");
+    let at_once = |words: &[&str]| -> Vec<(String, Option<i32>)> {
+        std::thread::scope(|all| {
+            let one = || {
+                let o = cardboard(&dir, words);
+                (format!("{}{}", out(&o), err(&o)), o.status.code())
+            };
+            let each: Vec<_> = (0..16).map(|_| all.spawn(one)).collect();
+            each.into_iter().map(|one| one.join().unwrap()).collect()
+        })
+    };
+    let one_alone = |said: Vec<(String, Option<i32>)>, what: &str| {
+        let made = said.iter().filter(|(_, code)| *code == Some(0)).count();
+        let refused = |text: &str| text.contains("there is a box called") || text.contains("is being put up at this moment");
+        assert!(made == 1 && said.iter().all(|(text, code)| *code == Some(0) || refused(text)), "{what}: {said:?}");
+    };
+    one_alone(at_once(&["make", "a", "--of", repo.to_str().unwrap()]), "make");
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo kept > new; cat new"]).0, "kept");
+    let forked = at_once(&["fork", "a", "b"]);
+    assert_eq!(forked.iter().filter(|(_, code)| *code == Some(0)).count(), 1, "{forked:?}");
+    assert_eq!(inside(&dir, "b", &[], &["cat", "new"]).0, "kept");
+    assert_eq!(fs::read_dir(dir.join("data/cardboard/claimed")).unwrap().count(), 0);
+}
+
+#[test]
+fn what_a_command_can_not_be_given_is_said_in_words() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = base("not-given");
+    let folder = dir.join("goes");
+    fs::create_dir(&folder).unwrap();
+    assert!(cardboard(&dir, &["make", "a", "--of", folder.to_str().unwrap()]).status.success());
+    for (options, why) in [
+        (["--cpus", "0.0001"], "--cpus 0.0001: give how many, such as 2 or 0.5, and 0.01 at least"),
+        (["--cpus", "inf"], "--cpus inf: give how many"),
+        (["--processes", "99999999999"], "4194304 is as many as the kernel has at all"),
+    ] {
+        let o = cardboard(&dir, &["in", "a", options[0], options[1], "--", "true"]);
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{options:?}: {}", err(&o));
+    }
+    // A word that is no text is said to be none, in place of a crash.
+    let mut c = Command::new(&built().0);
+    c.args(["in", "a", "--", "echo"]).arg(std::ffi::OsStr::from_bytes(b"\xffx"));
+    let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
+    assert!(o.status.code() == Some(4) && err(&o).contains(r#""\xFFx" is not text in UTF-8"#), "{}", err(&o));
+    // The folder a box works on is gone: said by name, and what the box wrote still comes out. A command that joins one
+    // that runs is not kept from it.
+    assert!(cardboard(&dir, &["start", "a", "--", "sleep", "30"]).status.success());
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo mine > new; echo done"]).0, "done");
+    fs::remove_dir(&folder).unwrap();
+    assert_eq!(inside(&dir, "a", &[], &["cat", "new"]).0, "mine");
+    assert!(cardboard(&dir, &["stop", "a"]).status.success());
+    let o = cardboard(&dir, &["in", "a", "--", "true"]);
+    let why = format!("a works on the folder {}, which is not there any more", folder.display());
+    assert!(o.status.code() == Some(4) && err(&o).contains(&why), "{}", err(&o));
+    let other = dir.join("other");
+    fs::create_dir(&other).unwrap();
+    let o = cardboard(&dir, &["take", "a", "--to", other.to_str().unwrap()]);
+    assert!(o.status.success() && fs::read_to_string(other.join("new")).unwrap() == "mine\n", "{}", err(&o));
+}
+
+#[test]
+fn what_a_started_command_ended_with_is_known_afterwards() {
+    let dir = base("ended-with");
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let both = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (out(&o), err(&o), o.status.code())
+    };
+    // One that is over at once: said here, unless this machine was too busy to see it end.
+    let (told, why, code) = both(&["start", "a", "--", "sh", "-c", "echo no; exit 3"]);
+    assert!((told.as_str(), why.as_str(), code) == ("", "no\n", Some(3)) || told == "started: a\n", "{told}{why}");
+    until("it to be over", || both(&["said", "a"]).1.contains("has ended"));
+    assert_eq!(both(&["said", "a"]), ("no\n".into(), "the command has ended with exit code 3\n".into(), Some(0)));
+    // One that goes on, and one beside it under a name of its own.
+    assert_eq!(both(&["start", "a", "--", "sh", "-c", "read x < /dev/null; sleep 30"]).0, "started: a\n");
+    assert!(both(&["list"]).0.starts_with("a  running  "));
+    assert_eq!(both(&["said", "a"]).1, "the command is still running, and has said nothing yet\n");
+    assert_eq!(both(&["start", "a", "--called", "b", "--", "sh", "-c", "echo up; sleep 0.4; exit 4"]).0, "started: a b\n");
+    assert_eq!(
+        both(&["said", "a", "b", "--follow"]),
+        ("up\n".into(), "the command has ended with exit code 4\n".into(), Some(0))
+    );
+    let (_, why, code) = both(&["drop", "a"]);
+    assert!(code == Some(4) && why.contains("`cardboard stop a` ends it"), "{why}");
+    assert_eq!(both(&["stop", "a"]).0, "stopped: a\n");
+    // A command that is waited for says how it ended to whoever waits, and is not taken for the one that was started.
+    assert_eq!(both(&["in", "a", "--", "sh", "-c", "exit 5"]).2, Some(5));
+    assert_eq!(both(&["said", "a"]).1, "the command has ended with exit code 143\n");
+    // The first may have a name of its own.
+    assert_eq!(both(&["start", "a", "--called", "b", "--", "sleep", "30"]).0, "started: a b\n");
+    assert_eq!(both(&["stop", "a"]), ("stopped: a\n".into(), "it ended with exit code 143\n".into(), Some(0)));
+    // With --stop a box goes whatever it runs, and none goes where one of the names is no box's.
+    assert_eq!(both(&["start", "a", "--", "sleep", "30"]).0, "started: a\n");
+    assert_eq!(both(&["drop", "a", "none", "--stop"]).2, Some(4));
+    assert!(both(&["list"]).0.starts_with("a  running  "), "a box was stopped though nothing was to be taken apart");
+    assert_eq!(both(&["drop", "a", "--stop"]), ("taken apart: a\n".into(), String::new(), Some(0)));
 }
 
 #[test]
@@ -326,7 +484,7 @@ fn a_command_is_started_and_left_to_run_and_what_it_says_is_read_until_it_is_sto
     c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
     let following = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
     // Stopped: it was told to end, said so, and the box is idle when `stop` is over.
-    assert_eq!(all(&["stop", "a"]), ("stopped: a\n".to_string(), String::new(), Some(0)));
+    assert_eq!(all(&["stop", "a"]), ("stopped: a\n".to_string(), "it ended with exit code 0\n".to_string(), Some(0)));
     let followed = following.wait_with_output().unwrap();
     assert_eq!((out(&followed).as_str(), followed.status.code()), ("beside\ntold to end\n", Some(0)));
     assert_eq!(all(&["said", "a"]).0, "up\nbeside\ntold to end\n");
@@ -902,7 +1060,7 @@ fn a_box_in_namespaces_needs_no_cgroup() {
     assert_eq!(sh("cat made; ps ax -o args | grep -c '^sleep 442'"), ("by the box\n2".to_string(), Some(0)));
     let mut joined = quiet(&mut with(&["in", "a", "--", "sleep", second]));
     until("the command that joined to run", || asleep(second) == 1);
-    assert_eq!(said(&["stop", "a"]), ("stopped: a".to_string(), Some(0)));
+    assert_eq!(said(&["stop", "a"]), ("stopped: a\nit ended with exit code 143".to_string(), Some(0)));
     joined.wait().unwrap();
     until("both to end", || asleep(first) == 0 && asleep(second) == 0);
     until("the box to be idle", || !running.exists());
@@ -1080,10 +1238,10 @@ fn several_commands_are_started_in_one_box_under_names_of_their_own() {
         // One name runs once, one is stopped by itself, and the one that all stand by is not.
         assert!(started("web", "true").0.contains(&format!("{name} runs a command called web already")));
         until("what the third started to run", || landlock::asleep(theirs) == 1);
-        assert_eq!(all(&["stop", name, "third"]), (format!("stopped: {name} third"), Some(0)));
+        assert_eq!(all(&["stop", name, "third"]), (format!("stopped: {name} third\nit ended with exit code 0"), Some(0)));
         assert_eq!(landlock::asleep(theirs), 0, "what it had started was left");
         let said = all(&["said", name, "third"]).0;
-        assert!(said.starts_with("up\n") && said.ends_with("told"), "{said}");
+        assert!(said.starts_with("up\n") && said.ends_with("told\nthe command has ended with exit code 0"), "{said}");
         assert_eq!(all(&["stop", name, "third"]), (format!("{name} was running nothing called third"), Some(0)));
         assert_eq!(listed()["called"], serde_json::json!(["base", "web"]));
         let (text, code) = all(&["stop", name, "base"]);
@@ -1131,7 +1289,7 @@ fn several_commands_are_started_in_one_box_under_names_of_their_own() {
         }
         // What the others had said is not held against the next command's room on disk.
         assert_eq!(started("loud", "head -c 3000000 /dev/zero; sleep 300").1, Some(0));
-        assert_eq!(all(&["stop", name]), (format!("stopped: {name}"), Some(0)));
+        assert_eq!(all(&["stop", name]), (format!("stopped: {name}\nit ended with exit code 143"), Some(0)));
         assert_eq!(all(&["in", name, "--disk", "2", "--", "sleep", "0.7"]).1, Some(0));
         until("all to have ended", || listed()["called"].is_null());
         assert!(all(&["log", name]).0.contains("(called web, beside the command that was running)"));

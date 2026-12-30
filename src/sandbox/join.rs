@@ -202,6 +202,19 @@ extern "C" fn pass_on(signal: libc::c_int) {
     }
 }
 
+/// Why a command did not run in a sandbox that it was to join.
+pub enum NotJoined {
+    /// The sandbox ended before the command was in it, and nothing has changed for this process.
+    Gone(String),
+    Failed(String),
+}
+
+impl From<String> for NotJoined {
+    fn from(why: String) -> NotJoined {
+        NotJoined::Failed(why)
+    }
+}
+
 /// How a command that joined a sandbox ended.
 pub struct Joined {
     /// Its exit code, or 128 and the signal that ended it.
@@ -282,11 +295,15 @@ pub fn join(
     command: &[String],
     seconds: Option<u64>,
     up: Option<File>,
-) -> Result<Joined, String> {
+) -> Result<Joined, NotJoined> {
     super::keep_files_back();
-    let (program, args) = command.split_first().ok_or("no command")?;
+    let (program, args) = command.split_first().ok_or("no command".to_string())?;
     let terminal = super::tty::Terminal::open();
-    let pid = command_process(cgroup)?;
+    let pid = command_process(cgroup).map_err(NotJoined::Gone)?;
+    let gone = |why: String| match command_process(cgroup) {
+        Ok(now) if now == pid => NotJoined::Failed(why),
+        _ => NotJoined::Gone(why),
+    };
     let began = Instant::now();
     let words = |pid: u32| File::open(format!("/proc/{pid}/cmdline")).ok().and_then(in_one_read);
     let not_yet = |pid: u32| {
@@ -301,31 +318,32 @@ pub fn join(
     while not_yet(pid) && began.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(2));
     }
-    let way = Way::to(pid, &ALL)?;
+    let way = Way::to(pid, &ALL).map_err(gone)?;
     let mut given = vec![];
-    let variables = File::open(format!("/proc/{pid}/environ")).map_err(during("its variables"))?;
+    let variables = File::open(format!("/proc/{pid}/environ")).map_err(during("its variables")).map_err(gone)?;
     let map = fs::read_to_string(format!("/proc/{pid}/uid_map")).unwrap_or_default();
     let root_inside = map.split_whitespace().next() == Some("0");
-    variables.take(1 << 20).read_to_end(&mut given).map_err(during("its variables"))?;
-    if command_process(cgroup)? != pid {
-        return Err("its sandbox ended meanwhile".into());
+    variables.take(1 << 20).read_to_end(&mut given).map_err(during("its variables")).map_err(gone)?;
+    if command_process(cgroup).map_err(NotJoined::Gone)? != pid {
+        return Err(NotJoined::Gone("its sandbox ended meanwhile".into()));
     }
     let given: Vec<(String, String)> = given
         .split(|b| *b == 0)
         .filter_map(|pair| String::from_utf8_lossy(pair).split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
         .collect();
-    let events = File::open(cgroup.join("memory.events")).map_err(during("memory.events"))?;
+    let events = File::open(cgroup.join("memory.events")).map_err(during("memory.events")).map_err(gone)?;
     let limit = fs::read_to_string(cgroup.join("memory.max")).ok().and_then(|m| m.trim().parse::<u64>().ok());
     let before = stopped_for_memory(&events);
-    // SAFETY: changes a flag of this process.
-    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     let _written = match super::cgroup::real(cgroup) {
         true => {
-            fs::write(cgroup.join("cgroup.procs"), std::process::id().to_string()).map_err(during("joining its cgroup"))?;
+            let itself = std::process::id().to_string();
+            fs::write(cgroup.join("cgroup.procs"), itself).map_err(during("joining its cgroup")).map_err(gone)?;
             None
         }
         false => Some(super::Stand::joined(cgroup)?),
     };
+    // SAFETY: changes a flag of this process.
+    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     way.go()?;
     let mut c = Command::new(program);
     c.args(args).env_clear().envs(given).envs(env.iter().cloned()).current_dir(work);

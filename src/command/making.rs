@@ -1,0 +1,273 @@
+//! Putting a box up, to stay or for one command: `cardboard make` and `cardboard run`.
+
+use super::*;
+
+/// `cardboard make NAME`: a box that stays.
+pub fn make(words: &[String]) -> Result<i32, String> {
+    let PutUp { name, then, .. } = put_up(words, None)?;
+    say(&format!("made: {name}"));
+    if !then.is_empty() {
+        eprintln!("{}", then.replace("{name}", &name));
+    }
+    Ok(0)
+}
+
+/// `cardboard run`: one command in a box that is put up for it and taken apart after it.
+pub fn once(words: &[String]) -> Result<i32, String> {
+    let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
+    let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
+    if dashes < words.len() && command.is_empty() {
+        return Err(format!("no command after `--`: {}", how("run")));
+    }
+    let alone = before.windows(2).any(|two| two[0] == "--boundary" && two[1] == boxes::LANDLOCK);
+    match alone {
+        true => _ = sandbox::Cgroups::or_none(Path::new(""))?,
+        false => _ = sandbox::Cgroups::for_a_box(Path::new(""))?,
+    }
+    boxes::clear_passing();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let PutUp { name, take, git_settings, .. } = put_up(before, Some(format!("run-{now}-{}", std::process::id())))?;
+    let mut entering = vec![name.clone()];
+    if !command.is_empty() {
+        entering.push("--".to_string());
+        entering.extend_from_slice(command);
+    }
+    let ended = enter(&entering, !take);
+    let apart = |name: &String| {
+        if let Err(why) = boxes::drop(std::slice::from_ref(name), None) {
+            eprintln!("{name} is still there: {why}. `cardboard drop {name}` takes it apart");
+        }
+    };
+    let why_not = match &ended {
+        _ if !take => None,
+        Err(_) => None,
+        Ok(boxes::Ended { code, .. }) if *code != 0 => Some(format!("the command ended with {code}")),
+        Ok(_) if sandbox::stopped() => Some("the command was stopped".to_string()),
+        Ok(boxes::Ended { over: true, .. }) => Some("the command went over a limit".to_string()),
+        Ok(_) => {
+            let kept = &name.replacen("run-", "kept-", 1);
+            let renamed = boxes::rename(&name, kept).map_err(|why| {
+                format!("what the command changed was not written: {why}. It is in the box {name} until the next `cardboard run`: `cardboard fork {name} NEW` keeps it")
+            });
+            let taken = renamed.and_then(|()| {
+                taken_out(kept, 0, None, None, git_settings).map_err(|why| {
+                    format!("{why}. What the command changed is kept in the box {kept}: `cardboard take {kept}`")
+                })
+            });
+            let (into, written, deleted) = match taken {
+                Ok(taken) => taken,
+                Err(why) => {
+                    wrong(&why);
+                    return Ok(NOT_TAKEN);
+                }
+            };
+            let files = cardboard::count::of(written, "file");
+            eprintln!("written into {}: {files}, and {deleted} deleted", into.display());
+            apart(kept);
+            return Ok(0);
+        }
+    };
+    apart(&name);
+    match (why_not, ended) {
+        (Some(why), Ok(ended)) => {
+            eprintln!("nothing was written into the folder: {why}");
+            Ok(if ended.code == 0 { NOT_TAKEN } else { ended.code })
+        }
+        (_, ended) => ended.map(|ended| ended.code),
+    }
+}
+
+/// What `cardboard run --take` ends with when the command ended with 0 and nothing of it was written all the same.
+pub const NOT_TAKEN: i32 = 125;
+
+/// A box that was put up.
+struct PutUp {
+    name: String,
+    /// What the agent in it is started with, where there is one.
+    then: String,
+    /// What is done in it is to be taken out of it once it is done.
+    take: bool,
+    /// Also what git runs or is set by.
+    git_settings: bool,
+}
+
+/// Puts a box up as the words say: under the name among them, or for one command, under the name it is given.
+fn put_up(words: &[String], once: Option<String>) -> Result<PutUp, String> {
+    let verb = if once.is_some() { "run" } else { "make" };
+    let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
+    let (mut take, mut git_settings, mut signed_by) = (false, false, None);
+    let (mut agent, mut git_author, mut fresh) = (None, false, false);
+    let (mut with, mut caches): (Vec<String>, Vec<boxes::Shows>) = (vec![], vec![]);
+    let all = words;
+    let mut words = words.iter();
+    while let Some(w) = words.next() {
+        match w.as_str() {
+            "--cache" => caches.push(boxes::Shows::read(value(&mut words, w)?)?),
+            option if WITH_A_VALUE.contains(&option) => with.extend([w.clone(), value(&mut words, w)?.clone()]),
+            option if WITHOUT.contains(&option) => with.push(w.clone()),
+            "--image" => image = Some(value(&mut words, w)?),
+            "--signed-by" => signed_by = Some(cardboard::signed::Key::read(value(&mut words, w)?)?),
+            "--of" => of = Some(value(&mut words, w)?),
+            "--same-path" => same_path = true,
+            "--frozen" => frozen = true,
+            "--boundary" => boundary = Some(value(&mut words, w)?),
+            "--agent" => agent = Some(agents::read(value(&mut words, w)?)?),
+            "--git-author" => git_author = true,
+            "--fresh" => fresh = true,
+            "--take" if once.is_some() => take = true,
+            "--git-settings" if once.is_some() => git_settings = true,
+            _ if !w.starts_with('-') && once.is_some() => {
+                return Err(put_dashes(verb, all, all.len() - words.len() - 1));
+            }
+            _ if !w.starts_with('-') && name.is_none() => name = Some(w),
+            _ => return Err(does_not_know(w, verb)),
+        }
+    }
+    if let (None, Some(name)) = (&once, name) {
+        boxes::stays(name)?;
+    }
+    let name = &once.or(name.cloned()).ok_or_else(|| format!("name the box: {}", how(verb)))?;
+    if take && of.is_none() {
+        return Err("--take writes what the command changed into the folder it worked on: name that with --of".into());
+    }
+    if git_settings && !take {
+        return Err("--git-settings says what --take brings: write both, or neither".into());
+    }
+    if signed_by.is_some() && (image.is_none() || agent.is_some()) {
+        return Err("--signed-by is the key of the image that is named with --image. For a box with an agent in it, fetch \
+             that image first: `cardboard image pull IMAGE --signed-by KEY`"
+            .into());
+    }
+    let folder = of.map(|dir| Path::new(dir.as_str()));
+    if git_author {
+        with.extend(author(folder)?);
+    }
+    let (flags, boundary) = ((same_path, frozen), boundary.map(String::as_str));
+    let Some(agent) = agent else {
+        if fresh {
+            return Err("--fresh installs an agent anew: name it with --agent".into());
+        }
+        let with = kept(&with, verb)?;
+        let on = image.map(|image| boxes::On { image, signed_by: signed_by.as_ref() });
+        boxes::make(name, on, folder, flags, boundary, (&with, &caches))?;
+        return Ok(PutUp { name: name.clone(), then: String::new(), take, git_settings });
+    };
+    let with = kept(&[agent.with.clone(), with].concat(), verb)?;
+    let mut lots = vec![];
+    for lot in agent.lots.iter().filter(|lot| !lot.steps.is_empty()) {
+        let steps = lot.steps.iter().map(|step| {
+            let mut words: Vec<String> = step.from.iter().flat_map(|host| ["--allow".to_string(), host.clone()]).collect();
+            words.extend(step.as_root.then(|| "--as-root".to_string()));
+            let mut read = Entered::default();
+            entered(&mut read, &words, verb).and_then(|()| room(read)).map(|room| (step, room))
+        });
+        let steps = steps.collect::<Result<Vec<_>, String>>().map_err(|why| format!("--agent {}: {why}", lot.called))?;
+        lots.push((lot, steps));
+    }
+    let base = image.map_or(agent.image.as_str(), String::as_str);
+    boxes::askable(name, Some(base), folder, flags, boundary, (&with, &caches))?;
+    if image.is_none() && image::of_somebody(base) {
+        return Err(format!(
+            "--agent: it names your image {base}, which has the home folder of a box in it. A file does not say that: \
+             name the image yourself, with --image {base}"
+        ));
+    }
+    let (mut on, mut standing, mut installed) = (base.to_string(), vec![], vec![]);
+    for (lot, steps) in &lots {
+        let how = serde_json::json!({"image": on, "steps": lot.steps}).to_string();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let agent = image::Installed { called: lot.called.clone(), how, when: now.as_millis() as u64 };
+        let (image, held) = with_agent(name, &on, &agent, steps, fresh)?;
+        on = image;
+        standing.push(held);
+        installed.push(agent);
+    }
+    boxes::make(name, Some(boxes::On { image: &on, signed_by: None }), folder, flags, boundary, (&with, &caches))?;
+    drop(standing);
+    for agent in installed.iter().rev() {
+        image::supersedes(agent)?;
+    }
+    Ok(PutUp { name: name.clone(), then: agent.then, take, git_settings })
+}
+
+/// The image an agent is installed in, held so that it stays: the one that is here from the last time it was
+/// installed in the same way, or one that is made now, of a box that is put up for that and taken apart.
+fn with_agent(
+    name: &String,
+    base: &str,
+    agent: &image::Installed,
+    steps: &[(&agents::Step, boxes::Room)],
+    fresh: bool,
+) -> Result<(String, std::fs::File), String> {
+    let standing = image::standing()?;
+    if let Some(here) = image::installed(&agent.how)?.filter(|_| !fresh) {
+        let (called, when, image) = (&agent.called, here.made, here.name);
+        eprintln!("{name}: {called} as it was installed on {when} (the image {image}); --fresh installs it anew");
+        return Ok((image, standing));
+    }
+    drop(standing);
+    _ = sandbox::Cgroups::for_a_box(Path::new(""))?;
+    boxes::clear_passing();
+    let installing = &format!("installing-{}-{}", agent.when, std::process::id());
+    boxes::make(installing, Some(boxes::On { image: base, signed_by: None }), None, (false, false), None, (&[], &[]))?;
+    let install = || -> Result<(String, std::fs::File), String> {
+        for (step, room) in steps {
+            eprintln!("{name}: {}", step.what);
+            let ended = aside(|| boxes::run(installing, room, &step.run)).map(|ended| ended.code);
+            if ended != Ok(0) {
+                let why = ended.map_or_else(|why| why, |code| format!("it ended with {code}"));
+                return Err(format!("{} could not be put into {name}, so no box was made: {why}", step.what));
+            }
+        }
+        let claimed = image::claimed_for_agent(&agent.called)?;
+        let (image, standing) = (claimed.name.clone(), image::standing()?);
+        boxes::as_image(installing, claimed, true, Some(agent.clone()))?;
+        Ok((image, standing))
+    };
+    let installed = install();
+    if let Err(why) = boxes::drop(std::slice::from_ref(installing), None) {
+        eprintln!("{name}: the box it was installed in is still there: {why}. `cardboard drop {installing}`");
+    }
+    installed
+}
+
+/// Who git takes you for, as variables for every command in a box: the name and the address that a commit made in
+/// `folder`, or anywhere when there is none, would carry.
+fn author(folder: Option<&Path>) -> Result<Vec<String>, String> {
+    let asked = |key: &str| -> Result<String, String> {
+        let mut git = std::process::Command::new("git");
+        if let Some(folder) = folder {
+            git.arg("-C").arg(folder);
+        }
+        let said = git.args(["config", "--get", key]).output().map_err(|e| format!("--git-author: git: {e}"))?;
+        let value = String::from_utf8_lossy(&said.stdout).trim().to_string();
+        match value.is_empty() {
+            false => Ok(value),
+            true => Err(format!(
+                "--git-author: git has no {key} for you here; `git config --global {key} ...` gives it one, or leave \
+                 out --git-author"
+            )),
+        }
+    };
+    let (name, email) = (asked("user.name")?, asked("user.email")?);
+    let variables = [
+        ("GIT_AUTHOR_NAME", &name),
+        ("GIT_AUTHOR_EMAIL", &email),
+        ("GIT_COMMITTER_NAME", &name),
+        ("GIT_COMMITTER_EMAIL", &email),
+    ];
+    Ok(variables.iter().flat_map(|(variable, value)| ["--env".to_string(), format!("{variable}={value}")]).collect())
+}
+
+/// Runs something with what it writes to standard output sent to standard error.
+fn aside<T>(run: impl FnOnce() -> T) -> T {
+    // SAFETY: standard output is put aside, standard error is put in its place, and afterwards it is put back.
+    unsafe {
+        let kept = libc::dup(1);
+        libc::dup2(2, 1);
+        let ended = run();
+        libc::dup2(kept, 1);
+        libc::close(kept);
+        ended
+    }
+}

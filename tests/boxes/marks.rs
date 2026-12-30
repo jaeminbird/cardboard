@@ -223,7 +223,7 @@ fn a_boxes_home_folder_is_sealed_forked_and_gone_back_to_with_the_rest() {
     assert_eq!(probe("a", &["there", "/home/user/state"]), "false");
     // The home folder is the box's and not your folder's: it is in no list of what changed.
     assert!(cardboard(&dir, &["back", "a", "3"]).status.success());
-    assert_eq!(said(&["changed", "a"]), (String::new(), Some(0)));
+    assert_eq!(said(&["changed", "a"]), ("nothing was changed".into(), Some(0)));
     assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
     assert_eq!(fs::read_dir(&layers).unwrap().count(), 0);
 }

@@ -76,6 +76,9 @@ pub(super) struct Begun {
     pub(super) record: record::Record,
     pub(super) id: String,
     pub(super) since: std::time::Instant,
+    /// The file for its exit code, where the command was started and is not waited for: whoever joins a box finds no path
+    /// of this machine afterwards.
+    pub(super) end: Option<fs::File>,
 }
 
 /// Writes into a box's record that a command is about to run.
@@ -117,11 +120,19 @@ pub(super) fn begins(
     let kept = record::Record::open(dir).and_then(|mut record| record.note("command", line).map(|()| record));
     let record =
         kept.map_err(|e| format!("{name} keeps a record of its commands, and this one could not be written into it: {e}"))?;
-    Ok(Begun { record, id, since: std::time::Instant::now() })
+    let end = match called {
+        Some(called) => fs::File::create(end_of(dir, Some(&called))).ok(),
+        None if std::env::var_os(RACED).is_some_and(|step| step == A_CHECK) => None,
+        None => std::env::var_os(STARTED).and_then(|_| fs::File::create(end_of(dir, None)).ok()),
+    };
+    Ok(Begun { record, id, since: std::time::Instant::now(), end })
 }
 
-/// Writes into a box's record how a command ended.
+/// Writes into a box's record how a command ended, and beside what it said where it was started and not waited for.
 pub(super) fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
+    if let (Some(end), Some(code)) = (&mut begun.end, how["code"].as_i64()) {
+        let _ = std::io::Write::write_all(end, code.to_string().as_bytes());
+    }
     let seconds = (begun.since.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
     let mut line = json!({"id": begun.id, "seconds": seconds});
     if let (Some(line), serde_json::Value::Object(how)) = (line.as_object_mut(), how) {
@@ -212,6 +223,16 @@ fn of_called(dir: &Path, called: &str, file: &str) -> PathBuf {
     dir.join("called").join(format!("{called}.{file}"))
 }
 
+/// The file that has the exit code of a command that was started, once it has ended.
+fn end_of(dir: &Path, called: Option<&str>) -> PathBuf {
+    called.map_or(dir.join("ended"), |called| of_called(dir, called, "ended"))
+}
+
+/// What a command ended with that was started with `cardboard start`, once it has ended and where that is known.
+pub fn ended_with(name: &str, called: Option<&str>) -> Result<Option<i32>, String> {
+    Ok(fs::read_to_string(end_of(&found(name)?.dir, called)).ok().and_then(|code| code.parse().ok()))
+}
+
 /// The program that runs such a command, while it does.
 fn runs_called(dir: &Path, called: &str) -> Option<u32> {
     sandbox::Stand::still(&dir.join("called"), &format!("{called}.pid")).first().copied()
@@ -250,6 +271,7 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
     }
     let said = called.map_or(found.dir.join("said"), |called| of_called(&found.dir, called, "said"));
     let _ = fs::remove_file(&said);
+    let _ = fs::remove_file(end_of(&found.dir, called));
     let kept = fs::File::create(&said).and_then(|out| Ok((out.try_clone()?, out)));
     let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
     let me = sandbox::this_program()?;
@@ -279,12 +301,12 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
     let joins = || called.is_some_and(|called| fs::read(of_called(&found.dir, called, "up")).is_ok_and(|up| up.is_empty()));
     let held_by_it = || fs::read_to_string(found.dir.join("pid")).is_ok_and(|pid| pid.trim() == its);
     loop {
-        let up = joins();
+        let up = joins() || runs(&found.dir).is_some() && held_by_it();
         if up {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
         let over = child.try_wait().map_err(|e| format!("the command that was started: {e}"))?;
-        if over.is_none() && (up || runs(&found.dir).is_some() && held_by_it()) {
+        if over.is_none() && up {
             return Ok(None);
         }
         if let Some(ended) = over {
@@ -296,7 +318,18 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
 
 /// Whether a box is running a command now.
 pub fn running(name: &str) -> Result<bool, String> {
-    Ok(runs(&found(name)?.dir).is_some())
+    Ok(runs_now(&found(name)?))
+}
+
+pub fn runs_now(found: &Found) -> bool {
+    runs(&found.dir).is_some()
+}
+
+/// The name of its own that the command was started under with which the box began, where it has one.
+pub fn began_with(name: &str) -> Result<Option<String>, String> {
+    let dir = found(name)?.dir;
+    let first = fs::read_to_string(dir.join("pid")).ok().and_then(|pid| pid.trim().parse::<u32>().ok());
+    Ok(called_now(&dir).into_iter().find(|called| first.is_some() && runs_called(&dir, called) == first))
 }
 
 /// Whether what `said` shows may still become more.
@@ -464,6 +497,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     }
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
     let began = std::time::Instant::now();
+    let mut joins_left = 100;
     while !taken(&lock) {
         let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
         if let Some(cgroup) = running {
@@ -505,9 +539,17 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                     let shell = ["sh".to_string()];
                     let command = if command.is_empty() { &shell[..] } else { command };
                     sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds, up)
+                        .map_err(sandbox::NotJoined::Failed)
                 }
-            }
-            .map_err(|e| format!("joining {name}: {e}"));
+            };
+            let (joined, again) = match joined {
+                Ok(joined) => (Ok(joined), false),
+                Err(sandbox::NotJoined::Failed(why)) => (Err(format!("joining {name}: {why}")), false),
+                Err(sandbox::NotJoined::Gone(why)) => {
+                    joins_left -= 1;
+                    (Err(format!("the box's command ended before this one had joined it: {why}")), joins_left > 0)
+                }
+            };
             let line = match &joined {
                 Ok(joined) => {
                     let over = [("memory", joined.over_memory.is_some()), ("time", joined.over_time)];
@@ -517,6 +559,10 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                 Err(e) => json!({"problem": e}),
             };
             ends(name, begun, line);
+            if again {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            }
             let joined = joined?;
             if let Some(mb) = joined.over_memory {
                 eprintln!("{name} went over its {mb} MB of memory");
@@ -531,6 +577,13 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             return Err(format!("{name} is in use by something that is not a command in it; try again in a moment"));
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if let Some(of) = made.of.as_ref().filter(|of| made.frozen.is_none() && !made.alone() && !of.is_dir()) {
+        return Err(format!(
+            "{name} works on the folder {}, which is not there any more: put it back. `cardboard take {name} --to DIR` writes \
+             what the box wrote into another",
+            of.display()
+        ));
     }
     ends_what_was_left(&dir);
     let _ = fs::write(dir.join("pid"), std::process::id().to_string());

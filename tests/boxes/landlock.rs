@@ -410,7 +410,7 @@ fn a_box_held_by_landlock_is_marked_forked_and_gone_back_in() {
     assert_eq!(lines(&["changed", "a", "2", "3"]), between);
     assert!(said(&["diff", "a", "2", "3"]).0.contains("-first\n+second"));
     // From a mark to what it holds now, where nothing has changed since: nothing. The pipe is the same pipe.
-    assert_eq!(lines(&["changed", "a", "3"]), Vec::<String>::new());
+    assert_eq!(lines(&["changed", "a", "3"]), ["nothing was changed"]);
     // Gone back to a mark, it holds what it held then, in its work and in its home folder, and again nothing is
     // told of it as changed since that mark, though every file of it is a new copy.
     assert_eq!(said(&["back", "a", "2"]).0, "a holds what it held at mark 2");
@@ -418,7 +418,7 @@ fn a_box_held_by_landlock_is_marked_forked_and_gone_back_in() {
         sh("a", "cat said deep/file ~/note; test -p pipe && echo a pipe; ls made 2>&1 | grep -c 'No such'"),
         "first\nx\nkept\na pipe\n1"
     );
-    assert_eq!(lines(&["changed", "a", "2"]), Vec::<String>::new());
+    assert_eq!(lines(&["changed", "a", "2"]), ["nothing was changed"]);
     assert_eq!(said(&["mark", "a"]).0, "a@2: nothing has changed since");
     assert_eq!(said(&["back", "a", "2"]).0, "a holds what it held at mark 2");
     // It goes on from there, and what it then writes is a mark over the one it went back to.
@@ -539,8 +539,12 @@ fn a_named_command_in_a_box_held_by_landlock_is_told_before_it_is_ended() {
         let db = ["start", name, "--called", "db", "--seconds", "60", "--", "sh", "-c", &line];
         assert_eq!(all(&db).1, Some(0), "{group:?} {warden:?}");
         until("what it started to run", || asleep(theirs) == 1);
-        assert_eq!(all(&["stop", name, "db"]), (format!("stopped: {name} db"), Some(0)), "{group:?} {warden:?}");
-        assert_eq!(all(&["said", name, "db"]).0, "up\ntold", "{group:?} {warden:?}");
+        assert_eq!(
+            all(&["stop", name, "db"]),
+            (format!("stopped: {name} db\nit ended with exit code 0"), Some(0)),
+            "{group:?} {warden:?}"
+        );
+        assert_eq!(all(&["said", name, "db"]).0, "up\ntold\nthe command has ended with exit code 0", "{group:?} {warden:?}");
         assert_eq!(asleep(theirs), 0, "what it had started was left: {group:?} {warden:?}");
         assert!(!all(&["log", name]).0.contains("over its"), "{}", all(&["log", name]).0);
         assert_eq!(all(&["in", name, "--", "echo", "still there"]).0, "still there");
