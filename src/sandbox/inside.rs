@@ -219,7 +219,7 @@ fn etc(who: Who) -> std::io::Result<()> {
     if who != Who::User {
         return Ok(());
     }
-    fs::write("/etc/hosts", "127.0.0.1 localhost\n::1 localhost ip6-localhost\n")?;
+    fs::write("/etc/hosts", super::places::hosts(&super::own_name()))?;
     fs::write("/etc/passwd", format!("user:x:{user}:{group}::/home/user:/bin/sh\n"))?;
     fs::write("/etc/group", format!("user:x:{group}:\nnogroup:x:65534:\n"))
 }

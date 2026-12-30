@@ -83,6 +83,15 @@ pub fn this_program() -> Result<PathBuf, String> {
     }
 }
 
+/// The name this machine, or the sandbox this runs in, goes by.
+fn own_name() -> String {
+    let mut name = [0u8; 256];
+    // SAFETY: a buffer of this function's own, with its length but for the zero that ends the name.
+    let known = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) } == 0;
+    let name = name.split(|b| *b == 0).next().filter(|_| known).unwrap_or_default();
+    String::from_utf8_lossy(name).to_ascii_lowercase()
+}
+
 /// For `map_err`: the error with what was being done, or the file it was done to, in front.
 fn during<E: std::fmt::Display>(what: impl std::fmt::Display) -> impl FnOnce(E) -> String {
     move |e| format!("{what}: {e}")

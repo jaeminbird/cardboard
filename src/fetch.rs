@@ -60,6 +60,8 @@ pub struct Part {
     /// Its checksum, as the registry names it: `sha256:...`.
     pub named: String,
     pub packed: Packed,
+    /// How many bytes it has as it comes, by what the registry says.
+    pub bytes: u64,
 }
 
 /// What a registry says an image is made of, and what it takes to ask it for each part.
@@ -777,7 +779,7 @@ pub fn listed(image: &Reference, folder: &Path, signed_by: Option<&crate::signed
             k if k.ends_with("zstd") => Packed::Zstd,
             _ => Packed::Plain,
         };
-        parts.push(Part { named, packed });
+        parts.push(Part { named, packed, bytes: layer["size"].as_u64().unwrap_or(0) });
     }
     let settings = own["config"]["digest"].as_str().map(String::from);
     let kept = match signed_by {
