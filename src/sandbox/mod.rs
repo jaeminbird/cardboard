@@ -535,10 +535,16 @@ impl Stops<'_> {
         let (joined, over) = (parting::joined(self.keep), || self.parted.load(Ordering::Relaxed));
         let mut holds_up = if joined.is_empty() { None } else { parting::holds_up(self.keep) };
         for one in joined {
-            // SAFETY: a signal to a program that was written down as having joined, and was just seen to be that one.
-            unsafe { libc::kill(one as libc::pid_t, libc::SIGTERM) };
+            // SAFETY: two signals to a program that was written down as having joined, and was just seen to be that one. The
+            // second wakes one that was suspended, which hears of nothing else.
+            unsafe {
+                libc::kill(one as libc::pid_t, libc::SIGTERM);
+                libc::kill(one as libc::pid_t, libc::SIGCONT);
+            }
         }
-        tell(self.group, self.started, STOPPED_BY.load(Ordering::Relaxed), &over);
+        if tell(self.group, self.started, STOPPED_BY.load(Ordering::Relaxed), &over) {
+            tell(self.group, self.started, libc::SIGCONT, &over);
+        }
         let told = Instant::now();
         while told.elapsed() < TO_END {
             match self.next(if holds_up.is_some() { 20 } else { 500 }) {

@@ -295,7 +295,8 @@ a protocol. In a box that is the same command line with a few words in front:
   the same network, the same limits.
 - **Commands may be sent all at once,** as agents do with calls that don't depend on each other. Each runs to its own end and
   comes back with its own exit code then, whichever was first and whichever ends first. The box is idle again when the last
-  has ended. Who the commands are, the limits and the network stay the first one's until then. A limit that the box goes over,
+  has ended. Who the commands are, the limits and the network stay the first one's until then: a command may ask for the same
+  again, and is refused what the first was not given. A limit that the box goes over,
   on memory, processes or disk, is for all of them.
 
 ## What an agent keeps

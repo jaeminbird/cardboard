@@ -24,6 +24,9 @@ pub struct Room {
     pub tools: Vec<PathBuf>,
     /// The options that were given and that shape the sandbox.
     pub shaping: Vec<String>,
+    /// The same, each with its value, and all that the command is given with what the box is entered with by itself.
+    pub asks: Vec<String>,
+    pub has: Vec<String>,
     /// A command in the box may ask for a host it was not given, and whoever started the box answers.
     pub ask: bool,
     /// What was said beforehand of what the command may come to ask for, which nobody is asked about then.
@@ -468,6 +471,9 @@ pub fn stop(name: &str) -> Result<bool, String> {
     Err(format!("{name} was told to end twice and has not ended"))
 }
 
+/// In a box's folder: the options that what it runs was given, so that another command may ask for the same and join.
+const GIVEN: &str = "given";
+
 /// Holds options against what a command takes: whether a box can be entered with them and nothing besides.
 pub type Fits = fn(&[String]) -> Result<(), String>;
 
@@ -534,10 +540,17 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     while !taken(&lock) {
         let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
         if let Some(cgroup) = running {
-            if let Some(option) = room.shaping.first() {
+            let has: Vec<String> =
+                fs::read(dir.join(GIVEN)).ok().and_then(|given| serde_json::from_slice(&given).ok()).unwrap_or_default();
+            let other = room.asks.iter().position(|asks| !has.contains(asks)).and_then(|at| room.shaping.get(at));
+            if other.is_some() && began.elapsed() < std::time::Duration::from_secs(1) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            }
+            if let Some(option) = other {
                 return Err(format!(
                     "{name} is running a command, and another one joins its sandbox: who it is, its limits and its \
-                     network are the first one's, so leave out {option}"
+                     network are the first one's, which was not given the same {option}, so leave out {option}"
                 ));
             }
             if std::env::var_os(STARTED).is_some() {
@@ -641,6 +654,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     }
     ends_what_was_left(&dir);
     let _ = fs::write(dir.join("pid"), std::process::id().to_string());
+    let given = serde_json::to_vec(&room.has).map_err(|e| e.to_string())?;
+    fs::write(dir.join(GIVEN), given).map_err(|e| format!("{}: {e}", dir.join(GIVEN).display()))?;
     let mut held = found(name)?;
     put_back(&dir, &held.made)?;
     if !alone {

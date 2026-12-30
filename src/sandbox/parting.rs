@@ -124,7 +124,8 @@ pub fn beside(keep: &Path, named: bool) -> Beside {
     if !named && unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
         return Beside::Ends;
     }
-    match writeln!(file, "{}", super::Stand::known(std::process::id())) {
+    let whole_line = format!("{}\n", super::Stand::known(std::process::id()));
+    match file.write_all(whole_line.as_bytes()) {
         Ok(()) => Beside::Held(file),
         Err(_) => Beside::Ends,
     }

@@ -7,6 +7,8 @@
   first is let go when it ends, and the box goes on until the last has ended. Ctrl-C, `kill` and `--seconds` end the command
   they are for and not those beside it. `cardboard stop` ends all, and each has ten seconds to end by itself. A command that
   was started with a name still ends with the box.
+- A command that joins a running box may be given the options that the first was given. Two calls at once with `--network` each
+  were one call and a refusal.
 - What is written wrong is answered with what was meant: `--memroy` with `--memory`, `cardboard ps` with `cardboard list`,
   the name of a box that is not there with one that is, and a command without the `--` before it with the whole line as it
   should be. A command that was given too few words said that it is not something cardboard does; it says how it is written.

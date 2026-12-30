@@ -149,6 +149,37 @@ fn a_started_command_waits_for_those_that_are_waited_for_and_takes_the_named_one
 }
 
 #[test]
+fn what_the_first_command_was_given_another_may_ask_for_too() {
+    let dir = base("beside-same");
+    for (name, cgroup) in kinds(&dir) {
+        assert!(cardboard(&dir, &["with", name, "--processes", "99"]).status.success());
+        let first = given(&dir, cgroup, &["in", name, "--memory", "700", "--", "sleep", "30"]).spawn().unwrap();
+        until("the first to run", || runs(&dir, name));
+        for (options, why) in [
+            (&["--memory", "700"][..], None),
+            (&["--memory", "700", "--processes", "99", "--env", "A=b"], None),
+            (&["--memory", "701"], Some("leave out --memory")),
+            (&["--memory", "700", "--disk", "5"], Some("leave out --disk")),
+        ] {
+            let o = given(&dir, cgroup, &[&["in", name], options, &["--", "true"]].concat()).output().unwrap();
+            let right = why.map_or(o.status.success(), |why| o.status.code() == Some(4) && err(&o).contains(why));
+            assert!(right, "{name} {options:?}: {}", err(&o));
+        }
+        assert!(cardboard(&dir, &["stop", name]).status.success());
+        first.wait_with_output().unwrap();
+        // One that comes in the moment in which a box goes is not refused for what it asks.
+        for _ in 0..5 {
+            let mut first = given(&dir, cgroup, &["in", name, "--", "sleep", "30"]).spawn().unwrap();
+            until("the first to run", || runs(&dir, name));
+            first.kill().unwrap();
+            let o = given(&dir, cgroup, &["in", name, "--memory", "700", "--", "true"]).output().unwrap();
+            assert!(o.status.success(), "{name}: {}", err(&o));
+            first.wait_with_output().unwrap();
+        }
+    }
+}
+
+#[test]
 fn whoever_reads_what_the_first_command_says_hears_of_its_end() {
     let dir = base("beside-ends");
     let of_all = kinds(&dir);
