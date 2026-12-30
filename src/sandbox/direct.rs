@@ -51,7 +51,11 @@ pub fn closes(command: &[String]) -> i32 {
         }
     }
     let Some((program, args)) = command.split_first() else { return 127 };
-    eprintln!("{program}: {}", Command::new(program).args(args).exec());
+    let mut next = Command::new(program);
+    for told_by_a_shell in ["PWD", "OLDPWD", "SHLVL", "_"] {
+        next.env_remove(told_by_a_shell);
+    }
+    eprintln!("{program}: {}", next.args(args).exec());
     127
 }
 

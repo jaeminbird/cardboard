@@ -52,7 +52,9 @@ src/sandbox/landlock.rs  a sandbox in no namespace, for where they are forbidden
 src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a file's mode, owner, times, watches
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
 build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
-packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there
+packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there, and packs its source and
+                   its licences; bwrap-inside.sh is the part that runs in a container
+packaging/notices.py  the licences of every Rust package in the program, for the release file
 tests/boxes/        real boxes, a file for each area (images, running, marks, caches, changes, gate, asking,
                    record, tools, landlock) and main.rs for what they share: the built program, a folder for each
                    test, a registry of their own (registry.py), a small static program that is run inside
@@ -74,7 +76,7 @@ cargo check --locked --target x86_64-unknown-linux-musl     # what a release is 
 cargo test --locked
 ```
 
-The tests start real sandboxes. They need bubblewrap 0.11 or later, python3, curl, tar, diff, git,
+The tests start real sandboxes. They need bubblewrap 0.11 or later, pasta, python3, curl, tar, diff, git,
 `systemd-run --user` and Rust's musl target (`rustup target add x86_64-unknown-linux-musl`), with which they build
 the static program that runs in a box. `cardboard machine` says whether a machine has what they need. Run them in
 a tree that is a git repository: the tests' folders lie under `target/`.

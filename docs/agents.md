@@ -199,6 +199,10 @@ $ cardboard take fix-2
   one passed, or with `--all` before each was over. Stopped while the box is still being forked, it leaves nothing.
 - **`CARDBOARD_WAY` is the way's number in its box,** for a command that is to do something else in each: another
   prompt, another model, another seed.
+- **All ways share one sign-in.** Each has a copy of the box's home folder, and with it of the agent's login. An agent
+  that finds its login due renews it, and several that do so at once may sign each other out. Before a race in a box
+  that has rested for some hours, ask the agent something small in the box itself, such as
+  `cardboard in fix -- claude -p hello`: it renews the login there, and the forks begin with the new one.
 - **Every option of `cardboard in` holds for each way by itself.** Four ways with `--memory 4096` may hold four times that
   together. In a race with `--ask` each box asks for itself, and `cardboard asked fix-2` lists what the second wants.
 
