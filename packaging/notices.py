@@ -13,6 +13,9 @@ import subprocess
 import sys
 
 
+CODE = (".rs", ".c", ".h", ".py", ".sh")
+
+
 def said(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
@@ -31,12 +34,13 @@ def main(target, folder):
             continue
         listed.append(f"{name}: {package['license']}, {package['repository']}")
         beside = pathlib.Path(package["manifest_path"]).parent
-        found = [file for file in sorted(beside.iterdir()) if file.is_file()
+        found = [file for file in sorted(beside.rglob("*")) if file.is_file() and file.suffix not in CODE
                  and file.name.lower().startswith(("licen", "copying", "copyright", "notice", "unlicense"))]
         if not found:
             without.append(name)
         for file in found:
-            texts.setdefault(file.read_text(encoding="utf-8").strip(), []).append(f"{name} ({file.name})")
+            texts.setdefault(file.read_text(encoding="utf-8").strip(), []).append(
+                f"{name} ({file.relative_to(beside)})")
     if without or not listed:
         sys.exit(f"no licence file in: {', '.join(without) or 'anything, since nothing was found'}")
     line = "=" * 100

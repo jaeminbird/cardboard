@@ -12,7 +12,7 @@ jobs:
         with: { persist-credentials: false }
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q bubblewrap musl-tools
+          sudo apt-get install -y -q bubblewrap musl-tools passt
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo loginctl enable-linger "$(id -un)"
       - run: cargo fmt --check

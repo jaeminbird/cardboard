@@ -818,14 +818,15 @@ fn what_the_starter_of_a_box_has_open_is_not_open_in_the_box() {
 }
 
 /// A package manager writes a script into memory and runs it there: Alpine's does. Where that can't be, as under Ubuntu's
-/// profile for bubblewrap, it has to be told when it asks for the file, or the script is lost.
+/// profile for bubblewrap, it has to be told when it asks for the file, or the script is lost. A kernel before 6.3 does
+/// not know the asking.
 #[test]
 fn a_file_in_memory_that_is_to_be_run_can_be_run_or_is_not_given() {
     let dir = base("in-memory");
     let script = "
-import os, subprocess
+import errno, os, subprocess
 try: file = os.memfd_create('script', 0x10)
-except PermissionError: print('runs or is not given')
+except OSError as e: print('runs or is not given' if e.errno in (errno.EACCES, errno.EINVAL) else e)
 else:
     os.write(file, b'#!/bin/sh\\necho runs or is not given\\n')
     subprocess.run([f'/proc/self/fd/{file}'], pass_fds=[file])

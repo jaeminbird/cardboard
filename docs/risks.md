@@ -60,7 +60,7 @@ The work of a box is written by programs you do not trust, and taking it out is 
 
 ## What was looked at, and what was not
 
-- **Nobody outside this project has reviewed it,** and there is no release. Two ways by which a box could reach outside
+- **Nobody outside this project has reviewed it.** Two ways by which a box could reach outside
   were found and closed on 2026-12-29: files that whoever started cardboard had open, which were open in the box from
   the beginning, and what git runs of a repository, which `cardboard take` brought out from its first day. That is a
   reason to expect others.

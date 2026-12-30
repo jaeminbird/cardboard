@@ -27,7 +27,7 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q bubblewrap musl-tools
+          sudo apt-get install -y -q bubblewrap musl-tools passt
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo loginctl enable-linger "$(id -un)"
           rustup target add "$TARGET"
