@@ -56,11 +56,10 @@ for the next command.
 
 ## What a box is told of the machine
 
-Below `/sys` a box finds three things and no more, all of them to be read and not written: the box's own cgroup at
-`/sys/fs/cgroup`, where Java, Node and Go look for how much memory and how many processors they may use; the processors and
-the memory nodes (`/sys/devices/system/cpu` and `node`), without which some programs do not start; and how the kernel hands
-out large pages. How many processors there are, and which, is in `/proc/cpuinfo` too. A box that runs without a cgroup finds
-none there. A box held by Landlock reads all of this machine's `/sys`.
+Below `/sys` a box finds two things, both to be read and not written: its own cgroup at `/sys/fs/cgroup`, where Java, Node
+and Go look for how much memory and how many processors they may use, and the machine's processors at
+`/sys/devices/system/cpu`, without which some programs do not start. How many processors there are, and which, is in
+`/proc/cpuinfo` too. A box that runs without a cgroup finds none there. A box held by Landlock reads all of this machine's `/sys`.
 
 ## A link in an image leads nowhere outside
 

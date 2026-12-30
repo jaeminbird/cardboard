@@ -436,14 +436,10 @@ impl Shown<'_> {
         if let Some(system) = place.system {
             self.own_system(&mut c, system)?;
         }
-        c.args(["--tmpfs", "/sys"]);
-        for known in places::OF_THE_MACHINE {
-            c.args(["--ro-bind-try", known, known]);
-        }
+        c.args(["--ro-bind-try", places::PROCESSORS, places::PROCESSORS]);
         if cgroup::real(self.group) {
-            c.arg("--ro-bind").arg(self.group).arg("/sys/fs/cgroup");
+            c.arg("--ro-bind").arg(self.group).arg(places::LIMITS);
         }
-        c.args(["--remount-ro", "/sys"]);
         let mut who: Vec<String> = match (ends, means.network) {
             (Some(ends), false) => {
                 std::iter::once("--ends".to_string()).chain(ends.iter().map(|end| end.as_raw_fd().to_string())).collect()

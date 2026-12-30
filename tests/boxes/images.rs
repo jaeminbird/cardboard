@@ -802,5 +802,5 @@ fn a_program_in_a_box_can_ask_for_its_limits_and_for_the_processors() {
     );
     let (said, code) = inside(&dir, "here", &["--memory", "64"], &["sh", "-c", &both]);
     assert!(code == Some(0) && said.contains(&format!("{}\n{here}", 64 << 20)), "{said}");
-    assert!(said.ends_with("devices\nfs\nkernel"), "{said}");
+    assert!(said.ends_with("devices\nfs"), "{said}");
 }
