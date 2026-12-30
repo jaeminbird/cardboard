@@ -78,14 +78,14 @@ pub(super) struct Begun {
     /// The file for its exit code, where the command was started and is not waited for: whoever joins a box finds no path
     /// of this machine afterwards.
     pub(super) end: Option<fs::File>,
-    /// How many seconds it took, where it ended before all that joined it had.
-    pub(super) took: Option<f64>,
+    /// What it ended with and how many seconds it took, once that is known: the box may go on for others.
+    pub(super) came: Option<(i64, f64)>,
 }
 
 impl Begun {
     /// Writes the exit code down for whoever asks for it later, once.
     fn ended(&mut self, code: i64) {
-        self.took = self.took.or(Some(self.since.elapsed().as_secs_f64()));
+        self.came = self.came.or(Some((code, self.since.elapsed().as_secs_f64())));
         if let Some(mut end) = self.end.take() {
             let _ = std::io::Write::write_all(&mut end, code.to_string().as_bytes());
         }
@@ -136,7 +136,7 @@ pub(super) fn begins(
         None if std::env::var_os(RACED).is_some_and(|step| step == A_CHECK) => None,
         None => std::env::var_os(STARTED).and_then(|_| fs::File::create(end_of(dir, None)).ok()),
     };
-    Ok(Begun { record, id, since: std::time::Instant::now(), end, took: None })
+    Ok(Begun { record, id, since: std::time::Instant::now(), end, came: None })
 }
 
 /// Writes into a box's record how a command ended, and beside what it said where it was started and not waited for.
@@ -144,11 +144,14 @@ pub(super) fn ends(name: &str, mut begun: Begun, how: serde_json::Value) {
     if let Some(code) = how["code"].as_i64() {
         begun.ended(code);
     }
-    let seconds = begun.took.unwrap_or_else(|| begun.since.elapsed().as_secs_f64());
+    let seconds = begun.came.map_or_else(|| begun.since.elapsed().as_secs_f64(), |(_, seconds)| seconds);
     let seconds = (seconds * 1000.0).round() / 1000.0;
     let mut line = json!({"id": begun.id, "seconds": seconds});
     if let (Some(line), serde_json::Value::Object(how)) = (line.as_object_mut(), how) {
         line.extend(how);
+        if let Some((code, _)) = begun.came {
+            line.insert("code".to_string(), code.into());
+        }
     }
     if let Err(e) = begun.record.note("ended", line) {
         eprintln!("{name}: how this command ended could not be written into its record: {e}");
@@ -527,7 +530,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     }
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
     let began = std::time::Instant::now();
-    let mut joins_left = 250;
+    let mut joins_left = 150;
     while !taken(&lock) {
         let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
         if let Some(cgroup) = running {
@@ -540,24 +543,23 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             if std::env::var_os(STARTED).is_some() {
                 return Err(running_already(name));
             }
-            let beside = match std::env::var_os(CALLED) {
-                Some(_) => None,
-                None if !sandbox::parting::known(&dir) => {
+            let _beside = match sandbox::parting::beside(&dir, std::env::var_os(CALLED).is_some()) {
+                sandbox::parting::Beside::Held(file) => file,
+                _ if joins_left > 0 => {
+                    joins_left -= 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
+                sandbox::parting::Beside::Ends => {
+                    return Err(format!("{name} is ending what it ran, which takes long; try again in a moment"));
+                }
+                sandbox::parting::Beside::Unknown => {
                     return Err(format!(
                         "what {name} runs was started by another version of cardboard, which this one can't join: `cardboard \
                          stop {name}` ends it"
                     ));
                 }
-                None => Some(sandbox::parting::beside(&dir)),
             };
-            if let Some(None) = beside {
-                joins_left -= 1;
-                if joins_left == 0 {
-                    return Err(format!("{name} is ending what it ran, which takes long; try again in a moment"));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                continue;
-            }
             let up = std::env::var(CALLED)
                 .ok()
                 .map(|called| fs::OpenOptions::new().write(true).open(of_called(&dir, &called, "up")));
@@ -772,7 +774,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
         begun.lock().unwrap_or_else(|e| e.into_inner()).ended(code.into());
         if [STARTED, CALLED].iter().any(|by| std::env::var_os(by).is_some()) {
             sandbox::parting::lets_go_of_its_ends();
-        } else if room.network || !sandbox::parting::go_on_alone(code) {
+        } else if !sandbox::parting::go_on_alone(code) {
             notice(&format!("{name}: the command has ended with exit code {code}, and this waits for those that joined it"));
         }
     };

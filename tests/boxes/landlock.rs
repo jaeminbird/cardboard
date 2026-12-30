@@ -354,7 +354,8 @@ fn with_no_cgroup(test: &str, warden: bool) {
     let fourth = &mine(if warden { "414." } else { "424." });
     let mut holds = quiet(&mut with(&["in", "a", "--", "sh", "-c", &format!("sleep {fourth} & sleep {fourth}")]));
     until("the first command to run", || running.exists() && asleep(fourth) == 2);
-    holds.kill().unwrap();
+    let holder = fs::read_to_string(running.with_file_name("pid")).unwrap();
+    assert!(Command::new("kill").args(["-KILL", holder.trim()]).status().unwrap().success());
     holds.wait().unwrap();
     match warden {
         true => until("the warden to end what was left", || asleep(fourth) == 0),

@@ -30,6 +30,21 @@ pub(super) fn first_process(cgroup: &Path) -> Result<u32, String> {
     numbered(cgroup, "1")
 }
 
+/// The same once a command may join it, which it says by its name.
+fn ready_process(cgroup: &Path) -> Result<u32, String> {
+    let began = Instant::now();
+    loop {
+        let first = now_in(cgroup, "1").and_then(|pid| {
+            let name = fs::read(format!("/proc/{pid}/comm")).unwrap_or_default();
+            name.starts_with(READY.to_bytes()).then_some(pid).ok_or_else(|| "its sandbox is not up yet".to_string())
+        });
+        if first.is_ok() || !cgroup.exists() || began.elapsed() > Duration::from_secs(10) {
+            return first;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// The process that has this number in the sandbox.
 fn numbered(cgroup: &Path, number: &str) -> Result<u32, String> {
     let began = Instant::now();
@@ -47,7 +62,11 @@ fn now_in(cgroup: &Path, number: &str) -> Result<u32, String> {
     let mut found: Option<(usize, u32)> = None;
     for pid in super::cgroup::processes(cgroup)? {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-        let Some(numbers) = status.lines().find_map(|l| l.strip_prefix("NSpid:")) else { continue };
+        let said = |key: &str| status.lines().find_map(|line| line.strip_prefix(key));
+        if said("State:").is_none_or(|state| state.trim_start().starts_with(['Z', 'X'])) {
+            continue;
+        }
+        let Some(numbers) = said("NSpid:") else { continue };
         let numbers: Vec<&str> = numbers.split_whitespace().collect();
         if numbers.last() == Some(&number) && numbers.len() > found.map_or(1, |(depth, _)| depth) {
             found = Some((numbers.len(), pid));
@@ -301,23 +320,18 @@ pub fn join(
     super::keep_files_back();
     let (program, args) = command.split_first().ok_or("no command".to_string())?;
     let terminal = super::tty::Terminal::open();
-    let pid = first_process(cgroup).map_err(NotJoined::Gone)?;
-    let gone = |why: String| match first_process(cgroup) {
-        Ok(now) if now == pid => NotJoined::Failed(why),
+    let pid = ready_process(cgroup).map_err(NotJoined::Gone)?;
+    let gone = |why: String| match now_in(cgroup, "1") {
+        Ok(now) if now == pid && fs::read_link(format!("/proc/{pid}/ns/net")).is_ok() => NotJoined::Failed(why),
         _ => NotJoined::Gone(why),
     };
-    let began = Instant::now();
-    let is_ready = || fs::read(format!("/proc/{pid}/comm")).map_or(true, |name| name.starts_with(READY.to_bytes()));
-    while !is_ready() && began.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(2));
-    }
     let way = Way::to(pid, &ALL).map_err(gone)?;
     let mut given = vec![];
     let variables = File::open(format!("/proc/{pid}/environ")).map_err(during("its variables")).map_err(gone)?;
     let map = fs::read_to_string(format!("/proc/{pid}/uid_map")).unwrap_or_default();
     let root_inside = map.split_whitespace().next() == Some("0");
     variables.take(1 << 20).read_to_end(&mut given).map_err(during("its variables")).map_err(gone)?;
-    if first_process(cgroup).map_err(NotJoined::Gone)? != pid {
+    if now_in(cgroup, "1").map_err(NotJoined::Gone)? != pid {
         return Err(NotJoined::Gone("its sandbox ended meanwhile".into()));
     }
     let given: Vec<(String, String)> = given

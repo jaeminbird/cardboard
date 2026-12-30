@@ -89,8 +89,15 @@ pub fn taken(lock: &fs::File) -> bool {
 pub fn held(folder: &Path) -> Result<Option<fs::File>, String> {
     use std::os::unix::fs::MetadataExt;
     let during = |e: std::io::Error| format!("{}: {e}", folder.display());
-    for _ in 0..8 {
-        fs::create_dir_all(folder).map_err(during)?;
+    for _ in 0..64 {
+        match fs::create_dir_all(folder) {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists && fs::metadata(folder).map_or(true, |is| is.is_dir()) =>
+            {
+                continue;
+            }
+            made => made.map_err(during)?,
+        }
         let Ok(held) = fs::File::open(folder) else { continue };
         let ours = taken(&held);
         let same = |one: fs::Metadata, other: fs::Metadata| (one.dev(), one.ino()) == (other.dev(), other.ino());
@@ -120,6 +127,28 @@ mod tests {
         assert_eq!((date(19_782), date(19_783)), ((2024, 2, 29), (2024, 3, 1)));
         assert_eq!((date(20_818), date(20_819)), ((2026, 12, 31), (2027, 1, 1)));
         assert_eq!(date(11_016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn a_folder_that_many_hold_and_remove_by_turns_is_held_by_one_at_a_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let folder = std::env::temp_dir().join(format!("cardboard-held-{}", std::process::id()));
+        let (inside, times) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|all| {
+            for _ in 0..12 {
+                all.spawn(|| {
+                    for _ in 0..500 {
+                        let Some(_held) = held(&folder).unwrap() else { continue };
+                        assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
+                        times.fetch_add(1, Ordering::SeqCst);
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                        fs::remove_dir(&folder).unwrap();
+                    }
+                });
+            }
+        });
+        assert!(times.into_inner() > 0);
+        let _ = fs::remove_dir(&folder);
     }
 
     #[test]

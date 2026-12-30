@@ -163,6 +163,10 @@ pub fn dispatch(words: &[String]) -> i32 {
             takes_its_ends(&ends[..3]);
             &ends[3..]
         }
+        [flag, rest @ ..] if flag == "--fetches-ends" => {
+            super::parting::fetches_its_ends();
+            rest
+        }
         _ => words,
     };
     let (who, words) = match words {

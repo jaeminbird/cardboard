@@ -180,8 +180,8 @@ and `tar` say that they could not keep a time, and what a linker writes is not m
 ### How everything of a command's is ended
 
 A box in namespaces ends with the first process of its own namespace, and a cgroup can end everything in it at
-once. That first process is cardboard's own: it starts the command, and when the command has ended it ends whatever is left
-of the command's session, waits for the commands that joined and are waited for, and then goes, and the box with it. It
+once. That first process is cardboard's own: it starts the command, and when the command has ended it ends whatever the
+command had started and left, waits for the commands that joined and are waited for, and then goes, and the box with it. It
 runs under the same filter and has no more rights than the command. A box held by Landlock has no namespace for processes, and inside most containers no cgroup either. What it
 has from Landlock's sixth version on (a kernel from 6.12) is a warden.
 
