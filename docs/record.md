@@ -72,6 +72,7 @@ will come.
 | `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
 | `forgot` | Marks were given up | `up_to`, the mark that was kept with what came from it, and `marks`, how many were given up |
 | `forked` | A second box was made over this one's layers | `to`, `mark` |
+| `raced` | A command was tried several ways in forks of this box, by `cardboard race`, and that is over | `ways`, `first`, the box that passed first, `passed`, how many did, and `stopped` where the race was stopped |
 | `image` | An image was made of what the box held | `image`, its name, `mark`, and `home` where the home folder is in it |
 | `laid_together` | A box stood on more layers than one mount takes, and its older marks were laid together | `up_to` (the last mark that is in it), `layers` (how many were laid together), `layer` |
 | `port` | A port of the box was passed on from a port of this machine | `inside`, `outside` |

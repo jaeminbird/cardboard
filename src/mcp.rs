@@ -88,7 +88,7 @@ macro_rules! runs {
     };
 }
 
-static TOOLS: [Tool; 23] = [
+static TOOLS: [Tool; 24] = [
     Tool {
         name: "box_make",
         title: "Put a box up",
@@ -209,6 +209,27 @@ static TOOLS: [Tool; 23] = [
         says: "Makes a second box over the same layers as the first, with a top of its own. Nothing is copied.",
         takes: &[NAME, Takes("new", "string", "The name of the second box.")],
         needs: &["name", "new"],
+    },
+    Tool {
+        name: "box_race",
+        title: "Try a command several ways at once",
+        says: "Forks a box once for each way, as NAME-1 to NAME-N, runs the command in all of them at once, and keeps the \
+               first that passes. The others are told to end and are taken apart, unless `all` is set or none passed. Gives \
+               a line for each way and the name of the first that passed: read its work with box_diff and write it into \
+               the folder with box_take. In each box CARDBOARD_WAY is the way's number, for a command that is to do \
+               something else in each.",
+        takes: runs![
+            NAME;
+            Takes("ways", "integer", "How many, 64 at most. Each has the memory and the processes of a box of its own."),
+            Takes(
+                "check",
+                "string",
+                "A line for a shell in the box, such as `npm test`, that ends with 0 where a way passed. Without it the command's own end says it."
+            ),
+            Takes("all", "boolean", "Let every way go on to its end and keep all of them, to compare."),
+            Takes("seconds", "integer", "How long the command, and then the check, may take in each. 600 unless given.")
+        ],
+        needs: &["name", "ways", "command"],
     },
     Tool {
         name: "box_back",
@@ -423,7 +444,7 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             words.extend(list("with")?);
         }
-        "box_run" | "box_start" | "box_once" => {
+        "box_run" | "box_start" | "box_once" | "box_race" => {
             let seconds = number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600).min(86_400);
             match tool.name {
                 "box_run" => words.extend(["in".to_string(), named("name")?]),
@@ -432,6 +453,17 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                     if text("called")?.is_some() {
                         words.extend(["--called".to_string(), named("called")?]);
                     }
+                }
+                "box_race" => {
+                    let ways = number("ways")?.ok_or("`ways` is how many ways to try")?;
+                    words.extend(["race".to_string(), named("name")?, "--ways".to_string(), ways.to_string()]);
+                    if let Some(check) = text("check")? {
+                        words.extend(["--check".to_string(), check]);
+                    }
+                    if flag("all")? {
+                        words.push("--all".into());
+                    }
+                    words.extend(["--seconds".to_string(), seconds.to_string()]);
                 }
                 _ => {
                     words.push("run".into());
@@ -487,12 +519,13 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             words.push("--".into());
             words.extend(command);
-            if tool.name != "box_start" {
+            if ["box_run", "box_once"].contains(&tool.name) {
                 call.input = text("input")?;
             }
             call.seconds = match tool.name {
                 "box_run" => Some(seconds),
                 "box_once" => Some(seconds + PUTTING_UP),
+                "box_race" => Some(2 * seconds + PUTTING_UP),
                 _ => None,
             };
         }
@@ -946,6 +979,10 @@ mod tests {
         );
         assert_eq!(said("box_mark", json!({"name": "a", "label": "set up"})), Ok("mark a set up".to_string()));
         assert_eq!(said("box_fork", json!({"name": "a", "new": "b"})), Ok("fork a b".to_string()));
+        let race = json!({"name": "a", "ways": 3, "check": "npm test", "command": ["fix"], "memory_mb": 512, "seconds": 9});
+        let call = words(tool("box_race"), &given(race)).unwrap();
+        assert_eq!(call.words.join(" "), "race a --ways 3 --check npm test --seconds 9 --memory 512 -- fix");
+        assert_eq!(call.seconds, Some(18 + PUTTING_UP));
         assert_eq!(said("box_forget", json!({"name": "a", "mark": 2})), Ok("forget a 2".to_string()));
         assert_eq!(said("box_back", json!({"name": "a", "mark": 2})), Ok("back a 2".to_string()));
         assert_eq!(said("box_drop", json!({"names": ["a", "b"]})), Ok("drop a b".to_string()));

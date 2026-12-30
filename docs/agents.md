@@ -136,6 +136,39 @@ every option of `cardboard make`, and what the command writes to its output is a
 - **`--seconds N`** ends a command that takes longer: it is told to end, has ten seconds to, and `cardboard` ends
   with 124. A box can be entered with it too, as with any other limit.
 
+## One task, several ways at once
+
+An agent that is given one task twice does it in two ways, and one of them may be wrong. Put a box up, and let it try
+as often as you like at the same time:
+
+```console
+$ cardboard race fix --ways 4 --check 'npm test' -- agent "Fix the failing test"
+fix-3: the check ended with 1 after 41.0 s: 1 failing
+fix-2: passed after 63.8 s
+fix-1: stopped after 63.9 s
+fix-4: stopped after 63.9 s
+first: fix-2
+$ cardboard diff fix-2
+$ cardboard take fix-2
+```
+
+- **Each way is a fork of the box,** `fix-1` to `fix-4`, on the same layers: what was installed in it, its work so far and
+  its home folder are in all of them, and nothing is copied. For a box held by Landlock a fork is a whole copy. What
+  the box itself wrote since its last mark is sealed first, as by `cardboard fork`, and it is not changed otherwise.
+- **`--check` is a line for a shell in the box,** run once the command ended with 0, on what the command left there. A way
+  passed when it ends with 0 too. Without `--check` the command's own exit code says it. The check runs in the box
+  because it runs the box's work. So it is only as good as what it runs: a command that may write the tests can make
+  them pass. Read what was changed before you take it.
+- **The first that passes ends the race.** The others are told to end, have ten seconds to, and are taken apart with all
+  that they did. With `--all` each goes on to its end and all are kept, so that you can compare them.
+- **Nothing reaches your folder** until you write `cardboard take` with the way you want.
+- **When none passes, all are kept,** so that you can look at why: `cardboard said fix-1` is what one said, and
+  `cardboard changed fix-1` what it did. `cardboard race` ends with 1 then. It is the same when you stop the race.
+- **`CARDBOARD_WAY` is the way's number in its box,** for a command that is to do something else in each: another
+  prompt, another model, another seed.
+- **Every option of `cardboard in` holds for each way by itself.** Four ways with `--memory 4096` may hold four times that
+  together. In a race with `--ask` each box asks for itself, and `cardboard asked fix-2` lists what the second wants.
+
 ## What a box is entered with
 
 A box is put up with any option of `cardboard in`, and is then entered with it by every command: the hosts it may
@@ -428,6 +461,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | `box_start`, `box_said`, `box_stop` | each with `called` for one of several; `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
+| `box_race` | `cardboard race`: `name`, `ways`, `check`, `all`, and all that `box_run` takes but `input`. `seconds` is for the command and for the check, each |
 | `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_drop` |
 | `box_list`, `box_usage`, `box_history`, `box_changed`, `box_log`, `box_asked`, `image_list`, `machine` | what those commands print with `--json`. `box_asked` takes `wait`, the seconds to wait for an asking, `box_log` takes `last`, and `box_changed` takes `from` and `to` |
 | `box_diff`, `box_take` | the box's work as a patch, and written into its folder, or `into` another: both take `from` and `to` |

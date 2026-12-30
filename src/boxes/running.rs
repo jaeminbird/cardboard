@@ -204,7 +204,7 @@ pub(super) fn running_already(name: &str) -> String {
 }
 
 /// Set for the `cardboard in` of a command that was started under a name of its own: the name.
-const CALLED: &str = "CARDBOARD_CALLED";
+pub(super) const CALLED: &str = "CARDBOARD_CALLED";
 
 /// A file of a command that was started under a name of its own: what it `said`, the `pid` of the program that runs it,
 /// `up`, which holds something until it runs beside others, and `lock`, which whoever starts it holds meanwhile.
