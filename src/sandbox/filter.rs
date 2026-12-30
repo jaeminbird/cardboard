@@ -61,6 +61,8 @@ const KIND_OF_SOCKET: u32 = 0xf;
 const EMPTIED: u32 = 0x200;
 const OPENED_FOR: u32 = 3;
 const OPENAT2: u32 = 437;
+/// Asks for a file in memory that a program may be started from.
+const TO_BE_RUN: u32 = 0x10;
 /// file_getattr and file_setattr, which read and change a file's flags by its name.
 const FLAGS_BY_NAME: [u32; 2] = [468, 469];
 
@@ -106,6 +108,8 @@ struct Numbers {
     /// The older call through which a 32-bit program asks for a socket, with which kind of request as its first
     /// argument.
     socketcall: Option<u32>,
+    /// The call that makes a file in memory.
+    memfd: u32,
 }
 
 /// What a sandbox that stands in no namespace of its own is refused besides, or has answered outside: the numbers
@@ -243,6 +247,7 @@ const ON_X86_64: Numbers = Numbers {
     socketpair: 53,
     sending: &[(44, FOURTH), (45, FOURTH), (46, THIRD), (47, THIRD), (307, FOURTH), (299, FOURTH)],
     socketcall: None,
+    memfd: 319,
 };
 const ON_AARCH64: Numbers = Numbers {
     set: AARCH64,
@@ -252,6 +257,7 @@ const ON_AARCH64: Numbers = Numbers {
     socketpair: 199,
     sending: &[(206, FOURTH), (207, FOURTH), (211, THIRD), (212, THIRD), (269, FOURTH), (243, FOURTH)],
     socketcall: None,
+    memfd: 279,
 };
 /// The same calls as a 32-bit program on x86-64 numbers them, without kexec_file_load, which it has not, and with
 /// the older `umount`.
@@ -263,13 +269,20 @@ const ON_I386: Numbers = Numbers {
     socketpair: 360,
     sending: &[(369, FOURTH), (371, FOURTH), (370, THIRD), (372, THIRD), (345, FOURTH), (337, FOURTH)],
     socketcall: Some(102),
+    memfd: 356,
 };
+
+/// Whether this process is under Ubuntu's AppArmor profile for what bubblewrap starts, which lets no program be started
+/// from a file in memory: who asks for one is told so at once, and writes a real file instead.
+fn runs_nothing_from_memory() -> bool {
+    std::fs::read_to_string("/proc/self/attr/current").is_ok_and(|profile| profile.contains("unpriv_bwrap"))
+}
 
 /// The filter for this machine.
 pub fn here(as_root: bool) -> Vec<Step> {
     match std::env::consts::ARCH {
-        "x86_64" => steps(&ON_X86_64, as_root, None),
-        "aarch64" => steps(&ON_AARCH64, as_root, None),
+        "x86_64" => steps(&ON_X86_64, as_root, None, runs_nothing_from_memory()),
+        "aarch64" => steps(&ON_AARCH64, as_root, None, runs_nothing_from_memory()),
         _ => vec![],
     }
 }
@@ -277,8 +290,8 @@ pub fn here(as_root: bool) -> Vec<Step> {
 /// The filter for a sandbox that stands in no namespace of its own: the same, and what namespaces would have held.
 pub fn alone(version: u32, answered: bool) -> Vec<Step> {
     match std::env::consts::ARCH {
-        "x86_64" => steps(&ON_X86_64, false, Some((version, answered))),
-        "aarch64" => steps(&ON_AARCH64, false, Some((version, answered))),
+        "x86_64" => steps(&ON_X86_64, false, Some((version, answered)), false),
+        "aarch64" => steps(&ON_AARCH64, false, Some((version, answered)), false),
         _ => vec![],
     }
 }
@@ -316,7 +329,7 @@ fn step(code: u16, yes: u8, no: u8, k: u32) -> Step {
 
 /// The steps for one instruction set: every refused call answered with its error, a socket held against the four
 /// families, and anything else allowed.
-fn held(numbers: &Numbers, as_root: bool, alone: Option<(&Alone, u32, bool)>) -> Vec<Step> {
+fn held(numbers: &Numbers, as_root: bool, alone: Option<(&Alone, u32, bool)>, no_memory: bool) -> Vec<Step> {
     let mut steps = vec![step(LOAD, 0, 0, NUMBER)];
     let refuse = |steps: &mut Vec<Step>, number: u32, with: u32| {
         steps.extend([step(IF_IS, 0, 1, number), step(ANSWER, 0, 0, with)]);
@@ -329,6 +342,15 @@ fn held(numbers: &Numbers, as_root: bool, alone: Option<(&Alone, u32, bool)>) ->
     }
     for number in IO_URING {
         refuse(&mut steps, number, NO_SUCH_CALL);
+    }
+    if no_memory {
+        steps.extend([
+            step(IF_IS, 0, 4, numbers.memfd),
+            step(LOAD, 0, 0, SECOND),
+            step(IF_HAS, 0, 1, TO_BE_RUN),
+            step(ANSWER, 0, 0, NOT_ALLOWED),
+            step(LOAD, 0, 0, NUMBER),
+        ]);
     }
     if let Some((alone, version, answered)) = alone {
         let (of_a_file, of_a_process) = if answered { (ASK, ASK) } else { (NOT_PERMITTED, NO_SUCH_PROCESS) };
@@ -487,14 +509,14 @@ fn held(numbers: &Numbers, as_root: bool, alone: Option<(&Alone, u32, bool)>) ->
 }
 
 /// The whole filter for a machine of this instruction set.
-fn steps(here: &Numbers, as_root: bool, alone: Option<(u32, bool)>) -> Vec<Step> {
+fn steps(here: &Numbers, as_root: bool, alone: Option<(u32, bool)>, no_memory: bool) -> Vec<Step> {
     let mut steps = vec![step(LOAD, 0, 0, SET)];
     let numbers = if here.set == X86_64 { &ALONE_ON_X86_64 } else { &ALONE_ON_AARCH64 };
-    let own = held(here, as_root, alone.map(|(version, answered)| (numbers, version, answered)));
+    let own = held(here, as_root, alone.map(|(version, answered)| (numbers, version, answered)), no_memory);
     if here.set == X86_64 {
         let other = match alone {
             Some(_) => vec![step(ANSWER, 0, 0, NO_SUCH_CALL)],
-            None => held(&ON_I386, as_root, None),
+            None => held(&ON_I386, as_root, None, no_memory),
         };
         steps.extend([
             step(IF_IS, other.len() as u8 + 2, 0, X86_64),
@@ -586,7 +608,7 @@ mod tests {
     #[test]
     fn a_sandbox_in_no_namespace_of_its_own_is_refused_what_namespaces_would_have_held() {
         for (here, alone) in [(&ON_X86_64, &ALONE_ON_X86_64), (&ON_AARCH64, &ALONE_ON_AARCH64)] {
-            let (steps, with) = (steps(here, false, Some((7, true))), steps(here, false, None));
+            let (steps, with) = (steps(here, false, Some((7, true)), false), steps(here, false, None, false));
             let (old, unanswered) = (steps_of(here, 2, true), steps_of(here, 7, false));
             let asks = |number: u32, with: [u32; 4]| asked(&steps, here.set, number, with);
             for number in here.refused.iter().chain(&MOUNTING) {
@@ -695,7 +717,7 @@ mod tests {
             }
             assert!(steps.len() < 4096, "the kernel takes no longer a filter");
         }
-        let (steps, with) = (steps(&ON_X86_64, false, Some((7, true))), steps(&ON_X86_64, false, None));
+        let (steps, with) = (steps(&ON_X86_64, false, Some((7, true)), false), steps(&ON_X86_64, false, None, false));
         for number in [0, 1, 3, 15, 120, 359] {
             assert_eq!(asked(&steps, I386, number, [0; 4]), NO_SUCH_CALL, "{number}");
         }
@@ -703,7 +725,7 @@ mod tests {
     }
 
     fn steps_of(here: &Numbers, version: u32, answered: bool) -> Vec<Step> {
-        steps(here, false, Some((version, answered)))
+        steps(here, false, Some((version, answered)), false)
     }
 
     #[test]
@@ -728,15 +750,28 @@ mod tests {
     }
 
     #[test]
+    fn a_file_in_memory_to_run_is_refused_only_where_nothing_runs_from_one() {
+        for (here, sets) in [(&ON_X86_64, &[&ON_X86_64, &ON_I386][..]), (&ON_AARCH64, &[&ON_AARCH64])] {
+            let (held, free) = (steps(here, true, None, true), steps(here, true, None, false));
+            for numbers in sets {
+                let asks = |steps: &[Step], flags: u32| asked(steps, numbers.set, numbers.memfd, [0, flags, 0, 0]);
+                assert_eq!((asks(&held, TO_BE_RUN | 2), asks(&held, 3), asks(&held, 8)), (NOT_ALLOWED, ALLOW, ALLOW));
+                assert_eq!(asks(&free, TO_BE_RUN | 2), ALLOW);
+                assert_eq!(asked(&held, numbers.set, numbers.socket, [16, 3, 9, 0]), NO_SUCH_PROTOCOL);
+            }
+        }
+    }
+
+    #[test]
     fn each_refused_call_is_answered_with_its_error_and_any_other_is_allowed() {
         for (here, others) in [(&ON_X86_64, &[&ON_I386][..]), (&ON_AARCH64, &[])] {
-            let (for_root, for_a_user) = (steps(here, true, None), steps(here, false, None));
+            let (for_root, for_a_user) = (steps(here, true, None, false), steps(here, false, None, false));
             for number in here.of_root {
                 assert_eq!(answer(&for_root, here.set, *number, 0), DONE, "{number} under {:#x}", here.set);
                 assert_eq!(answer(&for_a_user, here.set, *number, 0), ALLOW, "{number} under {:#x}", here.set);
             }
             assert_eq!(answer(&for_root, here.set, here.refused[0], 0), NOT_PERMITTED);
-            let steps = steps(here, false, None);
+            let steps = steps(here, false, None, false);
             for numbers in [here].into_iter().chain(others.iter().copied()) {
                 let asks = |number: u32, first: u32| answer(&steps, numbers.set, number, first);
                 for number in numbers.refused.iter().chain(&MOUNTING) {

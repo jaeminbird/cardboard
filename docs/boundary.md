@@ -62,6 +62,7 @@ that joins, and can't be taken off from inside.
 | A netlink socket for anything but routing | Its other kinds set up firewalls, auditing and encryption in the kernel, which is where several of its faults were | protocol not supported |
 | `socketpair` for any family but local sockets | Asking for a pair of another family makes the kernel load that family's code | family not supported |
 | Sending or receiving out-of-band data | Nothing a build runs uses it, and a fault of 2025 in local sockets needed it | not supported |
+| `memfd_create` for a file that is to be run, and only under Ubuntu's AppArmor profile for bubblewrap | The profile lets nothing be started from memory. A program that learns it when it asks writes a real file instead, as Alpine's package manager does with the scripts of its packages | not allowed, as from a kernel that is set so |
 | Any call numbered 512 or more | No kernel has one today. A call the kernel gains later is one nobody has looked at here | no such call |
 
 - **What is not on the list:** `ptrace`, so `strace` and `gdb` work on the box's own processes, and `seccomp` and

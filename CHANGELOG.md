@@ -12,6 +12,8 @@ crate in another project's repository and has been a repository of its own since
 
 - `--network` works again where AppArmor holds `pasta` to its profile, as on Ubuntu 26.04: `pasta` may start only what
   lies in `/usr/bin` and `/bin`, and cardboard is now started through a shell there.
+- Alpine's packages run their scripts in a box on Ubuntu 26.04. Its package manager runs them from memory, which Ubuntu's
+  AppArmor profile for bubblewrap refuses; it is told so when it asks for the memory now, and writes a file instead.
 - git works in a box held by Landlock on a machine that has an `/etc/gitconfig`. Such a box may not read that file, which
   git took for an error; it is told now to leave the machine's own settings out, as in any other box.
 - A release file has the licenses of all that is in the program, and the source of the bubblewrap it carries is beside
