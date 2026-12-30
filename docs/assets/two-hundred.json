@@ -5,10 +5,10 @@
   "panels": [
     {
       "title": "Until all two hundred were running",
-      "max": 40,
+      "max": 24,
       "rows": [
-        {"name": "cardboard", "bars": [{"value": 6.4, "label": "6.4 s"}, {"value": 12.6, "label": "12.6 s"}]},
-        {"name": "Docker", "bars": [{"value": 22.0, "label": "22.0 s"}, {"value": 34.8, "label": "34.8 s"}]},
+        {"name": "cardboard", "bars": [{"value": 9.6, "label": "9.6 s"}, {"value": 4.5, "label": "4.5 s"}]},
+        {"name": "Docker", "bars": [{"value": 18.3, "label": "18.3 s"}, {"value": 13.1, "label": "13.1 s"}]},
         {"name": "Podman", "bars": [{"value": null, "label": "196 of 200 after 6 minutes"}, {"value": null, "label": "196 of 200 after 6 minutes"}]}
       ]
     },
@@ -16,18 +16,18 @@
       "title": "Memory the machine had less of while they ran",
       "max": 3600,
       "rows": [
-        {"name": "cardboard", "bars": [{"value": 197, "label": "197 MB"}, {"value": 134, "label": "134 MB"}]},
-        {"name": "Docker", "bars": [{"value": 1080, "label": "1,080 MB"}, {"value": 876, "label": "876 MB"}]},
-        {"name": "Podman", "bars": [{"value": 2952, "label": "2,952 MB"}, {"value": 3411, "label": "3,411 MB"}]}
+        {"name": "cardboard", "bars": [{"value": 498, "label": "498 MB"}, {"value": 461, "label": "461 MB"}]},
+        {"name": "Docker", "bars": [{"value": 1225, "label": "1,225 MB"}, {"value": 1472, "label": "1,472 MB"}]},
+        {"name": "Podman", "bars": [{"value": 3373, "label": "3,373 MB"}, {"value": 3220, "label": "3,220 MB"}]}
       ]
     },
     {
       "title": "Until all two hundred were ended",
-      "max": 25,
+      "max": 14,
       "rows": [
-        {"name": "cardboard", "bars": [{"value": 0.33, "label": "0.33 s"}, {"value": 0.34, "label": "0.34 s"}]},
-        {"name": "Docker", "bars": [{"value": 14.2, "label": "14.2 s, with removing them"}, {"value": 21.0, "label": "21.0 s, with removing them"}]},
-        {"name": "Podman", "bars": [{"value": null, "label": "4 min 43 s, with removing them"}, {"value": null, "label": "4 min 44 s, with removing them"}]}
+        {"name": "cardboard", "bars": [{"value": 0.30, "label": "0.30 s"}, {"value": 0.17, "label": "0.17 s"}]},
+        {"name": "Docker", "bars": [{"value": 10.7, "label": "10.7 s, with removing them"}, {"value": 8.4, "label": "8.4 s, with removing them"}]},
+        {"name": "Podman", "bars": [{"value": null, "label": "2 min 41 s, with removing them"}, {"value": null, "label": "2 min 41 s, with removing them"}]}
       ]
     }
   ]

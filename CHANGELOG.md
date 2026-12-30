@@ -5,7 +5,7 @@
 - **`apt-get install python3` works in a box on Ubuntu,** and so does whatever else needs `tzdata`: that package replaces the file
   which says the time zone, and a box had this machine's mounted there. Root in a box finds the image's own there now.
 - **`dnf install httpd` works in a box,** and so does every other package with a file that may do more than its user, `iputils`
-  among them, on Fedora, CentOS, Rocky and Alma: rpm stopped at such a file, and dnf is told to leave out what a box can't give.
+  among them, on Fedora and CentOS Stream: rpm stopped at such a file, and dnf is told to leave out what a box can't give.
 - **A command in a box on an image has a name.** It was a number that the image did not know, so `initdb`, `psql`, `whoami`,
   `ssh` and others stopped with "user does not exist". It is `user` now, with `/home/user`, as in a box without an image.
 - `docs/boundary.md` says why `hostname`, `dig` and `man` do not start in a box on an image under Ubuntu 26.04, which is a

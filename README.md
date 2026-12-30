@@ -16,12 +16,12 @@ a fresh one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/two-hundred-dark.svg">
-  <img alt="Two hundred boxes or containers at once, two rounds. Until all were running: cardboard 6.4 s and 12.6 s, Docker 22.0 s and 34.8 s, Podman 196 of 200 after 6 minutes in both rounds. Memory the machine had less of while they ran: cardboard 197 MB and 134 MB, Docker 1,080 MB and 876 MB, Podman 2,952 MB and 3,411 MB. Until all were ended: cardboard 0.33 s and 0.34 s, Docker 14.2 s and 21.0 s, Podman 4 min 43 s and 4 min 44 s." src="docs/assets/two-hundred-light.svg" width="760">
+  <img alt="Two hundred boxes or containers at once, two rounds. Until all were running: cardboard 9.6 s and 4.5 s, Docker 18.3 s and 13.1 s, Podman 196 of 200 after 6 minutes in both rounds. Memory the machine had less of while they ran: cardboard 498 MB and 461 MB, Docker 1,225 MB and 1,472 MB, Podman 3,373 MB and 3,220 MB. Until all were ended: cardboard 0.30 s and 0.17 s, Docker 10.7 s and 8.4 s, Podman 2 min 41 s in both rounds." src="docs/assets/two-hundred-light.svg" width="760">
 </picture>
 
 *Two hundred at once on one machine, each on the Python 3.13 image and running a program that waits. Shorter is
-better. Hosted CI runners with 2 processors and 7.9 GB, Ubuntu 26.04, Docker 29.4.2, Podman 5.7.0; two rounds
-on 2026-12-28, one bar each. A box has no network unless it is given one, and the containers had their
+better. Hosted CI runners with 4 processors and 16 GB, Ubuntu 26.04, Docker 29.4.2, Podman 5.7.0; two rounds
+on 2026-12-30, one bar each. A box has no network unless it is given one, and the containers had their
 default network.*
 
 An agent's day is many short-lived environments, often several at once. Those are the cases measured here,
@@ -29,23 +29,24 @@ on the same runners and in the same two rounds:
 
 | | cardboard | Docker | Podman |
 |---|--:|--:|--:|
-| A second box or container on an image that is here, to its first command | 0.02 to 0.04 s | 0.18 to 0.29 s | 0.09 to 0.62 s |
-| Python 3.13 by its name, not yet fetched, to its first command | 1.32 s, 1.69 s | 5.24 s, 3.36 s | 1.76 s, 2.79 s |
-| Python's library compiled again inside | 1.42 s, 2.29 s | 1.55 s, 2.53 s | 1.55 s, 2.58 s |
-| Two hundred at once, until all ran | 6.4 s, 12.6 s | 22.0 s, 34.8 s | 196 of 200 after 6 minutes |
-| Memory the machine had less of while they ran | 197 MB, 134 MB | 1,080 MB, 876 MB | 2,952 MB, 3,411 MB |
-| Until all two hundred were ended | 0.33 s, 0.34 s | 14.2 s, 21.0 s | 4 min 43 s, 4 min 44 s |
+| A second box or container on an image that is here, to its first command | 0.025 to 0.028 s | 0.20 to 0.25 s | 0.10 to 0.21 s |
+| Python 3.13 by its name, not yet fetched, to its first command | 2.40 s, 3.24 s | 3.74 s, 4.06 s | 3.10 s, 2.93 s |
+| Python's library compiled again inside | 2.26 s, 1.68 s | 2.21 s, 1.65 s | 2.14 s, 1.72 s |
+| Two hundred at once, until all ran | 9.6 s, 4.5 s | 18.3 s, 13.1 s | 196 of 200 after 6 minutes |
+| Memory the machine had less of while they ran | 498 MB, 461 MB | 1,225 MB, 1,472 MB | 3,373 MB, 3,220 MB |
+| Until all two hundred were ended | 0.30 s, 0.17 s | 10.7 s, 8.4 s | 2 min 41 s, 2 min 41 s |
+| Twenty throwaway ones, one after the other | 1.34 s, 1.35 s | 4.37 s, 3.72 s | 2.35 s, 1.96 s |
+| Twenty commands beside a program that is running | 0.14 s, 0.10 s | 0.95 s, 0.79 s | 1.93 s, 1.87 s |
 
 - **What was run.** A first command is `cardboard make NAME --image IMAGE && cardboard in NAME -- true` beside
   `docker run --rm IMAGE true` and `podman run --rm IMAGE true`. The two hundred are `cardboard in NAME -- sleep
   900` beside `docker run -d --rm IMAGE sleep 900` and the same for Podman, after the two hundred boxes were put
-  up in 0.56 s and 0.75 s. Docker's and Podman's last row includes removing the containers.
-- **A command has become cheaper since those rounds.** On a development machine twenty throwaway boxes on an Ubuntu
-  image, each `cardboard run --image ubuntu -- true`, take 0.20 to 0.24 s, where twenty of `docker run --rm` take
-  6.51 to 6.62 s and twenty of `podman run --rm` 6.26 to 6.69 s: three rounds, x86-64, 20 processors, WSL 2. The
-  hosted runners have not measured it yet.
-- **Not every measurement goes cardboard's way.** Docker fetched Ubuntu sooner in one round and Podman fetched
-  Node 24 sooner in one, and a single idle Podman container holds less memory than a single idle box.
+  up in 0.31 s and 0.25 s. Docker's and Podman's last figure for them includes removing the containers. The twenty are
+  `cardboard run`, `docker run --rm` and `podman run --rm`, then `cardboard in`, `docker exec` and `podman exec`, in two
+  other runs of the same day on the same kind of runner.
+- **Not every measurement goes cardboard's way.** In one of the two rounds Docker fetched Ubuntu sooner, and Podman Python
+  and Node 24. Work inside takes what it takes in a container. And a single idle Podman container holds less memory than a
+  single idle box.
 - **Take them again.** [`docs/measured.md`](docs/measured.md) has every number with where it was taken and what
   was not measured, and [`measure.yml`](.github/workflows/measure.yml) is the workflow that took them.
 

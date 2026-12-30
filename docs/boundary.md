@@ -44,7 +44,7 @@ for the next command.
   Package managers ask for it and go on.
 - **What a file may do beyond its user** (its capabilities, as `ping` and web servers have them) can't be given in a box, and
   rpm stops at a package that has such a file. So dnf is told to leave them out (`tsflags=nocaps`), by a file of cardboard's
-  that root in the box finds among dnf's settings. For the dnf of CentOS, Rocky and Alma, which reads no such file, it is
+  that root in the box finds among dnf's settings. For the older dnf, as CentOS Stream 9 and 10 have it, which reads no such file, it is
   an alias for each command that installs. `rpm` by itself wants `--nocaps`.
 - **To a command that is not root the system is closed:** it is mounted read-only for that command.
 - **A command that is not root is `user`,** with `/home/user`, whatever image it is: the image's lists of users and
