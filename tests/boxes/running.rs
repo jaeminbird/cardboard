@@ -214,7 +214,6 @@ fn a_command_has_a_name_on_an_image_and_dnf_is_told_what_a_box_can_not_give() {
     let linux = dir.join("linux");
     let users = "root:x:0:0:root:/root:/bin/sh\nuser:x:77:77::/srv:/bin/sh\n";
     fs::write(linux.join("etc/passwd"), users).unwrap();
-    fs::write(linux.join("etc/group"), "root:x:0:\n").unwrap();
     fs::create_dir_all(linux.join("etc/dnf/libdnf5.conf.d")).unwrap();
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
     assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
@@ -244,6 +243,26 @@ fn a_command_has_a_name_on_an_image_and_dnf_is_told_what_a_box_can_not_give() {
 }
 
 #[test]
+fn a_box_on_an_image_runs_with_a_cgroup_and_without_one_by_turns() {
+    let dir = base("by-turns");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    for (group, root) in [("none", false), ("", false), ("none", true), ("none", false), ("", true), ("", false)] {
+        let mut c = Command::new(&built().0);
+        c.args(["in", "a"]).args(root.then_some("--as-root")).args(["--", "/bin/probe", "id"]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("CARDBOARD_CGROUP", group);
+        let o = c.stdin(std::process::Stdio::null()).output().unwrap();
+        assert_eq!(
+            (o.status.code(), out(&o).trim() == "0"),
+            (Some(0), root),
+            "{group:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}
+
+#[test]
 fn root_in_a_box_may_replace_the_file_that_says_the_time_zone() {
     let dir = base("zone");
     let linux = dir.join("linux");
@@ -257,7 +276,15 @@ fn root_in_a_box_may_replace_the_file_that_says_the_time_zone() {
     let written = inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/etc/localtime", "the package's"]);
     assert_eq!(written, ("written".to_string(), Some(0)));
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "read", "/etc/localtime"]).0, "the package's");
-    assert_eq!(zone(&[]), "true");
+    assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/localtime"]).0, "the package's");
+    // It stays as it is through commands that are not root, a link as well, which is how a zone is mostly said.
+    let top = dir.join("data/cardboard/boxes/a/system/top/etc/localtime");
+    fs::remove_file(&top).unwrap();
+    std::os::unix::fs::symlink("/etc/os", &top).unwrap();
+    for options in [&[][..], &["--as-root"], &[]] {
+        assert_eq!(inside(&dir, "a", options, &["/bin/probe", "read", "/etc/localtime"]).0, "the image's own");
+    }
+    assert!(out(&cardboard(&dir, &["changed", "a"])).contains("/etc/localtime"));
 }
 
 #[test]

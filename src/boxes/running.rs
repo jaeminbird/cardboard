@@ -203,8 +203,8 @@ pub(super) fn runs(dir: &Path) -> Option<PathBuf> {
 
 /// Ends what a box still runs though nobody holds it any more: whoever did was killed, and not all of it hears of that.
 fn ends_what_nobody_holds(dir: &Path) {
-    if noted(dir).is_some() && fs::File::open(dir.join("lock")).is_ok_and(|lock| taken(&lock)) {
-        ends_what_was_left(dir);
+    if noted(dir).is_some() {
+        runs(dir);
     }
 }
 

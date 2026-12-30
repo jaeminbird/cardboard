@@ -67,6 +67,9 @@ fn base(test: &str) -> PathBuf {
     }
     fs::write(dir.join("repo/said"), "from the folder\n").unwrap();
     fs::write(dir.join("linux/etc/os"), "the image's own\n").unwrap();
+    // The lists of users and groups that every real image has.
+    fs::write(dir.join("linux/etc/passwd"), "root:x:0:0:root:/root:/bin/sh\n").unwrap();
+    fs::write(dir.join("linux/etc/group"), "root:x:0:\n").unwrap();
     // Where a system keeps the authorities it trusts.
     fs::create_dir_all(dir.join("linux/etc/ssl/certs")).unwrap();
     fs::write(dir.join("linux/etc/ssl/certs/ca-certificates.crt"), "the image's own list\n").unwrap();

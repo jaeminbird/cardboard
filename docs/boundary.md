@@ -24,7 +24,7 @@ settings no other program may make such a sandbox. It costs something where many
 [`measured.md`](measured.md#a-box-on-the-machines-own-programs-beside-sandlock-firejail-and-no-sandbox) has what.
 
 Ubuntu 26.04 has profiles by path for some small programs too, and in a box on an image those programs do not start. Seen
-with `hostname`, `dig`, `nslookup`, `man`, `who` and `lsblk`: `libc.so.6: cannot apply additional memory protection after
+with `hostname`, `dig`, `nslookup`, `man`, `who`, `lsblk` and `mysqld`: `libc.so.6: cannot apply additional memory protection after
 relocation`. The kernel's log says that such a profile can't tell where the image's library lies (`disconnected path`). A
 box on the machine's own programs starts them. An install that runs one stops there, as PostgreSQL's does on Ubuntu and
 Debian images with `hostname`. The profile can be taken off, which takes it off that program everywhere on your machine:
@@ -45,7 +45,7 @@ for the next command.
 - **What a file may do beyond its user** (its capabilities, as `ping` and web servers have them) can't be given in a box, and
   rpm stops at a package that has such a file. So dnf is told to leave them out (`tsflags=nocaps`), by a file of cardboard's
   that root in the box finds among dnf's settings. For the older dnf, as CentOS Stream 9 and 10 have it, which reads no such file, it is
-  an alias for each command that installs. `rpm` by itself wants `--nocaps`.
+  an alias for each of its commands that install. `rpm` by itself wants `--nocaps`.
 - **To a command that is not root the system is closed:** it is mounted read-only for that command.
 - **A command that is not root is `user`,** with `/home/user`, whatever image it is: the image's lists of users and
   groups are shown to it with that name before all others. Where the image has another `user`, it is `user-` and its number.

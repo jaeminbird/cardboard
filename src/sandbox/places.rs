@@ -51,6 +51,11 @@ pub const DNF: [(&str, &str); 2] = [
          reinstall = \\reinstall --setopt=tsflags=nocaps\n\
          upgrade = \\upgrade --setopt=tsflags=nocaps\n\
          update = \\upgrade --setopt=tsflags=nocaps\n\
+         downgrade = \\downgrade --setopt=tsflags=nocaps\n\
+         distro-sync = \\distro-sync --setopt=tsflags=nocaps\n\
+         swap = \\swap --setopt=tsflags=nocaps\n\
+         localinstall = \\localinstall --setopt=tsflags=nocaps\n\
+         module = \\module --setopt=tsflags=nocaps\n\
          group = \\group --setopt=tsflags=nocaps\n\
          groupinstall = \\groupinstall --setopt=tsflags=nocaps\n",
     ),
@@ -138,19 +143,34 @@ pub fn real(top: &Path, place: impl AsRef<Path>, folder: bool) -> Result<(), Str
     Ok(())
 }
 
+/// What lies at a path under a folder, where it is reached through real folders alone: no link on the way.
+pub fn plainly(under: &Path, place: impl AsRef<Path>) -> Option<fs::Metadata> {
+    let mut at = under.to_path_buf();
+    let mut found = None;
+    for part in place.as_ref().components().filter(|part| !matches!(part, std::path::Component::RootDir)) {
+        if found.is_some_and(|is: fs::Metadata| !is.is_dir()) {
+            return None;
+        }
+        at.push(part);
+        found = Some(at.symlink_metadata().ok()?);
+    }
+    found
+}
+
 /// Whether a path under a folder is a file that is reached through real folders alone: no link on the way, and none
 /// at the end.
 pub fn plain_file(under: &Path, place: &str) -> bool {
-    let parts: Vec<&str> = place.split('/').filter(|part| !part.is_empty()).collect();
-    let mut at = under.to_path_buf();
-    for (n, part) in parts.iter().enumerate() {
-        at.push(part);
-        let Ok(is) = at.symlink_metadata() else { return false };
-        if (n + 1 < parts.len() && !is.is_dir()) || (n + 1 == parts.len() && !is.is_file()) {
-            return false;
-        }
-    }
-    !parts.is_empty()
+    plainly(under, place).is_some_and(|is| is.is_file())
+}
+
+/// Whether what lies at a place in a box's top is an empty file, as the sandbox leaves one where it lays its own over.
+pub fn left_empty(top: &Path, place: impl AsRef<Path>) -> bool {
+    plainly(top, place).is_some_and(|is| is.is_file() && is.len() == 0)
+}
+
+/// Whether root in a box has said which time zone it is, or that there is none: nothing is mounted over that.
+pub fn has_a_zone_of_its_own(top: &Path) -> bool {
+    plainly(top, ZONE).is_some() && !left_empty(top, ZONE)
 }
 
 #[cfg(test)]
@@ -206,6 +226,15 @@ mod tests {
             real(&top_of_box, Path::new("/srv/code/app"), true).unwrap();
             real(&top_of_box, Path::new(&format!("/srv/code/by-{mode:o}")), true).unwrap();
         }
+        fs::write(outside.join("empty"), "").unwrap();
+        symlink(&outside, top_of_box.join("etc/away")).unwrap();
+        assert!(top_of_box.join("etc/away/empty").is_file() && !left_empty(&top_of_box, "etc/away/empty"));
+        assert!(plainly(&top_of_box, "etc/away").is_some_and(|is| is.is_symlink()) && left_empty(&top_of_box, "/etc/hosts"));
+        assert!(!has_a_zone_of_its_own(&top_of_box));
+        fs::remove_file(top_of_box.join("etc/localtime")).unwrap();
+        assert!(!has_a_zone_of_its_own(&top_of_box));
+        symlink("/usr/share/zoneinfo/Europe/Berlin", top_of_box.join("etc/localtime")).unwrap();
+        assert!(has_a_zone_of_its_own(&top_of_box));
         fs::write(top_of_box.join("etc/hosts"), "x").unwrap();
         assert!(plain_file(&top_of_box, "/etc/hosts") && !plain_file(&top_of_box, "/etc/none"));
         symlink(top_of_box.join("etc"), top_of_box.join("linked")).unwrap();

@@ -19,7 +19,7 @@ runs:
         AT: ${{ github.action_path }}
       run: |
         test "$RUNNER_OS" = Linux || { echo "::error::cardboard runs on Linux: use a runner such as ubuntu-latest"; exit 1; }
-        sh "$AT/install.sh" | head -1
+        sh "$AT/install.sh" | sed -n 1p
         echo "$CARDBOARD_BIN" >> "$GITHUB_PATH"
         # Ubuntu lets no program make a sandbox that has no profile of its own, and a runner has no session of systemd's
         # that would give a box a cgroup until somebody asks for one to stay.

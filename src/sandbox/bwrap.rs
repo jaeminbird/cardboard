@@ -340,7 +340,8 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
         }
     }
     c.args(["--proc", "/proc", "--dev", "/dev"]);
-    let zone: &[&str] = if place.system.is_some_and(|system| system.as_root) { &[] } else { &[places::ZONE] };
+    let its_own = place.system.is_some_and(|system| system.as_root || places::has_a_zone_of_its_own(&system.top));
+    let zone: &[&str] = if its_own { &[] } else { &[places::ZONE] };
     for &f in place.of_the_host(&["/etc/ld.so.cache", "/etc/alternatives", "/etc/ssl"]).iter().chain(zone) {
         c.args(["--ro-bind-try", f, f]);
     }

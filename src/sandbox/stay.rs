@@ -404,9 +404,9 @@ fn variables(
 }
 
 /// Takes away the empty file that an earlier command left where something was laid over it, so that the image's shows.
-fn is_shown_again(file: &Path) {
-    if file.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
-        let _ = fs::remove_file(file);
+fn is_shown_again(top: &Path, place: &str) {
+    if places::left_empty(top, place) {
+        let _ = fs::remove_file(top.join(place.trim_start_matches('/')));
     }
 }
 
@@ -520,19 +520,20 @@ impl Shown<'_> {
     /// Makes real what is mounted in a system of the sandbox's own, and shows the files of it that are not the image's.
     fn own_system(&self, c: &mut Command, system: &System) -> Result<(), String> {
         for list in secret::LISTS {
-            is_shown_again(&system.top.join(list.trim_start_matches('/')));
+            is_shown_again(&system.top, list);
         }
         for folder in places::FOLDERS {
             places::real(&system.top, folder, true)?;
         }
         for file in places::FILES {
-            is_shown_again(&system.top.join(file));
+            is_shown_again(&system.top, file);
         }
         let layers: Vec<PathBuf> = std::iter::once(&system.top).chain(system.layers.iter().rev()).cloned().collect();
         let whole = crate::changed::Stack::of(&layers);
         for file in places::FILES {
             let of_dnf = places::DNF.iter().any(|(at, _)| *at == file);
-            if !of_dnf && !(system.as_root && Path::new("/").join(file) == Path::new(places::ZONE)) {
+            let zone = Path::new("/").join(file) == Path::new(places::ZONE);
+            if !of_dnf && !(zone && (system.as_root || places::has_a_zone_of_its_own(&system.top))) {
                 places::real(&system.top, file, false)?;
             }
         }
@@ -573,7 +574,7 @@ impl Shown<'_> {
         for (list, id, rest) in [("passwd", user, format!("{group}::/home/user:/bin/sh")), ("group", group, String::new())] {
             let found = whole.find(&Path::new("etc").join(list)).filter(|(_, is)| is.is_file() && is.len() <= LONGEST);
             let Some(names) = found.and_then(|(at, _)| fs::read(at).ok()) else { continue };
-            let own = self.keep.join(list);
+            let own = self.keep.join(format!("etc-{list}"));
             let with = places::with_the_user(&String::from_utf8_lossy(&names), id, &rest);
             fs::write(&own, with).map_err(during(own.display()))?;
             c.arg("--ro-bind").arg(&own).arg(Path::new("/etc").join(list));

@@ -9,9 +9,8 @@ pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) {
     use crate::sandbox::places;
     let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
     for file in places::FILES.iter().copied().chain(lists) {
-        let at = top.join(file);
-        if at.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
-            let _ = fs::remove_file(&at);
+        if places::left_empty(top, file) {
+            let _ = fs::remove_file(top.join(file));
         }
     }
     let (work, start) = (made.work(), made.start());
@@ -25,7 +24,7 @@ pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) {
     folders.dedup();
     for folder in folders {
         let at = top.join(&folder);
-        if at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !made_anew(&at) {
+        if places::plainly(top, &folder).is_some_and(|is| is.is_dir()) && !made_anew(&at) {
             let _ = fs::remove_dir(&at);
         }
     }
@@ -42,7 +41,7 @@ pub(super) fn without_the_place_of_the_work(home: &Path, shown: impl IntoIterato
     folders.dedup();
     for folder in folders {
         let at = home.join(&folder);
-        if at.symlink_metadata().is_ok_and(|is| is.is_dir()) && !made_anew(&at) {
+        if sandbox::places::plainly(home, &folder).is_some_and(|is| is.is_dir()) && !made_anew(&at) {
             let _ = fs::remove_dir(&at);
         }
     }
