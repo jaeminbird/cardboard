@@ -726,7 +726,7 @@ pub fn patch(
         aside(format!("{safe} is not text, which a patch does not carry"));
         return Ok(());
     };
-    let of = "which a patch for a folder below the top of a git repository does not carry, and `cardboard take` does";
+    let of = "which a patch for a folder below the top of a git repository does not carry, and `cardboard unpack` does";
     let link = matches!(was, Side::Link(_)) || matches!(now, Side::Link(_));
     match &entries[..] {
         [same] if same.head.is_empty() => {
@@ -1056,7 +1056,7 @@ impl Drop for Ready {
 /// Writes changes into a folder, files with their modes and links as links. What can be known to fail fails before
 /// anything there is touched: every file is laid ready first, then `still` is asked whether to go on, and then each is
 /// put in its place by a rename.
-pub fn take(changes: &[Change], into: &Path, still: &dyn Fn() -> Result<(), String>) -> Result<(usize, usize), String> {
+pub fn unpack(changes: &[Change], into: &Path, still: &dyn Fn() -> Result<(), String>) -> Result<(usize, usize), String> {
     let (mut written, mut deleted) = (0, 0);
     if changes.is_empty() {
         return Ok((0, 0));
@@ -1151,8 +1151,8 @@ mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;
 
-    fn take(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
-        super::take(changes, into, &|| Ok(()))
+    fn unpack(changes: &[Change], into: &Path) -> Result<(usize, usize), String> {
+        super::unpack(changes, into, &|| Ok(()))
     }
 
     #[test]
@@ -1229,27 +1229,27 @@ mod tests {
         };
         let mut changes = vec![one("goes", How::Deleted), one("new", How::Added), one("stays", How::Changed)];
         changes[2].after = Some(boxed.join("in-the-way"));
-        assert!(take(&changes, &into).unwrap_err().contains("still holds files"));
+        assert!(unpack(&changes, &into).unwrap_err().contains("still holds files"));
         assert_eq!(
             (now(&into), fs::read_to_string(into.join("goes")).unwrap()),
             (vec!["goes".into(), "stays".into()], "old".into())
         );
         fs::create_dir(into.join(format!("{READY}{}", u32::MAX))).unwrap();
-        assert_eq!(take(&[], &dir.join("not there")), Ok((0, 0)), "nothing to write asks for nothing");
+        assert_eq!(unpack(&[], &dir.join("not there")), Ok((0, 0)), "nothing to write asks for nothing");
         changes.pop();
-        assert_eq!(take(&changes, &into), Ok((1, 1)));
+        assert_eq!(unpack(&changes, &into), Ok((1, 1)));
         assert_eq!(now(&into), ["new", "stays"], "and what a taking that was stopped had left is gone too");
         let closed = |mode: &str| std::process::Command::new("chmod").arg(mode).arg(&into).status().unwrap();
         write(boxed.join("stays/below/more"), "more");
         closed("555");
-        let deep = take(&[one("stays/below/more", How::Added)], &into);
+        let deep = unpack(&[one("stays/below/more", How::Added)], &into);
         closed("755");
         assert_eq!((deep, fs::read_to_string(into.join("stays/below/more")).unwrap()), (Ok((1, 0)), "more".into()));
         let memory = PathBuf::from("/dev/shm");
         if memory.is_dir() && mount_of(&memory) != mount_of(&dir) {
             let other = memory.join(format!("cardboard-take-{}", std::process::id()));
             fs::create_dir_all(&other).unwrap();
-            assert_eq!(take(&[one("new", How::Added)], &other), Ok((1, 0)));
+            assert_eq!(unpack(&[one("new", How::Added)], &other), Ok((1, 0)));
             assert_eq!(now(&other), ["new"]);
             fs::remove_dir_all(other).unwrap();
         }
@@ -1322,7 +1322,7 @@ mod tests {
         write(into.join("anew/old/mine"), "written out here since");
         let mut all = between(&layers[..2], &layers[2..]);
         all.extend(folders(&layers[..2], &layers[2..]));
-        assert_eq!(take(&all, &into).unwrap(), (1, 4));
+        assert_eq!(unpack(&all, &into).unwrap(), (1, 4));
         assert!(into.join("made/empty").is_dir() && into.join("was-a-file").is_dir() && into.join("emptied").is_dir());
         assert!(!into.join("gone").exists() && into.join("kept/in/file").exists() && into.join("with/file").exists());
         assert!(into.join("anew/old/mine").exists() && !into.join("anew/old/file").exists());
@@ -1420,7 +1420,7 @@ mod tests {
             "Deleted src/deleted",
         ];
         assert_eq!(short(&changes), want);
-        take(&changes, &folder).unwrap();
+        unpack(&changes, &folder).unwrap();
         let read = |file: &str| fs::read_to_string(folder.join(file)).unwrap();
         assert_eq!(
             (read("src/changed"), read("src/hidden"), read("src/added")),
@@ -1442,7 +1442,7 @@ mod tests {
         fs::set_permissions(copy.join("src/hidden"), fs::Permissions::from_mode(0o755)).unwrap();
         let changes = apart(&was, Some(&folder));
         assert_eq!(short(&changes), ["Changed src/added", "Changed src/hidden"]);
-        take(&changes, &folder).unwrap();
+        unpack(&changes, &folder).unwrap();
         assert_eq!(read("src/changed"), "set right out here, after it was taken");
         assert_eq!(read("yours"), "written again out here");
         assert_eq!(fs::metadata(folder.join("src/hidden")).unwrap().mode() & 0o777, 0o755);
@@ -1698,7 +1698,7 @@ mod tests {
             let folders_and_file = [("a", true), ("a/below", true), ("a/below/x", false)];
             assert_eq!(gone, folders_and_file.map(|(path, folder)| (PathBuf::from(path), folder)), "{instead}");
             let changes = apart(&was, Some(&folder), &copy).unwrap();
-            assert_eq!(take(&changes, &folder), Ok((1, 1)), "{instead}: {changes:?}");
+            assert_eq!(unpack(&changes, &folder), Ok((1, 1)), "{instead}: {changes:?}");
             assert!(
                 folder.join("a").symlink_metadata().is_ok_and(|is| !is.is_dir()) && folder.join("like/below/x").exists()
             );
@@ -1829,7 +1829,7 @@ mod tests {
         let copy = dir.join("copy");
         assert!(std::process::Command::new("cp").arg("-r").arg(&folder).arg(&copy).status().unwrap().success());
         for into in [&copy, &folder] {
-            assert_eq!(take(&changes, into), Ok((6, 3)));
+            assert_eq!(unpack(&changes, into), Ok((6, 3)));
             let text = |file: &str| fs::read_to_string(into.join(file)).unwrap();
             assert_eq!(
                 (text("said"), text("lib"), text("new/deep/file"), text("kept/k")),
@@ -1862,7 +1862,7 @@ mod tests {
                 after: None,
             },
         ];
-        let said = take(&through, &linked).unwrap_err();
+        let said = unpack(&through, &linked).unwrap_err();
         assert!(said.contains("nothing is written through a link"), "{said}");
         assert!(outside.join("old").exists() && !outside.join("new").exists());
         fs::remove_dir_all(dir).unwrap();

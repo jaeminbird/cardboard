@@ -86,7 +86,7 @@ fn cardboard(dir: &Path, words: &[&str]) -> Output {
 
 /// What a command in a box said, and how it ended.
 fn inside(dir: &Path, name: &str, options: &[&str], command: &[&str]) -> (String, Option<i32>) {
-    let o = cardboard(dir, &[&["in", name][..], options, &["--"], command].concat());
+    let o = cardboard(dir, &[&["exec", name][..], options, &["--"], command].concat());
     (format!("{}{}", out(&o), err(&o)).trim().to_string(), o.status.code())
 }
 
@@ -165,7 +165,7 @@ fn registry(dir: &Path) -> (Served, String) {
 /// Starts a command in a box and does not wait for it.
 fn started(dir: &Path, name: &str, options: &[&str], command: &[&str]) -> std::process::Child {
     let mut c = Command::new(&built().0);
-    c.args([&["in", name][..], options, &["--"], command].concat());
+    c.args([&["exec", name][..], options, &["--"], command].concat());
     c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
     c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap()
 }
@@ -183,7 +183,7 @@ fn fed(dir: &Path, name: &str, command: &[&str], bytes: &[u8]) -> Output {
     use std::io::Write;
     use std::process::Stdio;
     let mut c = Command::new(&built().0);
-    c.args([&["in", name, "--"][..], command].concat());
+    c.args([&["exec", name, "--"][..], command].concat());
     c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
     let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let (mut input, bytes) = (child.stdin.take().unwrap(), bytes.to_vec());

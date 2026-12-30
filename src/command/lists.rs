@@ -1,13 +1,13 @@
-//! The boxes, what they use, and taking them apart: `cardboard list`, `usage`, `disk` and `drop`.
+//! The boxes, what they use, and removing them: `cardboard list`, `usage`, `disk` and `rm`.
 
 use super::*;
 
-/// `cardboard list`: the boxes that are up.
+/// `cardboard list`: the boxes there are.
 pub fn list(words: &[String]) -> Result<i32, String> {
     let json = json_alone("list", words)?;
     let all = boxes::all()?;
     if all.is_empty() && !json {
-        eprintln!("no box is up: `cardboard make NAME --of DIR` puts one up");
+        eprintln!("there is no box yet: `cardboard create BOX --dir DIR` makes one");
     }
     let wide = all.iter().map(|b| b.name.len()).max().unwrap_or(0);
     for b in all {
@@ -30,7 +30,7 @@ pub fn list(words: &[String]) -> Result<i32, String> {
         let with = if b.made.enters.is_empty() {
             String::new()
         } else {
-            format!(", entered with {}", cardboard::record::as_typed(&b.made.enters))
+            format!(", every command with {}", cardboard::record::as_typed(&b.made.enters))
         };
         let work = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));
         let at = if b.made.shown.is_some() { "its own path".to_string() } else { b.made.work().display().to_string() };
@@ -99,26 +99,26 @@ pub fn disk(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `cardboard drop NAME...`: boxes taken apart.
-pub fn drop(words: &[String]) -> Result<i32, String> {
+/// `cardboard rm BOX...`: boxes removed.
+pub fn rm(words: &[String]) -> Result<i32, String> {
     let (mut names, mut keep, mut stop) = (vec![], None, false);
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
             "--records" => keep = Some(words.next().ok_or("--records needs a folder to keep them in")?),
             "--stop" => stop = true,
-            _ if w.starts_with('-') => return Err(does_not_know(w, "drop")),
+            _ if w.starts_with('-') => return Err(does_not_know(w, "rm")),
             _ => names.push(w.clone()),
         }
     }
     if names.is_empty() {
-        return Err(format!("name the boxes: {}", how("drop")));
+        return Err(format!("name the boxes: {}", how("rm")));
     }
     if stop {
         names.iter().try_for_each(|name| boxes::found(name).map(|_| ()))?;
         names.iter().try_for_each(|name| boxes::stop(name).map(|_| ()))?;
     }
-    boxes::drop(&names, keep.map(Path::new))?;
-    say(&format!("taken apart: {}", names.join(", ")));
+    boxes::remove(&names, keep.map(Path::new))?;
+    say(&format!("removed: {}", names.join(", ")));
     Ok(0)
 }

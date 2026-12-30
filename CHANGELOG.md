@@ -1,16 +1,43 @@
 # Changelog
 
-## Unreleased
+## 0.1.2, 2026-12-30
+
+**Commands have plainer names.** A box is created, opened, taped, unpacked and removed, and the rest is called what other
+programs call it. Every old name still works and says the new one on standard error; `cardboard log` alone does not, since
+`logs` and `audit` are two things now, and says which is which. A box that an earlier build made keeps working.
+
+| Until 0.1.1 | Now |
+|---|---|
+| `make`, `drop` | `cardboard create`, `cardboard rm`, and so `image rm` and `cache rm` |
+| `in` | `cardboard exec`; `in` stays as a short form of it |
+| | `cardboard open BOX`: a shell in the box, bash where it has one |
+| `said`, `log` | `cardboard logs`, what a started command printed, and `cardboard audit`, the record of the box |
+| `mark`, `back`, `forget` | `cardboard tape`, `cardboard restore`, `cardboard prune` |
+| `changed`, `take` | `cardboard status`, `cardboard unpack` |
+| `asked`, `answer` | `cardboard requests`, and `cardboard approve BOX N [--always]` or `cardboard deny BOX N` |
+| `with`, `machine` | `cardboard config`, `cardboard doctor` |
+| `image push` | `cardboard image ship`; `image push` does the same |
+| `--of`, `--take`, `--seconds` | `--dir`, `--unpack`, `--timeout` |
+| `--called`, `--answer` | `--name`, `--policy` |
+
+- **The tools of `cardboard mcp` are called as the commands are,** and by no other name: `box_create`, `box_exec` for a command in a
+  box, `box_run` for one in a box of its own (it was `box_once`, and `box_run` was what `box_exec` is), `box_logs`, `box_tape`,
+  `box_restore`, `box_prune`, `box_rm`, `box_status`, `box_unpack`, `box_audit`, `box_requests`, `box_approve`, `box_deny` and
+  `doctor`. Of what they take, `with` is `options`, `called` is `command_name`, `seconds` is `timeout`, `answers` is `policy` and
+  `take` is `unpack`. A client that was told which tools it may use without asking has to be told again.
+- `cardboard help` lists the commands by what they are for, and what the program says is in plainer sentences. The lines of a
+  record, the files of a box and what `--json` prints are as they were.
+- For a program built on the library, the functions beneath have the new names too, as `boxes::create` and `boxes::remove`.
 
 **What people do with images, packages and projects was held against Docker, by hundreds of tries on hosted runners.** Most of
 what follows came of that.
 
 Images and what is installed in them:
 
-- **Images that serve something start in a box,** with `cardboard start NAME` and the settings they ask for: Postgres, MariaDB,
+- **Images that serve something start in a box,** with `cardboard start BOX` and the settings they ask for: Postgres, MariaDB,
   Redis, Mongo, RabbitMQ, Elasticsearch, nginx, Apache, WordPress and more. An image's own command may write to the box's
   system and listen on the ports below 1024, and root in a box may listen there too. `docs/agents.md` has a database for an
-  agent in a box of its own, whose data is marked and forked with it.
+  agent in a box of its own, whose data is saved and forked with it.
 - An entry point that becomes another user where it finds itself root and then begins itself again went round for ever in a
   box. It is refused as root, with what to write. As you, it starts.
 - **`cargo`, `go` and `gem` work on the images of Rust, Go and Ruby.** What an image opens to everybody, and where it says that
@@ -32,7 +59,7 @@ Commands and boxes:
 
 - **Commands that run in one box at the same time each run to their own end.** The box, and every command in it, was ended
   when the first command ended, so that of twelve short commands sent at once most were killed. Now whoever waits for the
-  first is let go when it ends, and the box goes on until the last has ended. Ctrl-C, `kill` and `--seconds` end the command
+  first is let go when it ends, and the box goes on until the last has ended. Ctrl-C, `kill` and `--timeout` end the command
   they are for and not those beside it. `cardboard stop` ends all, and each has ten seconds to end by itself. A command that
   was started with a name still ends with the box.
 - A command that joins a running box may be given the options that the first was given: two calls at once with `--network` each
@@ -49,12 +76,12 @@ Commands and boxes:
 - A command that can't be started says why: that there is no such program in the box, that what starts it is missing, that it
   may not be run, or that it is for another machine. The last two end with 126, as in a shell, where they ended with 127.
 - A box without an image starts on a machine whose `/bin` is a folder of its own and not a link into `/usr`, as Alpine's.
-- With `--network` on Ubuntu, what `cardboard in` runs ends at once where the process that holds the box is killed outright,
+- With `--network` on Ubuntu, what `cardboard exec` runs ends at once where the process that holds the box is killed outright,
   and not when somebody next uses the box.
-- Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
+- Of several `cardboard create` or `fork` for one new name at the same moment, one makes the box and the others say so. They
   wrote over each other, and each said that it had made it.
 - A command that came in the instant in which another began, in a box held by Landlock, found no `/tmp` and ended with 125.
-- `cardboard make --frozen` and `--boundary landlock` copy a folder in which something vanishes meanwhile, as beside an editor
+- `cardboard create --frozen` and `--boundary landlock` copy a folder in which something vanishes meanwhile, as beside an editor
   or git's own tidying: they go over it again for what came in its place. They stopped with an error.
 - A box whose folder is not there any more says so. It showed an error of bubblewrap's and ended with 1, as a command might.
 
@@ -67,15 +94,15 @@ At the keyboard:
   should be. A command that was given too few words says how it is written.
 - An option and its value may be one word, `--memory=2048`, and `cardboard version` and `-V` are `--version`.
 - On a terminal, fetching an image shows how much of it has come.
-- `cardboard said` says on standard error what a started command ended with, or that it still runs where it has said nothing,
-  and `cardboard stop` what the command that it stopped ended with. `box_said` and `box_stop` say the same.
+- `cardboard logs` says on standard error what a started command ended with, or that it still runs where it has said nothing,
+  and `cardboard stop` what the command that it stopped ended with. `box_logs` and `box_stop` say the same.
 - `cardboard start` looks a tenth of a second longer whether the command goes on, and so says of one that fails at once what
   it ended with, where it mostly said `started`.
 - `cardboard list` says whether a box runs a command. A list that has nothing in it says so, and what fills it, on standard
   error; with `--json` it stays empty.
-- `cardboard drop NAME --stop` ends what the box runs first, `cardboard image drop` takes several names in any order, and
-  `drop`, `image drop` and `cache drop` say what they did.
-- `cardboard machine` has a line for `pasta`, and `image add` from a file that is no archive says that it is none.
+- `cardboard rm BOX --stop` ends what the box runs first, `cardboard image rm` takes several names in any order, and
+  `rm`, `image rm` and `cache rm` say what they did.
+- `cardboard doctor` has a line for `pasta`, and `image add` from a file that is no archive says that it is none.
 - A word that is not text in UTF-8 is refused with a sentence and not with a crash, and `--cpus` and `--processes` say
   what they take where the kernel would not take what was given.
 

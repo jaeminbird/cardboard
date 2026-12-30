@@ -49,7 +49,7 @@ both rounds.
 | What the machine had less of memory while they ran | 498 MB, 461 MB | 1,225 MB, 1,472 MB | 3,373 MB, 3,220 MB |
 | Until all were ended | 0.30 s, 0.17 s | 10.7 s, 8.4 s with removing them | 2 min 41 s in both rounds, with removing them |
 
-- The 200 boxes were put up in 0.31 s and 0.25 s before that, and taken apart in 0.41 s and 0.48 s after.
+- The 200 boxes were created in 0.31 s and 0.25 s before that, and removed in 0.41 s and 0.48 s after.
 - Memory is what `/proc/meminfo` calls available, before and after, with the kernel's own caches given back first.
 - **What two hundred boxes hold moves with the machine and the moment.** On two more such runners the same day, three
   builds took turns, twice each: the one that the tables of 2026-12-28 are of, 0.1.1, and this day's. They held 304 to
@@ -72,9 +72,9 @@ of `ci.yml`, two runs of it the same day, on runners like these:
 
 | 20 commands | cardboard | Docker | Podman |
 |---|--:|--:|--:|
-| Each in a box put up for it and taken apart: `cardboard run`; `docker run --rm`, `podman run --rm` | 1.34 s, 1.35 s | 4.37 s, 3.72 s | 2.35 s, 1.96 s |
-| Each in a box that stands: `cardboard in` | 0.60 s, 0.64 s | | |
-| Beside a program that is running: `cardboard in`, `docker exec`, `podman exec` | 0.14 s, 0.10 s | 0.95 s, 0.79 s | 1.93 s, 1.87 s |
+| Each in a box created for it and removed: `cardboard run`; `docker run --rm`, `podman run --rm` | 1.34 s, 1.35 s | 4.37 s, 3.72 s | 2.35 s, 1.96 s |
+| Each in a box that stands: `cardboard exec` | 0.60 s, 0.64 s | | |
+| Beside a program that is running: `cardboard exec`, `docker exec`, `podman exec` | 0.14 s, 0.10 s | 0.95 s, 0.79 s | 1.93 s, 1.87 s |
 
 ## The same on smaller runners, two days before
 
@@ -125,7 +125,7 @@ container, in both rounds. Under gVisor that program gave no number, and why was
 | What the machine had less of memory while they ran | 197 MB, 134 MB | 1,080 MB, 876 MB | 2,952 MB, 3,411 MB |
 | Until all were ended | 0.33 s, 0.34 s | 14.2 s, 21.0 s with removing them | 4 min 43 s, 4 min 44 s with removing them |
 
-- The 200 boxes were put up in 0.56 s and 0.75 s before that, and taken apart in 0.011 s and 0.023 s after.
+- The 200 boxes were created in 0.56 s and 0.75 s before that, and removed in 0.011 s and 0.023 s after.
 - Memory is what `/proc/meminfo` calls available, before and after, with the kernel's own caches given back
   first. It is everything the 200 cost the machine: the programs that wait, what holds them, and what the tool
   keeps running for each.
@@ -155,7 +155,7 @@ long as it runs.
 ## A box on the machine's own programs, beside Sandlock, Firejail and no sandbox
 
 Sandlock and Firejail put no image under a command: they hold it on the machine's own system. So does a box that
-is put up without an image, and that is where the three are held against each other, and against nothing at all.
+is created without an image, and that is where the three are held against each other, and against nothing at all.
 Taken on 2026-12-28 with `.github/workflows/measure.yml` on branches named `measure/part-4` and
 `measure/part-arm-4`, two rounds each, every round on a hosted runner of its own. Both figures are given, the
 first round's first. The same steps were run three times before that day, on other runners, as rows were added.
@@ -242,7 +242,7 @@ work was done once in each before anything was timed.
 | Counting to 300,000 in the shell | 0.21, 0.21, 0.21 s | 0.21, 0.21, 0.21 s | 0.25, 0.26, 0.25 s | 0.26, 0.26, 0.25 s | 0.53, 0.51, 0.49 s | 0.54, 0.58, 0.53 s |
 | Reading the tree | 0.03, 0.03, 0.03 s | 0.03, 0.03, 0.03 s | 0.09, 0.07, 0.05 s | 0.09, 0.11, 0.09 s | 0.34, 0.34, 0.34 s | 0.31, 0.35, 0.37 s |
 
-Putting a box up on that folder and taking it apart: 0.01 s and under 0.01 s in namespaces, in all three rounds,
+Creating a box on that folder and removing it: 0.01 s and under 0.01 s in namespaces, in all three rounds,
 and 0.09 s and 0.01, 0.02 and 0.02 s held by Landlock, which copies the folder and reads every file of it once
 for its checksum. Taken again when a command got a warden over it, which is what these figures are with.
 
@@ -256,7 +256,7 @@ for its checksum. Taken again when a command got a warden over it, which is what
   namespaces does not start in such a container. Firejail, Docker and Podman were not tried in one, so this
   stands beside no sandbox alone.
 - Not measured: a file system that shares what two files hold, and any of it on a hosted runner or on ARM64. A
-  large folder is in the table of earlier rounds below: 2.26 to 2.66 s to put a box up on 1.5 GB.
+  large folder is in the table of earlier rounds below: 2.26 to 2.66 s to create a box on 1.5 GB.
 
 ## The same images as Docker's, file by file
 
@@ -285,7 +285,7 @@ where the other tables are from: those are of cardboard as it was before.
 |---|--:|--:|
 | A command in a box that is there, before | 4 | 0.96 to 1.23 s |
 | A command in a box that is there | 4 | 0.20 s in every round |
-| `cardboard run --image ubuntu -- true`: a box put up, a command in it, the box taken apart | 3 | 0.20 to 0.24 s |
+| `cardboard run --image ubuntu -- true`: a box created, a command in it, the box removed | 3 | 0.20 to 0.24 s |
 | `docker run --rm ubuntu:26.04 true` | 3 | 6.51 to 6.62 s |
 | `podman run --rm ubuntu:26.04 true` | 3 | 6.26 to 6.69 s |
 
@@ -329,8 +329,8 @@ slim. Each figure is the time of 20 commands one after the other, and the comman
 
 | 20 commands | cardboard | Docker | Podman |
 |---|--:|--:|--:|
-| Each in a sandbox of its own: `cardboard in`, `docker run --rm`, `podman run --rm` | 1.01 s, 0.49 s, 0.73 s | 8.45 s, 6.38 s, 5.78 s | 3.50 s, 4.28 s, 2.71 s |
-| Beside a program that is running: `cardboard in`, `docker exec`, `podman exec` | 0.26 s, 0.20 s, 0.27 s | 1.04 s, 0.97 s, 1.16 s | 4.72 s, 4.24 s, 2.14 s |
+| Each in a sandbox of its own: `cardboard exec`, `docker run --rm`, `podman run --rm` | 1.01 s, 0.49 s, 0.73 s | 8.45 s, 6.38 s, 5.78 s | 3.50 s, 4.28 s, 2.71 s |
+| Beside a program that is running: `cardboard exec`, `docker exec`, `podman exec` | 0.26 s, 0.20 s, 0.27 s | 1.04 s, 0.97 s, 1.16 s | 4.72 s, 4.24 s, 2.14 s |
 
 - The third round was taken with a record kept of every command, which adds two lines to a file for each. The
   first two were taken before boxes kept one.
@@ -344,17 +344,17 @@ entries:
 
 | | |
 |---|--:|
-| A box put up on the image and the folder | 0.005 s |
+| A box created on the image and the folder | 0.005 s |
 | Its first command | 0.05 s |
 | A mark, with 4,000 files and 200 MB written since the last | 0.019 s |
 | Such a mark with its files read for the box's record, in another round on another day | 0.029 s |
 | A fork, and the fork's first command | 0.005 s, 0.044 s |
 | A command in a box that lies over 21 marks | 0.041 s |
 | Going back to the first mark | 0.003 s |
-| Two boxes taken apart | 0.032 s |
-| A box put up on a frozen copy of a folder of 1.5 GB in 47,440 files, on ext4, where it is a whole copy: three rounds on 2026-12-28 on the development machine, with the files in memory already, the copy made by cardboard itself | 1.12 s, 1.24 s, 1.25 s; with a build that is not optimised 1.57 s, 1.32 s, 1.31 s. Made by `cp`, as it was until that day, a folder of 1.2 GB in 40,241 files had taken 0.94 s, 0.95 s, 1.24 s with a build that is not optimised |
-| A box held by Landlock put up on the same folder, which copies it and reads every file once more for its checksum: three rounds, the same day and machine | 2.26 s, 2.28 s, 2.66 s; with a build that is not optimised 2.75 s, 2.77 s, 2.66 s |
-| The same box put up on the folder itself, that day | 0.003 s |
+| Two boxes removed | 0.032 s |
+| A box created on a frozen copy of a folder of 1.5 GB in 47,440 files, on ext4, where it is a whole copy: three rounds on 2026-12-28 on the development machine, with the files in memory already, the copy made by cardboard itself | 1.12 s, 1.24 s, 1.25 s; with a build that is not optimised 1.57 s, 1.32 s, 1.31 s. Made by `cp`, as it was until that day, a folder of 1.2 GB in 40,241 files had taken 0.94 s, 0.95 s, 1.24 s with a build that is not optimised |
+| A box held by Landlock created on the same folder, which copies it and reads every file once more for its checksum: three rounds, the same day and machine | 2.26 s, 2.28 s, 2.66 s; with a build that is not optimised 2.75 s, 2.77 s, 2.66 s |
+| The same box created on the folder itself, that day | 0.003 s |
 
 One command tried several ways at once with `cardboard race --all -- true`, on the same machine on 2026-12-29 (three
 rounds), in a box on this machine's programs that had written 2,000 files. From the start of `cardboard race` to its

@@ -38,11 +38,11 @@ on the same runners and in the same two rounds:
 | Twenty throwaway ones, one after the other | 1.34 s, 1.35 s | 4.37 s, 3.72 s | 2.35 s, 1.96 s |
 | Twenty commands beside a program that is running | 0.14 s, 0.10 s | 0.95 s, 0.79 s | 1.93 s, 1.87 s |
 
-- **What was run.** A first command is `cardboard make NAME --image IMAGE && cardboard in NAME -- true` beside
-  `docker run --rm IMAGE true` and `podman run --rm IMAGE true`. The two hundred are `cardboard in NAME -- sleep
+- **What was run.** A first command is `cardboard create BOX --image IMAGE && cardboard exec BOX -- true` beside
+  `docker run --rm IMAGE true` and `podman run --rm IMAGE true`. The two hundred are `cardboard exec BOX -- sleep
   900` beside `docker run -d --rm IMAGE sleep 900` and the same for Podman, after the two hundred boxes were put
   up in 0.31 s and 0.25 s. Docker's and Podman's last figure for them includes removing the containers. The twenty are
-  `cardboard run`, `docker run --rm` and `podman run --rm`, then `cardboard in`, `docker exec` and `podman exec`, in two
+  `cardboard run`, `docker run --rm` and `podman run --rm`, then `cardboard exec`, `docker exec` and `podman exec`, in two
   other runs of the same day on the same kind of runner.
 - **Not every measurement goes cardboard's way.** In one of the two rounds Docker fetched Ubuntu sooner, and Podman Python
   and Node 24. Work inside takes what it takes in a container. And a single idle Podman container holds less memory than a
@@ -53,22 +53,22 @@ on the same runners and in the same two rounds:
 ## A task, start to end
 
 ```console
-$ cardboard make fix --agent claude --of ~/code/app      # a box with Claude Code in it, your folder at /work
-$ cardboard in fix -- claude                             # sign in once. It reaches Anthropic's hosts and no other
-$ cardboard in fix -- claude -p "Fix the failing test" --permission-mode bypassPermissions  # in a box it need not ask
-$ cardboard changed fix                                  # what it did to your files, which it never touched
+$ cardboard create fix --agent claude --dir ~/code/app  # a box with Claude Code in it, your folder at /work
+$ cardboard exec fix -- claude                          # sign in once. It reaches Anthropic's hosts and no other
+$ cardboard exec fix -- claude -p "Fix the failing test" --permission-mode bypassPermissions  # in a box it need not ask
+$ cardboard status fix                                  # what it did to your files, which it never touched
 changed  /work/src/tally.js
-$ cardboard take fix                                     # its work, written into your folder when you say so
-$ cardboard drop fix                                     # the box is gone, and the image was not touched
+$ cardboard unpack fix                                  # its work, written into your folder when you say so
+$ cardboard rm fix                                      # the box is gone, and the image was not touched
 ```
 
 ## What you get
 
 - **Any image, by its name.** `ubuntu:26.04`, `python:3.13-slim`, whatever Docker or Podman would pull. There is
   nothing to build, and a layer is kept once however many boxes stand on it.
-- **Your files are not written to until you say so.** A box works over a layer of its own. `cardboard changed` lists what it
-  did, `cardboard diff` gives it as a patch, and `cardboard take` writes it into your folder when you say so.
-- **Snapshots and forks that copy nothing.** `cardboard mark` seals what a box wrote, `cardboard back` returns to
+- **Your files are not written to until you say so.** A box works over a layer of its own. `cardboard status` lists what it
+  did, `cardboard diff` gives it as a patch, and `cardboard unpack` writes it into your folder when you say so.
+- **Snapshots and forks that copy nothing.** `cardboard tape` saves what a box holds, `cardboard restore` returns to
   any mark, and `cardboard fork` starts a second box on the same layers. A database in a box is forked with all its data
   [the same way](docs/agents.md#a-database-for-the-agent-in-a-box-of-its-own), one for each try.
 - **One task, several tries at once.** `cardboard race fix --ways 4 --check 'npm test' -- claude -p "Fix it"` runs an agent in
@@ -77,8 +77,8 @@ $ cardboard drop fix                                     # the box is gone, and 
   every other, and an agent that was installed for one box is there at once for the next.
 - **Packages fetched once.** `cardboard cache add npm --from-box fix` keeps what one box fetched, and every box that is made
   with `--cache npm` has it, also with no network. A box reads a cache and can't change it: only you add to one.
-- **A throwaway box in one line.** `cardboard run --image python:3.13 --of . -- python -m unittest` puts a box up, runs the
-  command and leaves nothing. With `--take`, what it changed lands in your folder if it succeeded, and only then.
+- **A throwaway box in one line.** `cardboard run --image python:3.13 --dir . -- python -m unittest` creates a box, runs the
+  command and leaves nothing. With `--unpack`, what it changed lands in your folder if it succeeded, and only then.
 - **Root inside, not outside.** The agent installs with apt, apk or dnf as root in its box. On your machine
   that command is still you.
 - **A network that is closed until you open it.** All of it, the hosts you name, or single requests. A token
@@ -87,7 +87,7 @@ $ cardboard drop fix                                     # the box is gone, and 
   waits. A host a tool merely tried shows up the same way. Answer once, for good, or beforehand by rule.
 - **One record of everything.** Each command, host, request, answer and snapshot is written down outside the
   box, where nothing in it can change it.
-- **Made for agents to drive.** `cardboard make NAME --agent claude` puts Claude Code in a box, and
+- **Made for agents to drive.** `cardboard create BOX --agent claude` puts Claude Code in a box, and
   `cardboard mcp` serves what an agent needs of it as tools over the Model Context Protocol.
 
 ## Install
@@ -98,7 +98,7 @@ itself. Fetching an image takes `curl` and `tar`, and `--network` takes `pasta`,
 
 ```console
 $ curl -fsSL https://raw.githubusercontent.com/JaeMinBird/cardboard/main/install.sh | sh
-$ cardboard machine                                         # what this machine has, and what to do about the rest
+$ cardboard doctor  # what this machine has, and what to do about the rest
 ```
 
 Before a release, the script and a first hour with it are tried on Ubuntu 26.04 and 24.04, Debian 13 and 12, Fedora 43,
@@ -121,18 +121,18 @@ $ install -m 755 target/x86_64-unknown-linux-musl/release/cardboard ~/.local/bin
 ```
 
 It is linked statically because a box's first program is cardboard itself, and an image has none of your
-machine's libraries. Then put up a box on an image, with your project in it:
+machine's libraries. Then create a box on an image, with your project in it:
 
 ```console
-$ cardboard make tidy --image ubuntu:26.04 --of ~/code/app  # an image by its name, your folder at /work
-$ cardboard in tidy -- ls /work                             # a command, as you, in the image's system
-$ cardboard in tidy --as-root --allow '*' -- sh -c 'apt-get update && apt-get install -y ripgrep'
-$ cardboard mark tidy set up                                # a snapshot, sealed by a rename
-$ cardboard fork tidy try-2                                 # a second box on the same layers
-$ cardboard in tidy -- sh -c 'rm -r src && ls'              # whatever happens in it
-$ cardboard log tidy                                        # everything it did, in the order it happened
-$ cardboard back tidy 1                                     # what it held at the snapshot, and nothing is lost
-$ cardboard drop tidy try-2
+$ cardboard create tidy --image ubuntu:26.04 --dir ~/code/app  # an image by its name, your folder at /work
+$ cardboard exec tidy -- ls /work                              # a command, as you, in the image's system
+$ cardboard exec tidy --as-root --allow '*' -- sh -c 'apt-get update && apt-get install -y ripgrep'
+$ cardboard tape tidy set up                                   # a snapshot, which copies nothing
+$ cardboard fork tidy try-2                                    # a second box on the same layers
+$ cardboard exec tidy -- sh -c 'rm -r src && ls'               # whatever happens in it
+$ cardboard audit tidy                                         # everything it did, in the order it happened
+$ cardboard restore tidy 1                                     # what it held at the snapshot, and nothing is lost
+$ cardboard rm tidy try-2
 ```
 
 ## How a box works
@@ -168,7 +168,7 @@ writes, a package it installs or a file it edits, goes into the box's layer. Del
 your machine has changed. Your project is in the box the same way: shown at `/work`, under a second layer of
 the box's own.
 
-**A mark seals a layer.** `cardboard mark` turns what the box wrote so far into a layer that is never written
+**Taping a box saves its state.** `cardboard tape` turns what the box wrote so far into a mark: a layer that is never written
 to again, by renaming a folder. Going back to a mark, or forking a second box from one, copies no file, so
 trying something three ways costs three thin layers.
 
@@ -190,7 +190,7 @@ says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for an
 - **Credentials stay outside.** With `--secret NAME@HOST` the box holds a stand-in, and the real value is put
   into its requests on their way to that host alone.
 - **Limits.** Memory, processes and processor time, kept by a cgroup where there is one, and disk, which cardboard counts.
-- **A record the box can't change.** `cardboard log` reads every command, host, request, answer and mark.
+- **A record the box can't change.** `cardboard audit` reads every command, host, request, answer and mark.
 
 A box shares your machine's kernel, so it is not yet a boundary for code you do not trust at all. A machine of
 its own for that is planned and not built. To report a weakness, see [`SECURITY.md`](SECURITY.md); please do
@@ -200,10 +200,10 @@ not open an issue for one.
 
 | Agent or client | How | Status |
 |---|---|---|
-| Claude Code | `cardboard make NAME --agent claude --of DIR` | Run end to end: it fixed failing tests in a box and its commit was taken out |
+| Claude Code | `cardboard create BOX --agent claude --dir DIR` | Run end to end: it fixed failing tests in a box and its commit was taken out |
 | Any other agent | A short file and `--agent FILE`, see [`docs/agents.md`](docs/agents.md) | Not yet run by us |
 | A program that speaks the Model Context Protocol | `cardboard mcp` | Tested against the protocol, and used by Claude Code |
-| An editor or a harness | `cardboard in NAME -- PROGRAM`, with `--same-path` | Tested |
+| An editor or a harness | `cardboard exec BOX -- PROGRAM`, with `--same-path` | Tested |
 
 | Platform | Status |
 |---|---|
@@ -221,22 +221,24 @@ is taken only if whoever has that key signed it with `cosign sign --key`, and no
 
 ## Commands
 
+Commands that had other names up to 0.1.1, such as `make`, `mark` and `take`, still work and say what they are called now, but for `log`, which is
+`logs` or `audit`.
 `cardboard --help` prints what every command takes, `cardboard help COMMAND` what one takes, and `cardboard --version`
 the version.
 
 | To | Use |
 |---|---|
-| Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME] [--signed-by KEY]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image save NAME --to FILE`, `image push NAME HOST/PATH:TAG`, `image list`, `image drop` |
-| Put a box up, see what it uses and take it apart | `cardboard make`, `cardboard list`, `cardboard usage`, `cardboard disk`, `cardboard drop` |
-| Share what package managers fetched between boxes | `cardboard make --cache npm`, `cardboard cache add npm --from-box NAME`, `cache list`, `cache drop` |
-| Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |
-| Run in a box | `cardboard in`, and `cardboard start`, `said`, `stop` and `port` for what is not waited for |
-| Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history`, and `forget` for marks that are not needed any more |
-| Try a command several ways at once and keep the first that passes | `cardboard race NAME --ways N`, with `--check LINE`, and `--all` to compare them |
-| See and take a box's work | `cardboard changed`, `diff`, `take` |
-| Answer what a box asks for | `cardboard asked`, `answer`, and `--answer` beforehand |
-| Read what a box did | `cardboard log` |
-| Say what a box is entered with | `cardboard with` |
+| Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME] [--signed-by KEY]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image save NAME --to FILE`, `image ship NAME HOST/PATH:TAG`, `image list`, `image rm` |
+| Create a box, see what it uses and remove it | `cardboard create`, `cardboard list`, `cardboard usage`, `cardboard disk`, `cardboard rm` |
+| Share what package managers fetched between boxes | `cardboard create --cache npm`, `cardboard cache add npm --from-box BOX`, `cache list`, `cache rm` |
+| Run one command and leave nothing | `cardboard run`, with `--unpack` to keep what it changed if it succeeded |
+| Run in a box | `cardboard open` for a shell, `cardboard exec` for one command, and `cardboard start`, `logs`, `stop` and `port` for what is not waited for |
+| Snapshot, fork and go back | `cardboard tape`, `fork`, `restore`, `history`, and `prune` for marks that are not needed any more |
+| Try a command several ways at once and keep the first that passes | `cardboard race BOX --ways N`, with `--check LINE`, and `--all` to compare them |
+| See a box's work and unpack it into your folder | `cardboard status`, `diff`, `unpack` |
+| Answer what a box asks for | `cardboard requests`, `approve` (`--always` for good), `deny`, and `--policy` beforehand |
+| Read what a box did | `cardboard audit` |
+| Show or set the options that every command in a box runs with | `cardboard config` |
 | Serve boxes to an agent as tools | `cardboard mcp` |
 
 ## Documentation

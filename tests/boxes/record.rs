@@ -13,14 +13,14 @@ fn a_box_keeps_one_record_of_what_it_did() {
     };
     let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat());
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
-    assert!(cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["create", "a", "--image", "small", "--dir", repo.to_str().unwrap()]).status.success());
 
     // Work, an install as root, a command that ends badly, and a file of the folder deleted. Then a mark.
     assert_eq!(probe("a", &["write", "/work/one", "first"]).0, "written");
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
     assert_eq!(probe("a", &["end", "3"]).1, Some(3));
     assert_eq!(probe("a", &["remove", "/work/said"]).0, "removed");
-    assert_eq!(said(&["mark", "a", "set", "up"]).0, "a@1");
+    assert_eq!(said(&["tape", "a", "set", "up"]).0, "a@1");
     // A command with a way out to one address of this machine, which it reaches, and to nothing else, which it
     // asks for all the same; and with a value that stays out here. Beside it a second command joins.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -28,7 +28,7 @@ fn a_box_keeps_one_record_of_what_it_did() {
     let options = ["--allow", here.as_str(), "--secret", "TOKEN@api.example.com", "--env", "PLAIN=seen in the box"];
     let gated = |command: &[&str]| {
         let mut c = Command::new(&built().0);
-        c.args([&["in", "a"][..], &options, &["--"], command].concat());
+        c.args([&["exec", "a"][..], &options, &["--"], command].concat());
         let o = c.env("XDG_DATA_HOME", dir.join("data")).env("TOKEN", "the real value").output().unwrap();
         (out(&o).trim().to_string(), err(&o).trim().to_string())
     };
@@ -47,10 +47,10 @@ fn a_box_keeps_one_record_of_what_it_did() {
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
     assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
-    assert!(said(&["back", "a", "0"]).0.starts_with("a holds what it stood on at first"));
+    assert!(said(&["restore", "a", "0"]).0.starts_with("a is as it began"));
 
     // The record, as it is kept: one line for each of those, in the order they happened.
-    let o = cardboard(&dir, &["log", "a", "--json"]);
+    let o = cardboard(&dir, &["audit", "a", "--json"]);
     let lines: Vec<Value> = out(&o).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let kinds: Vec<&str> = lines.iter().map(|line| line["what"].as_str().unwrap()).collect();
     let both = ["command", "ended"];
@@ -103,30 +103,30 @@ fn a_box_keeps_one_record_of_what_it_did() {
     assert!(ends.iter().any(|end| end["id"] == first["id"] && end["code"] == 143), "{ends:?}");
     assert_eq!((lines[18]["to"].as_str(), lines[18]["mark"].as_u64(), lines[19].get("to")), (Some("b"), Some(1), None));
     // The fork has a record of its own, which begins with where it came from.
-    let o = cardboard(&dir, &["log", "b", "--json"]);
+    let o = cardboard(&dir, &["audit", "b", "--json"]);
     let fork: Vec<Value> = out(&o).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(fork.len(), 1);
     assert_eq!(fork[0]["from"], serde_json::json!({"box": "a", "mark": 1}));
 
     // The same, for a person: a line for each, with the time first.
-    let told = said(&["log", "a"]).0;
+    let told = said(&["audit", "a"]).0;
     let told: Vec<&str> = told.lines().collect();
     assert_eq!(told.len(), lines.len());
     assert!(told.iter().all(|line| line.starts_with("20") && &line[19..21] == "  "), "{told:?}");
-    assert!(told[0].ends_with(&format!("put up on the image small, with {} at /work", repo.display())), "{}", told[0]);
+    assert!(told[0].ends_with(&format!("created on the image small, with {} at /work", repo.display())), "{}", told[0]);
     assert!(told[3].ends_with("began: /bin/probe write /usr/bin/tool installed  (as root)"), "{}", told[3]);
     assert!(told[9].ends_with("mark 1 \"set up\", over the start: 2 files written, 1 deleted"), "{}", told[9]);
     assert!(told[13].ends_with("; asked for and refused: pypi.org:443"), "{}", told[13]);
     assert!(told[19].ends_with("back to the start"), "{}", told[19]);
     // Each line holds the one before it, also those of commands beside each other, and one that is changed is found.
-    let (sum, code) = said(&["log", "a", "--check"]);
+    let (sum, code) = said(&["audit", "a", "--check"]);
     assert!(code == Some(0) && sum.len() == 64, "{sum}");
     assert_eq!(probe("a", &["there", "/work/one"]).1, Some(0));
-    assert_eq!(said(&["log", "a", "--check", &sum]), (format!("a: as it was up to line {}", lines.len()), Some(0)));
+    assert_eq!(said(&["audit", "a", "--check", &sum]), (format!("a: as it was up to line {}", lines.len()), Some(0)));
     let kept = dir.join("data/cardboard/boxes/a/record.jsonl");
     let text = fs::read_to_string(&kept).unwrap();
     fs::write(&kept, text.replace("/usr/bin/tool", "/usr/bin/fool")).unwrap();
-    let (why, code) = said(&["log", "a", "--check", &sum]);
+    let (why, code) = said(&["audit", "a", "--check", &sum]);
     assert!(code == Some(4) && why.contains("the record of a is not whole: what line 5 was written after"), "{why}");
     fs::write(&kept, text).unwrap();
     // It is out here, where nothing in the box reaches it, and a command that could not be written into it is not
@@ -143,14 +143,14 @@ fn a_box_keeps_one_record_of_what_it_did() {
     assert_eq!(probe("a", &["there", "/work/unseen"]).0, "false");
 
     for (words, why) in [
-        (vec!["log", "nope"], "no box called nope"),
-        (vec!["log", "a", "--yaml"], "don't know `--yaml`"),
-        (vec!["log", "--json"], "name the box"),
-        (vec!["log", "a", "--file", "x"], "name a box or a file, not both"),
-        (vec!["log", "a", "--json", "--check"], "goes without --json"),
-        (vec!["log", "a", "--check", "9f2c"], "`9f2c` is not a checksum"),
-        (vec!["drop", "--records", "x"], "name the boxes"),
-        (vec!["drop", "a", "b", "--records", "/no/such/folder"], "so nothing was taken apart"),
+        (vec!["audit", "nope"], "no box called nope"),
+        (vec!["audit", "a", "--yaml"], "don't know `--yaml`"),
+        (vec!["audit", "--json"], "name the box"),
+        (vec!["audit", "a", "--file", "x"], "name a box or a file, not both"),
+        (vec!["audit", "a", "--json", "--check"], "goes without --json"),
+        (vec!["audit", "a", "--check", "9f2c"], "`9f2c` is not a checksum"),
+        (vec!["rm", "--records", "x"], "name the boxes"),
+        (vec!["rm", "a", "b", "--records", "/no/such/folder"], "so nothing was removed"),
     ] {
         let (text, code) = said(&words);
         assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
@@ -164,23 +164,23 @@ fn a_box_keeps_one_record_of_what_it_did() {
     std::mem::drop(holder);
     assert_eq!(probe("a", &["there", "/work/one"]).1, Some(0));
     // A record outlives its box where a folder for it is named, and is laid over nothing that is there.
-    let (sum, records) = (said(&["log", "a", "--check"]).0, dir.join("records"));
+    let (sum, records) = (said(&["audit", "a", "--check"]).0, dir.join("records"));
     fs::create_dir(&records).unwrap();
     fs::write(records.join("b.jsonl"), "somebody's").unwrap();
     let records = records.to_str().unwrap();
-    let (text, code) = said(&["drop", "a", "b", "--records", records]);
-    assert!(code == Some(4) && text.contains("b.jsonl: ") && text.contains("nothing was taken apart"), "{text}");
-    assert!(!Path::new(records).join("a.jsonl").exists() && said(&["log", "b"]).1 == Some(0));
+    let (text, code) = said(&["rm", "a", "b", "--records", records]);
+    assert!(code == Some(4) && text.contains("b.jsonl: ") && text.contains("nothing was removed"), "{text}");
+    assert!(!Path::new(records).join("a.jsonl").exists() && said(&["audit", "b"]).1 == Some(0));
     fs::remove_file(Path::new(records).join("b.jsonl")).unwrap();
     let within = dir.join("data/cardboard/boxes/a/files");
-    let (text, code) = said(&["drop", "a", "b", "--records", within.to_str().unwrap()]);
-    assert!(code == Some(4) && text.contains("goes with the box, so nothing was taken apart"), "{text}");
-    let told = said(&["log", "a"]).0;
-    assert_eq!(said(&["drop", "a", "b", "--records", records]).1, Some(0));
+    let (text, code) = said(&["rm", "a", "b", "--records", within.to_str().unwrap()]);
+    assert!(code == Some(4) && text.contains("goes with the box, so nothing was removed"), "{text}");
+    let told = said(&["audit", "a"]).0;
+    assert_eq!(said(&["rm", "a", "b", "--records", records]).1, Some(0));
     let kept = format!("{records}/a.jsonl");
-    assert_eq!(said(&["log", "--file", &kept]).0, told);
-    assert_eq!(said(&["log", "--file", &kept, "--check"]).0, sum);
-    assert!(said(&["log", "a"]).0.contains("no box called a"));
+    assert_eq!(said(&["audit", "--file", &kept]).0, told);
+    assert_eq!(said(&["audit", "--file", &kept, "--check"]).0, sum);
+    assert!(said(&["audit", "a"]).0.contains("no box called a"));
 }
 
 /// The value of a variable is in no line of a record: not of one command's, nor of what the box is entered with.
@@ -192,17 +192,17 @@ fn the_value_of_a_variable_is_in_no_record() {
         assert!(o.status.success(), "{words:?}: {}", err(&o));
         out(&o)
     };
-    said(&["make", "a", "--env", "TOKEN=one-hidden=two-hidden", "--env", "PLAIN=three-hidden"]);
-    said(&["in", "a", "--env", "OTHER=four-hidden", "--", "true"]);
-    said(&["with", "a", "--env", "TOKEN=five-hidden", "--memory", "900"]);
+    said(&["create", "a", "--env", "TOKEN=one-hidden=two-hidden", "--env", "PLAIN=three-hidden"]);
+    said(&["exec", "a", "--env", "OTHER=four-hidden", "--", "true"]);
+    said(&["config", "a", "--env", "TOKEN=five-hidden", "--memory", "900"]);
     said(&["fork", "a", "b"]);
-    assert_eq!(said(&["in", "b", "--", "sh", "-c", "echo $TOKEN"]), "five-hidden\n");
+    assert_eq!(said(&["exec", "b", "--", "sh", "-c", "echo $TOKEN"]), "five-hidden\n");
     for name in ["a", "b"] {
-        let (told, record) = (said(&["log", name]), said(&["log", name, "--json"]));
+        let (told, record) = (said(&["audit", name]), said(&["audit", name, "--json"]));
         assert!(!told.contains("hidden") && !record.contains("hidden"), "{told}{record}");
         assert!(record.contains(r#""--env","TOKEN","--memory","900""#), "{record}");
     }
     // Also where a word was forgotten, and what the options are read as is not what was meant.
-    let _ = cardboard(&dir, &["with", "a", "--allow", "--env", "--env", "TOKEN=six-hidden"]);
-    assert!(!said(&["log", "a", "--json"]).contains("hidden"));
+    let _ = cardboard(&dir, &["config", "a", "--allow", "--env", "--env", "TOKEN=six-hidden"]);
+    assert!(!said(&["audit", "a", "--json"]).contains("hidden"));
 }

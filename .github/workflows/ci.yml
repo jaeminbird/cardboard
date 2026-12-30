@@ -27,13 +27,13 @@ jobs:
         run: |
           CARDBOARD_BWRAP=$(command -v bwrap) cargo build --locked --release
           export CARDBOARD_BWRAP_USE=carried
-          target/release/cardboard machine | tee /dev/stderr | grep -q "the one cardboard carries"
+          target/release/cardboard doctor | tee /dev/stderr | grep -q "the one cardboard carries"
           mkdir -p "$RUNNER_TEMP/boxed" && echo here > "$RUNNER_TEMP/boxed/said"
-          target/release/cardboard make first --of "$RUNNER_TEMP/boxed"
-          test "$(target/release/cardboard in first -- cat /work/said)" = here
-          target/release/cardboard drop first
+          target/release/cardboard create first --dir "$RUNNER_TEMP/boxed"
+          test "$(target/release/cardboard exec first -- cat /work/said)" = here
+          target/release/cardboard rm first
   # What cardboard is for, on real images from real registries: a package manager as root in a box an ordinary user
-  # put up, and from a name to a command beside Docker. No test does this: the tests reach no network.
+  # created, and from a name to a command beside Docker. No test does this: the tests reach no network.
   box:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -48,7 +48,7 @@ jobs:
           rustup target add x86_64-unknown-linux-musl
       - run: cargo build --locked --release --target x86_64-unknown-linux-musl
       - name: What this machine has for boxes
-        run: target/x86_64-unknown-linux-musl/release/cardboard machine
+        run: target/x86_64-unknown-linux-musl/release/cardboard doctor
       # Docker's library, from a registry that asks no more of a runner than a name: Google's copy, or Amazon's
       # when Google's does not answer. Every tool in this job takes its images from the same one.
       - name: Which copy of Docker's library answers
@@ -59,27 +59,27 @@ jobs:
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
           for image in "$LIBRARY"/ubuntu:26.04 "$LIBRARY"/alpine:3.25 quay.io/fedora/fedora:43; do
             name=${image##*/}; name=${name%%:*}
-            time "$cardboard" make "$name" --image "$image"
+            time "$cardboard" create "$name" --image "$image"
             case $name in
               ubuntu) line='apt-get update -q && apt-get install -y -q git' ;;
               alpine) line='apk add --no-cache git' ;;
               fedora) line='dnf install -y -q git' ;;
             esac
-            time "$cardboard" in "$name" --as-root --network --memory 4096 -- sh -c "$line > /dev/null && git --version"
-            "$cardboard" in "$name" -- git --version
-            test "$("$cardboard" in "$name" -- whoami)" = user
+            time "$cardboard" exec "$name" --as-root --network --memory 4096 -- sh -c "$line > /dev/null && git --version"
+            "$cardboard" exec "$name" -- git --version
+            test "$("$cardboard" exec "$name" -- whoami)" = user
             # With the whole network, all but where a hosted machine is told its secrets, which answers on this one.
-            if test "$name" = ubuntu && "$cardboard" in "$name" --network -- timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80' 2> /dev/null; then
+            if test "$name" = ubuntu && "$cardboard" exec "$name" --network -- timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80' 2> /dev/null; then
               echo "a box reached the address at which this machine is told its secrets"; exit 1
             fi
             # What it writes goes where it is sent, a file as well as a pipe, through whatever stands between.
-            "$cardboard" in "$name" --network -- echo into a file > into.txt; test "$(cat into.txt)" = "into a file"
+            "$cardboard" exec "$name" --network -- echo into a file > into.txt; test "$(cat into.txt)" = "into a file"
             # With no command, the one the image names is run: a shell, which reads what it is to do.
-            test "$(echo 'echo the image named a shell' | "$cardboard" in "$name")" = "the image named a shell"
+            test "$(echo 'echo the image named a shell' | "$cardboard" exec "$name")" = "the image named a shell"
             # And the system is closed to a command that is not root.
-            if "$cardboard" in "$name" -- sh -c 'echo x > /usr/bin/not-root' 2> /dev/null; then echo "a command that is not root wrote to the system"; exit 1; fi
+            if "$cardboard" exec "$name" -- sh -c 'echo x > /usr/bin/not-root' 2> /dev/null; then echo "a command that is not root wrote to the system"; exit 1; fi
           done
-          time "$cardboard" drop ubuntu alpine fedora
+          time "$cardboard" rm ubuntu alpine fedora
           test -z "$("$cardboard" list)"
       - name: packages with files that may do more than their user, by both kinds of dnf
         run: |
@@ -90,40 +90,40 @@ jobs:
       - name: a package is installed with every host open by its name, and nothing of pasta
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
-          "$cardboard" make web --image "$LIBRARY"/alpine:3.25
-          "$cardboard" in web --as-root --allow '*' -- apk add -q jq git
-          test "$("$cardboard" in web -- jq -n 1+1)" = 2
-          "$cardboard" in web --allow '*' -- git ls-remote https://github.com/JaeMinBird/cardboard HEAD
-          "$cardboard" log web | grep -F "on its list: github.com:443"
-          "$cardboard" drop web
+          "$cardboard" create web --image "$LIBRARY"/alpine:3.25
+          "$cardboard" exec web --as-root --allow '*' -- apk add -q jq git
+          test "$("$cardboard" exec web -- jq -n 1+1)" = 2
+          "$cardboard" exec web --allow '*' -- git ls-remote https://github.com/JaeMinBird/cardboard HEAD
+          "$cardboard" audit web | grep -F "on its list: github.com:443"
+          "$cardboard" rm web
       # bash is on every machine and has a test of its own. These two are put into a box, where cardboard is on the PATH.
       - name: zsh and fish finish what is typed
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
-          "$cardboard" make shells --image "$LIBRARY"/ubuntu:26.04
-          "$cardboard" in shells --as-root --network -- sh -c 'apt-get update -q && apt-get install -y -q zsh fish > /dev/null'
-          "$cardboard" in shells -- fish -c 'cardboard completions fish | source; complete -C "cardboard in fix --mem"' | tee fish.txt
+          "$cardboard" create shells --image "$LIBRARY"/ubuntu:26.04
+          "$cardboard" exec shells --as-root --network -- sh -c 'apt-get update -q && apt-get install -y -q zsh fish > /dev/null'
+          "$cardboard" exec shells -- fish -c 'cardboard completions fish | source; complete -C "cardboard exec fix --mem"' | tee fish.txt
           grep -qx -- --memory fish.txt
-          "$cardboard" in shells -- fish -c 'cardboard completions fish | source; complete -C "cardboard ma"' | tee fish.txt
-          test "$(tr '\n' ' ' < fish.txt)" = "machine make mark "
-          "$cardboard" in shells -- zsh -c '
+          "$cardboard" exec shells -- fish -c 'cardboard completions fish | source; complete -C "cardboard re"' | tee fish.txt
+          test "$(tr '\n' ' ' < fish.txt)" = "requests restore "
+          "$cardboard" exec shells -- zsh -c '
             autoload -U compinit; compinit -u; source <(cardboard completions zsh)
             compadd() { print -l -- "$said[@]" }
-            words=(cardboard in fix --mem); CURRENT=4; _cardboard' | tee zsh.txt
+            words=(cardboard exec fix --mem); CURRENT=4; _cardboard' | tee zsh.txt
           grep -qx -- --memory zsh.txt
-          "$cardboard" drop shells
+          "$cardboard" rm shells
       - name: From an image's name to a command in it, beside Docker, with the image not yet fetched
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
           for image in "$LIBRARY"/alpine:3.25 "$LIBRARY"/ubuntu:26.04 "$LIBRARY"/python:3.13-slim "$LIBRARY"/node:24; do
             short=${image##*/}
-            "$cardboard" image drop "$short" 2> /dev/null || true; docker rmi -f "$image" > /dev/null 2>&1 || true
+            "$cardboard" image rm "$short" 2> /dev/null || true; docker rmi -f "$image" > /dev/null 2>&1 || true
             echo "== $short: cardboard, the image not here; then a second box on it; then Docker the same way"
-            ( time ( "$cardboard" make first --image "$image" && "$cardboard" in first -- true ) ) 2>&1 | grep -E "real|fetching"
-            ( time ( "$cardboard" make second --image "$short" && "$cardboard" in second -- true ) ) 2>&1 | grep real
+            ( time ( "$cardboard" create first --image "$image" && "$cardboard" exec first -- true ) ) 2>&1 | grep -E "real|fetching"
+            ( time ( "$cardboard" create second --image "$short" && "$cardboard" exec second -- true ) ) 2>&1 | grep real
             ( time docker run --rm "$image" true ) 2>&1 | grep real
             ( time docker run --rm "$image" true ) 2>&1 | grep real
-            "$cardboard" drop first second
+            "$cardboard" rm first second
           done
       # What an editor or a harness does with an agent: it starts it as a program that speaks over standard input
       # and output, in the folder at the folder's own path, and starts commands beside it. The same is done with
@@ -133,29 +133,29 @@ jobs:
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
           image=$LIBRARY/python:3.13-slim
           boxes=${XDG_DATA_HOME:-$HOME/.local/share}/cardboard/boxes
-          "$cardboard" make agent --image python:3.13-slim --of "$PWD" --same-path
-          test "$("$cardboard" in agent -- python3 -c 'import os; print(os.getcwd())')" = "$PWD"
-          "$cardboard" in agent -- cat "$PWD/Cargo.lock" | cmp - Cargo.lock
+          "$cardboard" create agent --image python:3.13-slim --dir "$PWD" --same-path
+          test "$("$cardboard" exec agent -- python3 -c 'import os; print(os.getcwd())')" = "$PWD"
+          "$cardboard" exec agent -- cat "$PWD/Cargo.lock" | cmp - Cargo.lock
           # Lines in and the same lines out, and nothing else on standard output.
           printf '{"id": 1}\n{"id": 2}\n' > "$RUNNER_TEMP/asked"
-          "$cardboard" in agent -- python3 -c 'import sys; sys.stdout.write(sys.stdin.read())' < "$RUNNER_TEMP/asked" > "$RUNNER_TEMP/answered"
+          "$cardboard" exec agent -- python3 -c 'import sys; sys.stdout.write(sys.stdin.read())' < "$RUNNER_TEMP/asked" > "$RUNNER_TEMP/answered"
           cmp "$RUNNER_TEMP/asked" "$RUNNER_TEMP/answered"
           podman=$(command -v podman || true)
           if test -n "$podman"; then podman pull -q "$image" > /dev/null; else echo "Podman is not on this runner"; fi
           docker pull -q "$image" > /dev/null
           rounds=20
-          echo "== $rounds commands one after the other, each in a box put up for it and taken apart: cardboard run, then the rest below"
-          ( time ( for n in $(seq $rounds); do "$cardboard" run --image python:3.13-slim --of "$PWD" --same-path -- true; done ) ) 2>&1 | grep real
+          echo "== $rounds commands one after the other, each in a box created for it and removed: cardboard run, then the rest below"
+          ( time ( for n in $(seq $rounds); do "$cardboard" run --image python:3.13-slim --dir "$PWD" --same-path -- true; done ) ) 2>&1 | grep real
           test "$("$cardboard" list | wc -l)" = 1
           echo "== $rounds commands one after the other, each in a sandbox of its own: cardboard, Docker, Podman"
-          ( time ( for n in $(seq $rounds); do "$cardboard" in agent -- true; done ) ) 2>&1 | grep real
+          ( time ( for n in $(seq $rounds); do "$cardboard" exec agent -- true; done ) ) 2>&1 | grep real
           ( time ( for n in $(seq $rounds); do docker run --rm -v "$PWD:$PWD" -w "$PWD" "$image" true; done ) ) 2>&1 | grep real
           if test -n "$podman"; then ( time ( for n in $(seq $rounds); do podman run --rm -v "$PWD:$PWD" -w "$PWD" "$image" true; done ) ) 2>&1 | grep real; fi
           echo "== $rounds commands one after the other beside a program that is running: cardboard, Docker, Podman"
           # Started and not waited for: the box runs it when `start` is over, and it says what it says into a file.
           test "$("$cardboard" start agent -- sh -c 'echo standing; exec sleep 600')" = "started: agent"
           test -e "$boxes/agent/cgroup"
-          ( time ( for n in $(seq $rounds); do "$cardboard" in agent -- true; done ) ) 2>&1 | grep real
+          ( time ( for n in $(seq $rounds); do "$cardboard" exec agent -- true; done ) ) 2>&1 | grep real
           docker run -d --rm --name beside -v "$PWD:$PWD" -w "$PWD" "$image" sleep 600 > /dev/null
           ( time ( for n in $(seq $rounds); do docker exec beside true; done ) ) 2>&1 | grep real
           docker rm -f beside > /dev/null
@@ -164,18 +164,18 @@ jobs:
             ( time ( for n in $(seq $rounds); do podman exec beside true; done ) ) 2>&1 | grep real
             podman rm -f beside > /dev/null
           fi
-          test "$("$cardboard" said agent)" = standing
+          test "$("$cardboard" logs agent)" = standing
           ( time "$cardboard" stop agent ) 2>&1 | grep -E "real|stopped"
           test ! -e "$boxes/agent/cgroup"
           # Every one of those commands is in the box's record, with how it ended.
-          "$cardboard" log agent | tail -3
-          test "$("$cardboard" log agent --json | grep -c '"what":"command"')" = "$("$cardboard" log agent --json | grep -c '"what":"ended"')"
+          "$cardboard" audit agent | tail -3
+          test "$("$cardboard" audit agent --json | grep -c '"what":"command"')" = "$("$cardboard" audit agent --json | grep -c '"what":"ended"')"
           # What the box wrote is listed, and comes out as a patch that this folder takes.
-          "$cardboard" in agent -- sh -c 'echo "written in a box" >> README.md && echo new > made-in-a-box'
-          "$cardboard" changed agent
+          "$cardboard" exec agent -- sh -c 'echo "written in a box" >> README.md && echo new > made-in-a-box'
+          "$cardboard" status agent
           "$cardboard" diff agent | git apply --check -
           test ! -e made-in-a-box
-          "$cardboard" drop agent
+          "$cardboard" rm agent
       # A box with no way out, in which pip finds out what it needs: it is refused, asks for the two hosts, is
       # given them from out here, and fetches a package. Then the record says what was asked and who decided.
       # pip knows nothing of asking. The host it looks a package up at is asked for by the command, in words. The
@@ -184,8 +184,8 @@ jobs:
       - name: A command asks from inside for a host pip needs, and the other is given when pip has tried it
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
-          "$cardboard" make asks --image python:3.13-slim
-          "$cardboard" in asks --ask -- sh -c '
+          "$cardboard" create asks --image python:3.13-slim
+          "$cardboard" exec asks --ask -- sh -c '
             if pip download --retries 0 --no-deps --dest /tmp/got six > /tmp/refused 2>&1; then echo "pip got out of a box with no way out"; exit 1; fi
             grep -o "403 Forbidden" /tmp/refused | head -1
             cardboard ask host pypi.org --why "pip looks the package up there" || exit 1
@@ -198,66 +198,66 @@ jobs:
           # Answers the asking whose line has these words, once it is listed. Should the command have ended
           # without it, there is nothing to wait for.
           answer() {
-            until line=$("$cardboard" asked asks 2> /dev/null | grep -- "$1"); do kill -0 "$running"; sleep 0.1; done
-            "$cardboard" asked asks
-            "$cardboard" answer asks "${line%% *}" yes
+            until line=$("$cardboard" requests asks 2> /dev/null | grep -- "$1"); do kill -0 "$running"; sleep 0.1; done
+            "$cardboard" requests asks
+            "$cardboard" approve asks "${line%% *}"
           }
           answer "pip looks the package up there"
           answer "files.pythonhosted.org  (tried, and not asked for)"
           wait "$running"
-          "$cardboard" log asks | grep -E "asked for|tried to reach"
-          test "$("$cardboard" log asks --json | grep -c '"answer":"yes"')" = 2
-          "$cardboard" drop asks
+          "$cardboard" audit asks | grep -E "asked for|tried to reach"
+          test "$("$cardboard" audit asks --json | grep -c '"answer":"yes"')" = 2
+          "$cardboard" rm asks
       # An image of several parts is a stack of them: each kept once under its checksum, the later over the earlier.
       - name: An image of several parts runs what its last part brought, and two images share the parts they share
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
           parts=${XDG_DATA_HOME:-$HOME/.local/share}/cardboard/parts
-          "$cardboard" make py --image python:3.13-slim
-          test "$("$cardboard" in py -- python3 -c 'print(6 * 7)')" = 42
+          "$cardboard" create py --image python:3.13-slim
+          test "$("$cardboard" exec py -- python3 -c 'print(6 * 7)')" = 42
           # What a later part deleted of an earlier one is gone, and root installs over all of them.
-          "$cardboard" in py --as-root --network --memory 4096 -- sh -c 'apt-get update -q > /dev/null && apt-get install -y -q git > /dev/null && git --version'
+          "$cardboard" exec py --as-root --network --memory 4096 -- sh -c 'apt-get update -q > /dev/null && apt-get install -y -q git > /dev/null && git --version'
           before=$(ls "$parts" | wc -l)
           ( time "$cardboard" image pull "$LIBRARY"/python:3.12-slim ) 2>&1 | grep real
           after=$(ls "$parts" | wc -l)
           echo "parts in the store: $before, and $after with a second Python on the same Debian"
-          "$cardboard" make older --image python:3.12-slim
-          "$cardboard" in older -- python3 --version
+          "$cardboard" create older --image python:3.12-slim
+          "$cardboard" exec older -- python3 --version
           du -sh "$parts" | cut -f1
-          "$cardboard" drop py older
-          for image in $("$cardboard" image list | cut -d' ' -f1); do "$cardboard" image drop "$image"; done
+          "$cardboard" rm py older
+          for image in $("$cardboard" image list | cut -d' ' -f1); do "$cardboard" image rm "$image"; done
           test -z "$(ls "$parts")"
       # Where this boundary is for: as root in a container, with no namespace to be made and no cgroup to be had.
-      - name: A box held by Landlock is put up inside a container
+      - name: A box held by Landlock is created inside a container
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
           mkdir -p "$RUNNER_TEMP/held" && echo here > "$RUNNER_TEMP/held/said"
           docker run --rm --network none -v "$cardboard":/usr/local/bin/cardboard:ro -v "$RUNNER_TEMP/held":/held:ro \
             "$LIBRARY"/alpine:3.25 sh -ec '
               no() { if "$@" > /dev/null 2>&1; then echo "this went through, and should not have: $*"; exit 1; fi; }
-              cardboard machine | tee /dev/stderr | tail -1 | grep -q "with --boundary landlock"
-              cardboard make a --of /held --boundary landlock
-              test "$(cardboard in a -- cat said)" = here
-              cardboard in a -- sh -c "echo by the box > made"
-              cardboard changed a | grep -q "added .*/made"
+              cardboard doctor | tee /dev/stderr | tail -1 | grep -q "with --boundary landlock"
+              cardboard create a --dir /held --boundary landlock
+              test "$(cardboard exec a -- cat said)" = here
+              cardboard exec a -- sh -c "echo by the box > made"
+              cardboard status a | grep -q "added .*/made"
               # Nothing of the container outside its copy, no right in the kernel, and no more processes than it may have.
-              no cardboard in a -- cat /held/said
-              no cardboard in a -- cat /etc/shadow
-              no cardboard in a -- sh -c "echo x > /held/x || echo x > /root/x"
-              cardboard in a -- grep CapEff /proc/self/status | grep -q "0000000000000000"
-              no cardboard in a --cpus 1 -- true
-              no cardboard in a --processes 10 -- sh -c "for n in \$(seq 40); do sleep 20 & done; wait"
+              no cardboard exec a -- cat /held/said
+              no cardboard exec a -- cat /etc/shadow
+              no cardboard exec a -- sh -c "echo x > /held/x || echo x > /root/x"
+              cardboard exec a -- grep CapEff /proc/self/status | grep -q "0000000000000000"
+              no cardboard exec a --cpus 1 -- true
+              no cardboard exec a --processes 10 -- sh -c "for n in \$(seq 40); do sleep 20 & done; wait"
               sleep 0.5; no pgrep -x sleep
               # What a command started ends with it, also what left its session, and a stop ends the rest.
-              cardboard in a -- sh -c "(setsid sleep 400 > /dev/null 2>&1 &); sleep 0.3"
+              cardboard exec a -- sh -c "(setsid sleep 400 > /dev/null 2>&1 &); sleep 0.3"
               sleep 0.5; no pgrep -x sleep
               cardboard start a -- sh -c "sleep 300 & sleep 300"; sleep 0.5
-              test "$(cardboard in a -- cat made)" = "by the box"
+              test "$(cardboard exec a -- cat made)" = "by the box"
               cardboard stop a
               sleep 0.5; no pgrep -x sleep
-              cardboard drop a'
+              cardboard rm a'
       # A machine with no systemd, for a box in namespaces: a container that may make them.
-      - name: A box in namespaces is put up where there is no systemd
+      - name: A box in namespaces is created where there is no systemd
         run: |
           cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
           caps=$(ldd "$(command -v bwrap)" | sed -n 's/.*libcap.so.2 => \([^ ]*\) .*/\1/p')
@@ -268,19 +268,19 @@ jobs:
               no() { if "$@" > /dev/null 2>&1; then echo "this went through, and should not have: $*"; exit 1; fi; }
               left() { sleep 0.3; grep -lz "^sleep" /proc/[0-9]*/cmdline 2> /dev/null | wc -l; }
               export CARDBOARD_CGROUP=none
-              cardboard make a --of /held
-              test "$(cardboard in a -- cat said)" = here
-              cardboard in a -- sh -c "echo by the box > made; (setsid sleep 400 > /dev/null 2>&1 &); sleep 0.3"
+              cardboard create a --dir /held
+              test "$(cardboard exec a -- cat said)" = here
+              cardboard exec a -- sh -c "echo by the box > made; (setsid sleep 400 > /dev/null 2>&1 &); sleep 0.3"
               test "$(left)" = 0
-              no cardboard in a --processes 10 -- sh -c "for n in \$(seq 40); do sleep 20 & done; wait"
+              no cardboard exec a --processes 10 -- sh -c "for n in \$(seq 40); do sleep 20 & done; wait"
               test "$(left)" = 0
               cardboard start a -- sh -c "sleep 300 & sleep 300"; sleep 0.5
-              test "$(cardboard in a -- cat made)" = "by the box"
+              test "$(cardboard exec a -- cat made)" = "by the box"
               cardboard stop a
               test "$(left)" = 0
-              cardboard drop a
+              cardboard rm a
               # And where its boxes would lie over the container itself, it says what to do.
-              XDG_DATA_HOME=/tmp/boxes cardboard make b --of /held 2>&1 | tee /dev/stderr | grep -q "a folder on a volume"'
+              XDG_DATA_HOME=/tmp/boxes cardboard create b --dir /held 2>&1 | tee /dev/stderr | grep -q "a folder on a volume"'
   # What somebody else's workflow does, with the latest release: this repository's action, then boxes.
   action:
     strategy: { matrix: { on: [ubuntu-26.04, ubuntu-24.04] } }
@@ -294,6 +294,7 @@ jobs:
           image=$(sh .github/library.sh alpine:3.25)/alpine:3.25
           test "$(cardboard run --image "$image" -- sh -c '. /etc/os-release; echo $ID')" = alpine
           echo here > said
+          # The latest release may be one from before the names of now, which every later one still reads.
           cardboard run --image "$image" --of . --take --network --as-root -- sh -c 'apk add -q jq && jq -n .a=1 -c > made.json'
           test "$(cat made.json)" = '{"a":1}'
   # The oldest Rust that Cargo.toml promises to build with.

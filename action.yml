@@ -28,4 +28,5 @@ runs:
         if test "$NETWORK" = true && ! command -v pasta > /dev/null; then
           sudo apt-get install -y -q passt > /dev/null || { sudo apt-get update -q > /dev/null; sudo apt-get install -y -q passt > /dev/null; }
         fi
-        "$CARDBOARD_BIN/cardboard" machine
+        # A release up to 0.1.1 calls it `machine`.
+        if "$CARDBOARD_BIN/cardboard" help doctor > /dev/null 2>&1; then "$CARDBOARD_BIN/cardboard" doctor; else "$CARDBOARD_BIN/cardboard" machine; fi

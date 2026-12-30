@@ -38,7 +38,7 @@ mod tests {
 
     #[test]
     fn a_word_that_was_written_wrong_finds_the_one_that_was_meant() {
-        let options = ["--memory", "--processes", "--env", "--allow", "--answer", "--ask"];
+        let options = ["--memory", "--processes", "--env", "--allow", "--policy", "--ask"];
         for (written, meant) in [
             ("--memroy", Some("--memory")),
             ("--mem", Some("--memory")),

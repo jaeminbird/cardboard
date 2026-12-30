@@ -60,8 +60,8 @@ main() {
         *":$bin:"*) ;;
         *) echo "note: $bin is not on your PATH. Add it: export PATH=\"$bin:\$PATH\"" ;;
     esac
-    echo "next: cardboard machine                         says what this machine has and lacks for boxes"
-    echo "      cardboard make try --image alpine:3.25      puts a box up; cardboard in try -- sh is a shell in it"
+    echo "next: cardboard doctor                          says what this machine has and lacks for boxes"
+    echo "      cardboard create try --image alpine:3.25      creates a box, and cardboard open try is a shell in it"
 }
 
 # Everything is in a function that is called on the last line, so that a download cut short runs nothing.

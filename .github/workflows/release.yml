@@ -41,14 +41,14 @@ jobs:
       - run: rustup target add "$TARGET" && cargo test --locked
       # Static, so that it starts in a box on any image, whatever libc the image has.
       - run: cargo build --release --locked --target "$TARGET"
-      - name: The built program puts a box up with the bubblewrap it carries, as on a system that has none
+      - name: The built program creates a box with the bubblewrap it carries, as on a system that has none
         run: |
           export CARDBOARD_BWRAP_USE=carried
-          "target/$TARGET/release/cardboard" machine | tee /dev/stderr | grep -q "the one cardboard carries"
+          "target/$TARGET/release/cardboard" doctor | tee /dev/stderr | grep -q "the one cardboard carries"
           mkdir -p "$RUNNER_TEMP/boxed" && echo here > "$RUNNER_TEMP/boxed/said"
-          "target/$TARGET/release/cardboard" make first --of "$RUNNER_TEMP/boxed"
-          test "$("target/$TARGET/release/cardboard" in first -- cat /work/said)" = here
-          "target/$TARGET/release/cardboard" drop first
+          "target/$TARGET/release/cardboard" create first --dir "$RUNNER_TEMP/boxed"
+          test "$("target/$TARGET/release/cardboard" exec first -- cat /work/said)" = here
+          "target/$TARGET/release/cardboard" rm first
       - name: Pack
         run: |
           version=v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
@@ -169,14 +169,14 @@ jobs:
           version=v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           CARDBOARD_FROM="file://$PWD/dist" CARDBOARD_VERSION="$version" CARDBOARD_BIN="$RUNNER_TEMP/bin" sh install.sh
           test "$("$RUNNER_TEMP/bin/cardboard" --version)" = "cardboard ${version#v}"
-      - name: The installed program puts a box up on this machine's own system and takes it apart
+      - name: The installed program creates a box on this machine's own system and removes it
         run: |
           export PATH="$RUNNER_TEMP/bin:$PATH"
-          cardboard machine
+          cardboard doctor
           mkdir -p "$RUNNER_TEMP/boxed" && echo here > "$RUNNER_TEMP/boxed/said"
-          cardboard make first --of "$RUNNER_TEMP/boxed"
-          test "$(cardboard in first -- cat /work/said)" = here
-          cardboard drop first
+          cardboard create first --dir "$RUNNER_TEMP/boxed"
+          test "$(cardboard exec first -- cat /work/said)" = here
+          cardboard rm first
       # Another Linux than the runner's Ubuntu: Alpine, whose libc is musl and not glibc, by its name from a
       # registry: Google's copy of Docker's library, or Amazon's when Google's does not answer. Root installs
       # in it, a mark seals that, and a fork stands on the mark.
@@ -185,18 +185,18 @@ jobs:
           export PATH="$RUNNER_TEMP/bin:$PATH"
           sudo apt-get install -y -q passt
           test ! -e /etc/alpine-release
-          cardboard make a --image "$(sh .github/library.sh alpine:3.25)/alpine:3.25" --of "$RUNNER_TEMP/boxed"
-          cardboard in a -- sh -c '. /etc/os-release; echo "$PRETTY_NAME on $(uname -m)"; id'
-          cardboard in a --as-root --network --memory 2048 -- sh -c 'apk add --no-cache git > /dev/null && git --version'
-          test "$(cardboard mark a with git)" = "a@1"
+          cardboard create a --image "$(sh .github/library.sh alpine:3.25)/alpine:3.25" --dir "$RUNNER_TEMP/boxed"
+          cardboard exec a -- sh -c '. /etc/os-release; echo "$PRETTY_NAME on $(uname -m)"; id'
+          cardboard exec a --as-root --network --memory 2048 -- sh -c 'apk add --no-cache git > /dev/null && git --version'
+          test "$(cardboard tape a with git)" = "a@1"
           cardboard fork a b
-          cardboard in b -- git --version
+          cardboard exec b -- git --version
           # What the box wrote is the box's own: the folder outside is as it was.
-          cardboard in b -- sh -c 'echo written in a box > /work/made'
+          cardboard exec b -- sh -c 'echo written in a box > /work/made'
           test ! -e "$RUNNER_TEMP/boxed/made"
           cardboard history a
-          cardboard drop a b
-          cardboard image drop alpine:3.25
+          cardboard rm a b
+          cardboard image rm alpine:3.25
           test -z "$(cardboard list)"
 
   publish:

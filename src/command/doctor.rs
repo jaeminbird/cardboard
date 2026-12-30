@@ -1,4 +1,4 @@
-//! `cardboard machine`: what this machine has for each way of holding a box, and what it lacks.
+//! `cardboard doctor`: what this machine has for each way of holding a box, and what it lacks.
 
 use super::*;
 
@@ -8,9 +8,9 @@ fn first_line(program: &str, word: &str) -> Option<String> {
     String::from_utf8_lossy(&o.stdout).lines().next().map(|line| line.trim().to_string()).filter(|_| o.status.success())
 }
 
-/// `cardboard machine`: what this machine has for each way of holding a box.
-pub fn machine(words: &[String]) -> Result<i32, String> {
-    let json = json_alone("machine", words)?;
+/// `cardboard doctor`: what this machine has for each way of holding a box.
+pub fn doctor(words: &[String]) -> Result<i32, String> {
+    let json = json_alone("doctor", words)?;
     let limits = sandbox::Cgroups::here().or_else(|_| {
         let scope = ["--user", "--scope", "--quiet", "--property", "Delegate=yes", "--", "true"];
         match std::process::Command::new("systemd-run").args(scope).output() {
@@ -97,7 +97,7 @@ pub fn machine(words: &[String]) -> Result<i32, String> {
     match sandbox::landlock::there() {
         Ok(version) => {
             let lacks = sandbox::landlock::lacks(version).map_or(String::new(), |lacks| format!("; {lacks}"));
-            let how = "a box is held by it where namespaces are forbidden, when it is put up with --boundary landlock";
+            let how = "a box is held by it where namespaces are forbidden, when it is created with --boundary landlock";
             line("ok", &format!("Landlock is here, in its version {version}: {how}{lacks}"), "");
             match sandbox::landlock::answers() {
                 true => {
@@ -124,9 +124,9 @@ pub fn machine(words: &[String]) -> Result<i32, String> {
     let alone = sandbox::landlock::there().is_ok();
     match (json, missing, alone) {
         (true, ..) => say(&told(serde_json::json!({"boxes": missing == 0, "by_landlock": alone}))),
-        (false, 0, _) => say("boxes can be put up on this machine"),
-        (false, _, true) => say("a box can be put up on this machine with --boundary landlock, and no other kind yet"),
-        (false, _, false) => say("boxes can't be put up on this machine yet"),
+        (false, 0, _) => say("this machine can hold boxes"),
+        (false, _, true) => say("this machine can hold boxes created with --boundary landlock, and no other kind yet"),
+        (false, _, false) => say("this machine can't hold boxes yet"),
     }
     Ok(if missing == 0 || alone { 0 } else { 3 })
 }

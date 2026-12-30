@@ -17,18 +17,18 @@ const CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER: &str = "io.modelcontextprotocol/serverInfo";
 
 /// What a client is told this server is for.
-const INSTRUCTIONS: &str = "Boxes for coding agents. For one command, box_once puts a box up and takes it apart. For more, put a box up on an image and a folder with box_make, run commands \
-    in it with box_run, seal what it wrote with box_mark, try another way with box_fork or box_back, read what it \
-    changed with box_changed and box_diff, write its work into the folder with box_take, and take it apart with \
-    box_drop. A box has no network unless box_run is given one, and what a box writes never reaches the folder \
-    until it is taken out.";
+const INSTRUCTIONS: &str = "Boxes for coding agents. For one command, box_run creates a box and removes it afterwards. \
+    For more, create a box on an image and a folder with box_create, run commands in it with box_exec, save its state \
+    with box_tape, try another way with box_fork or box_restore, read what it changed with box_status and box_diff, \
+    write its work into the folder with box_unpack, and remove it with box_rm. A box has no network unless box_exec \
+    is given one, and what a box writes never reaches the folder until it is unpacked.";
 
 /// No more of what a command wrote is handed back than this, from its end, for each of its two outputs.
 const MOST: usize = 100 << 10;
 
-/// So many seconds more than its command may take has a call that puts a box up for it, which may have to fetch an
-/// image, and takes the box apart.
-const PUTTING_UP: u64 = 900;
+/// So many seconds more than its command may take has a call that creates a box for it, which may have to fetch an
+/// image, and removes the box.
+const CREATING: u64 = 900;
 
 /// One thing a tool takes: its name, what kind of value it is, and what it means.
 struct Takes(&'static str, &'static str, &'static str);
@@ -44,8 +44,8 @@ struct Tool {
 const NAME: Takes = Takes("name", "string", "The box's name.");
 const SIGNED_BY: Takes =
     Takes("signed_by", "string", "A public key, as a file of this machine: the image is taken only if it is signed by it.");
-const CALLED: Takes = Takes("called", "string", "The name of its own that a started command has beside others.");
-const FROM: Takes = Takes("from", "integer", "The mark to start from. Without it, from when the box was put up.");
+const COMMAND_NAME: Takes = Takes("command_name", "string", "The name of its own that a started command has beside others.");
+const FROM: Takes = Takes("from", "integer", "The mark to start from. Without it, from when the box was created.");
 const TO: Takes = Takes("to", "integer", "The mark to end at. Without it, what the box holds now.");
 
 /// What a command in a box is given, for the tools that run one: what each takes first, and what it takes besides.
@@ -73,14 +73,14 @@ macro_rules! runs {
                 "Values as with `secrets`, put in only once a command in the box has asked for their use. Needs `ask`.",
             ),
             Takes(
-                "answers",
+                "policy",
                 "strings",
                 "Answers given beforehand, so that nobody is asked: `yes host HOST`, `no host HOST`, `yes memory MB`, `no`. Needs `ask`.",
             ),
             Takes(
                 "ask",
                 "boolean",
-                "Let a command in the box ask for a host, a request or a higher limit, to be answered with box_answer.",
+                "Let a command in the box ask for a host, a request or a higher limit, to be answered with box_approve or box_deny.",
             ),
             Takes("env", "map", "Variables for the command."),
             Takes("memory_mb", "integer", "The memory it may hold. 1024 unless given."),
@@ -90,11 +90,13 @@ macro_rules! runs {
     };
 }
 
-static TOOLS: [Tool; 24] = [
+const REQUEST: Takes = Takes("request", "integer", "The number of the request, as box_requests gives it.");
+
+static TOOLS: [Tool; 25] = [
     Tool {
-        name: "box_make",
-        title: "Put a box up",
-        says: "Puts a box up: a system of its own from an image, and a folder shown at /work, under what the box writes. \
+        name: "box_create",
+        title: "Create a box",
+        says: "Creates a box: a system of its own from an image, and a folder shown at /work, under what the box writes. \
                Commands start in the folder. Nothing is copied. An image that is not here yet is fetched by its name.",
         takes: &[
             NAME,
@@ -112,14 +114,14 @@ static TOOLS: [Tool; 24] = [
                 "Stand on a copy of the folder as it is now: what changes in the folder later is not seen.",
             ),
             Takes(
-                "with",
+                "options",
                 "strings",
-                "What the box is entered with by every command, as options are written, one word each: [\"--allow\", \"api.example.com\", \"--memory\", \"4096\"]. box_run then needs none of them.",
+                "Options that every command in the box runs with, as they are written, one word each: [\"--allow\", \"api.example.com\", \"--memory\", \"4096\"]. box_exec then needs none of them.",
             ),
             Takes(
                 "agent",
                 "string",
-                "A box with an agent in it: `claude`, or the path of a file that describes another. The box stands on the agent's image, is entered with the hosts the agent talks to, and has the agent installed.",
+                "A box with an agent in it: `claude`, or the path of a file that describes another. The box stands on the agent's image, may reach the hosts the agent talks to, and has the agent installed.",
             ),
             Takes("fresh", "boolean", "Install the agent anew, in place of taking it as it was last installed."),
             Takes(
@@ -136,7 +138,7 @@ static TOOLS: [Tool; 24] = [
         needs: &["name"],
     },
     Tool {
-        name: "box_run",
+        name: "box_exec",
         title: "Run a command in a box",
         says: "Runs a command in a box and waits for it. Gives what it wrote and its exit code. The box has no \
                network unless `network` or `allow` gives it one. To write a file, give its text as `input` to a command \
@@ -145,16 +147,16 @@ static TOOLS: [Tool; 24] = [
         takes: runs![
             NAME;
             Takes("input", "string", "What the command reads on its standard input."),
-            Takes("seconds", "integer", "How long it may run before it is stopped. 600 unless given.")
+            Takes("timeout", "integer", "How long it may run before it is stopped. 600 unless given.")
         ],
         needs: &["name", "command"],
     },
     Tool {
-        name: "box_once",
+        name: "box_run",
         title: "Run one command in a box of its own",
-        says: "Puts a box up for one command, runs it, and takes the box apart. Gives what it wrote and its exit code. With \
-               `take`, what it changed is written into the folder if it ended with 0, and nothing if it did not. For \
-               several commands that go on from each other, use box_make and box_run.",
+        says: "Creates a box for one command, runs it, and removes the box. Gives what it wrote and its exit code. With \
+               `unpack`, what it changed is written into the folder if it ended with 0, and nothing if it did not. For \
+               several commands that go on from each other, use box_create and box_exec.",
         takes: runs![
             Takes(
                 "image",
@@ -164,9 +166,9 @@ static TOOLS: [Tool; 24] = [
             SIGNED_BY,
             Takes("folder", "string", "A folder of this machine to work on, where the command starts."),
             Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
-            Takes("take", "boolean", "Write what the command changed into the folder, if it ended with 0. Needs `folder`.");
+            Takes("unpack", "boolean", "Write what the command changed into the folder, if it ended with 0. Needs `folder`.");
             Takes("input", "string", "What the command reads on its standard input."),
-            Takes("seconds", "integer", "How long it may take before it is told to end. 600 unless given.")
+            Takes("timeout", "integer", "How long it may take before it is told to end. 600 unless given.")
         ],
         needs: &["command"],
     },
@@ -174,26 +176,26 @@ static TOOLS: [Tool; 24] = [
         name: "box_start",
         title: "Start a command in a box",
         says: "Starts a command in a box and does not wait for it: a server, a long build, or `sleep infinity` to keep \
-               a box standing. What it says is read with box_said, box_run runs commands beside it, and box_stop ends \
-               it. The options are those of box_run. With `called` it joins what the box runs already, so that a \
+               a box running. What it prints is read with box_logs, box_exec runs commands beside it, and box_stop ends \
+               it. The options are those of box_exec. With `command_name` it joins what the box runs already, so that a \
                database, a server and more can run in one box: those end with the command that was started first.",
-        takes: runs![NAME, CALLED;],
+        takes: runs![NAME, COMMAND_NAME;],
         needs: &["name", "command"],
     },
     Tool {
-        name: "box_said",
-        title: "What a started command has said",
+        name: "box_logs",
+        title: "What a started command has printed",
         says: "What the command that box_start started has written so far, to standard output and standard error, and whether \
                it still runs or what it ended with. It can be read until the next one is started.",
-        takes: &[NAME, CALLED, Takes("last", "integer", "Only so many of its last lines. 200 unless given.")],
+        takes: &[NAME, COMMAND_NAME, Takes("last", "integer", "Only so many of its last lines. 200 unless given.")],
         needs: &["name"],
     },
     Tool {
         name: "box_stop",
         title: "Stop a box's command",
         says: "Ends the command a box is running: it is told to end and has ten seconds. The box and what it wrote stay. \
-               With `called`, the one command that was started under that name, and the others go on.",
-        takes: &[NAME, CALLED],
+               With `command_name`, the one command that was started under that name, and the others go on.",
+        takes: &[NAME, COMMAND_NAME],
         needs: &["name"],
     },
     Tool {
@@ -209,9 +211,9 @@ static TOOLS: [Tool; 24] = [
         needs: &["name", "port"],
     },
     Tool {
-        name: "box_mark",
-        title: "Mark a box",
-        says: "Seals what the box wrote since its last mark, as a layer that is never written to again. Nothing is copied. \
+        name: "box_tape",
+        title: "Tape a box: save its state",
+        says: "Saves what the box holds now as its next mark, which is never written to again. The box goes on from there. Nothing is copied. \
                Gives NAME@N; where another tool takes a mark, it takes the number N.",
         takes: &[NAME, Takes("label", "string", "A few words to know the mark by.")],
         needs: &["name"],
@@ -219,18 +221,18 @@ static TOOLS: [Tool; 24] = [
     Tool {
         name: "box_fork",
         title: "Fork a box",
-        says: "Makes a second box over the same layers as the first, with a top of its own. Nothing is copied. \
-               What the first wrote since its last mark is sealed as a mark of it.",
+        says: "Creates a second box from what the first holds now, which is saved as a mark of the first. The two go on \
+               apart from each other. Nothing is copied.",
         takes: &[NAME, Takes("new", "string", "The name of the second box.")],
         needs: &["name", "new"],
     },
     Tool {
         name: "box_race",
         title: "Try a command several ways at once",
-        says: "Forks a box once for each way, as NAME-1 to NAME-N, which seals what it wrote as a mark of it, runs the command in all of them at once, and keeps the \
-               first that passes. The others are told to end and are taken apart, unless `all` is set or none passed. Gives \
+        says: "Forks a box once for each way, as BOX-1 to BOX-N, which saves what it holds as a mark of it, runs the command in all of them at once, and keeps the \
+               first that passes. The others are told to end and are removed, unless `all` is set or none passed. Gives \
                a line for each way and the name of the first that passed: read its work with box_diff and write it into \
-               the folder with box_take. In each box CARDBOARD_WAY is the way's number, for a command that is to do \
+               the folder with box_unpack. In each box CARDBOARD_WAY is the way's number, for a command that is to do \
                something else in each.",
         takes: runs![
             NAME;
@@ -241,32 +243,32 @@ static TOOLS: [Tool; 24] = [
                 "A line for a shell in the box, such as `npm test`, that ends with 0 where a way passed. Without it the command's own end says it."
             ),
             Takes("all", "boolean", "Let every way go on to its end and keep all of them, to compare."),
-            Takes("seconds", "integer", "How long the command, and then the check, may take in each. 600 unless given.")
+            Takes("timeout", "integer", "How long the command, and then the check, may take in each. 600 unless given.")
         ],
         needs: &["name", "ways", "command"],
     },
     Tool {
-        name: "box_back",
-        title: "Go back to a mark",
-        says: "Makes the box hold what it held at a mark again, or what it stood on at first for 0. What it wrote since \
-               its last mark is sealed first, so nothing is lost.",
+        name: "box_restore",
+        title: "Restore a box to a mark",
+        says: "Makes the box hold what it held at a mark again, or what it began with for 0. What it wrote since \
+               its last mark is saved as a mark first, so nothing is lost.",
         takes: &[NAME, Takes("mark", "integer", "The mark to go back to, or 0.")],
         needs: &["name", "mark"],
     },
     Tool {
-        name: "box_forget",
-        title: "Give up old marks",
-        says: "Gives up every mark of a box but one and those that came from it, and deletes what only they held. The box \
-               holds what it held, and still goes back to the mark that is kept.",
+        name: "box_prune",
+        title: "Delete old marks",
+        says: "Deletes every mark of a box but one and those that came from it, and what only they held. The box \
+               holds what it held, and can still be restored to the mark that is kept.",
         takes: &[NAME, Takes("mark", "integer", "The mark to keep, with all that came from it.")],
         needs: &["name", "mark"],
     },
     Tool {
-        name: "box_drop",
-        title: "Take boxes apart",
-        says: "Takes boxes apart: what they wrote is deleted, and what they stood on is not touched.",
+        name: "box_rm",
+        title: "Remove boxes",
+        says: "Removes boxes and what they wrote. The images and folders they stood on are not touched.",
         takes: &[
-            Takes("names", "strings", "The boxes to take apart."),
+            Takes("names", "strings", "The boxes to remove."),
             Takes("stop", "boolean", "End what they run first. Without it a box that runs a command is left as it is."),
         ],
         needs: &["names"],
@@ -274,7 +276,7 @@ static TOOLS: [Tool; 24] = [
     Tool {
         name: "box_list",
         title: "List the boxes",
-        says: "The boxes that are up, one JSON object in a line.",
+        says: "The boxes there are, one JSON object in a line.",
         takes: &[],
         needs: &[],
     },
@@ -295,7 +297,7 @@ static TOOLS: [Tool; 24] = [
         needs: &["name"],
     },
     Tool {
-        name: "box_changed",
+        name: "box_status",
         title: "What a box changed",
         says: "The files the box added, changed and deleted, by the paths the box knows, one JSON object in a line.",
         takes: &[NAME, FROM, TO],
@@ -309,50 +311,48 @@ static TOOLS: [Tool; 24] = [
         needs: &["name"],
     },
     Tool {
-        name: "box_take",
-        title: "Take a box's work out",
+        name: "box_unpack",
+        title: "Unpack a box's work",
         says: "Writes the box's work into its folder, or into another: what was added or changed is written there and \
                what was deleted is deleted there. Commits come along. What git may run or be set by, such as hooks and \
                .git/config, is left out and named, and nothing is written in the middle of a rebase and the like: \
-               finish it in the box first. A person can take all of it with `cardboard take NAME --git-settings`.",
+               finish it in the box first. A person can have all of it with `cardboard unpack BOX --git-settings`.",
         takes: &[NAME, FROM, TO, Takes("into", "string", "A folder to write into, in place of the box's own.")],
         needs: &["name"],
     },
     Tool {
-        name: "box_log",
+        name: "box_audit",
         title: "What a box did",
         says: "The record of what a box did, the oldest first, one JSON object in a line: its commands with how they \
                ended, the hosts they asked for, its marks. Its times are UTC, and `after` is the checksum of the lines \
-               before, by which `cardboard log --check` tells whether any was changed.",
+               before, by which `cardboard audit --check` tells whether any was changed.",
         takes: &[NAME, Takes("last", "integer", "Only so many of the latest lines.")],
         needs: &["name"],
     },
     Tool {
-        name: "box_asked",
+        name: "box_requests",
         title: "What a box asks for",
         says: "What a command in the box asks for now and waits to be answered, one JSON object in a line. With \
                `wait` the tool comes back as soon as something is asked, so that nothing has to look again and again.",
         takes: &[
             NAME,
-            Takes("wait", "integer", "The seconds to wait for an asking, 3600 at most. Without it, what is asked now."),
+            Takes("wait", "integer", "The seconds to wait for a request, 3600 at most. Without it, what is asked now."),
         ],
         needs: &["name"],
     },
     Tool {
-        name: "box_answer",
-        title: "Answer what a box asks for",
-        says: "Answers an asking of a box. A yes gives what was asked for, for as long as the box's command runs.",
-        takes: &[
-            NAME,
-            Takes("asking", "integer", "The number of the asking."),
-            Takes("yes", "boolean", "Yes or no."),
-            Takes(
-                "always",
-                "boolean",
-                "With a yes: the box is entered with what was asked for by every command from now on.",
-            ),
-        ],
-        needs: &["name", "asking", "yes"],
+        name: "box_approve",
+        title: "Give a box what it asks for",
+        says: "Gives a box what it asks for, for as long as its command runs.",
+        takes: &[NAME, REQUEST, Takes("always", "boolean", "Give it to every command of the box from now on too.")],
+        needs: &["name", "request"],
+    },
+    Tool {
+        name: "box_deny",
+        title: "Refuse a box what it asks for",
+        says: "Refuses a box what it asks for. The command that asked is told so and goes on.",
+        takes: &[NAME, REQUEST],
+        needs: &["name", "request"],
     },
     Tool {
         name: "image_list",
@@ -362,7 +362,7 @@ static TOOLS: [Tool; 24] = [
         needs: &[],
     },
     Tool {
-        name: "machine",
+        name: "doctor",
         title: "What this machine has for boxes",
         says: "What this machine has for boxes and what is missing, one JSON object in a line.",
         takes: &[],
@@ -440,9 +440,9 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
         Ok(())
     };
     match tool.name {
-        "box_make" => {
-            words.extend(["make".to_string(), named("name")?]);
-            for (name, option) in [("image", "--image"), ("signed_by", "--signed-by"), ("folder", "--of")] {
+        "box_create" => {
+            words.extend(["create".to_string(), named("name")?]);
+            for (name, option) in [("image", "--image"), ("signed_by", "--signed-by"), ("folder", "--dir")] {
                 if let Some(value) = text(name)? {
                     words.extend([option.to_string(), value]);
                 }
@@ -464,16 +464,16 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             for cache in list("caches")? {
                 words.extend(["--cache".to_string(), cache]);
             }
-            words.extend(list("with")?);
+            words.extend(list("options")?);
         }
-        "box_run" | "box_start" | "box_once" | "box_race" => {
-            let seconds = number("seconds")?.filter(|seconds| *seconds > 0).unwrap_or(600).min(86_400);
+        "box_exec" | "box_start" | "box_run" | "box_race" => {
+            let seconds = number("timeout")?.filter(|seconds| *seconds > 0).unwrap_or(600).min(86_400);
             match tool.name {
-                "box_run" => words.extend(["in".to_string(), named("name")?]),
+                "box_exec" => words.extend(["exec".to_string(), named("name")?]),
                 "box_start" => {
                     words.extend(["start".to_string(), named("name")?]);
-                    if text("called")?.is_some() {
-                        words.extend(["--called".to_string(), named("called")?]);
+                    if text("command_name")?.is_some() {
+                        words.extend(["--name".to_string(), named("command_name")?]);
                     }
                 }
                 "box_race" => {
@@ -485,21 +485,21 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                     if flag("all")? {
                         words.push("--all".into());
                     }
-                    words.extend(["--seconds".to_string(), seconds.to_string()]);
+                    words.extend(["--timeout".to_string(), seconds.to_string()]);
                 }
                 _ => {
                     words.push("run".into());
-                    for (name, option) in [("image", "--image"), ("signed_by", "--signed-by"), ("folder", "--of")] {
+                    for (name, option) in [("image", "--image"), ("signed_by", "--signed-by"), ("folder", "--dir")] {
                         if let Some(value) = text(name)? {
                             words.extend([option.to_string(), value]);
                         }
                     }
-                    for (name, option) in [("same_path", "--same-path"), ("take", "--take")] {
+                    for (name, option) in [("same_path", "--same-path"), ("unpack", "--unpack")] {
                         if flag(name)? {
                             words.push(option.into());
                         }
                     }
-                    words.extend(["--seconds".to_string(), seconds.to_string()]);
+                    words.extend(["--timeout".to_string(), seconds.to_string()]);
                 }
             }
             for (name, option) in [("as_root", "--as-root"), ("network", "--network"), ("ask", "--ask")] {
@@ -512,7 +512,7 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                 ("requests", "--request"),
                 ("secrets", "--secret"),
                 ("offers", "--offer"),
-                ("answers", "--answer"),
+                ("policy", "--policy"),
             ];
             for (name, option) in lists {
                 for value in list(name)? {
@@ -541,28 +541,28 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             words.push("--".into());
             words.extend(command);
-            if ["box_run", "box_once"].contains(&tool.name) {
+            if ["box_exec", "box_run"].contains(&tool.name) {
                 call.input = text("input")?;
             }
             call.seconds = match tool.name {
-                "box_run" => Some(seconds),
-                "box_once" => Some(seconds + PUTTING_UP),
-                "box_race" => Some(2 * seconds + PUTTING_UP),
+                "box_exec" => Some(seconds),
+                "box_run" => Some(seconds + CREATING),
+                "box_race" => Some(2 * seconds + CREATING),
                 _ => None,
             };
         }
-        "box_said" => {
+        "box_logs" => {
             let last = number("last")?.filter(|last| *last > 0).unwrap_or(200);
-            words.extend(["said".to_string(), named("name")?]);
-            if text("called")?.is_some() {
-                words.push(named("called")?);
+            words.extend(["logs".to_string(), named("name")?]);
+            if text("command_name")?.is_some() {
+                words.push(named("command_name")?);
             }
             words.extend(["--last".to_string(), last.to_string()]);
         }
         "box_stop" => {
             words.extend(["stop".to_string(), named("name")?]);
-            if text("called")?.is_some() {
-                words.push(named("called")?);
+            if text("command_name")?.is_some() {
+                words.push(named("command_name")?);
             }
         }
         "box_port" => {
@@ -573,22 +573,22 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             }
             words.push("--stay".into());
         }
-        "box_mark" => {
-            words.extend(["mark".to_string(), named("name")?]);
+        "box_tape" => {
+            words.extend(["tape".to_string(), named("name")?]);
             words.extend(text("label")?);
         }
         "box_fork" => words.extend(["fork".to_string(), named("name")?, named("new")?]),
-        "box_forget" => {
+        "box_prune" => {
             let n = number("mark")?.ok_or("`mark` is the mark to keep")?;
-            words.extend(["forget".to_string(), named("name")?, n.to_string()]);
+            words.extend(["prune".to_string(), named("name")?, n.to_string()]);
         }
-        "box_back" => words.extend(["back".to_string(), named("name")?, number("mark")?.unwrap_or(0).to_string()]),
-        "box_drop" => {
+        "box_restore" => words.extend(["restore".to_string(), named("name")?, number("mark")?.unwrap_or(0).to_string()]),
+        "box_rm" => {
             let names = list("names")?;
             if names.is_empty() || names.iter().any(|name| name.starts_with('-') || name.is_empty()) {
                 return Err("`names` are the names of boxes".into());
             }
-            words.push("drop".into());
+            words.push("rm".into());
             words.extend(names);
             if given.get("stop").and_then(Value::as_bool) == Some(true) {
                 words.push("--stop".into());
@@ -597,46 +597,40 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
         "box_list" => words.extend(["list".to_string(), "--json".to_string()]),
         "box_usage" => words.extend(["usage".to_string(), "--json".to_string()]),
         "box_history" => words.extend(["history".to_string(), named("name")?, "--json".to_string()]),
-        "box_changed" | "box_diff" => {
+        "box_status" | "box_diff" => {
             words.extend([tool.name.trim_start_matches("box_").to_string(), named("name")?]);
             marks(&mut words)?;
-            if tool.name == "box_changed" {
+            if tool.name == "box_status" {
                 words.push("--json".into());
             }
         }
-        "box_take" => {
-            words.extend(["take".to_string(), named("name")?]);
+        "box_unpack" => {
+            words.extend(["unpack".to_string(), named("name")?]);
             marks(&mut words)?;
             if let Some(into) = text("into")? {
                 words.extend(["--to".to_string(), into]);
             }
         }
-        "box_log" => {
-            words.extend(["log".to_string(), named("name")?, "--json".to_string()]);
+        "box_audit" => {
+            words.extend(["audit".to_string(), named("name")?, "--json".to_string()]);
             call.last = number("last")?.map(|last| last as usize);
         }
-        "box_asked" => {
-            words.extend(["asked".to_string(), named("name")?, "--json".to_string()]);
+        "box_requests" => {
+            words.extend(["requests".to_string(), named("name")?, "--json".to_string()]);
             if let Some(seconds) = number("wait")? {
                 words.extend(["--wait".to_string(), seconds.to_string()]);
                 call.seconds = Some(seconds.min(3600) + 30);
             }
         }
-        "box_answer" => {
-            let answer = match (flag("yes")?, flag("always")?) {
-                (true, true) => "always",
-                (true, false) => "yes",
-                (false, _) => "no",
-            };
-            words.extend([
-                "answer".to_string(),
-                named("name")?,
-                number("asking")?.unwrap_or(0).to_string(),
-                answer.to_string(),
-            ]);
+        "box_approve" | "box_deny" => {
+            let verb = tool.name.trim_start_matches("box_").to_string();
+            words.extend([verb, named("name")?, number("request")?.unwrap_or(0).to_string()]);
+            if tool.name == "box_approve" && flag("always")? {
+                words.push("--always".into());
+            }
         }
         "image_list" => words.extend(["image".to_string(), "list".to_string(), "--json".to_string()]),
-        _ => words.extend(["machine".to_string(), "--json".to_string()]),
+        _ => words.extend(["doctor".to_string(), "--json".to_string()]),
     }
     call.words = words;
     Ok(call)
@@ -763,7 +757,7 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
         let lines: Vec<&str> = out.lines().collect();
         out = lines[lines.len().saturating_sub(last)..].join("\n");
     }
-    if ["box_run", "box_once"].contains(&tool.name) {
+    if ["box_exec", "box_run"].contains(&tool.name) {
         let mut text = out.clone();
         if !err.trim().is_empty() {
             text.push_str(&format!(
@@ -771,7 +765,7 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
                 if text.is_empty() || text.ends_with('\n') { "" } else { "\n" }
             ));
         }
-        let over = tool.name == "box_once" && code == 124;
+        let over = tool.name == "box_run" && code == 124;
         let ended = match (late, over) {
             (true, _) => format!("stopped after {} s, with exit code {code}", call.seconds.unwrap_or(0)),
             (_, true) => format!("stopped for the time it took, with exit code {code}"),
@@ -784,7 +778,7 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
     }
     match code {
         0 => {
-            let is_of_its_state = tool.name == "box_said";
+            let is_of_its_state = tool.name == "box_logs";
             let beside = if is_of_its_state { String::new() } else { as_tools(&err) };
             let text = [out.trim_end(), beside.trim_end()].iter().filter(|part| !part.is_empty()).fold(
                 String::new(),
@@ -805,12 +799,12 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
 /// What a call that worked and wrote nothing came to.
 fn came_to(tool: &str) -> String {
     match tool {
-        "box_list" => "no box is up".into(),
+        "box_list" => "there is no box yet".into(),
         "box_usage" => "no box runs a command".into(),
-        "box_changed" | "box_diff" => "nothing was changed".into(),
+        "box_status" | "box_diff" => "nothing was changed".into(),
         "box_history" => "it has no marks".into(),
-        "box_said" => "nothing so far".into(),
-        "box_asked" => "nothing is asked for".into(),
+        "box_logs" => "nothing so far".into(),
+        "box_requests" => "nothing is asked for".into(),
         "image_list" => "no image is here".into(),
         _ => "done".into(),
     }
@@ -831,8 +825,7 @@ fn as_tools(text: &str) -> String {
                 return None;
             }
             let name = match verb {
-                "in" => "box_run".to_string(),
-                "machine" => verb.to_string(),
+                "doctor" => verb.to_string(),
                 "image" if rest.starts_with("list") => return Some("image_list".to_string()),
                 _ => format!("box_{verb}"),
             };
@@ -1022,39 +1015,38 @@ mod tests {
     fn a_call_becomes_the_words_a_person_would_type() {
         let said = |name: &str, with: Value| words(tool(name), &given(with)).map(|call| call.words.join(" "));
         assert_eq!(
-            said("box_make", json!({"name": "a", "image": "ubuntu:26.04", "folder": "/home/me/app", "same_path": true})),
-            Ok("make a --image ubuntu:26.04 --of /home/me/app --same-path".to_string())
+            said("box_create", json!({"name": "a", "image": "ubuntu:26.04", "folder": "/home/me/app", "same_path": true})),
+            Ok("create a --image ubuntu:26.04 --dir /home/me/app --same-path".to_string())
         );
         assert_eq!(
-            said("box_make", json!({"name": "a", "folder": "/home/me/app", "frozen": true})),
-            Ok("make a --of /home/me/app --frozen".to_string())
+            said("box_create", json!({"name": "a", "folder": "/home/me/app", "frozen": true})),
+            Ok("create a --dir /home/me/app --frozen".to_string())
         );
-        let entered =
-            json!({"name": "a", "agent": "claude", "fresh": true, "with": ["--allow", "example.org", "--memory", "2048"]});
+        let entered = json!({"name": "a", "agent": "claude", "fresh": true, "options": ["--allow", "example.org", "--memory", "2048"]});
         assert_eq!(
-            said("box_make", entered),
-            Ok("make a --agent claude --fresh --allow example.org --memory 2048".to_string())
+            said("box_create", entered),
+            Ok("create a --agent claude --fresh --allow example.org --memory 2048".to_string())
         );
         let run = json!({"name": "a", "command": ["sh", "-c", "echo a b"], "as_root": true, "allow": ["pypi.org", "example.org:8080"],
             "env": {"CI": "1"}, "memory_mb": 2048, "ask": true, "secrets": ["KEY@api.example.com"]});
         assert_eq!(
-            said("box_run", run),
-            Ok("in a --as-root --ask --allow pypi.org --allow example.org:8080 --secret KEY@api.example.com --memory 2048 \
+            said("box_exec", run),
+            Ok("exec a --as-root --ask --allow pypi.org --allow example.org:8080 --secret KEY@api.example.com --memory 2048 \
                 --env CI=1 -- sh -c echo a b"
                 .to_string())
         );
         let call =
-            words(tool("box_run"), &given(json!({"name": "a", "command": ["cat"], "input": "x", "seconds": 5}))).unwrap();
+            words(tool("box_exec"), &given(json!({"name": "a", "command": ["cat"], "input": "x", "timeout": 5}))).unwrap();
         assert_eq!((call.input.as_deref(), call.seconds), (Some("x"), Some(5)));
-        assert_eq!(words(tool("box_run"), &given(json!({"name": "a", "command": ["true"]}))).unwrap().seconds, Some(600));
-        let once = json!({"image": "python:3.13", "folder": "/home/me/app", "take": true, "command": ["pytest", "-q"],
-            "allow": ["pypi.org"], "seconds": 60, "input": "x"});
-        let call = words(tool("box_once"), &given(once)).unwrap();
+        assert_eq!(words(tool("box_exec"), &given(json!({"name": "a", "command": ["true"]}))).unwrap().seconds, Some(600));
+        let once = json!({"image": "python:3.13", "folder": "/home/me/app", "unpack": true, "command": ["pytest", "-q"],
+            "allow": ["pypi.org"], "timeout": 60, "input": "x"});
+        let call = words(tool("box_run"), &given(once)).unwrap();
         assert_eq!(
             call.words.join(" "),
-            "run --image python:3.13 --of /home/me/app --take --seconds 60 --allow pypi.org -- pytest -q"
+            "run --image python:3.13 --dir /home/me/app --unpack --timeout 60 --allow pypi.org -- pytest -q"
         );
-        assert_eq!((call.input.as_deref(), call.seconds), (Some("x"), Some(60 + PUTTING_UP)));
+        assert_eq!((call.input.as_deref(), call.seconds), (Some("x"), Some(60 + CREATING)));
         let start =
             json!({"name": "a", "command": ["npm", "run", "dev"], "allow": ["registry.npmjs.org"], "memory_mb": 2048});
         let call = words(tool("box_start"), &given(start)).unwrap();
@@ -1062,56 +1054,56 @@ mod tests {
         assert_eq!((call.input, call.seconds), (None, None));
         let refused = words(tool("box_start"), &given(json!({"name": "a", "command": ["cat"], "input": "x"})));
         assert!(refused.is_err_and(|why| why.contains("input")));
-        assert_eq!(said("box_said", json!({"name": "a"})), Ok("said a --last 200".to_string()));
-        assert_eq!(said("box_said", json!({"name": "a", "last": 5})), Ok("said a --last 5".to_string()));
+        assert_eq!(said("box_logs", json!({"name": "a"})), Ok("logs a --last 200".to_string()));
+        assert_eq!(said("box_logs", json!({"name": "a", "last": 5})), Ok("logs a --last 5".to_string()));
         assert_eq!(said("box_stop", json!({"name": "a"})), Ok("stop a".to_string()));
-        assert_eq!(said("box_stop", json!({"name": "a", "called": "db"})), Ok("stop a db".to_string()));
-        assert_eq!(said("box_said", json!({"name": "a", "called": "db"})), Ok("said a db --last 200".to_string()));
-        assert!(said("box_said", json!({"name": "a", "called": "--follow"})).is_err());
-        let db = json!({"name": "a", "called": "db", "command": ["postgres"]});
-        assert_eq!(said("box_start", db), Ok("start a --called db -- postgres".to_string()));
-        assert_eq!(said("box_asked", json!({"name": "a"})), Ok("asked a --json".to_string()));
-        assert_eq!(said("box_asked", json!({"name": "a", "wait": 60})), Ok("asked a --json --wait 60".to_string()));
-        let long = words(tool("box_asked"), &given(json!({"name": "a", "wait": u64::MAX}))).unwrap();
+        assert_eq!(said("box_stop", json!({"name": "a", "command_name": "db"})), Ok("stop a db".to_string()));
+        assert_eq!(said("box_logs", json!({"name": "a", "command_name": "db"})), Ok("logs a db --last 200".to_string()));
+        assert!(said("box_logs", json!({"name": "a", "command_name": "--follow"})).is_err());
+        let db = json!({"name": "a", "command_name": "db", "command": ["postgres"]});
+        assert_eq!(said("box_start", db), Ok("start a --name db -- postgres".to_string()));
+        assert_eq!(said("box_requests", json!({"name": "a"})), Ok("requests a --json".to_string()));
+        assert_eq!(said("box_requests", json!({"name": "a", "wait": 60})), Ok("requests a --json --wait 60".to_string()));
+        let long = words(tool("box_requests"), &given(json!({"name": "a", "wait": u64::MAX}))).unwrap();
         assert_eq!(long.seconds, Some(3630));
-        let long = words(tool("box_run"), &given(json!({"name": "a", "command": ["true"], "seconds": u64::MAX}))).unwrap();
+        let long = words(tool("box_exec"), &given(json!({"name": "a", "command": ["true"], "timeout": u64::MAX}))).unwrap();
         assert_eq!(long.seconds, Some(86_400));
         assert_eq!(said("box_port", json!({"name": "a", "port": 3000})), Ok("port a 3000 --stay".to_string()));
         assert_eq!(
             said("box_port", json!({"name": "a", "port": 3000, "at": 8080})),
             Ok("port a 3000 --at 8080 --stay".to_string())
         );
-        assert_eq!(said("box_mark", json!({"name": "a", "label": "set up"})), Ok("mark a set up".to_string()));
+        assert_eq!(said("box_tape", json!({"name": "a", "label": "set up"})), Ok("tape a set up".to_string()));
         assert_eq!(said("box_fork", json!({"name": "a", "new": "b"})), Ok("fork a b".to_string()));
-        let race = json!({"name": "a", "ways": 3, "check": "npm test", "command": ["fix"], "memory_mb": 512, "seconds": 9});
+        let race = json!({"name": "a", "ways": 3, "check": "npm test", "command": ["fix"], "memory_mb": 512, "timeout": 9});
         let call = words(tool("box_race"), &given(race)).unwrap();
-        assert_eq!(call.words.join(" "), "race a --ways 3 --check npm test --seconds 9 --memory 512 -- fix");
-        assert_eq!(call.seconds, Some(18 + PUTTING_UP));
-        assert_eq!(said("box_forget", json!({"name": "a", "mark": 2})), Ok("forget a 2".to_string()));
-        assert_eq!(said("box_back", json!({"name": "a", "mark": 2})), Ok("back a 2".to_string()));
-        assert_eq!(said("box_drop", json!({"names": ["a", "b"]})), Ok("drop a b".to_string()));
-        assert_eq!(said("box_changed", json!({"name": "a"})), Ok("changed a --json".to_string()));
-        assert_eq!(said("box_changed", json!({"name": "a", "from": 2})), Ok("changed a 2 --json".to_string()));
-        assert_eq!(said("box_changed", json!({"name": "a", "to": 3})), Ok("changed a 0 3 --json".to_string()));
+        assert_eq!(call.words.join(" "), "race a --ways 3 --check npm test --timeout 9 --memory 512 -- fix");
+        assert_eq!(call.seconds, Some(18 + CREATING));
+        assert_eq!(said("box_prune", json!({"name": "a", "mark": 2})), Ok("prune a 2".to_string()));
+        assert_eq!(said("box_restore", json!({"name": "a", "mark": 2})), Ok("restore a 2".to_string()));
+        assert_eq!(said("box_rm", json!({"names": ["a", "b"]})), Ok("rm a b".to_string()));
+        assert_eq!(said("box_status", json!({"name": "a"})), Ok("status a --json".to_string()));
+        assert_eq!(said("box_status", json!({"name": "a", "from": 2})), Ok("status a 2 --json".to_string()));
+        assert_eq!(said("box_status", json!({"name": "a", "to": 3})), Ok("status a 0 3 --json".to_string()));
         assert_eq!(said("box_diff", json!({"name": "a", "from": 1, "to": 3})), Ok("diff a 1 3".to_string()));
-        assert_eq!(said("box_take", json!({"name": "a", "into": "/tmp/out"})), Ok("take a --to /tmp/out".to_string()));
-        assert_eq!(said("box_answer", json!({"name": "a", "asking": 2, "yes": false})), Ok("answer a 2 no".to_string()));
-        let always = json!({"name": "a", "asking": 3, "yes": true, "always": true});
-        assert_eq!(said("box_answer", always), Ok("answer a 3 always".to_string()));
+        assert_eq!(said("box_unpack", json!({"name": "a", "into": "/tmp/out"})), Ok("unpack a --to /tmp/out".to_string()));
+        assert_eq!(said("box_deny", json!({"name": "a", "request": 2})), Ok("deny a 2".to_string()));
+        let always = json!({"name": "a", "request": 3, "always": true});
+        assert_eq!(said("box_approve", always), Ok("approve a 3 --always".to_string()));
         assert_eq!(said("box_list", json!({})), Ok("list --json".to_string()));
-        assert_eq!(said("machine", json!({})), Ok("machine --json".to_string()));
-        assert_eq!(words(tool("box_log"), &given(json!({"name": "a", "last": 5}))).unwrap().last, Some(5));
+        assert_eq!(said("doctor", json!({})), Ok("doctor --json".to_string()));
+        assert_eq!(words(tool("box_audit"), &given(json!({"name": "a", "last": 5}))).unwrap().last, Some(5));
         for (name, with, why) in [
-            ("box_make", json!({}), "box_make needs `name`"),
-            ("box_make", json!({"name": "--image"}), "`--image` can't be the name of a box"),
-            ("box_make", json!({"name": "a", "color": "red"}), "box_make takes no `color`"),
-            ("box_make", json!({"name": 7}), "`name` is a text"),
-            ("box_run", json!({"name": "a", "command": []}), "has none"),
-            ("box_run", json!({"name": "a", "command": "ls"}), "`command` is a list of texts"),
-            ("box_run", json!({"name": "a", "command": ["ls"], "env": {"A": 1}}), "A has none"),
-            ("box_run", json!({"name": "a", "command": ["ls"], "network": "yes"}), "`network` is true or false"),
-            ("box_back", json!({"name": "a", "mark": -1}), "`mark` is a whole number"),
-            ("box_drop", json!({"names": ["a", "--json"]}), "`names` are the names of boxes"),
+            ("box_create", json!({}), "box_create needs `name`"),
+            ("box_create", json!({"name": "--image"}), "`--image` can't be the name of a box"),
+            ("box_create", json!({"name": "a", "color": "red"}), "box_create takes no `color`"),
+            ("box_create", json!({"name": 7}), "`name` is a text"),
+            ("box_exec", json!({"name": "a", "command": []}), "has none"),
+            ("box_exec", json!({"name": "a", "command": "ls"}), "`command` is a list of texts"),
+            ("box_exec", json!({"name": "a", "command": ["ls"], "env": {"A": 1}}), "A has none"),
+            ("box_exec", json!({"name": "a", "command": ["ls"], "network": "yes"}), "`network` is true or false"),
+            ("box_restore", json!({"name": "a", "mark": -1}), "`mark` is a whole number"),
+            ("box_rm", json!({"names": ["a", "--json"]}), "`names` are the names of boxes"),
         ] {
             let said = words(tool(name), &given(with)).map(|call| call.words).unwrap_err();
             assert!(said.contains(why), "{name}: {said}");
@@ -1133,7 +1125,7 @@ mod tests {
                 assert!(takes["properties"].get(need.as_str().unwrap()).is_some(), "{tool}");
             }
         }
-        let run = all.iter().find(|tool| tool["name"] == "box_run").unwrap();
+        let run = all.iter().find(|tool| tool["name"] == "box_exec").unwrap();
         assert_eq!(run["inputSchema"]["properties"]["command"]["items"]["type"], "string");
         assert_eq!(run["inputSchema"]["properties"]["env"]["additionalProperties"]["type"], "string");
         assert_eq!(run["inputSchema"]["required"], json!(["name", "command"]));

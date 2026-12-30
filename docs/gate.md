@@ -18,7 +18,7 @@ when you say yes.
 ## A list of hosts
 
 ```console
-$ cardboard in a1 --allow api.example.com --allow '*.npmjs.org' --allow example.org:8080 -- agent "Fix the bug"
+$ cardboard exec a1 --allow api.example.com --allow '*.npmjs.org' --allow example.org:8080 -- agent "Fix the bug"
 ```
 
 | Written as | Allows |
@@ -51,7 +51,7 @@ box or counts against its limits, and every connection is held against the same 
 - **An address on the list is reached at that address.** `--allow 10.0.0.7:5432` makes that address and port lead
   out, for every program. A port that is on the list for a host can't also be listened on at every address by a
   server in the box: let that server listen on `127.0.0.1`.
-- **What was refused is said.** When the command ends, `in` writes one line on standard error, such as
+- **What was refused is said.** When the command ends, `exec` writes one line on standard error, such as
   `a1 asked for hosts it may not reach: pypi.org:443`. A name that was
   asked for and is not on the list is among them. The file `asked` in the box's folder gets every host a command
   asked for, each once for a command.
@@ -70,7 +70,7 @@ box or counts against its limits, and every connection is held against the same 
 ### Every host by its name
 
 ```console
-$ cardboard in a1 --as-root --allow '*' -- sh -c 'apt-get update && apt-get install -y ripgrep'
+$ cardboard exec a1 --as-root --allow '*' -- sh -c 'apt-get update && apt-get install -y ripgrep'
 ```
 
 `--allow '*'` opens the web, where `--network` opens all that this machine reaches:
@@ -94,7 +94,7 @@ A list of hosts says where a box may connect. It does not say what the box may d
 `api.github.com` to read an issue may also create a public gist with your source in it, on the same host.
 
 ```console
-$ cardboard in a1 --request 'GET api.github.com/repos/me/app/*' \
+$ cardboard exec a1 --request 'GET api.github.com/repos/me/app/*' \
                    --request 'POST api.github.com/repos/me/app/pulls' -- agent "Open a pull request for the fix"
 a1: 2 requests were not passed on, being on no --request: POST api.github.com/gists, DELETE api.github.com/repos/me/app
 ```
@@ -137,8 +137,8 @@ A token handed in with `--env` is in the box. Everything the box runs can read i
 installs, and what a page it reads talks it into running. Any of them can send it to any host the box may reach.
 
 ```console
-$ export GH_TOKEN=...                                # in this shell, as it is anyway
-$ cardboard in a1 --secret GH_TOKEN@api.github.com,github.com -- agent "Open a pull request for the fix"
+$ export GH_TOKEN=...  # in this shell, as it is anyway
+$ cardboard exec a1 --secret GH_TOKEN@api.github.com,github.com -- agent "Open a pull request for the fix"
 a1: GH_TOKEN was put into 14 requests to api.github.com
 a1: GH_TOKEN was put into 3 requests to github.com
 ```
@@ -184,21 +184,21 @@ the memory of anything that runs there.
 
 ## Asking from inside
 
-An agent finds out what it needs while it works. A box that was entered with `--ask` lets a command ask for a
+An agent finds out what it needs while it works. A box with `--ask` lets a command ask for a
 host it was not given, for one kind of request to a host, for a higher limit than it was given, or for the use
 of a value that you offered it. The command waits, you answer out here, and on a yes it goes on.
 
 ```console
-$ cardboard in a1 --ask --allow api.example.com -- agent "Fix the build"
-a1: a command asks for a way to registry.npmjs.org (in the box's own words: npm ci needs the registry). `cardboard answer a1 1 yes` gives it that for as long as that command runs, `always` in place of `yes` for every command of the box from now on, and `no` refuses
+$ cardboard exec a1 --ask --allow api.example.com -- agent "Fix the build"
+a1: a command asks for a way to registry.npmjs.org (in the box's own words: npm ci needs the registry). `cardboard approve a1 1` gives it that for as long as that command runs, with `--always` for every command from now on, and `cardboard deny a1 1` refuses
 ```
 
 In another terminal, or from the program that started the box:
 
 ```console
-$ cardboard asked a1
+$ cardboard requests a1
 1  a way to registry.npmjs.org  (in the box's own words: npm ci needs the registry)
-$ cardboard answer a1 1 yes
+$ cardboard approve a1 1
 a1 has a way to registry.npmjs.org for as long as its command runs
 ```
 
@@ -209,7 +209,7 @@ $ cardboard ask host registry.npmjs.org --why "npm ci needs the registry"
 given: registry.npmjs.org can be reached from this box for as long as its command runs
 ```
 
-- **Only in a box that was entered with `--ask`.** In any other, a command that asks is told that nobody is
+- **Only in a box with `--ask`.** In any other, a command that asks is told that nobody is
   there. With `--ask` the box has a list of hosts from the start, an empty one if you name none, and its programs
   are told of the proxy. `--ask` does not go together with `--network`, where there is no list to add to.
 - **A refusal says how to ask.** The 403 that a program gets for a host that is not on the list names the command
@@ -219,14 +219,14 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   a compiler's own fetching, tries a host and is refused. In a box that takes askings, you are shown that host
   as an asking with a number, as if the program had asked: `4  a way to registry.npmjs.org  (tried, and not asked
   for)`. The program has its refusal and nobody waits. A yes opens the host from then on, for the program's next
-  try or for the command the agent runs again; `always` opens it for every command of the box; a no leaves it
+  try or for the command the agent runs again; `--always` opens it for every command of the box; a no leaves it
   closed, also to a program that then asks. It lies there for as long as the command runs, and is taken back
   when the host gets onto the list another way, or comes under rules by a request that was asked for. This
   holds for a program that asks the proxy and for one that asks for a name's address and is told there is none:
   an address that is tried by its number, with no name, is seen by nobody, since the box has no route to it.
   Each host once, twenty of them while one command runs, and never this machine, a host whose requests are
   under rules, one that a program asked for and was refused twice, or one that was refused when it was tried.
-  It lies beside whatever a program asks for meanwhile, so `cardboard asked NAME --wait` comes back at once for
+  It lies beside whatever a program asks for meanwhile, so `cardboard requests BOX --wait` comes back at once for
   as long as one is there: a program that answers for you answers it, with a no if with nothing else.
 - **One host is asked for at a time:** a name or an address, on ports 80 and 443, or `HOST:PORT` for one other
   port. Not a pattern such as `*.example.com`, and not every port.
@@ -257,7 +257,7 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   most. **No answer is a no:** when the time runs out, or the program that asked goes away, the asking is taken
   back, and an answer that comes later is told so.
 - **The use of a value is asked for by its name, and only of the values you offered.**
-  `cardboard in a1 --ask --offer GH_TOKEN@api.github.com` offers one: the box holds a stand-in for it from the
+  `cardboard exec a1 --ask --offer GH_TOKEN@api.github.com` offers one: the box holds a stand-in for it from the
   start, as with `--secret`, and neither the value is put in nor its host reached until a command has run
   `cardboard ask value GH_TOKEN` and you said yes. You are shown the host you named yourself:
   `3  the use of GH_TOKEN on the way to api.github.com`. A box names no host for a value, so a yes can't send a
@@ -266,36 +266,36 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
 - **How it ends, for the program that asked:** 0 when it was given or the box had it already, 1 when it was
   refused, 2 when no answer came or nobody is there to ask, 4 when the words were not understood.
 - **A yes lasts as long as the command that the box runs:** the one that was started with `--ask`, and the
-  commands that join it. The next `cardboard in` starts with what it is given itself. A yes adds one host to the
+  commands that join it. The next `cardboard exec` starts with what it is given itself. A yes adds one host to the
   list. Nothing is taken off the box, and no command is run outside it.
-- **`always` in place of `yes` holds for the box.** `cardboard answer a1 1 always` gives the command what it asked
-  for, as a yes does, and adds it to what the box is entered with by every command from then on: `--allow HOST`
-  for a host, `--request` for a request, and the limit for more of something, in place of the one the box was
-  entered with before. `cardboard with a1` says what that has come to, and sets it anew. So a box learns what its
+- **With `--always` a yes holds for the box.** `cardboard approve a1 1 --always` gives the command what it asked
+  for, and adds it to the options that every command in the box runs with from then on: `--allow HOST`
+  for a host, `--request` for a request, and the limit for more of something, in place of the one the box
+  had before. `cardboard config a1` shows what that has come to, and sets it anew. So a box learns what its
   work needs as the work goes, and the second run asks for nothing the first was given for good. A fork made
-  after that is entered with it too. The use of a value is given to one command and never to a box: it is put in
-  by whoever holds it in their surroundings then, and `always` is refused for it before anything is answered.
+  after that has it too. The use of a value is given to one command and never to a box: it is put in
+  by whoever holds it in their surroundings then, and `--always` is refused for it before anything is answered.
   What is kept is written down by the program that runs the box's command, which alone holds the box then, and
-  `cardboard answer` waits five seconds to say how that went. It is held against what a command takes first: a
-  box is never left with options it can't be entered with.
+  `cardboard approve` waits five seconds to say how that went. It is held against what a command takes first: a
+  box is never left with options that no command could run with.
 - **An asking is answered while its command runs.** One that a command left which is over is nobody's, and
-  `cardboard answer` says so.
-- **An answer can be given beforehand,** with `--answer`, so that nobody has to be there:
+  `cardboard approve` says so.
+- **An answer can be given beforehand,** with `--policy`, so that nobody has to be there:
 
   ```console
-  $ cardboard in a1 --ask --answer 'yes host *.npmjs.org' --answer 'yes memory 8192' --answer 'no host' -- agent "Fix the build"
+  $ cardboard exec a1 --ask --policy 'yes host *.npmjs.org' --policy 'yes memory 8192' --policy 'no host' -- agent "Fix the build"
   ```
 
   A host under `npmjs.org` is open as soon as a program asks for it or tries it, memory is raised up to
   8,192 MB when it is asked for, and every other host is refused at once: no notice, nothing to answer, and a
   program that asks is told that you said so beforehand.
 
-  - **What is written after `--answer`:** `yes host HOST` or `no host HOST`, with a host as `--allow` takes one,
+  - **What is written after `--policy`:** `yes host HOST` or `no host HOST`, with a host as `--allow` takes one,
     or `*` for every host; `yes memory MB`, and so for `processes`, `disk` and `cpus`, for up to so much; `yes
     request METHODS HOST/PATH`, as `--request` takes one, for that request and for any that is part of it; `no
     host`, `no memory`, `no request`, `no value` for all of a kind; and `no` for everything.
   - **The first that names what is asked for holds,** in the order they were given, and those given with a
-    command come before those the box is entered with. So a `no` at the end makes a box that never waits for
+    command come before those the box keeps. So a `no` at the end makes a box that never waits for
     anybody. What none of them names is asked of you, as without them.
   - **A yes to a host is for the ports it names,** as on a list of hosts: 80 and 443 where it names none, one
     port with `HOST:PORT`, every port with `HOST:*`. **A no to a host is for the host:** every port of it,
@@ -313,7 +313,7 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
     and one that tries is left with its refusal.
   - **It is not `--allow`.** A host that is given this way is not on the box's list until it is asked for or
     tried, and each time that happens is in the record, with `beforehand` for who decided.
-  - **A box keeps its answers** as it keeps what else it is entered with: `cardboard make` and `cardboard with`
+  - **A box keeps its answers** as it keeps its other options: `cardboard create` and `cardboard config`
     take them, read them then, and want `--ask` with them.
 - **What is fixed is not asked about.** A host whose requests are under rules is not opened as a whole, and is
   refused at once: more of it is asked for as a request. So is a host that was refused twice while this command
@@ -326,9 +326,9 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   never taken for another's, also not after the next command has begun.
 - **One at a time, of what programs ask.** A second program that asks waits until the first has its answer. The
   hosts that were tried lie beside that, each by itself.
-- **A program answers as a person does.** `cardboard asked NAME --json` prints each asking as one JSON object
+- **A program answers as a person does.** `cardboard requests BOX --json` prints each asking as one JSON object
   with `n`, `at`, `command`, `for`, `why`, and `host`, or `request`, or `amount` and `has`, or `value` and
-  `hosts`, and `tried` where a host was tried and not asked for, and `cardboard answer NAME N yes|always|no` answers it. With `--wait SECONDS` the same command comes back
+  `hosts`, and `tried` where a host was tried and not asked for, and `cardboard approve BOX N [--always]` or `cardboard deny BOX N` answers it. With `--wait SECONDS` the same command comes back
   as soon as something is asked, or after that long, or when the box's command is over. With `--follow` it goes on, with
   each asking once and as it comes, until the box's command is over, so a program that started a box is told of an asking
   without looking again and again.

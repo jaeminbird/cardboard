@@ -1,10 +1,10 @@
-//! What a command in a box is given: `cardboard in`, `cardboard with`, and the options that both read.
+//! What a command in a box is given: `cardboard exec`, `cardboard config`, and the options that both read.
 
 use super::*;
 
-/// The options of `cardboard in` that take a value, and those that take none.
+/// The options of `cardboard exec` that take a value, and those that take none.
 pub const WITH_A_VALUE: [&str; 12] = [
-    "--seconds",
+    "--timeout",
     "--secret",
     "--offer",
     "--request",
@@ -15,7 +15,7 @@ pub const WITH_A_VALUE: [&str; 12] = [
     "--memory",
     "--processes",
     "--env",
-    "--answer",
+    "--policy",
 ];
 pub const WITHOUT: [&str; 3] = ["--as-root", "--ask", "--network"];
 
@@ -43,16 +43,16 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
     while let Some(w) = before.next() {
         let whole =
             |v: &String| v.parse::<u64>().ok().filter(|n| *n > 0).ok_or(format!("{w} {v}: give a whole number above 0"));
-        if w.starts_with("--") && w != "--env" && w != "--seconds" {
+        if w.starts_with("--") && w != "--env" && w != "--timeout" {
             let its = WITH_A_VALUE.contains(&w.as_str()).then(|| words.get(words.len() - before.len())).flatten();
             room.asks.push(its.map_or(w.clone(), |its| format!("{w} {its}")));
         }
         match w.as_str() {
             "--secret" => read.secrets.push(value(&mut before, w)?.clone()),
             "--offer" => read.offers.push(value(&mut before, w)?.clone()),
-            "--answer" => read.answers.push(value(&mut before, w)?.clone()),
+            "--policy" => read.answers.push(value(&mut before, w)?.clone()),
             "--request" => read.requests.push(value(&mut before, w)?.clone()),
-            "--seconds" => room.seconds = Some(whole(value(&mut before, w)?)?),
+            "--timeout" => room.seconds = Some(whole(value(&mut before, w)?)?),
             "--disk" => room.disk_mb = Some(whole(value(&mut before, w)?)?),
             "--cpus" => {
                 let v = value(&mut before, w)?;
@@ -86,9 +86,9 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
                     v.split_once('=').filter(|(k, _)| !k.is_empty()).ok_or(format!("--env {v}: write it as KEY=VALUE"))?;
                 room.env.push((key.to_string(), value.to_string()));
             }
-            _ if verb != "in" => return Err(does_not_know(w, verb)),
+            _ if !["exec", "open"].contains(&verb) => return Err(does_not_know(w, verb)),
             _ if !w.starts_with('-') && read.name.is_none() => read.name = Some(w.clone()),
-            _ if !w.starts_with('-') => return Err(put_dashes(verb, words, words.len() - before.len() - 1)),
+            _ if !w.starts_with('-') => return Err(put_dashes("exec", words, words.len() - before.len() - 1)),
             _ => return Err(does_not_know(w, verb)),
         }
     }
@@ -105,14 +105,11 @@ pub fn room(read: Entered) -> Result<boxes::Room, String> {
         room.allow = Some(Allow::read_or_every(&allow)?);
     }
     if !offers.is_empty() && !room.ask {
-        return Err(
-            "a value that is offered is given when a command in the box asks for it: enter the box with --ask as well"
-                .into(),
-        );
+        return Err("a value that is offered is given when a command in the box asks for it: give --ask as well".into());
     }
     room.answers = cardboard::asking::Answers::read(&answers)?;
     if !room.answers.is_empty() && !room.ask {
-        return Err("an answer is given to a command that asks, or tries a host: enter the box with --ask as well".into());
+        return Err("--policy answers a command that asks, or tries a host: give --ask as well".into());
     }
     let here = |variable: &str| std::env::var(variable).ok();
     room.secrets = Secrets::read(&secrets, here)?.and(Secrets::offered(&offers, here)?)?;
@@ -120,27 +117,41 @@ pub fn room(read: Entered) -> Result<boxes::Room, String> {
     Ok(room)
 }
 
-/// `cardboard in NAME`: one command in a box, waited for.
-pub fn inside(words: &[String]) -> Result<i32, String> {
+/// `cardboard exec BOX`: one command in a box, waited for.
+pub fn exec(words: &[String]) -> Result<i32, String> {
     let ended = enter(words, false, true)?;
     let raced = std::env::var_os(boxes::RACED).is_some() && ended.code == 0;
     if raced && sandbox::stopped() {
         eprintln!("the command was stopped");
-        return Ok(NOT_TAKEN);
+        return Ok(NOT_UNPACKED);
     }
-    Ok(if raced && ended.over { NOT_TAKEN } else { ended.code })
+    Ok(if raced && ended.over { NOT_UNPACKED } else { ended.code })
 }
 
-/// Runs what the words name in the box they name, which is taken apart after it where it is `passing`.
+/// `cardboard open BOX`: a shell in the box, the better one of the two that it may have.
+pub fn open(words: &[String]) -> Result<i32, String> {
+    if words.iter().any(|word| word == "--") {
+        return Err("`cardboard open BOX` opens a shell. To run a command, write `cardboard exec BOX -- COMMAND`".into());
+    }
+    let mut entered = Entered::default();
+    self::entered(&mut entered, words, "open")?;
+    if entered.name.is_none() {
+        return Err(write_it_as("open"));
+    }
+    let shell = ["--", "sh", "-c", "command -v bash > /dev/null && exec bash; exec sh"].map(String::from);
+    exec(&[words, &shell].concat())
+}
+
+/// Runs what the words name in the box they name, which is removed after it where it is `passing`.
 pub fn enter(words: &[String], passing: bool, lets_go: bool) -> Result<boxes::Ended, String> {
     let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
     let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
     if dashes < words.len() && command.is_empty() {
-        return Err(format!("no command after `--`: {}", how("in")));
+        return Err(format!("no command after `--`: {}", how("exec")));
     }
     let mut given = Entered::default();
-    entered(&mut given, before, "in")?;
-    let name = given.name.ok_or_else(|| format!("name the box: {}", how("in")))?;
+    entered(&mut given, before, "exec")?;
+    let name = given.name.ok_or_else(|| format!("name the box: {}", how("exec")))?;
     let room = boxes::Room { fits: Some(fits), passing, lets_go, ..with_its_own(&name, before)? };
     boxes::run(&name, &room, command)
 }
@@ -156,10 +167,10 @@ fn that_hold(given: Vec<String>) -> Vec<String> {
 /// What a command in a box is given: what the box is entered with, and these words on top of it.
 pub fn with_its_own(name: &str, words: &[String]) -> Result<boxes::Room, String> {
     let mut all = Entered::default();
-    entered(&mut all, &boxes::enters(name)?, "in")?;
+    entered(&mut all, &boxes::enters(name)?, "exec")?;
     let of_itself = std::mem::take(&mut all.room.asks);
     let of_the_box = all.answers.len();
-    entered(&mut all, words, "in")?;
+    entered(&mut all, words, "exec")?;
     all.answers.rotate_left(of_the_box);
     all.room.has = that_hold([&of_itself[..], &all.room.asks].concat());
     all.room.asks = that_hold(std::mem::take(&mut all.room.asks));
@@ -170,38 +181,38 @@ pub fn with_its_own(name: &str, words: &[String]) -> Result<boxes::Room, String>
 /// against this before it is kept.
 fn fits(enters: &[String]) -> Result<(), String> {
     let mut read = Entered::default();
-    entered(&mut read, enters, "in")?;
+    entered(&mut read, enters, "exec")?;
     boxes::way_out(&room(read)?).map(|_| ())
 }
 
-/// `cardboard with NAME [OPTIONS]`: says what a box is entered with, or sets it.
-pub fn with(words: &[String]) -> Result<i32, String> {
+/// `cardboard config BOX [OPTIONS]`: shows the options that every command in a box runs with, or sets them.
+pub fn config(words: &[String]) -> Result<i32, String> {
     let (name, options) = words
         .split_first()
         .filter(|(name, _)| !name.starts_with('-'))
-        .ok_or_else(|| format!("name the box: {}", how("with")))?;
+        .ok_or_else(|| format!("name the box: {}", how("config")))?;
     if options.is_empty() {
         match boxes::enters(name)?.as_slice() {
-            [] => say(&format!("{name} is entered with nothing but what each command is given")),
-            kept => say(&format!("{name} is entered with: {}", cardboard::record::as_typed(kept))),
+            [] => say(&format!("{name} has no options of its own: each command runs with what it is given")),
+            kept => say(&format!("{name} runs every command with: {}", cardboard::record::as_typed(kept))),
         }
         return Ok(0);
     }
-    boxes::enter_with(name, &kept(options, "with")?)?;
-    say(&format!("{name} is entered with: {}", cardboard::record::as_typed(&boxes::enters(name)?)));
+    boxes::configure(name, &kept(options, "config")?)?;
+    say(&format!("{name} runs every command with: {}", cardboard::record::as_typed(&boxes::enters(name)?)));
     Ok(0)
 }
 
-/// The options a box is to be entered with, held against what `cardboard in` takes before they are kept.
+/// The options a box is to be entered with, held against what `cardboard exec` takes before they are kept.
 pub fn kept(options: &[String], verb: &str) -> Result<Vec<String>, String> {
     let (kept, read) = understood(options, verb)?;
     if !cardboard::asking::Answers::read(&read.answers)?.is_empty() && !read.room.ask {
-        return Err("an answer is given to a command that asks, or tries a host: give --ask as well".into());
+        return Err("--policy answers a command that asks, or tries a host: give --ask as well".into());
     }
     Ok(kept)
 }
 
-/// Options as `cardboard in` takes them, with each folder by its whole path, and what they were read as.
+/// Options as `cardboard exec` takes them, with each folder by its whole path, and what they were read as.
 pub fn understood(options: &[String], verb: &str) -> Result<(Vec<String>, Entered), String> {
     let mut read = Entered::default();
     entered(&mut read, options, verb)?;

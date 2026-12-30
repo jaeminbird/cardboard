@@ -8,8 +8,8 @@ fn a_box_has_a_system_of_its_own_and_root_in_it() {
     let (linux, repo) = (dir.join("linux"), dir.join("repo"));
     let o = cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]);
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("image: small\n", ""));
-    let o = cardboard(&dir, &["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]);
-    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("made: a\n", ""));
+    let o = cardboard(&dir, &["create", "a", "--image", "small", "--dir", repo.to_str().unwrap()]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("created: a\n", ""));
 
     // The command is this user, sees the image's system and the folder, and writes to the folder's place alone.
     // SAFETY: reads a number and can't fail.
@@ -43,7 +43,7 @@ fn a_box_has_a_system_of_its_own_and_root_in_it() {
     assert!(!linux.join("usr/bin/tool").exists() && !repo.join("new").exists());
     let image = dir.join("data/cardboard/images/small/files");
     assert!(!image.join("usr/bin/tool").exists(), "the image was written to");
-    assert!(cardboard(&dir, &["make", "b", "--image", "small"]).status.success());
+    assert!(cardboard(&dir, &["create", "b", "--image", "small"]).status.success());
     assert_eq!(inside(&dir, "b", &[], &["/bin/probe", "there", "/usr/bin/tool"]).0, "false");
     assert_eq!(inside(&dir, "b", &[], &["/bin/probe", "there", "/work/said"]).0, "false");
     // The two files a box has its own of are in no layer.
@@ -68,36 +68,36 @@ fn a_box_has_a_system_of_its_own_and_root_in_it() {
         (Some("a"), Some("small"), repo.to_str())
     );
     assert!(boxes[1].get("of").is_none() && boxes[1].get("running").is_none() && boxes[1]["marks"] == 0, "{boxes:?}");
-    let has = lines(&["machine", "--json"]);
+    let has = lines(&["doctor", "--json"]);
     assert!(has.len() > 4 && has[..has.len() - 1].iter().all(|line| line["state"].is_string() && line["what"].is_string()));
     assert!(has[has.len() - 1]["boxes"] == true && has[has.len() - 1]["by_landlock"].is_boolean(), "{has:?}");
     for (words, why) in [
-        (vec!["image", "drop", "small"], "2 boxes stand on the image small: a, b; drop them first"),
+        (vec!["image", "rm", "small"], "2 boxes stand on the image small: a, b; drop them first"),
         (vec!["image", "add", "small", "--from", linux.to_str().unwrap()], "there is an image called small already"),
         (vec!["image", "add", "other", "--from", repo.to_str().unwrap()], "it holds neither `usr` nor `bin`"),
         (
             vec!["image", "add", "other", "--from", linux.join("etc/os").to_str().unwrap()],
             "does not look like a tar archive",
         ),
-        (vec!["make", "a"], "there is a box called a already"),
-        (vec!["make", "c", "--image", "no pe"], "no image called no pe is here, and it can't be fetched"),
-        (vec!["in", "nope", "--", "true"], "no box called nope"),
-        (vec!["in", "a", "true"], "put `--` before the command"),
-        (vec!["make", "../x"], "can't be the name of a box"),
+        (vec!["create", "a"], "there is a box called a already"),
+        (vec!["create", "c", "--image", "no pe"], "no image called no pe is here, and it can't be fetched"),
+        (vec!["exec", "nope", "--", "true"], "no box called nope"),
+        (vec!["exec", "a", "true"], "put `--` before the command"),
+        (vec!["create", "../x"], "can't be the name of a box"),
     ] {
         let o = cardboard(&dir, &words);
         assert!(o.status.code() == Some(4) && err(&o).contains(why), "{words:?}: {}", err(&o));
     }
     // A box without an image sees this machine's programs, and has no system for a root to be root over.
-    assert!(cardboard(&dir, &["make", "plain", "--of", repo.to_str().unwrap()]).status.success());
-    let o = cardboard(&dir, &["in", "plain", "--as-root", "--", "true"]);
+    assert!(cardboard(&dir, &["create", "plain", "--dir", repo.to_str().unwrap()]).status.success());
+    let o = cardboard(&dir, &["exec", "plain", "--as-root", "--", "true"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("has no system of its own"), "{}", err(&o));
     assert_eq!(inside(&dir, "plain", &[], &["cat", "/work/said"]).0, "from the folder");
 
     // Taken apart, they are gone, and what they stood on is as it was.
-    assert!(cardboard(&dir, &["drop", "a", "b", "plain"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a", "b", "plain"]).status.success());
     assert_eq!(out(&cardboard(&dir, &["list"])), "");
-    assert!(cardboard(&dir, &["image", "drop", "small"]).status.success());
+    assert!(cardboard(&dir, &["image", "rm", "small"]).status.success());
     assert!(!dir.join("data/cardboard/images/small").exists() && linux.join("bin/probe").exists());
     assert_eq!(fs::read_to_string(repo.join("said")).unwrap(), "from the folder\n");
 }
@@ -110,8 +110,8 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
 
     // Putting a box up on an image that is not here fetches it: the registry wants a pass first and hands one out,
     // names the image for several kinds of machine, and its parts are held against their checksums.
-    let o = cardboard(&dir, &["make", "a", "--image", &image]);
-    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("made: a\n", format!("fetching {image}\n").as_str()));
+    let o = cardboard(&dir, &["create", "a", "--image", &image]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("created: a\n", format!("fetching {image}\n").as_str()));
     let listed = out(&cardboard(&dir, &["image", "list"]));
     assert!(listed.starts_with("small:1  ") && listed.trim_end().ends_with(&format!("from {image}")), "{listed}");
     let listed: serde_json::Value = serde_json::from_str(&out(&cardboard(&dir, &["image", "list", "--json"]))).unwrap();
@@ -136,7 +136,7 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "x"]).0, "written");
     // Without a command, the one the image names is run, with the image's variables. A command by its name alone is
     // found where the image says programs are, and a variable given here stands over the image's.
-    let o = cardboard(&dir, &["in", "a"]);
+    let o = cardboard(&dir, &["exec", "a"]);
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("from the image\n", ""));
     assert_eq!(inside(&dir, "a", &[], &["probe", "env", "GREETING"]).0, "from the image");
     // But for the home folder: the image means its own user's, and the box's is the one a command can write to.
@@ -150,18 +150,18 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     assert_eq!(inside(&dir, "a", &[], &["probe", "read", "/srv/app/made-here"]).0, "x");
     let repo = dir.join("repo");
     assert!(
-        cardboard(&dir, &["make", "on-a-folder", "--image", "small:1", "--of", repo.to_str().unwrap()]).status.success()
+        cardboard(&dir, &["create", "on-a-folder", "--image", "small:1", "--dir", repo.to_str().unwrap()]).status.success()
     );
     assert_eq!(inside(&dir, "on-a-folder", &[], &["probe", "where"]).0, "/work");
-    assert!(cardboard(&dir, &["drop", "on-a-folder"]).status.success());
+    assert!(cardboard(&dir, &["rm", "on-a-folder"]).status.success());
     // Where the image says its programs are, a command still finds the one it asks this side with, by its name.
     let (told, code) = inside(&dir, "a", &[], &["cardboard", "ask", "host", "pypi.org"]);
     assert!(code == Some(2) && told.contains("nobody is there to ask"), "{told}");
-    let o = cardboard(&dir, &["in", "a", "probe", "id"]);
+    let o = cardboard(&dir, &["exec", "a", "probe", "id"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("put `--` before the command"), "{}", err(&o));
     // A second box on it fetches nothing, and it can be fetched under another name.
-    let o = cardboard(&dir, &["make", "b", "--image", "small:1"]);
-    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("made: b\n", ""));
+    let o = cardboard(&dir, &["create", "b", "--image", "small:1"]);
+    assert_eq!((out(&o).as_str(), err(&o).as_str()), ("created: b\n", ""));
     let o = cardboard(&dir, &["image", "pull", &image, "--as", "again"]);
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("image: again\n", ""));
     assert_eq!(kept().len(), 2, "an image under another name is made of the parts that are here");
@@ -169,19 +169,19 @@ fn an_image_is_fetched_by_its_name_and_laid_part_over_part() {
     // An image the registry does not have, and a name that is no image's.
     let o = cardboard(&dir, &["image", "pull", &format!("{host}/test/small:2")]);
     assert!(o.status.code() == Some(4) && err(&o).contains("has no image test/small:2"), "{}", err(&o));
-    let o = cardboard(&dir, &["make", "c", "--image", "not an image"]);
+    let o = cardboard(&dir, &["create", "c", "--image", "not an image"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("is not the name of an image"), "{}", err(&o));
     // A part stays as long as an image is made of it, and goes with the last one that is.
-    assert!(cardboard(&dir, &["drop", "a", "b"]).status.success());
-    assert!(cardboard(&dir, &["image", "drop", "small:1"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a", "b"]).status.success());
+    assert!(cardboard(&dir, &["image", "rm", "small:1"]).status.success());
     assert_eq!(kept().len(), 2);
-    assert!(cardboard(&dir, &["image", "drop", "again"]).status.success());
+    assert!(cardboard(&dir, &["image", "rm", "again"]).status.success());
     assert!(kept().is_empty());
     // A registry that says to slow down is asked again, for the list and for each part.
     let o = cardboard(&dir, &["image", "pull", &format!("{host}/test/busy:1"), "--as", "busy"]);
     assert_eq!((out(&o).as_str(), err(&o).as_str()), ("image: busy\n", ""));
     assert_eq!(kept().len(), 2);
-    assert!(cardboard(&dir, &["image", "drop", "busy"]).status.success());
+    assert!(cardboard(&dir, &["image", "rm", "busy"]).status.success());
     assert!(kept().is_empty());
     // A part that is not what the registry said it is: nothing of the image is kept, the parts that were right
     // neither.
@@ -209,7 +209,7 @@ fn a_link_in_an_image_leads_no_mount_out_of_the_box() {
     fs::remove_dir_all(linux.join("etc")).unwrap();
     std::os::unix::fs::symlink(&outside, linux.join("etc")).unwrap();
     assert!(cardboard(&dir, &["image", "add", "linked", "--from", linux.to_str().unwrap()]).status.success());
-    assert!(cardboard(&dir, &["make", "a", "--image", "linked"]).status.success());
+    assert!(cardboard(&dir, &["create", "a", "--image", "linked"]).status.success());
     for who in [&[][..], &["--as-root"]] {
         for place in ["/work/x", "/tmp/x", "/home/user/x"] {
             assert_eq!(inside(&dir, "a", who, &["/bin/probe", "write", place, "by the box"]).0, "written", "{place}");
@@ -222,7 +222,7 @@ fn a_link_in_an_image_leads_no_mount_out_of_the_box() {
     std::os::unix::fs::symlink(&outside, top.join("tmp")).unwrap();
     assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "write", "/tmp/y", "again"]).0, "written");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "a link in the box's own top led a mount outside");
-    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a"]).status.success());
 }
 
 #[test]
@@ -263,7 +263,7 @@ fn an_image_that_wants_a_password_is_fetched_with_the_one_that_is_kept_for_its_r
     assert_eq!(with(None, &["image", "list", "--json"]).0, "");
     // The one it takes: shown where the registry hands out passes, and the image is fetched with the pass for it.
     fs::write(settings.join("config.json"), keeps(right)).unwrap();
-    assert_eq!(with(None, &["make", "a", "--image", &private]), (format!("made: a\nfetching {private}"), Some(0)));
+    assert_eq!(with(None, &["create", "a", "--image", &private]), (format!("created: a\nfetching {private}"), Some(0)));
     assert_eq!(inside(&dir, "a", &[], &["/bin/probe", "read", "/etc/new"]).0, "the second part's");
     // A registry that wants the name and password with every request is shown them with every request, and a
     // variable holds them as well as the file does.
@@ -287,7 +287,7 @@ fn an_image_that_wants_a_password_is_fetched_with_the_one_that_is_kept_for_its_r
         .output()
         .unwrap();
     assert_eq!(out(&kept), "");
-    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a"]).status.success());
 }
 
 #[test]
@@ -305,10 +305,10 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
     };
     let probe = |name: &str, words: &[&str]| inside(&dir, name, &["--as-root"], &[&["/bin/probe"][..], words].concat()).0;
     fine(&["image", "add", "small", "--from", linux.to_str().unwrap()]);
-    fine(&["make", "a", "--image", "small", "--of", repo.to_str().unwrap()]);
+    fine(&["create", "a", "--image", "small", "--dir", repo.to_str().unwrap()]);
     // Something installed and marked, something installed since, and the box's own work and home folder.
     probe("a", &["write", "/usr/bin/first", "one"]);
-    fine(&["mark", "a"]);
+    fine(&["tape", "a"]);
     probe("a", &["write", "/usr/bin/second", "two"]);
     probe("a", &["write", "/etc/os", "the box's own"]);
     probe("a", &["write", "/work/private", "of the box alone"]);
@@ -319,20 +319,20 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
 
     // A box on it has the system, and none of the work. Of the home folder, only where that was asked for.
     for (name, image, home) in [("b", "ready", "false"), ("c", "whole", "true")] {
-        fine(&["make", name, "--image", image]);
+        fine(&["create", name, "--image", image]);
         assert_eq!(probe(name, &["read", "/usr/bin/first"]), "one");
         assert_eq!(probe(name, &["read", "/usr/bin/second"]), "two");
         assert_eq!(probe(name, &["read", "/etc/os"]), "the box's own");
         assert_eq!(probe(name, &["there", "/work/private"]), "false");
         assert_eq!(probe(name, &["there", "/home/user/token"]), home);
         // It has changed nothing yet: what the first box did is the image's.
-        assert_eq!(fine(&["changed", name]), "nothing was changed");
+        assert_eq!(fine(&["status", name]), "nothing was changed");
     }
     assert!(fine(&["image", "list"]).contains("from the box a, over small"), "{}", fine(&["image", "list"]));
-    assert!(fine(&["log", "a"]).contains("made the image ready of what it held at mark 2"), "{}", fine(&["log", "a"]));
+    assert!(fine(&["audit", "a"]).contains("made the image ready of what it held at mark 2"), "{}", fine(&["audit", "a"]));
 
-    // The box is taken apart. What it wrote is deleted, but for what the images stand on.
-    fine(&["drop", "a"]);
+    // The box is removed. What it wrote is deleted, but for what the images stand on.
+    fine(&["rm", "a"]);
     let layers = dir.join("data/cardboard/layers");
     let holds = |text: &str| {
         let o = Command::new("grep").args(["-rl", "--", text]).arg(&layers).output().unwrap();
@@ -363,7 +363,7 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
     let told = fine(&["image", "save", "whole", "--to", to]);
     assert!(told.contains("saved: whole, to ") && told.contains("home folder is not in the archive"), "{told}");
     fine(&["image", "add", "moved", "--from", to]);
-    fine(&["make", "g", "--image", "moved"]);
+    fine(&["create", "g", "--image", "moved"]);
     assert_eq!(
         (probe("g", &["read", "/usr/bin/second"]), probe("g", &["read", "/etc/os"])),
         ("two".into(), "the box's own".into())
@@ -375,26 +375,26 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
     mode(0o755);
     let (text, code) = said(&["image", "save", "whole", "--to", "/no/such/folder/x.tar"]);
     assert!(code == Some(4) && text.contains("/no/such/folder/x.tar: "), "{text}");
-    fine(&["drop", "g"]);
-    fine(&["image", "drop", "moved"]);
+    fine(&["rm", "g"]);
+    fine(&["image", "rm", "moved"]);
 
     // A box marks and goes back over it, and an image is made of a box that stands on such an image.
     probe("b", &["write", "/usr/bin/second", "three"]);
     fine(&["image", "add", "again", "--from-box", "b"]);
-    fine(&["back", "b", "0"]);
+    fine(&["restore", "b", "0"]);
     assert_eq!(probe("b", &["read", "/usr/bin/second"]), "two");
-    fine(&["make", "d", "--image", "again"]);
+    fine(&["create", "d", "--image", "again"]);
     assert_eq!(
         (probe("d", &["read", "/usr/bin/first"]), probe("d", &["read", "/usr/bin/second"])),
         ("one".into(), "three".into())
     );
 
     // A login that a box deleted does not come back by an image that has no home folder in it.
-    fine(&["make", "e", "--image", "whole"]);
+    fine(&["create", "e", "--image", "whole"]);
     assert_eq!(probe("e", &["read", "/home/user/token"]), "a login");
     let made = fine(&["image", "add", "clean", "--from-box", "e"]);
     assert!(made.contains("is not in the image; --with-home puts it there"), "{made}");
-    fine(&["make", "f", "--image", "clean"]);
+    fine(&["create", "f", "--image", "clean"]);
     assert_eq!(
         (probe("f", &["there", "/home/user/token"]), probe("f", &["read", "/usr/bin/second"])),
         ("false".into(), "two".into())
@@ -406,9 +406,9 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
         r#"{"image": "whole", "steps": [{"what": "a look", "run": ["/bin/probe", "read", "/home/user/token"]}]}"#,
     )
     .unwrap();
-    let (text, code) = said(&["make", "g", "--agent", agent.to_str().unwrap()]);
+    let (text, code) = said(&["create", "g", "--agent", agent.to_str().unwrap()]);
     assert!(code == Some(4) && text.contains("has the home folder of a box in it") && !text.contains("a login"), "{text}");
-    // While a box is being put up on an image, none is removed; and a name is given to one image at a time.
+    // While a box is being created on an image, none is removed; and a name is given to one image at a time.
     let locked = |at: &str, words: &[&str]| {
         let mut c = Command::new("flock");
         c.args(["--shared", "--no-fork", at]).arg(&built().0).args(words);
@@ -416,33 +416,33 @@ fn an_image_is_made_of_a_box_and_stands_on_what_the_box_sealed() {
         (err(&o), o.status.code())
     };
     let images = dir.join("data/cardboard/images");
-    let (text, code) = locked(images.join(".lock").to_str().unwrap(), &["image", "drop", "clean"]);
-    assert!(code == Some(4) && text.contains("a box is being put up on an image or an image is written out"), "{text}");
+    let (text, code) = locked(images.join(".lock").to_str().unwrap(), &["image", "rm", "clean"]);
+    assert!(code == Some(4) && text.contains("a box is being created on an image or an image is written out"), "{text}");
     fs::create_dir(images.join("claimed")).unwrap();
     let (text, code) = locked(images.join("claimed").to_str().unwrap(), &["image", "add", "claimed", "--from-box", "e"]);
     assert!(code == Some(4) && text.contains("an image called claimed is being taken in at this moment"), "{text}");
     fine(&["image", "add", "claimed", "--from-box", "e"]);
-    fine(&["drop", "e", "f"]);
-    fine(&["image", "drop", "clean"]);
-    fine(&["image", "drop", "claimed"]);
+    fine(&["rm", "e", "f"]);
+    fine(&["image", "rm", "clean"]);
+    fine(&["image", "rm", "claimed"]);
 
     // An image that another stands on stays, as one that a box stands on does. The last one to go takes the layers.
     for (words, why) in [
-        (vec!["image", "drop", "small"], "2 images stand on the image small: ready, whole; drop them first"),
+        (vec!["image", "rm", "small"], "2 images stand on the image small: ready, whole; drop them first"),
         (vec!["image", "add", "ready", "--from-box", "b"], "there is an image called ready already"),
         (vec!["image", "add", "other", "--from-box", "nope"], "no box called nope"),
     ] {
         let (text, code) = said(&words);
         assert!(code == Some(4) && text.contains(why), "{words:?}: {text}");
     }
-    fine(&["make", "bare", "--of", repo.to_str().unwrap()]);
+    fine(&["create", "bare", "--dir", repo.to_str().unwrap()]);
     let (text, code) = said(&["image", "add", "other", "--from-box", "bare"]);
     assert!(code == Some(4) && text.contains("bare has no system of its own"), "{text}");
-    fine(&["drop", "b", "c", "d", "bare"]);
-    fine(&["image", "drop", "whole"]);
+    fine(&["rm", "b", "c", "d", "bare"]);
+    fine(&["image", "rm", "whole"]);
     assert_eq!((holds("a login"), holds("two")), (0, 1));
     for image in ["again", "ready", "small"] {
-        fine(&["image", "drop", image]);
+        fine(&["image", "rm", image]);
     }
     let left: Vec<_> = fs::read_dir(&layers).unwrap().flatten().map(|entry| entry.file_name()).collect();
     assert!(left.is_empty(), "{left:?}");
@@ -486,7 +486,7 @@ fn a_file_has_the_mode_its_image_gives_it_and_runs_as_nobody_else() {
         assert_eq!(has.map(|mode| format!("{mode:o}")), ["1777", "664", "755", "775", "600"], "{name}");
         assert!(files.join("usr/lib/dev/index.js").exists() && files.join("usr/lib/dev/deep/x").exists(), "{name}");
         assert_eq!(files.join("dev/device").exists(), name == "of-a-folder", "what lies in /dev of an archive stays there");
-        assert!(cardboard(&dir, &["image", "drop", name]).status.success());
+        assert!(cardboard(&dir, &["image", "rm", name]).status.success());
     }
 }
 
@@ -505,27 +505,27 @@ fn an_image_is_sent_to_a_registry_and_fetched_from_it_again() {
         (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
     };
     let small = format!("{host}/test/small:1");
-    assert_eq!(with(&["make", "a", "--image", &small]).1, Some(0));
+    assert_eq!(with(&["create", "a", "--image", &small]).1, Some(0));
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
     assert_eq!(with(&["image", "add", "tools", "--from-box", "a"]).1, Some(0));
     let to = format!("{host}/test/pushed:1");
     // Without a password that the registry takes, nothing is sent, and what is said names the way.
-    let (told, code) = with(&["image", "push", "tools", &to]);
+    let (told, code) = with(&["image", "ship", "tools", &to]);
     assert!(code == Some(4) && told.contains(&format!("`docker login {host}`")), "{told}");
     assert!(!dir.join("served/sent-list").exists());
     let keeps = format!(r#"{{"auths": {{"{host}": {{"auth": "dXNlcjp0aGUgcGFzc3dvcmQ="}}}}}}"#);
     fs::write(settings.join("config.json"), keeps).unwrap();
     for to in [to.clone(), format!("{host}/test/moved:1")] {
         let _ = fs::remove_dir_all(dir.join("served/sent"));
-        let (told, code) = with(&["image", "push", "tools", &to]);
+        let (told, code) = with(&["image", "ship", "tools", &to]);
         assert_eq!(code, Some(0), "{told}");
         let sent = sum(&dir.join("served/sent-list"));
-        assert_eq!(told, format!("pushed: {to}@{sent}"));
+        assert_eq!(told, format!("shipped: {to}@{sent}"));
         assert_eq!(fs::read_dir(dir.join("served/sent")).unwrap().count(), 3, "a part, a configuration and the list");
         // The same again is known there by its checksums, and comes to the same.
-        assert_eq!(with(&["image", "push", "tools", &to]).0, format!("pushed: {to}@{sent}"));
+        assert_eq!(with(&["image", "ship", "tools", &to]).0, format!("shipped: {to}@{sent}"));
         assert_eq!(with(&["image", "pull", &to, "--as", "back"]).1, Some(0));
-        assert_eq!(with(&["make", "b", "--image", "back"]).1, Some(0));
+        assert_eq!(with(&["create", "b", "--image", "back"]).1, Some(0));
         let read = |file: &str| inside(&dir, "b", &[], &["/bin/probe", "read", file]).0;
         assert_eq!((read("/usr/bin/tool").as_str(), read("/etc/new").as_str()), ("installed", "the second part's"));
         assert_ne!(
@@ -534,7 +534,7 @@ fn an_image_is_sent_to_a_registry_and_fetched_from_it_again() {
             "what a part deleted is not sent"
         );
         assert_eq!(inside(&dir, "b", &[], &["/bin/probe", "env", "GREETING"]).0, "from the image");
-        assert!(with(&["drop", "b"]).1 == Some(0) && with(&["image", "drop", "back"]).1 == Some(0));
+        assert!(with(&["rm", "b"]).1 == Some(0) && with(&["image", "rm", "back"]).1 == Some(0));
     }
     // The other place was shown no pass, and was not asked whether it has a part.
     let told = fs::read_to_string(dir.join("served/told-another")).unwrap();
@@ -551,7 +551,7 @@ fn an_image_is_sent_to_a_registry_and_fetched_from_it_again() {
     assert_eq!(passes(), before);
     // What a sending that was killed left behind goes with the next.
     fs::create_dir_all(dir.join("data/cardboard/.sending-999999999")).unwrap();
-    assert_eq!(with(&["image", "push", "tools", &to]).1, Some(0));
+    assert_eq!(with(&["image", "ship", "tools", &to]).1, Some(0));
     let left: Vec<_> = fs::read_dir(dir.join("data/cardboard")).unwrap().flatten().map(|e| e.file_name()).collect();
     assert!(!left.iter().any(|name| name.to_string_lossy().starts_with(".sending")), "{left:?}");
     for (to, why) in [
@@ -559,10 +559,10 @@ fn an_image_is_sent_to_a_registry_and_fetched_from_it_again() {
         ("me/tools:2".to_string(), "names no registry"),
         (format!("{host}/test/pushed@sha256:{}", "ab".repeat(32)), "is sent under a tag"),
     ] {
-        let (told, code) = with(&["image", "push", "tools", &to]);
+        let (told, code) = with(&["image", "ship", "tools", &to]);
         assert!(code == Some(4) && told.contains(why), "{to}: {told}");
     }
-    assert!(with(&["image", "push", "nope", &to]).0.contains("nope"));
+    assert!(with(&["image", "ship", "nope", &to]).0.contains("nope"));
 }
 
 /// Signs a text as `cosign sign --key` does, and gives the signature in base64.
@@ -665,7 +665,7 @@ fn an_image_is_taken_only_if_it_is_signed_by_the_key_that_was_named() {
         let o = pull(public);
         assert!(o.status.success(), "{how}: {}", err(&o));
         assert!(out(&cardboard(&dir, &["image", "list"])).contains(", signed by the key sha256:"), "{how}");
-        assert!(cardboard(&dir, &["image", "drop", "held"]).status.success());
+        assert!(cardboard(&dir, &["image", "rm", "held"]).status.success());
         assert!(handed().contains(&layer), "{how}");
         fs::remove_file(served.join("handed")).unwrap();
     };
@@ -697,22 +697,22 @@ fn an_image_is_taken_only_if_it_is_signed_by_the_key_that_was_named() {
     }
 
     // A box on it, and one on an image that was here before and was held against no key, or against another.
-    let make = |more: &[&str]| cardboard(&dir, &[&["make", "a", "--image", &image], more].concat());
+    let make = |more: &[&str]| cardboard(&dir, &[&["create", "a", "--image", &image], more].concat());
     let o = make(&["--signed-by", others]);
     assert!(o.status.code() == Some(4) && err(&o).contains("none by that key"), "{}", err(&o));
     let o = make(&["--signed-by", public]);
     assert!(o.status.success(), "{}", err(&o));
-    assert!(cardboard(&dir, &["drop", "a"]).status.success());
-    assert!(make(&["--signed-by", public]).status.success() && cardboard(&dir, &["drop", "a"]).status.success());
+    assert!(cardboard(&dir, &["rm", "a"]).status.success());
+    assert!(make(&["--signed-by", public]).status.success() && cardboard(&dir, &["rm", "a"]).status.success());
     let o = make(&["--signed-by", others]);
     assert!(o.status.code() == Some(4) && err(&o).contains("is here already and was not held against"), "{}", err(&o));
     // An image of the same last name from elsewhere is another image, with a key and without one.
     for more in [&["--signed-by", public][..], &[]] {
         let elsewhere = image.replace("/test/small:1", "/other/small:1");
-        let o = cardboard(&dir, &[&["make", "a", "--image", &elsewhere], more].concat());
+        let o = cardboard(&dir, &[&["create", "a", "--image", &elsewhere], more].concat());
         assert!(o.status.code() == Some(4) && err(&o).contains("the image small:1 that is here is from"), "{}", err(&o));
     }
-    let o = cardboard(&dir, &["make", "a", "--signed-by", public]);
+    let o = cardboard(&dir, &["create", "a", "--signed-by", public]);
     assert!(o.status.code() == Some(4) && err(&o).contains("named with --image"), "{}", err(&o));
     fs::write(dir.join("no-key"), "no key").unwrap();
     let no_key = dir.join("no-key");
@@ -733,7 +733,7 @@ fn what_an_image_opens_to_everybody_is_open_in_a_box_and_the_rest_of_its_system_
     fs::write(linux.join("usr/local/cargo/env"), "the image's").unwrap();
     fs::write(linux.join("usr/local/cargo/old"), "the image's").unwrap();
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
-    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    assert!(cardboard(&dir, &["create", "a", "--image", "small"]).status.success());
     let of =
         |name: &str, options: &[&str], words: &[&str]| inside(&dir, name, options, &[&["/bin/probe"], words].concat()).0;
     let user = |words: &[&str]| of("a", &[], words);
@@ -753,26 +753,26 @@ fn what_an_image_opens_to_everybody_is_open_in_a_box_and_the_rest_of_its_system_
     }
     assert_eq!(root(&["write", "/usr/local/cargo/by-root", "root's"]), "written");
     assert_eq!(user(&["write", "/usr/local/cargo/by-root", "the box's"]), "written");
-    assert!(cardboard(&dir, &["make", "b", "--image", "small"]).status.success());
+    assert!(cardboard(&dir, &["create", "b", "--image", "small"]).status.success());
     assert_eq!(of("b", &[], &["read", "/usr/local/cargo/env"]), "the image's");
     // It is the box's work: listed, marked, forked and gone back in like the rest of it.
-    let changed = out(&cardboard(&dir, &["changed", "a"]));
+    let changed = out(&cardboard(&dir, &["status", "a"]));
     for line in ["/usr/local/cargo/registry/new", "/usr/local/cargo/env", "/usr/local/cargo/old", "/srv/all/new"] {
         assert!(changed.contains(line), "{changed}");
     }
     assert_eq!(changed.lines().count(), 5, "{changed}");
-    assert!(cardboard(&dir, &["mark", "a"]).status.success());
+    assert!(cardboard(&dir, &["tape", "a"]).status.success());
     assert_eq!(user(&["there", "/usr/local/cargo/old"]), "false");
     assert_eq!(user(&["write", "/usr/local/cargo/env", "after the mark"]), "written");
     assert!(cardboard(&dir, &["fork", "a", "c"]).status.success());
     assert_eq!(of("c", &[], &["read", "/usr/local/cargo/env"]), "after the mark");
-    assert!(cardboard(&dir, &["back", "a", "1"]).status.success());
+    assert!(cardboard(&dir, &["restore", "a", "1"]).status.success());
     assert_eq!(user(&["read", "/usr/local/cargo/env"]), "the box's");
     // Without a command that writes, there is nothing to mark, for one that is not root as for one that is.
-    assert!(cardboard(&dir, &["mark", "a"]).status.success());
+    assert!(cardboard(&dir, &["tape", "a"]).status.success());
     for options in [&[][..], &["--as-root"]] {
         assert_eq!(of("a", options, &["there", "/srv/all"]), "true");
-        assert!(out(&cardboard(&dir, &["mark", "a"])).contains("nothing has changed"), "{options:?}");
+        assert!(out(&cardboard(&dir, &["tape", "a"])).contains("nothing has changed"), "{options:?}");
     }
     // One that lies on the way to where the box shows its work stays open when root came first.
     let first = dir.components().nth(1).unwrap().as_os_str().to_str().unwrap();
@@ -782,7 +782,7 @@ fn what_an_image_opens_to_everybody_is_open_in_a_box_and_the_rest_of_its_system_
     for (name, old) in [("root-first", false), ("of-an-older-build", true)] {
         let of_it = dir.join("repo");
         assert!(
-            cardboard(&dir, &["make", name, "--image", "way", "--of", of_it.to_str().unwrap(), "--same-path"])
+            cardboard(&dir, &["create", name, "--image", "way", "--dir", of_it.to_str().unwrap(), "--same-path"])
                 .status
                 .success()
         );
@@ -792,13 +792,13 @@ fn what_an_image_opens_to_everybody_is_open_in_a_box_and_the_rest_of_its_system_
         }
         assert_eq!(of(name, &["--as-root"], &["write", &format!("/{first}/by-root"), "x"]), "written");
         assert_eq!(fs::metadata(&top).unwrap().permissions().mode() & 0o7777, 0o1777, "{name}");
-        assert!(cardboard(&dir, &["mark", name]).status.success());
+        assert!(cardboard(&dir, &["tape", name]).status.success());
         assert_eq!(of(name, &[], &["write", &format!("/{first}/by-the-user"), "x"]), "written", "{name}");
     }
     // An image that is made of the box opens the same.
     let o = cardboard(&dir, &["image", "add", "more", "--from-box", "a"]);
     assert!(o.status.success() && err(&o).contains("what a wrote in /usr/local/cargo is part of more"), "{}", err(&o));
-    assert!(cardboard(&dir, &["make", "d", "--image", "more"]).status.success());
+    assert!(cardboard(&dir, &["create", "d", "--image", "more"]).status.success());
     assert_eq!(of("d", &[], &["write", "/usr/local/cargo/env", "again"]), "written");
     let top = dir.join("data/cardboard/boxes/d/system/top/usr/local/cargo");
     assert_eq!(fs::metadata(&top).unwrap().permissions().mode() & 0o7777, 0o777);
@@ -812,8 +812,8 @@ fn a_program_in_a_box_can_ask_for_its_limits_and_for_the_processors() {
     let dir = base("asks-for-limits");
     let linux = dir.join("linux");
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
-    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
-    assert!(cardboard(&dir, &["make", "here"]).status.success());
+    assert!(cardboard(&dir, &["create", "a", "--image", "small"]).status.success());
+    assert!(cardboard(&dir, &["create", "here"]).status.success());
     let (most, all) = ("/sys/fs/cgroup/memory.max", "/sys/devices/system/cpu/possible");
     let here = fs::read_to_string(all).unwrap();
     for options in [&["--memory", "64"][..], &["--memory", "64", "--allow", "example.com"]] {
@@ -840,20 +840,20 @@ fn several_images_are_dropped_at_once_and_one_that_another_stands_on_after_it() 
     for name in ["below", "other", "kept"] {
         assert!(cardboard(&dir, &["image", "add", name, "--from", linux.to_str().unwrap()]).status.success());
     }
-    assert!(cardboard(&dir, &["make", "a", "--image", "below"]).status.success());
+    assert!(cardboard(&dir, &["create", "a", "--image", "below"]).status.success());
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/etc/more", "x"]).0, "written");
     assert!(cardboard(&dir, &["image", "add", "above", "--from-box", "a"]).status.success());
-    assert!(cardboard(&dir, &["drop", "a"]).status.success());
-    let o = cardboard(&dir, &["image", "drop", "below", "above", "other"]);
-    let said = "dropped: the image above\ndropped: the image other\ndropped: the image below\n";
+    assert!(cardboard(&dir, &["rm", "a"]).status.success());
+    let o = cardboard(&dir, &["image", "rm", "below", "above", "other"]);
+    let said = "removed: the image above\nremoved: the image other\nremoved: the image below\n";
     assert_eq!((o.status.code(), out(&o).as_str()), (Some(0), said), "{}", err(&o));
     // An option that is not one stops it before anything is gone, and what keeps each of the rest is said.
-    let o = cardboard(&dir, &["image", "drop", "kept", "--force"]);
+    let o = cardboard(&dir, &["image", "rm", "kept", "--force"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("--force") && out(&o).is_empty(), "{}", err(&o));
     assert!(cardboard(&dir, &["image", "add", "held", "--from", linux.to_str().unwrap()]).status.success());
-    assert!(cardboard(&dir, &["make", "b", "--image", "held"]).status.success());
-    let o = cardboard(&dir, &["image", "drop", "none", "held", "kept", "kept"]);
-    assert!(o.status.code() == Some(4) && out(&o) == "dropped: the image kept\n", "{}{}", out(&o), err(&o));
+    assert!(cardboard(&dir, &["create", "b", "--image", "held"]).status.success());
+    let o = cardboard(&dir, &["image", "rm", "none", "held", "kept", "kept"]);
+    assert!(o.status.code() == Some(4) && out(&o) == "removed: the image kept\n", "{}{}", out(&o), err(&o));
     assert!(
         err(&o).contains("no image called none") && err(&o).contains("held") && err(&o).lines().count() == 2,
         "{}",
@@ -911,7 +911,7 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
         let mut is: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         is["settings"] = serde_json::from_str(said).unwrap();
         fs::write(&file, is.to_string()).unwrap();
-        assert!(cardboard(&dir, &["make", &format!("on-{image}"), "--image", image]).status.success());
+        assert!(cardboard(&dir, &["create", &format!("on-{image}"), "--image", image]).status.success());
     }
     let of =
         |name: &str, options: &[&str], words: &[&str]| inside(&dir, name, options, &[&["/bin/probe"], words].concat()).0;
@@ -920,7 +920,7 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
         assert_eq!(of("on-serves", options, &["where"]), "/opt/app-1");
         assert_eq!(of("on-serves", options, &["read", "/opt/app/main"]), "the image's");
     }
-    assert!(cardboard(&dir, &["make", "older", "--image", "serves"]).status.success());
+    assert!(cardboard(&dir, &["create", "older", "--image", "serves"]).status.success());
     fs::create_dir_all(dir.join("data/cardboard/boxes/older/system/top/opt/app")).unwrap();
     assert_eq!(of("older", &[], &["read", "/opt/app/main"]), "the image's");
     // What root deleted of it stays deleted, and is not the image's again once a folder is made there.
@@ -944,45 +944,45 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     }
     assert_eq!(of("on-serves", &["--as-root"], &["read", "/var/lib/db/new"]), "x");
     // An image's own command starts where the image says, from the top on, and one that is given in /work.
-    assert_eq!(out(&cardboard(&dir, &["in", "on-own"])).trim(), "/");
+    assert_eq!(out(&cardboard(&dir, &["exec", "on-own"])).trim(), "/");
     assert_eq!(of("on-own", &[], &["where"]), "/work");
     assert_eq!(of("on-nowhere", &[], &["where"]), "/work");
     let mut first = started(&dir, "on-own", &[], &["/bin/probe", "wait", "30"]);
     until("the first command to run", || dir.join("data/cardboard/boxes/on-own/cgroup").exists());
-    assert_eq!(out(&cardboard(&dir, &["in", "on-own"])).trim(), "/work", "the image's own command, beside another");
+    assert_eq!(out(&cardboard(&dir, &["exec", "on-own"])).trim(), "/work", "the image's own command, beside another");
     assert!(cardboard(&dir, &["stop", "on-own"]).status.success());
     first.wait().unwrap();
     // One that is meant for root, and ends badly when it is run by somebody else, is told of.
     for (words, told) in [
-        (&["in", "on-of-root"][..], true),
-        (&["in", "on-of-root", "--as-root"], false),
-        (&["in", "on-of-root", "--", "/bin/probe", "end", "9"], false),
-        (&["in", "on-of-somebody"], false),
+        (&["exec", "on-of-root"][..], true),
+        (&["exec", "on-of-root", "--as-root"], false),
+        (&["exec", "on-of-root", "--", "/bin/probe", "end", "9"], false),
+        (&["exec", "on-of-somebody"], false),
     ] {
         let o = cardboard(&dir, words);
         assert_eq!((o.status.code(), err(&o).contains("--as-root runs it so")), (Some(9), told), "{words:?}: {}", err(&o));
     }
     // It may write to the system it was made for, and the next command that is given may not.
-    assert_eq!(out(&cardboard(&dir, &["in", "on-writes"])).trim(), "written");
+    assert_eq!(out(&cardboard(&dir, &["exec", "on-writes"])).trim(), "written");
     assert_eq!(of("on-writes", &[], &["read", "/usr/bin/new"]), "its own");
     assert!(of("on-writes", &[], &["write", "/usr/bin/new", "x"]).starts_with("refused"));
     // An entry point that becomes another user where it finds itself root is not begun by root: it would do so for ever.
-    let o = cardboard(&dir, &["in", "on-turns", "--as-root"]);
+    let o = cardboard(&dir, &["exec", "on-turns", "--as-root"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("leave out --as-root"), "{:?} {}", o.status, err(&o));
     let mut first = started(&dir, "on-turns", &["--as-root"], &["/bin/probe", "wait", "30"]);
     until("the first command to run", || dir.join("data/cardboard/boxes/on-turns/cgroup").exists());
-    assert!(err(&cardboard(&dir, &["in", "on-turns"])).contains("cardboard stop on-turns"), "beside another of root's");
+    assert!(err(&cardboard(&dir, &["exec", "on-turns"])).contains("cardboard stop on-turns"), "beside another of root's");
     assert!(cardboard(&dir, &["stop", "on-turns"]).status.success());
     first.wait().unwrap();
     // One that becomes somebody once, and does not begin itself again, is begun by root like any.
-    let o = cardboard(&dir, &["in", "on-once", "--as-root"]);
+    let o = cardboard(&dir, &["exec", "on-once", "--as-root"]);
     assert!(o.status.code() == Some(127) && !err(&o).contains("leave out"), "{}", err(&o));
     // A folder for its data that the image does not hold is made for whoever comes first.
-    for options in [&["in", "on-holds"][..], &["in", "on-holds", "--as-root"]] {
+    for options in [&["exec", "on-holds"][..], &["exec", "on-holds", "--as-root"]] {
         assert_eq!(out(&cardboard(&dir, options)).trim(), "written", "{options:?}");
     }
-    assert!(!err(&cardboard(&dir, &["in", "on-shell"])).contains("--as-root"), "a login shell is a shell");
-    let o = cardboard(&dir, &["in", "on-turns"]);
+    assert!(!err(&cardboard(&dir, &["exec", "on-shell"])).contains("--as-root"), "a login shell is a shell");
+    let o = cardboard(&dir, &["exec", "on-turns"]);
     assert!(o.status.code() == Some(127) && !err(&o).contains("as-root"), "{}", err(&o));
     // Root listens on any port of the box, and so does a command in an image that names a port below 1024.
     for (name, options, port, may) in [

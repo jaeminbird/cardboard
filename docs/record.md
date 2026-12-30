@@ -1,11 +1,11 @@
 # The record
 
-Every box keeps one record of what it did: that it was put up, each command with how it ended, each mark with
+Every box keeps one record of what it did: that it was created, each command with how it ended, each mark with
 what it sealed, each fork and each going back. It is one list, in the order things happened.
 
 ```console
-$ cardboard log fix
-2026-12-28 11:20:00  put up on the image node:24, with /home/me/code/app at its own path
+$ cardboard audit fix
+2026-12-28 11:20:00  created on the image node:24, with /home/me/code/app at its own path
 2026-12-28 11:20:04  492ede41 began: npm ci  (as root, with a way to registry.npmjs.org)
 2026-12-28 11:20:19  492ede41 ended with 0 after 14.71 s; asked for and on its list: registry.npmjs.org:443
 2026-12-28 11:20:19  mark 1 "set up", over the start: 4012 files written, 0 deleted
@@ -17,8 +17,8 @@ $ cardboard log fix
 2026-12-28 11:31:07  mark 2, over mark 1: 3 files written, 1 deleted
 ```
 
-`cardboard log NAME --json` prints the lines as they are kept, each one JSON object, for a program to read. With
-`--follow` it goes on with each line as it is written, until the box is dropped or nobody reads it any more.
+`cardboard audit BOX --json` prints the lines as they are kept, each one JSON object, for a program to read. With
+`--follow` it goes on with each line as it is written, until the box is removed or nobody reads it any more.
 
 ## Where it is kept, and who can write it
 
@@ -28,9 +28,9 @@ $ cardboard log fix
 - **No command runs that could not be written down.** The line that says a command began is written before the
   command starts, and if it can't be, the command is not started. If a later line can't be written, how a command
   ended or what a mark sealed, that is said on standard error and what was done stays done.
-- **It goes with the box, unless you keep it.** `cardboard drop` deletes it with everything else of the box.
-  `cardboard drop NAME --records DIR` lays it into that folder first, as `NAME.jsonl`, over no file that is there, and
-  takes nothing apart when it can't. `cardboard log --file DIR/NAME.jsonl` reads it from then on.
+- **It goes with the box, unless you keep it.** `cardboard rm` deletes it with everything else of the box.
+  `cardboard rm BOX --records DIR` lays it into that folder first, as `NAME.jsonl`, over no file that is there, and
+  removes nothing when it can't. `cardboard audit --file DIR/NAME.jsonl` reads it from then on.
 - **A fork has a record of its own,** which begins with the box and the mark it was forked from.
 - **Nothing in a box can alter it. Whoever can write your files can,** and the next section says what shows it.
 
@@ -39,9 +39,9 @@ $ cardboard log fix
 Each line has in it the checksum of what came before, so that the last one stands for them all.
 
 ```console
-$ cardboard log fix --check
+$ cardboard audit fix --check
 9f2c5d0e7a41b8c36d1f0e95a7b24c8813f6ade0529b7c4417e08d3b6a5f1c72
-$ cardboard log fix --check 9f2c5d0e7a41b8c36d1f0e95a7b24c8813f6ade0529b7c4417e08d3b6a5f1c72      # later
+$ cardboard audit fix --check 9f2c5d0e7a41b8c36d1f0e95a7b24c8813f6ade0529b7c4417e08d3b6a5f1c72  # later
 fix: as it was up to line 41
 ```
 
@@ -65,15 +65,15 @@ will come.
 
 | `what` | When | What it holds |
 |---|---|---|
-| `made` | The box was put up | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), `frozen`, `boundary` (`landlock`), `enters` (what it is entered with), `caches`, the names of those it shows, and for a fork `from` with `box` and `mark` |
-| `with` | What the box is entered with was set, by `cardboard with` or by an answer of `always` | `enters`, the options as they were given, without the values of variables |
+| `made` | The box was created | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), `frozen`, `boundary` (`landlock`), `enters` (the options it keeps), `caches`, the names of those it shows, and for a fork `from` with `box` and `mark` |
+| `with` | The options that every command runs with were set, by `cardboard config` or by a yes with `--always` | `enters`, the options as they were given, without the values of variables |
 | `command` | A command is about to start | `id`, `called`, the name it was started under where it has one, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`, `ask` when the box took askings, and `offers`, the values that were offered and not given. Where the box ran with no cgroup, `watched` is there: its memory and its processes were looked at four times a second, and not held by the kernel. A command that joined a running one has `joined` in place of those, which are the running one's |
 | `ended` | That command has ended | `id`, `code`, `seconds`, `over`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |
 | `request` | A request to a host whose requests are read: one a value is for, or one under `--request` | `id` of the command, `method`, `host` (with its port where that is not 443), `path`, `values` (the names of those that were put in), and `refused` with the status it was answered with here when it was not sent on |
 | `answered` | The host began to answer such a request | `id`, `method`, `host` and `path` as in the request's line, and `status`, the number it answered with |
-| `asked` | A command asked from inside for a host, a request, a higher limit or the use of a value, and that was settled | `id` of the command the box was running, `n` (the asking's number, when somebody was asked), `for` (`host`, `request`, `memory`, `processes`, `disk`, `cpus` or `value`), `host`, or `request` as it is written, or `amount` and what the box `has`, or `value` and the `hosts` it was offered for, `why` (the box's own words), `answer` (`yes`, `no` or `none`), `by` (`answer`, `beforehand` for what `--answer` said, `rule` or `nobody`), `seconds` it waited, `tried` where a host was tried and not asked for, and `problem` when a yes could not be done |
-| `mark` | A mark was made, by `mark`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
-| `forgot` | Marks were given up | `up_to`, the mark that was kept with what came from it, and `marks`, how many were given up |
+| `asked` | A command asked from inside for a host, a request, a higher limit or the use of a value, and that was settled | `id` of the command the box was running, `n` (the asking's number, when somebody was asked), `for` (`host`, `request`, `memory`, `processes`, `disk`, `cpus` or `value`), `host`, or `request` as it is written, or `amount` and what the box `has`, or `value` and the `hosts` it was offered for, `why` (the box's own words), `answer` (`yes`, `no` or `none`), `by` (`answer`, `beforehand` for what `--policy` said, `rule` or `nobody`), `seconds` it waited, `tried` where a host was tried and not asked for, and `problem` when a yes could not be done |
+| `mark` | A mark was made, by `cardboard tape`, or before a fork or a going back | `n`, `over` (the mark it lies over), `label`, `layer`, `written`, `deleted`, and `paths` with the first 200 of each |
+| `forgot` | Marks were deleted, by `cardboard prune` | `up_to`, the mark that was kept with what came from it, and `marks`, how many were deleted |
 | `forked` | A second box was made over this one's layers | `to`, `mark` |
 | `cached` | What the box added to a cache was put into it, for others to read, by `cardboard cache add` | `cache`, its name, `layer` |
 | `raced` | A command was tried several ways in forks of this box, by `cardboard race`, and that is over | `ways`, `first`, the box that passed first, `passed`, how many did, and `stopped` where the race was stopped. One that was stopped before every way was forked has no line |

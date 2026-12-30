@@ -13,19 +13,19 @@ inside() {
     cd "$HOME"
     CARDBOARD_FROM=file:///dist CARDBOARD_VERSION=$1 sh /install.sh > installed || { cat installed; exit 1; }
     PATH=$HOME/.local/bin:$PATH
-    cardboard machine > machine || { cat machine; exit 1; }
-    cardboard make try --image mirror.gcr.io/library/alpine:3.25
-    test "$(cardboard in try -- sh -c 'echo "$(whoami) in $(hostname)"')" = "user in try"
-    cardboard in try --as-root --allow '*' -- apk add -q jq
-    test "$(cardboard in try -- jq -n 1+1)" = 2
+    cardboard doctor > machine || { cat machine; exit 1; }
+    cardboard create try --image mirror.gcr.io/library/alpine:3.25
+    test "$(cardboard exec try -- sh -c 'echo "$(whoami) in $(hostname)"')" = "user in try"
+    cardboard exec try --as-root --allow '*' -- apk add -q jq
+    test "$(cardboard exec try -- jq -n 1+1)" = 2
     mkdir app && echo one > app/file
-    cardboard make work --of app
-    cardboard in work -- sh -c 'echo two > file && echo more > new'
+    cardboard create work --dir app
+    cardboard exec work -- sh -c 'echo two > file && echo more > new'
     test "$(cat app/file)" = one
-    cardboard changed work
-    cardboard take work
+    cardboard status work
+    cardboard unpack work
     test "$(cat app/file app/new | tr '\n' ' ')" = "two more "
-    cardboard drop try work
+    cardboard rm try work
     test -z "$(cardboard list)"
 }
 

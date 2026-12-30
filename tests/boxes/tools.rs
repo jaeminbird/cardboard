@@ -72,12 +72,12 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     );
     let listed = old.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert!(tools.len() == 24 && tools.iter().any(|tool| tool["name"] == "box_run"), "{listed}");
+    assert!(tools.len() == 25 && tools.iter().any(|tool| tool["name"] == "box_exec"), "{listed}");
     assert!(
         listed["result"].get("resultType").is_none() && tools.iter().all(|tool| tool["inputSchema"]["type"] == "object")
     );
 
-    // The tools, each of which is a command: a box put up, commands run in it, a mark, and what it changed.
+    // The tools, each of which is a command: a box created, commands run in it, a mark, and what it changed.
     let mut next = 10;
     let mut call = |old: &mut Speaks, name: &str, with: Value| {
         next += 1;
@@ -88,83 +88,86 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
         answer
     };
     let text = |answer: &Value| answer["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string();
-    let made = call(&mut old, "box_make", json!({"name": "a", "image": "small", "folder": repo}));
-    assert_eq!((text(&made).as_str(), &made["result"]["isError"]), ("made: a", &json!(false)), "{made}");
-    let ran = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "write", "/work/new", "by a tool"]}));
+    let made = call(&mut old, "box_create", json!({"name": "a", "image": "small", "folder": repo}));
+    assert_eq!((text(&made).as_str(), &made["result"]["isError"]), ("created: a", &json!(false)), "{made}");
+    let ran = call(&mut old, "box_exec", json!({"name": "a", "command": ["/bin/probe", "write", "/work/new", "by a tool"]}));
     assert_eq!(
         ran["result"]["structuredContent"],
         json!({"code": 0, "out": "written\n", "err": "", "stopped_for_time": false})
     );
     assert_eq!((text(&ran).as_str(), &ran["result"]["isError"]), ("written\nexit code 0", &json!(false)));
     // How a command ended is what was asked for, whatever its exit code, and what it is given to read it reads.
-    let ended = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "end", "3"]}));
+    let ended = call(&mut old, "box_exec", json!({"name": "a", "command": ["/bin/probe", "end", "3"]}));
     assert_eq!(
         (ended["result"]["structuredContent"]["code"].as_i64(), &ended["result"]["isError"]),
         (Some(3), &json!(false))
     );
-    let passed = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "pass"], "input": "through\n"}));
+    let passed = call(&mut old, "box_exec", json!({"name": "a", "command": ["/bin/probe", "pass"], "input": "through\n"}));
     assert_eq!(passed["result"]["structuredContent"]["out"], "through\n");
-    assert_eq!(text(&call(&mut old, "box_mark", json!({"name": "a", "label": "by a tool"}))), "a@1");
-    assert_eq!(text(&call(&mut old, "box_changed", json!({"name": "a"}))), r#"{"how":"added","path":"/work/new"}"#);
+    assert_eq!(text(&call(&mut old, "box_tape", json!({"name": "a", "label": "by a tool"}))), "a@1");
+    assert_eq!(text(&call(&mut old, "box_status", json!({"name": "a"}))), r#"{"how":"added","path":"/work/new"}"#);
     assert!(text(&call(&mut old, "box_diff", json!({"name": "a"}))).contains("--- /dev/null\n+++ b/new\n"));
     let boxes: Value = serde_json::from_str(&text(&call(&mut old, "box_list", json!({})))).unwrap();
     assert_eq!((boxes["name"].as_str(), boxes["at"].as_u64()), (Some("a"), Some(1)));
-    let last: Value = serde_json::from_str(&text(&call(&mut old, "box_log", json!({"name": "a", "last": 1})))).unwrap();
+    let last: Value = serde_json::from_str(&text(&call(&mut old, "box_audit", json!({"name": "a", "last": 1})))).unwrap();
     assert_eq!((last["what"].as_str(), last["label"].as_str()), (Some("mark"), Some("by a tool")));
     // What is told of what to do next names tools, and a call that has nothing to show says what it came to.
     let race = json!({"name": "a", "ways": 2, "all": true, "command": ["/bin/probe", "pass"]});
     let raced = text(&call(&mut old, "box_race", race));
-    assert!(raced.contains("`box_changed a-") && raced.contains("`box_take a-") && !raced.contains("`cardboard"), "{raced}");
-    let record = text(&call(&mut old, "box_log", json!({"name": "a", "last": 1})));
+    assert!(
+        raced.contains("`box_status a-") && raced.contains("`box_unpack a-") && !raced.contains("`cardboard"),
+        "{raced}"
+    );
+    let record = text(&call(&mut old, "box_audit", json!({"name": "a", "last": 1})));
     assert!(record.contains("\"passed\":2"), "{record}");
     let start = json!({"name": "a", "command": ["/bin/probe", "wait", "60"]});
     assert_eq!(text(&call(&mut old, "box_start", start)), "started: a");
-    let said = call(&mut old, "box_said", json!({"name": "a"}));
+    let said = call(&mut old, "box_logs", json!({"name": "a"}));
     assert_eq!(
         (text(&said).as_str(), &said["result"]["content"][1]["text"]),
-        ("nothing so far", &json!("the command is still running, and has said nothing yet"))
+        ("nothing so far", &json!("the command is still running, and has printed nothing yet"))
     );
     let busy = call(&mut old, "box_start", json!({"name": "a", "command": ["/bin/probe", "wait", "60"]}));
     assert!(busy["result"]["isError"] == true && text(&busy).contains("`box_stop a`"), "{busy}");
     assert_eq!(text(&call(&mut old, "box_stop", json!({"name": "a"}))), "stopped: a\nit ended with exit code 143");
-    let said = call(&mut old, "box_said", json!({"name": "a"}));
+    let said = call(&mut old, "box_logs", json!({"name": "a"}));
     assert_eq!(said["result"]["content"][1]["text"], "the command has ended with exit code 143");
     let mut another = started(&dir, "a", &[], &["/bin/probe", "wait", "60"]);
     until("another command to run", || dir.join("data/cardboard/boxes/a/cgroup").exists());
-    let said = call(&mut old, "box_said", json!({"name": "a"}));
+    let said = call(&mut old, "box_logs", json!({"name": "a"}));
     assert_eq!(said["result"]["content"][1]["text"], "the command has ended with exit code 143", "not what runs now");
-    let left = text(&call(&mut old, "box_drop", json!({"names": ["a"]})));
-    assert!(left.contains("nothing was taken apart; `box_stop a` ends it"), "{left}");
+    let left = text(&call(&mut old, "box_rm", json!({"names": ["a"]})));
+    assert!(left.contains("nothing was removed; `box_stop a` ends it"), "{left}");
     assert_eq!(text(&call(&mut old, "box_stop", json!({"name": "a"}))), "stopped: a");
     another.wait().unwrap();
-    assert_eq!(text(&call(&mut old, "box_drop", json!({"names": ["a-1", "a-2"]}))), "taken apart: a-1, a-2");
+    assert_eq!(text(&call(&mut old, "box_rm", json!({"names": ["a-1", "a-2"]}))), "removed: a-1, a-2");
     // A command that takes longer than it may is stopped, and that is said.
     // One command in a box of its own, whose change lands in the folder, and nothing is left of the box.
     let folder = dir.join("repo");
-    let once = |command: &[&str]| json!({"folder": folder.to_str().unwrap(), "take": true, "command": command});
-    let ran = call(&mut old, "box_once", once(&["sh", "-c", "echo said; echo x > by-once"]));
+    let once = |command: &[&str]| json!({"folder": folder.to_str().unwrap(), "unpack": true, "command": command});
+    let ran = call(&mut old, "box_run", once(&["sh", "-c", "echo said; echo x > by-once"]));
     assert_eq!(
         (&ran["result"]["structuredContent"]["code"], &ran["result"]["structuredContent"]["out"]),
         (&json!(0), &json!("said\n")),
         "{ran}"
     );
     assert!(folder.join("by-once").exists());
-    let failed = call(&mut old, "box_once", once(&["sh", "-c", "rm by-once; exit 5"]));
+    let failed = call(&mut old, "box_run", once(&["sh", "-c", "rm by-once; exit 5"]));
     assert!(failed["result"]["structuredContent"]["code"] == 5 && folder.join("by-once").exists(), "{failed}");
     let mut slow = once(&["sleep", "30"]);
-    slow["seconds"] = json!(1);
-    let slow = call(&mut old, "box_once", slow);
+    slow["timeout"] = json!(1);
+    let slow = call(&mut old, "box_run", slow);
     assert_eq!(slow["result"]["structuredContent"]["stopped_for_time"], true, "{slow}");
-    let late = call(&mut old, "box_run", json!({"name": "a", "command": ["/bin/probe", "wait", "30"], "seconds": 1}));
+    let late = call(&mut old, "box_exec", json!({"name": "a", "command": ["/bin/probe", "wait", "30"], "timeout": 1}));
     assert_eq!(late["result"]["structuredContent"]["stopped_for_time"], true, "{late}");
     assert!(text(&late).ends_with("stopped after 1 s, with exit code 143"), "{late}");
 
     // A tool that could not do what it was asked says so as its result. A tool that is not there, a call that is not
     // one, and a line that is no message are errors of the protocol.
-    let failed = call(&mut old, "box_mark", json!({"name": "nope"}));
+    let failed = call(&mut old, "box_tape", json!({"name": "nope"}));
     assert!(failed["result"]["isError"] == true && text(&failed).contains("no box called nope"), "{failed}");
-    let wrong = call(&mut old, "box_make", json!({"image": "small"}));
-    assert!(wrong["result"]["isError"] == true && text(&wrong) == "box_make needs `name`", "{wrong}");
+    let wrong = call(&mut old, "box_create", json!({"image": "small"}));
+    assert!(wrong["result"]["isError"] == true && text(&wrong) == "box_create needs `name`", "{wrong}");
     let unknown = call(&mut old, "nothing", json!({}));
     assert_eq!(
         (unknown["error"]["code"].as_i64(), unknown["error"]["message"].as_str()),
@@ -180,7 +183,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     // A call that is taken back is stopped, and gets no answer: the next answer is the next call's.
     let running = dir.join("data/cardboard/boxes/a/cgroup");
     old.says(json!({"jsonrpc": "2.0", "id": 50, "method": "tools/call", "params":
-        {"name": "box_run", "arguments": {"name": "a", "command": ["/bin/probe", "wait", "30"]}}}));
+        {"name": "box_exec", "arguments": {"name": "a", "command": ["/bin/probe", "wait", "30"]}}}));
     until("the command to run", || running.exists());
     old.says(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 50, "reason": "no longer wanted"}}));
     until("the box to be idle", || !running.exists());
@@ -203,10 +206,10 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "cardboard");
     let listed = new.asks(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}));
     let result = &listed["result"];
-    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(24)));
+    assert_eq!((result["resultType"].as_str(), result["tools"].as_array().map(Vec::len)), (Some("complete"), Some(25)));
     assert!(result["ttlMs"].is_u64() && result["cacheScope"] == "public", "{listed}");
     let dropped = new.asks(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params":
-        {"name": "box_drop", "arguments": {"names": ["a"]}, "_meta": meta}}));
+        {"name": "box_rm", "arguments": {"names": ["a"]}, "_meta": meta}}));
     assert_eq!(
         (dropped["result"]["resultType"].as_str(), &dropped["result"]["isError"]),
         (Some("complete"), &json!(false)),
@@ -235,7 +238,7 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
 fn calls_that_are_made_at_once_each_come_back_with_their_own_end() {
     use serde_json::{Value, json};
     let dir = base("mcp-at-once");
-    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    assert!(cardboard(&dir, &["create", "a"]).status.success());
     let mut client = Speaks::to_a_server(&dir);
     client.asks(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params":
         {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "a test", "version": "0"}}}));
@@ -243,10 +246,10 @@ fn calls_that_are_made_at_once_each_come_back_with_their_own_end() {
     let run = |id: u64, more: Value, line: String| {
         let mut given = json!({"name": "a", "command": ["sh", "-c", line], "memory_mb": 700, "allow": ["example.com"]});
         given.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "box_run", "arguments": given}})
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "box_exec", "arguments": given}})
     };
     // One that runs too long, one that is taken back, and six that are left alone, all with the same options.
-    client.says(run(1, json!({"seconds": 1}), "(setsid sleep 3 &); sleep 30".into()));
+    client.says(run(1, json!({"timeout": 1}), "(setsid sleep 3 &); sleep 30".into()));
     client.says(run(2, json!({}), "sleep 30".into()));
     for id in 3..9 {
         client.says(run(id, json!({}), format!("sleep 2.{id}; echo {id}; exit {id}")));

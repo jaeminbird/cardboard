@@ -33,7 +33,7 @@ pub struct Room {
     /// What an answer that is to hold for the box is held against before it is kept: whether a command can be
     /// entered with the options the box would then have.
     pub fits: Option<Fits>,
-    /// The box is taken apart as soon as the command is over, and nothing is taken out of it.
+    /// The box is removed as soon as the command is over, and nothing is taken out of it.
     pub passing: bool,
     /// Whoever waits for the command is let go when it ends, though others that joined it still run.
     pub lets_go: bool,
@@ -182,7 +182,7 @@ pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> R
     let noted = fs::read_to_string(found.dir.join("cgroup")).map(|cgroup| PathBuf::from(cgroup.trim()));
     let Some(cgroup) = noted.ok().filter(|cgroup| cgroup.exists()) else {
         return Err(format!(
-            "{name} is not running a command, and a port of a box is there while one runs; start one with `cardboard in \
+            "{name} is not running a command, and a port of a box is there while one runs; start one with `cardboard exec \
              {name}` first"
         ));
     };
@@ -239,18 +239,18 @@ pub(super) fn ends_what_was_left(dir: &Path) {
     let _ = fs::remove_dir(&cgroup);
 }
 
-/// Set for the `cardboard in` that `cardboard start` starts: should a command have got into the box first, this one
+/// Set for the `cardboard exec` that `cardboard start` starts: should a command have got into the box first, this one
 /// is not to join it and be waited for.
 pub(super) const STARTED: &str = "CARDBOARD_STARTED";
 
 pub(super) fn running_already(name: &str) -> String {
     format!(
-        "{name} is running a command already: `cardboard in {name} -- COMMAND` runs one beside it, and `cardboard stop \
+        "{name} is running a command already: `cardboard exec {name} -- COMMAND` runs one beside it, and `cardboard stop \
          {name}` ends it"
     )
 }
 
-/// Set for the `cardboard in` of a command that was started under a name of its own: the name.
+/// Set for the `cardboard exec` of a command that was started under a name of its own: the name.
 pub(super) const CALLED: &str = "CARDBOARD_CALLED";
 
 /// A file of a command that was started under a name of its own: what it `said`, the `pid` of the program that runs it,
@@ -312,7 +312,7 @@ pub fn called(name: &str) -> Vec<String> {
     all
 }
 
-/// `cardboard start NAME ...`: a command in the box that goes on when this program has ended. One that is `called`
+/// `cardboard start BOX ...`: a command in the box that goes on when this program has ended. One that is `called`
 /// something joins what the box runs already, where it runs something.
 pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Option<i32>, String> {
     use std::os::unix::process::CommandExt;
@@ -341,7 +341,7 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
     let (out, err) = kept.map_err(|e| format!("{}: {e}", said.display()))?;
     let me = sandbox::this_program()?;
     let mut c = Command::new(me);
-    c.arg("in").arg(name).args(words).stdin(Stdio::null()).stdout(out).stderr(err);
+    c.arg("exec").arg(name).args(words).stdin(Stdio::null()).stdout(out).stderr(err);
     c.env_remove(STARTED).env_remove(CALLED).env_remove(RACED);
     match called {
         Some(called) => c.env(CALLED, called),
@@ -415,13 +415,13 @@ pub fn goes_on(name: &str, called: Option<&str>) -> Result<bool, String> {
 }
 
 /// The file that keeps what a command that was started with `cardboard start` has said.
-pub fn said(name: &str, called: Option<&str>) -> Result<PathBuf, String> {
+pub fn logs(name: &str, called: Option<&str>) -> Result<PathBuf, String> {
     let dir = found(name)?.dir;
     if let Some(called) = called {
         store::named("a command", called)?;
         let said = of_called(&dir, called, "said");
         return said.exists().then_some(said).ok_or(format!(
-            "nothing called {called} was started in {name}: `cardboard start {name} --called {called} -- COMMAND` does that"
+            "nothing called {called} was started in {name}: `cardboard start {name} --name {called} -- COMMAND` does that"
         ));
     }
     let said = dir.join("said");
@@ -437,7 +437,7 @@ pub fn said(name: &str, called: Option<&str>) -> Result<PathBuf, String> {
 pub fn stop_called(name: &str, called: &str) -> Result<bool, String> {
     store::named("a command", called)?;
     let found = found(name)?;
-    let Some(pid) = runs_called(&found.dir, called) else { return said(name, Some(called)).map(|_| false) };
+    let Some(pid) = runs_called(&found.dir, called) else { return logs(name, Some(called)).map(|_| false) };
     let first = fs::read_to_string(found.dir.join("pid")).is_ok_and(|first| first.trim() == pid.to_string());
     if first && runs(&found.dir).is_some() {
         return Err(format!(
@@ -458,7 +458,7 @@ pub fn stop_called(name: &str, called: &str) -> Result<bool, String> {
     Err(format!("{called} in {name} was told to end twice and has not ended"))
 }
 
-/// `cardboard stop NAME`: ends the command a box is running, however it was started.
+/// `cardboard stop BOX`: ends the command a box is running, however it was started.
 pub fn stop(name: &str) -> Result<bool, String> {
     let found = found(name)?;
     let lock = fs::File::open(found.dir.join("lock")).ok();
@@ -489,7 +489,7 @@ pub fn stop(name: &str) -> Result<bool, String> {
             return match waited(3) {
                 true => Ok(told),
                 false => Err(format!(
-                    "{name} is in use, and by nothing that `cardboard in {name}` started; try again in a moment"
+                    "{name} is in use, and by nothing that `cardboard exec {name}` started; try again in a moment"
                 )),
             };
         };
@@ -522,7 +522,7 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
     let Found { made, .. } = found(name)?;
     if room.as_root && made.image.is_none() {
         return Err(format!(
-            "{name} has no system of its own, and root in a box is root over the box's own system: put it up with --image"
+            "{name} has no system of its own, and root in a box is root over the box's own system: create it with --image"
         ));
     }
     way_out(room)?;
@@ -575,7 +575,7 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     };
     if let Some(of) = made.of.as_ref().filter(|of| made.frozen.is_none() && !made.alone() && !of.is_dir()) {
         return Err(format!(
-            "{name} works on the folder {}, which is not there any more: put it back. `cardboard take {name} --to DIR` writes \
+            "{name} works on the folder {}, which is not there any more: put it back. `cardboard unpack {name} --to DIR` writes \
              what the box wrote into another",
             of.display()
         ));
@@ -608,7 +608,7 @@ fn groups(name: &str, dir: &Path, made: &Made, room: &Room) -> Result<Cgroups, S
     if !cg.real() && room.cpus.is_some() {
         return Err(format!(
             "this machine gives {name} no cgroup, so nothing can hold it to a share of the processors: leave out --cpus. \
-             `cardboard with {name}` says what the box is entered with by itself"
+             `cardboard config {name}` shows the options that the box has of its own"
         ));
     }
     Ok(cg)
@@ -781,8 +781,8 @@ struct Ready {
 fn goes_round(name: &str) -> String {
     format!(
         "{name}: the image's own command, begun by root, becomes a user of its own and begins again, which goes round for ever \
-         in a box, where there is no other user: leave out --as-root. `cardboard with {name}` says whether the box is entered \
-         with it"
+         in a box, where there is no other user: leave out --as-root. `cardboard config {name}` says whether the box \
+         has it as an option of its own"
     )
 }
 

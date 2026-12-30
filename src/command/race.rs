@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// `cardboard race NAME`: one command tried several ways at once, each in a fork of the box.
+/// `cardboard race BOX`: one command tried several ways at once, each in a fork of the box.
 pub fn race(words: &[String]) -> Result<i32, String> {
     let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
     let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
@@ -51,12 +51,13 @@ pub fn race(words: &[String]) -> Result<i32, String> {
         Some(first) => {
             say(&format!("first: {first}"));
             eprintln!(
-                "`cardboard changed {first}` says what it did, and `cardboard take {first}` writes it into your folder"
+                "`cardboard status {first}` shows what it changed, and `cardboard unpack {first}` writes it into your folder"
             );
         }
         None => {
             let why = if raced.stopped { "the race was stopped before one passed" } else { "none passed" };
-            let look = raced.kept.first().map_or(String::new(), |way| format!(". `cardboard said {way}` is what one said"));
+            let look =
+                raced.kept.first().map_or(String::new(), |way| format!(". `cardboard logs {way}` shows what one printed"));
             eprintln!("{why}{look}");
         }
     }
@@ -65,7 +66,7 @@ pub fn race(words: &[String]) -> Result<i32, String> {
     }
     let did_not: Vec<&str> = raced.kept.iter().filter(|way| !raced.passed.contains(way)).map(String::as_str).collect();
     if !did_not.is_empty() {
-        eprintln!("still there, and did not pass: `cardboard drop {}` takes them apart", did_not.join(" "));
+        eprintln!("still there, and did not pass: `cardboard rm {}` removes them", did_not.join(" "));
     }
     Ok(i32::from(raced.stopped || raced.passed.is_empty()))
 }
@@ -79,7 +80,7 @@ fn last_words(way: &str) -> String {
         file.seek(SeekFrom::Start(from))?;
         file.take(4096).read_to_end(&mut end).map(|_| end)
     };
-    let said = boxes::said(way, None).ok().and_then(|said| end(&said).ok()).unwrap_or_default();
+    let said = boxes::logs(way, None).ok().and_then(|said| end(&said).ok()).unwrap_or_default();
     let said = String::from_utf8_lossy(&said).into_owned();
     let last = said.lines().rev().map(str::trim).find(|line| !line.is_empty());
     last.map_or(String::new(), |last| format!(": {}", cardboard::record::safe(&last.chars().take(200).collect::<String>())))

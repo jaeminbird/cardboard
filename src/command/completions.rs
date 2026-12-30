@@ -65,7 +65,7 @@ pub fn completions(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The names of boxes that somebody put up to stay.
+/// The names of boxes that somebody created to stay.
 fn of_boxes() -> Vec<String> {
     let all = boxes::all().unwrap_or_default().into_iter().map(|found| found.name);
     all.filter(|name| boxes::passing(name).is_none()).collect()
@@ -82,6 +82,7 @@ fn these(words: &[&str]) -> Vec<String> {
 /// The words that may stand where the last of these is being typed.
 fn next(typed: &[String]) -> Vec<String> {
     let Some((now, before)) = typed.split_last() else { return vec![] };
+    let before = &renamed::words(before).0[..];
     let Some((verb, rest)) = before.split_first() else {
         let mut all: Vec<String> = usage::commands().map(String::from).collect();
         all.dedup();
@@ -97,7 +98,7 @@ fn next(typed: &[String]) -> Vec<String> {
             "--cache" => boxes::KNOWN_CACHES.iter().map(|(name, _)| name.to_string()).collect(),
             "--boundary" => these(&[boxes::LANDLOCK]),
             "--agent" if !now.contains(['/', '.']) => these(&agents::KNOWN.map(|(name, _)| name)),
-            "--agent" | "--of" | "--to" | "--tool" | "--from" | "--file" | "--records" | "--signed-by" => these(&[FILES]),
+            "--agent" | "--dir" | "--to" | "--tool" | "--from" | "--file" | "--records" | "--signed-by" => these(&[FILES]),
             _ => vec![],
         };
     }
@@ -119,31 +120,30 @@ fn next(typed: &[String]) -> Vec<String> {
     match (verb.as_str(), plain.as_slice()) {
         ("help", []) => next(&typed[..1]),
         ("completions", []) => these(&["bash", "zsh", "fish"]),
-        ("image", []) => these(&["add", "drop", "list", "pull", "push", "save"]),
-        ("image", [what]) if ["push", "save"].contains(&what.as_str()) => of_images(),
-        ("image", [what, named @ ..]) if what.as_str() == "drop" => {
+        ("image", []) => these(&["add", "list", "pull", "rm", "save", "ship"]),
+        ("image", [what]) if ["push", "save", "ship"].contains(&what.as_str()) => of_images(),
+        ("image", [what, named @ ..]) if ["drop", "rm"].contains(&what.as_str()) => {
             of_images().into_iter().filter(|name| !named.contains(&name)).collect()
         }
-        ("cache", []) => these(&["add", "drop", "list"]),
-        ("cache", [what]) if what.as_str() == "drop" => {
+        ("cache", []) => these(&["add", "list", "rm"]),
+        ("cache", [what]) if ["drop", "rm"].contains(&what.as_str()) => {
             boxes::caches().unwrap_or_default().into_iter().map(|cache| cache.name).collect()
         }
         ("cache", [what]) if what.as_str() == "add" => {
             boxes::KNOWN_CACHES.iter().map(|(name, _)| name.to_string()).collect()
         }
-        ("drop" | "usage", named) => of_boxes().into_iter().filter(|name| !named.contains(&name)).collect(),
-        ("said" | "stop", [name]) => boxes::called(name),
-        ("back" | "forget", [name]) | ("changed" | "diff" | "take", [name] | [name, _]) => {
+        ("rm" | "usage", named) => of_boxes().into_iter().filter(|name| !named.contains(&name)).collect(),
+        ("logs" | "stop", [name]) => boxes::called(name),
+        ("restore" | "prune", [name]) | ("status" | "diff" | "unpack", [name] | [name, _]) => {
             let marks = boxes::marks(name).unwrap_or_default();
             marks.iter().filter_map(|mark| mark["n"].as_u64()).map(|n| n.to_string()).collect()
         }
-        ("answer", [name]) => {
-            let asked = boxes::asked(name).unwrap_or_default();
+        ("approve" | "deny", [name]) => {
+            let asked = boxes::requests(name).unwrap_or_default();
             asked.iter().filter_map(|asking| asking["n"].as_u64()).map(|n| n.to_string()).collect()
         }
-        ("answer", [_, _]) => these(&["yes", "always", "no"]),
-        ("make" | "run" | "list" | "disk" | "machine" | "mcp", _) => vec![],
-        (_, []) if how(verb).contains(" NAME") => of_boxes(),
+        ("create" | "run" | "list" | "disk" | "doctor" | "mcp", _) => vec![],
+        (_, []) if how(verb).contains(" BOX") => of_boxes(),
         _ => vec![],
     }
 }

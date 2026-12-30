@@ -111,7 +111,7 @@ enum Said {
 }
 
 impl Answers {
-    /// Each as it is written after `--answer`: `yes host *.example.com`, `no host`, `yes memory 8192`, `yes request GET
+    /// Each as it is written after `--policy`: `yes host *.example.com`, `no host`, `yes memory 8192`, `yes request GET
     /// api.example.com/v1/*`, `no`.
     pub fn read(words: &[String]) -> Result<Answers, String> {
         let how = "write `yes host HOST` or `no host HOST`, with a host as --allow takes one or * for every host; `yes \
@@ -120,7 +120,7 @@ impl Answers {
         let mut read = vec![];
         for word in words {
             let parts: Vec<&str> = word.split_whitespace().collect();
-            let wrong = || format!("--answer '{word}': {how}");
+            let wrong = || format!("--policy '{word}': {how}");
             let yes = match parts.first() {
                 Some(&"yes") => true,
                 Some(&"no") => false,
@@ -131,7 +131,7 @@ impl Answers {
                 (false, _, []) => Said::Everything,
                 (false, Some("host"), [_]) => Said::Hosts { named: Allow::every(Some("*"))?, every: true },
                 (_, Some("host"), [_, host]) => {
-                    let of = |why: String| format!("--answer '{word}': {why}");
+                    let of = |why: String| format!("--policy '{word}': {why}");
                     let every = match host.strip_prefix('*') {
                         Some("") => Some(None),
                         Some(port) => port.strip_prefix(':').filter(|port| !port.is_empty()).map(Some),
@@ -150,12 +150,12 @@ impl Answers {
                 (true, Some("request"), [_, methods, place]) => {
                     let rule = Rules::read(&[format!("{methods} {place}")]);
                     Said::Requests(
-                        rule.map_err(|why| format!("--answer '{word}': {}", why.replace("--request", "a request")))?,
+                        rule.map_err(|why| format!("--policy '{word}': {}", why.replace("--request", "a request")))?,
                     )
                 }
                 (true, Some("value"), _) => {
                     return Err(format!(
-                        "--answer '{word}': a value is given beforehand with --secret, and not by an answer"
+                        "--policy '{word}': a value is given beforehand with --secret, and not by an answer"
                     ));
                 }
                 (false, Some(kind), [_]) => Said::Kind(kind),
@@ -395,12 +395,12 @@ pub fn answer(of_box: &Path, name: &str, n: u32, yes: bool, always: bool) -> Res
         (false, _) => "no",
     };
     let (asked, answered) = (desk(of_box).join(format!("{n}.json")), desk(of_box).join(format!("{n}.{ending}")));
-    let gone = format!("{name} is not asking {n}, or no longer; `cardboard asked {name}` lists what it asks for");
+    let gone = format!("{name} is not asking {n}, or no longer; `cardboard requests {name}` lists what it asks for");
     let asking: Value = fs::read(&asked).ok().and_then(|text| serde_json::from_slice(&text).ok()).ok_or(gone.clone())?;
     if yes && always && entered_with(&asking).is_none() {
         return Err(format!(
-            "{}: a value is given to one command, by whoever holds it then, and to no box for good. `cardboard answer \
-             {name} {n} yes` gives it to this one, and --secret gives it to a command from its start",
+            "{}: a value is given to one command, by whoever holds it then, and to no box for good. `cardboard approve \
+             {name} {n}` gives it to this one, and --secret gives it to a command from its start",
             shown(&asking)
         ));
     }
@@ -437,7 +437,7 @@ fn for_good(held: &Held, n: u32, asking: &Value, given: Result<(), &str>) {
     let _ = fs::write(file("kept.new"), word).and_then(|()| fs::rename(file("kept.new"), file("kept")));
 }
 
-/// The options of `cardboard in` by which a box is entered with what an asking was for.
+/// The options of `cardboard exec` by which a box is entered with what an asking was for.
 fn entered_with(asking: &Value) -> Option<Vec<String>> {
     let text = |key: &str| asking[key].as_str().map(String::from);
     let amount = || asking["amount"].as_u64().map(|amount| amount.to_string());
@@ -536,9 +536,9 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
     };
     let line = json!({"n": n, "at": store::moment(), "command": held.command, "for": "host", "host": host, "tried": true});
     (held.notice)(&record::safe(&format!(
-        "{name}: a command tried to reach {host}, which this box may not. `cardboard answer {name} {n} yes` opens it for \
-         as long as that command runs, `always` in place of `yes` for every command of the box from now on, and `no` \
-         leaves it closed",
+        "{name}: a command tried to reach {host}, which this box may not. `cardboard approve {name} {n}` opens it for as \
+         long as that command runs, with `--always` for every command from now on, and `cardboard deny {name} {n}` leaves \
+         it closed",
         name = held.name
     )));
     let began = Instant::now();
@@ -717,8 +717,9 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         }
         let why = asking.why.as_ref().map_or(String::new(), |why| format!(" (in the box's own words: {why})"));
         (held.notice)(&record::safe(&format!(
-            "{name}: a command asks for {shown}{}{why}. `cardboard answer {name} {n} yes` gives it that for as long as \
-             that command runs, `always` in place of `yes` for every command of the box from now on, and `no` refuses",
+            "{name}: a command asks for {shown}{}{why}. `cardboard approve {name} {n}` gives it that for as \
+             long as that command runs, with `--always` for every command from now on, and `cardboard deny {name} {n}` \
+             refuses",
             where_it_has(&line),
             name = held.name
         )));
@@ -814,7 +815,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         }
         Answer::Nobody => {
             kept(n, "none", "nobody", seconds, None);
-            (2, format!("no answer came, so {stays}. Whoever started the box answers, with `cardboard answer`"))
+            (2, format!("no answer came, so {stays}. Whoever started the box answers, with `cardboard approve`"))
         }
     }
 }
@@ -934,7 +935,7 @@ mod tests {
         });
         assert!(listed.now().covers(&Allow::read(&words(&["new.example:443"])).unwrap()));
         assert_eq!(*for_good.lock().unwrap(), ["--allow new.example:443"]);
-        let notice = "a: a command tried to reach new.example:443, which this box may not. `cardboard answer a 1 yes` opens";
+        let notice = "a: a command tried to reach new.example:443, which this box may not. `cardboard approve a 1` opens";
         assert!(said.lock().unwrap()[0].starts_with(notice), "{:?}", said.lock().unwrap());
 
         std::thread::scope(|all| {
@@ -1262,7 +1263,7 @@ mod tests {
         assert_eq!(answered, Ok("a way to new.example".to_string()));
         assert!(listed.now().covers(&Allow::read(&words(&["new.example"])).unwrap()));
         let notice = "a: a command asks for a way to new.example (in the box's own words: for the \\u{1b}[2Jtest). \
-                      `cardboard answer a 1 yes` gives it that";
+                      `cardboard approve a 1` gives it that";
         assert!(said.lock().unwrap()[0].starts_with(notice), "{:?}", said.lock().unwrap());
         assert!(waiting(&dir).is_empty());
         assert!(answer(&dir, "a", 1, false, false).unwrap_err().contains("a is not asking 1, or no longer"));
