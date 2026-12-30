@@ -834,6 +834,24 @@ fn a_program_in_a_box_can_ask_for_its_limits_and_for_the_processors() {
 }
 
 #[test]
+fn several_images_are_dropped_at_once_and_one_that_another_stands_on_after_it() {
+    let dir = base("drop-several");
+    let linux = dir.join("linux");
+    for name in ["below", "other", "kept"] {
+        assert!(cardboard(&dir, &["image", "add", name, "--from", linux.to_str().unwrap()]).status.success());
+    }
+    assert!(cardboard(&dir, &["make", "a", "--image", "below"]).status.success());
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/etc/more", "x"]).0, "written");
+    assert!(cardboard(&dir, &["image", "add", "above", "--from-box", "a"]).status.success());
+    assert!(cardboard(&dir, &["drop", "a"]).status.success());
+    let o = cardboard(&dir, &["image", "drop", "below", "above", "other"]);
+    let said = "dropped: the image above\ndropped: the image other\ndropped: the image below\n";
+    assert_eq!((o.status.code(), out(&o).as_str()), (Some(0), said), "{}", err(&o));
+    let o = cardboard(&dir, &["image", "drop", "none", "kept"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("none") && out(&o) == "dropped: the image kept\n");
+}
+
+#[test]
 fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     let dir = base("image-says");
     let linux = dir.join("linux");

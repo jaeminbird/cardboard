@@ -46,7 +46,7 @@ cardboard: boxes for coding agents, quick to put up and take apart
       --from FILE` takes it in on another machine, and `docker import FILE NAME`. A box's home folder is not
       in it, and neither is what an image says of itself, such as its variables
   cardboard image list [--json]
-  cardboard image drop NAME
+  cardboard image drop NAME...
 
   cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE [--signed-by KEY]]
                       [--of DIR [--same-path] [--frozen]] [--git-author]
