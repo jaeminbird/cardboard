@@ -129,9 +129,9 @@ pub fn all(top: &Path, layers: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Makes the folders in which an image says that its data goes, where the system has none.
-pub fn makes_what_is_named(layers: &[PathBuf], top: &Path, open: &[Open]) -> Result<(), String> {
+pub fn makes_what_is_named(layers: &[PathBuf], top: &Path, named: &[PathBuf]) -> Result<(), String> {
     let all = all(top, layers);
-    for Open { folder, .. } in open.iter().filter(|open| open.in_words) {
+    for folder in named {
         let whole = Stack::of(&all);
         if lies(&whole, folder) == Lies::Nowhere {
             real(top, &whole, folder, true)?;

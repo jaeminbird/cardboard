@@ -679,7 +679,11 @@ fn joins(
     if command.is_empty() && has.iter().any(|given| given == "--as-root") && serves_something(&settings.command) {
         let all = sandbox::opened::all(&dir.join("system/top"), &stood_on(made)?.system);
         if image::begins_again(&settings, &all) {
-            return Err(goes_round(name));
+            return Err(format!(
+                "{name} runs a command of root's, and the image's own beside it would become a user of its own and begin again, \
+                 which goes round for ever in a box, where there is no other user: `cardboard stop {name}`, and start the \
+                 image's own by itself, without --as-root"
+            ));
         }
     }
     let command = &what_runs(&settings, command)[..];
@@ -795,7 +799,9 @@ fn serves_something(command: &[String]) -> bool {
     match words {
         [] => false,
         [first, options @ ..] => {
-            !is(first, &SHELLS) || options.iter().any(|word| !word.starts_with('-') || word.contains('c'))
+            let of_a_shell = |word: &String| word.starts_with("--") || (word.starts_with('-') && !word.contains('c'));
+            let ends_in_a_shell = options.last().is_some_and(|last| is(last, &SHELLS));
+            !ends_in_a_shell && !(is(first, &SHELLS) && options.iter().all(of_a_shell))
         }
     }
 }
@@ -858,7 +864,7 @@ impl Ready {
     fn system(&self, dir: &Path, room: &Room) -> Result<Option<System>, String> {
         let Some(image) = &self.made.image else { return Ok(None) };
         let (layers, top, work) = (self.stands.system.clone(), dir.join("system/top"), dir.join("system/work"));
-        sandbox::opened::makes_what_is_named(&layers, &top, &image::open_in_a_box(image)?)?;
+        sandbox::opened::makes_what_is_named(&layers, &top, &image::named_in_words(image))?;
         let whole = self.its_own;
         let open = match room.as_root || whole {
             true => vec![],

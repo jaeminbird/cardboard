@@ -66,7 +66,7 @@ pub fn images(words: &[String]) -> Result<i32, String> {
                 });
             }
         }
-        [verb, names @ ..] if verb == "drop" && names.first().is_some_and(|name| !name.starts_with('-')) => {
+        [verb, names @ ..] if verb == "drop" && !names.is_empty() => {
             drops_all(names)?;
         }
         _ => {
@@ -76,23 +76,33 @@ pub fn images(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
-/// Removes several images. One that another of them stands on goes after that one, in whatever order they are named.
+/// Removes several images. One that another of them stands on goes after that one, in whatever order they are named, and what
+/// keeps any of them is said for each.
 fn drops_all(names: &[String]) -> Result<(), String> {
-    let mut left = names.to_vec();
+    if let Some(option) = names.iter().find(|name| name.starts_with('-')) {
+        return Err(does_not_know(option, "image drop"));
+    }
+    let mut left: Vec<(&String, Option<String>)> = vec![];
+    for name in names {
+        if !left.iter().any(|(one, _)| *one == name) {
+            left.push((name, None));
+        }
+    }
     while !left.is_empty() {
-        let (before, mut why) = (left.len(), String::new());
-        left.retain(|name| match image::drop(name) {
+        let before = left.len();
+        left.retain_mut(|(name, why)| match image::drop(name) {
             Ok(()) => {
                 say(&format!("dropped: the image {name}"));
                 false
             }
             Err(e) => {
-                why = e;
+                let is_there = image::found(name).is_ok();
+                *why = why.take().filter(|_| !is_there).or(Some(e));
                 true
             }
         });
         if left.len() == before {
-            return Err(why);
+            return Err(left.into_iter().filter_map(|(_, why)| why).collect::<Vec<_>>().join("\ncardboard: "));
         }
     }
     Ok(())
