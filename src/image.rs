@@ -112,6 +112,29 @@ pub fn opened(name: &str) -> Result<Vec<PathBuf>, String> {
     Ok(open)
 }
 
+/// Whether a command begins as a script which, run by root, becomes another user and begins itself again. A box has no other
+/// user, so there it would begin again for ever. `layers` are the system it is run in, the highest first.
+pub fn begins_again(settings: &crate::fetch::Settings, layers: &[PathBuf]) -> bool {
+    const LONGEST: u64 = 1 << 20;
+    let whole = crate::changed::Stack::of(layers);
+    let path = settings.env.iter().find_map(|pair| pair.strip_prefix("PATH="));
+    let path = path.unwrap_or("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    let from = settings.workdir.as_deref().unwrap_or("/");
+    let does = |word: &String| {
+        let places: Vec<PathBuf> = match word.contains('/') {
+            true => vec![Path::new(from).join(word)],
+            false => path.split(':').map(|folder| Path::new(folder).join(word)).collect(),
+        };
+        let file = places.iter().find_map(|place| crate::sandbox::opened::leads_to(&whole, place)?.1);
+        let Some(file) = file.filter(|file| file.metadata().is_ok_and(|is| is.len() <= LONGEST)) else { return false };
+        let text = String::from_utf8_lossy(&fs::read(file).unwrap_or_default()).replace("\\\n", " ");
+        let itself = |line: &str| line.contains("$0") || line.contains("${0}") || line.contains("BASH_SOURCE");
+        let turns = |line: &str| ["gosu ", "su-exec ", "setpriv "].iter().any(|by| line.contains(by)) && itself(line);
+        text.starts_with("#!") && text.contains("id -u") && text.lines().any(turns)
+    };
+    settings.command.iter().take_while(|word| !word.starts_with('-') || *word == "--").any(does)
+}
+
 /// The folders of an image that are open in a box to a command which is not root, each without those within another: what
 /// the image opens to everybody, where it says that its data goes, and where it means its commands to start.
 pub fn open_in_a_box(name: &str) -> Result<Vec<crate::sandbox::opened::Open>, String> {

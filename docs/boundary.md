@@ -49,8 +49,8 @@ for the next command.
 - **To a command that is not root the system is closed:** it is mounted read-only for that command. What stays open are the
   folders that the image itself opens to everybody, as those of Rust, Go and Ruby do with the folder that `cargo`, `go` and
   `gem` fill, those in which it says that its data goes (`VOLUME`), and the one its commands start in (`WORKDIR`), but for a folder that is reached by a link. What is written there is the box's work like what root installs, and the image has none of it. Of the
-  first kind the uppermost are looked for once, when an image is taken in, and 64 at most, and one that root in the box closes
-  is closed.
+  first kind the uppermost are looked for once, when an image is taken in, and 64 at most. They stay open whatever mode a
+  command in the box gives them.
 - **A command that is not root is `user`,** with `/home/user`, whatever image it is: the image's lists of users and
   groups are shown to it with that name before all others. Where the image has another `user`, it is `user-` and its number.
 - **Set-user-ID bits are taken off** what a mark seals, of the system, the work and the home folder alike.
@@ -58,9 +58,14 @@ for the next command.
 - **Every port of the box is root's,** those below 1024 too, and also a command's that is not root where the image names such a
   port (`EXPOSE`), as nginx's names 80, or where the box has a way out. The network is the box's own, so no port of this machine is taken: `cardboard port`
   leads from one of this machine's to one of the box's.
-- **An image's `USER` is not followed.** A command is you, or root when you say so, and an image that is meant to be started by
-  root, as most that serve something, wants `--as-root`: nginx, Apache, MariaDB. `cardboard` says so when
-  such a command ends badly. Some others refuse root and are started as you: Elasticsearch, Kibana, Solr.
+- **An image's own command,** which is what runs when none is given, may write to all of the box's system and listen on every
+  port of the box, whoever it is: it was made for that system, as nginx's, which keeps files in `/var/cache`. Its lists of users
+  and of hosts it may only read. What it writes is the box's work like the rest. A shell that an image names is no such
+  command, and one that is given in words is not either. The first command says how the system is for all that join it: beside
+  an image's own the others may write to it too, and an image's own that joins another may not.
+- **An image's `USER` is not followed.** A command is you, or root when you say so. Most that serve something start as you. An
+  entry point that begins as root and then becomes a user of its own is refused as root, since it would become nobody else in
+  a box and begin again for ever: Postgres, MariaDB, Redis, Mongo. Some others refuse root themselves, such as Solr and Kibana.
 
 ## What a box is told of the machine
 

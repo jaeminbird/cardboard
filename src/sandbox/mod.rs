@@ -172,7 +172,9 @@ pub struct System {
     pub work: PathBuf,
     /// The command is root in the sandbox: id 0 in a user namespace that holds this one user.
     pub as_root: bool,
-    /// The folders that a command which is not root may write to all the same.
+    /// A command that is not root may write to all of it, as an image's own command does.
+    pub whole: bool,
+    /// The folders that a command which is not root may write to where it may not write to all of it.
     pub open: Vec<opened::Opened>,
     /// The command may listen on the ports below 1024, as root may and as an image wants that names one.
     pub low_ports: bool,

@@ -1,6 +1,6 @@
 """Sits at a terminal in a box as a person does: terminal.py CARDBOARD BOX, with a shell as the command that runs in it."""
 
-import fcntl, os, pty, re, select, signal, struct, sys, termios, time
+import fcntl, os, pty, re, select, signal, struct, subprocess, sys, termios, time
 
 program, box = sys.argv[1:3]
 pid, screen = pty.fork()
@@ -16,11 +16,27 @@ def size(lines, columns):
     fcntl.ioctl(screen, termios.TIOCSWINSZ, struct.pack("HHHH", lines, columns, 0, 0))
 
 
+def how_it_stands():
+    """The size of the window out here, what each process below this one waits for, and what the shell says after Ctrl-C."""
+    ours = struct.unpack("HHHH", fcntl.ioctl(screen, termios.TIOCGWINSZ, bytes(8)))[:2]
+    all = subprocess.run(["ps", "-eo", "pid,ppid,pgid,tpgid,stat,wchan:24,args"], capture_output=True, text=True).stdout
+    below, tree = {str(pid)}, []
+    for line in sorted(all.splitlines()[1:], key=lambda line: int(line.split()[0])):
+        if line.split()[0] in below or line.split()[1] in below:
+            below.add(line.split()[0])
+            tree.append(line[:150])
+    types("\x03stty size; jobs\n")
+    said, end = "", time.time() + 3
+    while select.select([screen], [], [], max(0, end - time.time()))[0]:
+        said += os.read(screen, 65536).decode(errors="replace")
+    return "\n".join([f"the window is {ours}", *tree, f"after Ctrl-C: {said!r}"])
+
+
 def until(*words):
     said, end = "", time.time() + 20
     while not any(word in said for word in words):
         if time.time() > end or not select.select([screen], [], [], end - time.time())[0]:
-            sys.exit(f"waited for {words} and saw {said!r}")
+            sys.exit(f"waited for {words} and saw {said!r}\n{how_it_stands()}")
         said += re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b[=>]|\r", "", os.read(screen, 65536).decode(errors="replace"))
     return said
 

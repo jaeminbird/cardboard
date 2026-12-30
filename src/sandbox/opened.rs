@@ -49,6 +49,13 @@ fn lies(whole: &Stack, folder: &Path) -> Lies {
 
 /// Whether a path leads to a folder of the system, through whatever links are on the way.
 fn leads_to_a_folder(whole: &Stack, path: &Path) -> bool {
+    let own = |at: &PathBuf| ["tmp", "proc", "dev", "sys"].iter().any(|own| at.starts_with(own));
+    leads_to(whole, path).is_some_and(|(at, is)| is.is_none() && !own(&at))
+}
+
+/// Where a path of the system leads through whatever links are on the way: the place in the system, and the file out here
+/// where it is one and no folder.
+pub fn leads_to(whole: &Stack, path: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
     const MOST_LINKS: usize = 40;
     let parts = |path: &Path| path.iter().rev().map(PathBuf::from).collect::<Vec<_>>();
     let (mut at, mut left, mut links) = (PathBuf::new(), parts(path), 0);
@@ -63,11 +70,12 @@ fn leads_to_a_folder(whole: &Stack, path: &Path) -> bool {
                     links += 1;
                     left.extend(fs::read_link(link).map(|to| parts(&to)).unwrap_or_default());
                 }
-                _ => return false,
+                Some((file, is)) if is.is_file() && left.is_empty() => return Some((at.join(&part), Some(file))),
+                _ => return None,
             },
         }
     }
-    !["tmp", "proc", "dev", "sys"].iter().any(|own| at.starts_with(own))
+    Some((at, None))
 }
 
 /// Whether a command can start in a folder of a system as it is now.
@@ -120,17 +128,28 @@ pub fn all(top: &Path, layers: &[PathBuf]) -> Vec<PathBuf> {
     std::iter::once(top.to_path_buf()).chain(layers.iter().rev().cloned()).collect()
 }
 
-/// Makes the tops of those folders that are still open to everybody, below the top of the system. One of which one line
+/// Makes the folders in which an image says that its data goes, where the system has none.
+pub fn makes_what_is_named(layers: &[PathBuf], top: &Path, open: &[Open]) -> Result<(), String> {
+    let all = all(top, layers);
+    for Open { folder, .. } in open.iter().filter(|open| open.in_words) {
+        let whole = Stack::of(&all);
+        if lies(&whole, folder) == Lies::Nowhere {
+            real(top, &whole, folder, true)?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the tops of the folders that are open, below the top of the system. They stay so whatever mode a command gives
+/// them, as entry points do that take their folder for themselves. One of which one line
 /// can't name all the layers stays closed.
 pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[Open]) -> Result<Vec<Opened>, String> {
     let all = all(top, layers);
     let whole = Stack::of(&all);
     let mut opened = vec![];
-    for (n, Open { folder, in_words }) in open.iter().enumerate() {
-        match lies(&whole, folder) {
-            Lies::There => {}
-            Lies::Nowhere if *in_words => real(top, &whole, folder, true)?,
-            Lies::Nowhere | Lies::Elsewhere => continue,
+    for (n, Open { folder, .. }) in open.iter().enumerate() {
+        if lies(&whole, folder) != Lies::There {
+            continue;
         }
         let (own, beside) = (top.join(folder), beside.join(n.to_string()));
         let mut layers = whole.each(folder);
@@ -141,8 +160,7 @@ pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[Open]) -> Re
             layers.clear();
         }
         as_below(top, folder, &whole)?;
-        let still_open = || own.symlink_metadata().is_ok_and(|is| crate::changed::is_open(&is));
-        if line(&layers, &own, &beside) > LINE || !(*in_words || still_open()) {
+        if line(&layers, &own, &beside) > LINE {
             continue;
         }
         fs::create_dir_all(&beside).map_err(during(beside.display()))?;

@@ -675,7 +675,14 @@ fn joins(
     }
     let up = std::env::var(CALLED).ok().map(|called| fs::OpenOptions::new().write(true).open(of_called(dir, &called, "up")));
     let up = up.transpose().map_err(|e| format!("{name}: {e}"))?;
-    let command = &what_runs(&made.image.as_deref().map(image::settings).unwrap_or_default(), command)[..];
+    let settings = made.image.as_deref().map(image::settings).unwrap_or_default();
+    if command.is_empty() && has.iter().any(|given| given == "--as-root") && serves_something(&settings.command) {
+        let all = sandbox::opened::all(&dir.join("system/top"), &stood_on(made)?.system);
+        if image::begins_again(&settings, &all) {
+            return Err(goes_round(name));
+        }
+    }
+    let command = &what_runs(&settings, command)[..];
     let begun = begins(dir, name, room, None, command, true, false)?;
     let joined = match made.alone() {
         false => {
@@ -760,15 +767,36 @@ struct Ready {
     caches: Vec<sandbox::Cached>,
     /// The command is the image's own, which the image means root to run, and it is run by somebody else.
     wants_root: bool,
+    /// The command is the image's own.
+    its_own: bool,
+}
+
+/// What is said of an entry point that root is not to begin.
+fn goes_round(name: &str) -> String {
+    format!(
+        "{name}: the image's own command, begun by root, becomes a user of its own and begins again, which goes round for ever \
+         in a box, where there is no other user: leave out --as-root. `cardboard with {name}` says whether the box is entered \
+         with it"
+    )
 }
 
 /// Whether an image's own command is more than a shell, which is somebody's to type in.
 fn serves_something(command: &[String]) -> bool {
     const SHELLS: [&str; 7] = ["sh", "bash", "ash", "dash", "zsh", "fish", "ksh"];
-    match command {
+    const BEFORE_OTHERS: [&str; 3] = ["tini", "dumb-init", "catatonit"];
+    let is = |word: &String, one_of: &[&str]| {
+        Path::new(word).file_name().and_then(|name| name.to_str()).is_some_and(|name| one_of.contains(&name))
+    };
+    let mut words = command;
+    if words.first().is_some_and(|first| is(first, &BEFORE_OTHERS)) {
+        let options = words[1..].iter().take_while(|word| word.starts_with('-')).count();
+        words = &words[1 + options..];
+    }
+    match words {
         [] => false,
-        [only] => !Path::new(only).file_name().and_then(|name| name.to_str()).is_some_and(|name| SHELLS.contains(&name)),
-        _ => true,
+        [first, options @ ..] => {
+            !is(first, &SHELLS) || options.iter().any(|word| !word.starts_with('-') || word.contains('c'))
+        }
     }
 }
 
@@ -808,7 +836,14 @@ impl Ready {
         let its_own = command.is_empty() && serves_something(&settings.command);
         let by_root =
             settings.user.as_deref().is_none_or(|user| ["root", "0"].contains(&user.split(':').next().unwrap_or(user)));
-        let by_root = by_root && !settings.ports.is_empty();
+        let begins_again = its_own && {
+            let all = sandbox::opened::all(&dir.join("system/top"), &stands.system);
+            image::begins_again(&settings, &all)
+        };
+        if begins_again && room.as_root {
+            return Err(goes_round(name));
+        }
+        let by_root = by_root && !settings.ports.is_empty() && !begins_again;
         let command = what_runs(&settings, command);
         let of_no_folder = its_own && made.of.is_none();
         let start = made.start().or_else(|| of_no_folder.then(|| PathBuf::from("/")));
@@ -816,21 +851,23 @@ impl Ready {
         let starts = start.as_ref().map(|start| sandbox::opened::starts_in(below, &top, start)).transpose()?;
         let start = start.filter(|_| starts == Some(true));
         let caches = shown(dir, &made)?;
-        Ok(Ready { made, stands, env, command, start, caches, wants_root: its_own && by_root && !room.as_root })
+        Ok(Ready { made, stands, env, command, start, caches, wants_root: its_own && by_root && !room.as_root, its_own })
     }
 
     /// The box's own system, where it is on an image.
     fn system(&self, dir: &Path, room: &Room) -> Result<Option<System>, String> {
         let Some(image) = &self.made.image else { return Ok(None) };
         let (layers, top, work) = (self.stands.system.clone(), dir.join("system/top"), dir.join("system/work"));
-        let open = match room.as_root {
+        sandbox::opened::makes_what_is_named(&layers, &top, &image::open_in_a_box(image)?)?;
+        let whole = self.its_own;
+        let open = match room.as_root || whole {
             true => vec![],
             false => sandbox::opened::ready(&layers, &top, &dir.join("system/open"), &image::open_in_a_box(image)?)?,
         };
         let low =
             |port: &String| port.split('/').next().and_then(|port| port.parse().ok()).is_some_and(|port: u16| port < 1024);
-        let low_ports = room.as_root || image::settings(image).ports.iter().any(low);
-        Ok(Some(System { layers, top, work, as_root: room.as_root, open, low_ports }))
+        let low_ports = room.as_root || whole || image::settings(image).ports.iter().any(low);
+        Ok(Some(System { layers, top, work, as_root: room.as_root, whole, open, low_ports }))
     }
 }
 
