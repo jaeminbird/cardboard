@@ -149,6 +149,7 @@ fn is_let_go_of(pipe: RawFd) -> bool {
 /// The words after `inside` on this program's command line, which a sandbox starts it with: what to make ready, and
 /// then the command.
 pub fn dispatch(words: &[String]) -> i32 {
+    super::parting::goes_with_its_parent();
     let words = match words {
         [flag, pipe, rest @ ..] if flag == "--kept" => {
             if pipe.parse().is_ok_and(is_let_go_of) {
