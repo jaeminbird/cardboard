@@ -365,7 +365,7 @@ fn enter_a_machine(command: &[String], who: Who, memory_mb: u64, processes: u64,
     let ready = etc(who, super::vm::BOX)
         .and_then(|()| super::filter::put_on(&super::filter::here(false)))
         .map_err(during("the sandbox"))
-        .and_then(|()| super::vm::Machine::ready(memory_mb, processes, from));
+        .and_then(|()| super::vm::Machine::ready(memory_mb, processes, from, who == Who::Root));
     match ready {
         Ok(machine) => super::parting::stays(|| machine.begins(command), || machine.starts()),
         Err(why) => {

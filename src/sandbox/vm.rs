@@ -30,6 +30,8 @@ const HERE: &str = "/run/vm";
 const FILES: &str = "/run/vm/files";
 const TALK: &str = "/run/vm/talk";
 const LOG: &str = "/run/vm/log";
+/// There where the box's commands are root in it: around the machine nobody is.
+const ROOT: &str = "/run/vm/as-root";
 pub const BOX: &str = "/box";
 
 /// Where the sandbox says out here what the box went over: the guest never sees this folder.
@@ -127,6 +129,7 @@ pub fn sandbox(of_box: &Command, parts: &Parts, limits: &super::Limits) -> Resul
                 asks = its.into_iter().next();
                 continue;
             }
+            "--uid" | "--gid" => continue,
             _ if a_place && [places::PROCESSORS, places::LIMITS].iter().any(|of_this| last == *of_this) => continue,
             "--ro-bind" if last == "/run/inside" => inside = its.first().cloned(),
             _ => {}
@@ -163,6 +166,7 @@ pub struct Machine {
     memory_mb: u64,
     processes: u64,
     from: String,
+    as_root: bool,
     /// Where the guest says that it is up, and where the server of files is reached.
     up: UnixListener,
     files: UnixListener,
@@ -171,7 +175,10 @@ pub struct Machine {
 }
 
 impl Machine {
-    pub fn ready(memory_mb: u64, processes: u64, from: &str) -> Result<Machine, String> {
+    pub fn ready(memory_mb: u64, processes: u64, from: &str, as_root: bool) -> Result<Machine, String> {
+        if as_root {
+            fs::write(ROOT, "").map_err(during(ROOT))?;
+        }
         let listener = |at: String| UnixListener::bind(&at).map_err(during(at));
         let mut lives = [0; 2];
         // SAFETY: room for two numbers. Both files are closed by whoever has no use for them.
@@ -182,6 +189,7 @@ impl Machine {
             memory_mb,
             processes,
             from: from.to_string(),
+            as_root,
             up: listener(format!("{TALK}_{}", talk::UP))?,
             files: listener(FILES.to_string())?,
             lives: (lives[0], lives[1]),
@@ -207,6 +215,11 @@ impl Machine {
         let mut c = Command::new(format!("{HERE}/{SERVES}"));
         c.args(["--fd", &files.to_string(), "--shared-dir", BOX, "--sandbox", "none", "--announce-submounts"]);
         c.args(["--inode-file-handles=never", "--cache=auto", "--rlimit-nofile=0", "--log-level=error"]);
+        if self.as_root {
+            // SAFETY: these only read numbers and can't fail.
+            let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
+            c.arg(format!("--translate-uid=map:0:{user}:1")).arg(format!("--translate-gid=map:0:{group}:1"));
+        }
         c.env_clear().stdin(Stdio::null()).stdout(log()).stderr(log());
         // SAFETY: fcntl is async-signal-safe. The server is to find this file open.
         unsafe { c.pre_exec(move || stays_open(files)) };
@@ -292,7 +305,8 @@ fn asks_for(command: &[String], from: &str, processes: Option<u64>) -> Result<i3
     let hears = signals()?;
     let terminal = Raw::on();
     // SAFETY: these only read numbers and can't fail.
-    let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
+    let own = unsafe { (libc::getuid(), libc::getgid()) };
+    let (user, group) = if Path::new(ROOT).exists() { (0, 0) } else { own };
     let plan = Plan {
         command: command.to_vec(),
         env: std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect(),
