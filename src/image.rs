@@ -112,6 +112,29 @@ pub fn opened(name: &str) -> Result<Vec<PathBuf>, String> {
     Ok(open)
 }
 
+/// The folders of an image that are open in a box to a command which is not root, each without those within another: what
+/// the image opens to everybody, where it says that its data goes, and where it means its commands to start.
+pub fn open_in_a_box(name: &str) -> Result<Vec<crate::sandbox::opened::Open>, String> {
+    use crate::sandbox::opened::Open;
+    let settings = settings(name);
+    let in_words = settings.volumes.iter().chain(&settings.workdir).filter_map(|said| {
+        let folder = Path::new(said).strip_prefix("/").ok()?;
+        let plain = folder.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+        let own = crate::changed::ITS_OWN.iter().any(|own| folder.starts_with(own) || Path::new(own).starts_with(folder));
+        (plain && !own && !folder.as_os_str().is_empty()).then(|| Open { folder: folder.to_path_buf(), in_words: true })
+    });
+    let of_everybody = opened(name)?.into_iter().map(|folder| Open { folder, in_words: false });
+    let mut all: Vec<Open> = of_everybody.chain(in_words).collect();
+    all.sort_by(|one, other| one.folder.cmp(&other.folder).then(other.in_words.cmp(&one.in_words)));
+    let mut open: Vec<Open> = vec![];
+    for one in all {
+        if !open.last().is_some_and(|last| one.folder.starts_with(&last.folder)) {
+            open.push(one);
+        }
+    }
+    Ok(open)
+}
+
 /// What a box's home folder stands on with this image, the lowest first: nothing, but for one that was made of a
 /// box with what its home folder held, which is what the image below has there too.
 pub fn home(name: &str) -> Result<Vec<PathBuf>, String> {
@@ -351,10 +374,13 @@ pub fn push(name: &str, to: &crate::fetch::Reference) -> Result<String, String> 
         "aarch64" => "arm64",
         other => other,
     };
+    let named =
+        |all: Vec<String>| -> serde_json::Map<_, _> { all.into_iter().map(|one| (one, serde_json::json!({}))).collect() };
     let config = serde_json::json!({
         "architecture": machine, "os": "linux",
         "config": {"Env": settings.env, "Cmd": settings.command, "WorkingDir": settings.workdir.unwrap_or_default(),
-            "User": settings.user.unwrap_or_default()},
+            "User": settings.user.unwrap_or_default(), "Volumes": named(settings.volumes),
+            "ExposedPorts": named(settings.ports)},
         "rootfs": {"type": "layers", "diff_ids": [unpacked]},
         "history": [{"created_by": "cardboard image push"}],
     });
@@ -494,7 +520,7 @@ pub fn pull(
         let parts: Vec<String> = listed.parts.iter().map(part_named).collect();
         let holds =
             |name: &str| parts.iter().any(|hex| part(hex).is_ok_and(|kept| kept.join(name).symlink_metadata().is_ok()));
-        if !holds("usr") && !holds("bin") {
+        if !holds("usr") && !holds("bin") && settings.command.is_empty() {
             return Err("it holds neither `usr` nor `bin`, so it is not the top of a Linux".to_string());
         }
         Ok(Image {

@@ -832,3 +832,59 @@ fn a_program_in_a_box_can_ask_for_its_limits_and_for_the_processors() {
     assert!(code == Some(0) && said.contains(&format!("{}\n{here}", 64 << 20)), "{said}");
     assert!(said.ends_with("devices\nfs"), "{said}");
 }
+
+#[test]
+fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
+    let dir = base("image-says");
+    let linux = dir.join("linux");
+    for folder in ["opt/app-1", "var/lib/db", "srv/www"] {
+        fs::create_dir_all(linux.join(folder)).unwrap();
+    }
+    fs::write(linux.join("opt/app-1/main"), "the image's").unwrap();
+    std::os::unix::fs::symlink("app-1/", linux.join("opt/app")).unwrap();
+    let serves =
+        r#"{"workdir": "/opt/app", "volumes": ["/var/lib/db", "/var/lib/new", "/", "/usr/../etc"], "ports": ["80/tcp"]}"#;
+    let starts = r#"{"workdir": "/srv/www", "ports": ["8080/tcp"]}"#;
+    for (image, said) in [("serves", serves), ("starts", starts)] {
+        assert!(cardboard(&dir, &["image", "add", image, "--from", linux.to_str().unwrap()]).status.success());
+        let file = dir.join("data/cardboard/images").join(image).join("image.json");
+        let mut is: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        is["settings"] = serde_json::from_str(said).unwrap();
+        fs::write(&file, is.to_string()).unwrap();
+        assert!(cardboard(&dir, &["make", &format!("on-{image}"), "--image", image]).status.success());
+    }
+    let of =
+        |name: &str, options: &[&str], words: &[&str]| inside(&dir, name, options, &[&["/bin/probe"], words].concat()).0;
+    // A folder to start in that is a link is where the link leads, also where a build before this put a folder in its place.
+    for options in [&[][..], &["--as-root"], &[]] {
+        assert_eq!(of("on-serves", options, &["where"]), "/opt/app-1");
+        assert_eq!(of("on-serves", options, &["read", "/opt/app/main"]), "the image's");
+    }
+    assert!(cardboard(&dir, &["make", "older", "--image", "serves"]).status.success());
+    fs::create_dir_all(dir.join("data/cardboard/boxes/older/system/top/opt/app")).unwrap();
+    assert_eq!(of("older", &[], &["read", "/opt/app/main"]), "the image's");
+    // Where its data goes and where it starts is open to a command that is not root, and nothing else is.
+    for (name, file, open) in [
+        ("on-serves", "/var/lib/db/new", true),
+        ("on-serves", "/var/lib/new/new", true),
+        ("on-serves", "/var/lib/other", false),
+        ("on-serves", "/etc/other", false),
+        ("on-starts", "/srv/www/new", true),
+        ("on-starts", "/var/lib/db/new", false),
+    ] {
+        assert_eq!(of(name, &[], &["write", file, "x"]) == "written", open, "{name} {file}");
+    }
+    assert_eq!(of("on-serves", &["--as-root"], &["read", "/var/lib/db/new"]), "x");
+    // Root listens on any port of the box, and so does a command in an image that names a port below 1024.
+    for (name, options, port, may) in [
+        ("on-serves", &[][..], "80", true),
+        ("on-serves", &["--allow", "example.com"], "80", true),
+        ("on-serves", &["--as-root"], "443", true),
+        ("on-starts", &["--as-root"], "80", true),
+        ("on-starts", &[], "80", false),
+        ("on-starts", &[], "8080", true),
+    ] {
+        let said = of(name, options, &["listens", port]);
+        assert_eq!(said == "listens", may, "{name} {options:?} {port}: {said}");
+    }
+}

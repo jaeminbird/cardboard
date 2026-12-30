@@ -50,6 +50,7 @@ pub fn closes(command: &[String]) -> i32 {
             return 125;
         }
     }
+    opens_every_port();
     let Some((program, args)) = command.split_first() else { return 127 };
     let mut next = Command::new(program);
     for told_by_a_shell in ["PWD", "OLDPWD", "SHLVL", "_"] {
@@ -57,6 +58,12 @@ pub fn closes(command: &[String]) -> i32 {
     }
     eprintln!("{program}: {}", next.args(args).exec());
     127
+}
+
+/// Lets every program in the network that this process is in, and has rights over, listen on the ports below 1024 too: it
+/// is a box's own, and nobody else's port is taken by it.
+fn opens_every_port() {
+    let _ = std::fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0");
 }
 
 /// Sets a route in this network: to so many bits of an address, in this table, by this protocol, scope and kind, with
@@ -108,8 +115,9 @@ fn route(
     }
 }
 
-/// `inside --agent FILE`: the process that makes sockets in a copy's network.
-pub fn agent(link: RawFd) -> i32 {
+/// `inside --agent FILE`: the process that makes sockets in a copy's network. `inside --opens FILE` is the same process where
+/// no socket is wanted, and opens the ports of that network alone.
+pub fn agent(link: RawFd, sockets: bool) -> i32 {
     // SAFETY: the number came from the command line for this one use, and ends this process with its parent.
     let mut link = unsafe {
         libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
@@ -123,7 +131,8 @@ pub fn agent(link: RawFd) -> i32 {
                 return Err(io::Error::last_os_error());
             }
         }
-        local(RANGE.0, RANGE.1)
+        opens_every_port();
+        if sockets { local(RANGE.0, RANGE.1) } else { Ok(()) }
     };
     let entered = enter(&link);
     if link.write_all(&[u8::from(entered.is_err())]).is_err() || entered.is_err() {
@@ -150,11 +159,11 @@ pub fn agent(link: RawFd) -> i32 {
 }
 
 /// Starts the process that will make the sockets, before there is a sandbox for it to enter.
-pub fn start(exe: &Path) -> io::Result<(Child, UnixStream)> {
+pub fn start(exe: &Path, sockets: bool) -> io::Result<(Child, UnixStream)> {
     let (ours, theirs) = UnixStream::pair()?;
     let file = theirs.as_raw_fd();
     let mut c = Command::new(exe);
-    c.args(["inside", "--agent", &file.to_string()]);
+    c.args(["inside", if sockets { "--agent" } else { "--opens" }, &file.to_string()]);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // SAFETY: fcntl is async-signal-safe. The process has to find its end of the socket open.
     unsafe {
@@ -171,6 +180,38 @@ fn ask(mut link: &UnixStream, kind: u8, address: Ipv4Addr, port: u16) -> io::Res
     let (a, p) = (address.octets(), port.to_be_bytes());
     link.write_all(&[kind, a[0], a[1], a[2], a[3], p[0], p[1]])?;
     take(link)
+}
+
+/// Sends the process into the network of the sandbox whose cgroup this is.
+fn enters(link: &UnixStream, cgroup: &Path) -> Result<(), String> {
+    let wait = Some(Duration::from_secs(5));
+    link.set_read_timeout(wait).and_then(|()| link.set_write_timeout(wait)).map_err(during("the socket"))?;
+    let pid = super::join::first_process(cgroup)?;
+    let network = File::open(format!("/proc/{pid}/ns/net")).map_err(during("the box's network"))?;
+    // SAFETY: asks an open namespace file for the user namespace that owns it. The answer is a new open file.
+    let owner = unsafe { libc::ioctl(network.as_raw_fd(), 0xb701 as _) };
+    if owner < 0 {
+        return Err(format!("the owner of the box's network: {}", io::Error::last_os_error()));
+    }
+    // SAFETY: just opened by the kernel for this process, owned by nobody yet.
+    let owner = unsafe { OwnedFd::from_raw_fd(owner) };
+    let mut entered = [1u8];
+    hand(link.as_raw_fd(), owner.as_raw_fd())
+        .and_then(|()| hand(link.as_raw_fd(), network.as_raw_fd()))
+        .and_then(|()| (&mut { link }).read_exact(&mut entered))
+        .map_err(during("the box's network"))?;
+    if entered != [0] {
+        return Err("the box's network could not be entered".into());
+    }
+    Ok(())
+}
+
+/// Opens the ports below 1024 in the network of the sandbox whose cgroup this is.
+pub fn opens_ports(mut agent: Child, link: UnixStream, cgroup: &Path) -> Result<(), String> {
+    let entered = enters(&link, cgroup);
+    drop(link);
+    let _ = agent.wait();
+    entered
 }
 
 /// The names that have an address in one copy, and the sockets that listen for them.
@@ -198,25 +239,7 @@ impl Direct {
     /// Sends the process into the network of the sandbox whose cgroup this is, and opens what the list names
     /// without a question: the place where names are asked for, and every address that is written out on the list.
     pub fn enter(agent: Child, link: UnixStream, cgroup: &Path, allow: &Allow) -> Result<Direct, String> {
-        let wait = Some(Duration::from_secs(5));
-        link.set_read_timeout(wait).and_then(|()| link.set_write_timeout(wait)).map_err(during("the socket"))?;
-        let pid = super::join::first_process(cgroup)?;
-        let network = File::open(format!("/proc/{pid}/ns/net")).map_err(during("the box's network"))?;
-        // SAFETY: asks an open namespace file for the user namespace that owns it. The answer is a new open file.
-        let owner = unsafe { libc::ioctl(network.as_raw_fd(), 0xb701 as _) };
-        if owner < 0 {
-            return Err(format!("the owner of the box's network: {}", io::Error::last_os_error()));
-        }
-        // SAFETY: just opened by the kernel for this process, owned by nobody yet.
-        let owner = unsafe { OwnedFd::from_raw_fd(owner) };
-        let mut entered = [1u8];
-        hand(link.as_raw_fd(), owner.as_raw_fd())
-            .and_then(|()| hand(link.as_raw_fd(), network.as_raw_fd()))
-            .and_then(|()| (&link).read_exact(&mut entered))
-            .map_err(during("the box's network"))?;
-        if entered != [0] {
-            return Err("the box's network could not be entered".into());
-        }
+        enters(&link, cgroup)?;
         let names = ask(&link, UDP, Ipv4Addr::LOCALHOST, 53).map_err(during("the place where names are asked for"))?;
         let names = UdpSocket::from(names);
         let _ = names.set_nonblocking(true);

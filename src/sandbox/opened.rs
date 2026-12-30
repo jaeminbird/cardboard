@@ -15,6 +15,60 @@ pub struct Opened {
     pub beside: PathBuf,
 }
 
+/// A folder that is open to a command which is not root: everybody may write to it, or the image says in words that its
+/// commands do.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Open {
+    /// From the top of the system, without the stroke in front.
+    pub folder: PathBuf,
+    pub in_words: bool,
+}
+
+/// What is at a path in a system.
+#[derive(Debug, PartialEq, Eq)]
+enum Lies {
+    /// A folder that is reached through folders.
+    There,
+    Nowhere,
+    /// A link is on the way, or something that is no folder.
+    Elsewhere,
+}
+
+fn lies(whole: &Stack, folder: &Path) -> Lies {
+    let mut on_the_way: Vec<&Path> = folder.ancestors().filter(|part| !part.as_os_str().is_empty()).collect();
+    on_the_way.reverse();
+    for part in on_the_way {
+        match whole.find(part) {
+            Some((_, is)) if is.is_dir() => {}
+            Some(_) => return Lies::Elsewhere,
+            None => return Lies::Nowhere,
+        }
+    }
+    Lies::There
+}
+
+/// Makes the folder that an image means its commands to start in, where there is none. One that is reached by a link is
+/// left to that link, and an empty folder that a build before this one put in the link's place is taken away.
+pub fn starts_in(layers: &[PathBuf], top: &Path, folder: &Path) -> Result<(), String> {
+    let folder = folder.strip_prefix("/").unwrap_or(folder);
+    let below: Vec<PathBuf> = layers.iter().rev().cloned().collect();
+    if lies(&Stack::of(&below), folder) == Lies::Elsewhere {
+        for part in folder.ancestors().filter(|part| !part.as_os_str().is_empty()) {
+            let of_ours =
+                places::plainly(top, part).is_some_and(|is| is.is_dir()) && !crate::boxes::made_anew(&top.join(part));
+            if !of_ours || crate::together::was_below(&top.join(part)) || fs::remove_dir(top.join(part)).is_err() {
+                break;
+            }
+        }
+    }
+    let all = all(top, layers);
+    let whole = Stack::of(&all);
+    match lies(&whole, folder) {
+        Lies::Elsewhere => Ok(()),
+        _ => real(top, &whole, folder, true),
+    }
+}
+
 /// An overlay is handed its layers as one line of text, with the folders it writes to, and the line has to fit into
 /// one page of memory: 4096 bytes on the machines this runs on.
 pub const LINE: usize = 3900;
@@ -39,13 +93,15 @@ pub fn all(top: &Path, layers: &[PathBuf]) -> Vec<PathBuf> {
 
 /// Makes the tops of those folders that are still open to everybody, below the top of the system. One of which one line
 /// can't name all the layers stays closed.
-pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[PathBuf]) -> Result<Vec<Opened>, String> {
+pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[Open]) -> Result<Vec<Opened>, String> {
     let all = all(top, layers);
     let whole = Stack::of(&all);
     let mut opened = vec![];
-    for (n, folder) in open.iter().enumerate() {
-        if whole.find(folder).is_none_or(|(_, is)| !is.is_dir()) {
-            continue;
+    for (n, Open { folder, in_words }) in open.iter().enumerate() {
+        match lies(&whole, folder) {
+            Lies::There => {}
+            Lies::Nowhere if *in_words => real(top, &whole, folder, true)?,
+            Lies::Nowhere | Lies::Elsewhere => continue,
         }
         let (own, beside) = (top.join(folder), beside.join(n.to_string()));
         let mut layers = whole.each(folder);
@@ -56,7 +112,8 @@ pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[PathBuf]) ->
             layers.clear();
         }
         as_below(top, folder, &whole)?;
-        if line(&layers, &own, &beside) > LINE || !own.symlink_metadata().is_ok_and(|is| crate::changed::is_open(&is)) {
+        let still_open = || own.symlink_metadata().is_ok_and(|is| crate::changed::is_open(&is));
+        if line(&layers, &own, &beside) > LINE || !(*in_words || still_open()) {
             continue;
         }
         fs::create_dir_all(&beside).map_err(during(beside.display()))?;

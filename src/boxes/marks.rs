@@ -8,7 +8,7 @@ use super::*;
 pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) -> Result<(), String> {
     use crate::sandbox::places;
     use std::os::unix::fs::PermissionsExt;
-    let open = made.image.as_deref().map(image::opened).transpose()?.unwrap_or_default();
+    let open = made.image.as_deref().map(image::open_in_a_box).transpose()?.unwrap_or_default();
     let mut below = stood_on(made)?.system;
     below.reverse();
     let below = crate::changed::Stack::of(&below);
@@ -28,7 +28,7 @@ pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) -> Result<(), S
         .chain(own)
         .chain(of_lists)
         .chain(of_files)
-        .chain(open.iter().map(PathBuf::as_path));
+        .chain(open.iter().map(|open| open.folder.as_path()));
     let mut folders: Vec<PathBuf> = mounted.flat_map(|f| f.ancestors().map(PathBuf::from)).collect();
     folders.retain(|f| !f.as_os_str().is_empty());
     folders.sort_by_key(|f| std::cmp::Reverse(f.components().count()));
@@ -325,7 +325,9 @@ pub fn as_image(name: &str, claimed: image::Claimed, home: bool, agent: Option<i
     for id in &sealed {
         at_home |= layer(id)?.join("home").is_dir();
     }
-    for open in agent.is_none().then(|| image::opened(&over)).transpose()?.unwrap_or_default() {
+    for sandbox::opened::Open { folder: open, .. } in
+        agent.is_none().then(|| image::open_in_a_box(&over)).transpose()?.unwrap_or_default()
+    {
         let holds = |id: &String| Ok::<_, String>(holds_a_file(&layer(id)?.join("system").join(&open)));
         if open != Path::new("var/tmp") && sealed.iter().map(holds).collect::<Result<Vec<_>, _>>()?.contains(&true) {
             eprintln!("note: what {name} wrote in /{} is part of {called}: some programs keep logins there", open.display());

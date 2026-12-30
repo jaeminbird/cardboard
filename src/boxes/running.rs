@@ -795,11 +795,17 @@ impl Ready {
     fn system(&self, dir: &Path, room: &Room) -> Result<Option<System>, String> {
         let Some(image) = &self.made.image else { return Ok(None) };
         let (layers, top, work) = (self.stands.system.clone(), dir.join("system/top"), dir.join("system/work"));
+        if let Some(start) = &self.start {
+            sandbox::opened::starts_in(&layers, &top, start)?;
+        }
         let open = match room.as_root {
             true => vec![],
-            false => sandbox::opened::ready(&layers, &top, &dir.join("system/open"), &image::opened(image)?)?,
+            false => sandbox::opened::ready(&layers, &top, &dir.join("system/open"), &image::open_in_a_box(image)?)?,
         };
-        Ok(Some(System { layers, top, work, as_root: room.as_root, open }))
+        let low =
+            |port: &String| port.split('/').next().and_then(|port| port.parse().ok()).is_some_and(|port: u16| port < 1024);
+        let low_ports = room.as_root || image::settings(image).ports.iter().any(low);
+        Ok(Some(System { layers, top, work, as_root: room.as_root, open, low_ports }))
     }
 }
 

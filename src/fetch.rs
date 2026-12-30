@@ -23,6 +23,12 @@ pub struct Settings {
     /// The user the image means its command to be.
     #[serde(default)]
     pub user: Option<String>,
+    /// The folders the image means its data to be kept in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<String>,
+    /// The ports it means to listen on, each as `80/tcp`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<String>,
 }
 
 impl Settings {
@@ -33,11 +39,14 @@ impl Settings {
         };
         let own = &config["config"];
         let text = |of: &Value| of.as_str().filter(|t| !t.is_empty()).map(String::from);
+        let names = |of: &Value| of.as_object().map(|all| all.keys().cloned().collect()).unwrap_or_default();
         Settings {
             env: words(&own["Env"]).into_iter().filter(|v| v.contains('=')).collect(),
             command: words(&own["Entrypoint"]).into_iter().chain(words(&own["Cmd"])).collect(),
             workdir: text(&own["WorkingDir"]),
             user: text(&own["User"]),
+            volumes: names(&own["Volumes"]),
+            ports: names(&own["ExposedPorts"]),
         }
     }
 }
@@ -933,7 +942,8 @@ mod tests {
     fn an_image_says_how_its_command_is_started() {
         let config: Value = serde_json::from_str(
             r#"{"architecture": "amd64", "config": {"Env": ["PATH=/usr/local/bin:/usr/bin", "LANG=C.UTF-8", "odd"],
-                "Entrypoint": ["python3"], "Cmd": ["-q"], "WorkingDir": "/app", "User": ""}}"#,
+                "Entrypoint": ["python3"], "Cmd": ["-q"], "WorkingDir": "/app", "User": "",
+                "Volumes": {"/data": {}}, "ExposedPorts": {"80/tcp": {}}}}"#,
         )
         .unwrap();
         let read = Settings::read(&config);
@@ -942,6 +952,7 @@ mod tests {
             (read.command, read.workdir, read.user),
             (vec!["python3".to_string(), "-q".into()], Some("/app".into()), None)
         );
+        assert_eq!((read.volumes, read.ports), (vec!["/data".to_string()], vec!["80/tcp".to_string()]));
         assert_eq!(Settings::read(&serde_json::json!({})), Settings::default());
     }
 

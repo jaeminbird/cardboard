@@ -60,7 +60,7 @@ pub(super) fn fits(found: &Found, more: usize) -> Result<bool, String> {
     let fit = |layers: &[PathBuf], top: &str, beside: &str| long(layers, top, beside) <= LINE;
     if let Some(image) = &found.made.image {
         let of_the_image = image::layers(image)?;
-        for open in image::opened(image)? {
+        for sandbox::opened::Open { folder: open, .. } in image::open_in_a_box(image)? {
             let has = |layers: &[PathBuf]| {
                 let has: Vec<PathBuf> = layers.iter().map(|layer| layer.join(&open)).filter(|at| at.is_dir()).collect();
                 let deeper = more * (open.as_os_str().len() + 1);
