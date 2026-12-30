@@ -265,6 +265,21 @@ jobs:
               cardboard drop a
               # And where its boxes would lie over the container itself, it says what to do.
               XDG_DATA_HOME=/tmp/boxes cardboard make b --of /held 2>&1 | tee /dev/stderr | grep -q "a folder on a volume"'
+  # What somebody else's workflow does, with the latest release: this repository's action, then boxes.
+  action:
+    strategy: { matrix: { on: [ubuntu-26.04, ubuntu-24.04] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./
+      - run: |
+          image=$(sh .github/library.sh alpine:3.25)/alpine:3.25
+          test "$(cardboard run --image "$image" -- sh -c '. /etc/os-release; echo $ID')" = alpine
+          echo here > said
+          cardboard run --image "$image" --of . --take --network --as-root -- sh -c 'apk add -q jq && jq -n .a=1 -c > made.json'
+          test "$(cat made.json)" = '{"a":1}'
   # The oldest Rust that Cargo.toml promises to build with.
   oldest-rust:
     runs-on: ubuntu-26.04

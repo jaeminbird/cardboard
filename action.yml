@@ -1,0 +1,31 @@
+name: cardboard
+description: Installs cardboard, which runs commands and coding agents in sandboxes, and makes this runner ready for it
+branding: { icon: package, color: orange }
+inputs:
+  version:
+    description: A release tag such as v0.1.1. The latest release unless given
+    default: ""
+  network:
+    description: Whether boxes are to have a way out with --network, which takes pasta. true unless given
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CARDBOARD_VERSION: ${{ inputs.version }}
+        CARDBOARD_BIN: ${{ runner.temp }}/cardboard-bin
+        NETWORK: ${{ inputs.network }}
+        AT: ${{ github.action_path }}
+      run: |
+        test "$RUNNER_OS" = Linux || { echo "::error::cardboard runs on Linux: use a runner such as ubuntu-latest"; exit 1; }
+        sh "$AT/install.sh" | head -1
+        echo "$CARDBOARD_BIN" >> "$GITHUB_PATH"
+        # Ubuntu lets no program make a sandbox that has no profile of its own, and a runner has no session of systemd's
+        # that would give a box a cgroup until somebody asks for one to stay.
+        sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 2> /dev/null || true
+        sudo loginctl enable-linger "$(id -un)" 2> /dev/null || true
+        if test "$NETWORK" = true && ! command -v pasta > /dev/null; then
+          sudo apt-get install -y -q passt > /dev/null || { sudo apt-get update -q > /dev/null; sudo apt-get install -y -q passt > /dev/null; }
+        fi
+        "$CARDBOARD_BIN/cardboard" machine

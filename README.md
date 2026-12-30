@@ -203,6 +203,7 @@ not open an issue for one.
 | Linux on ARM64 | Built and tested by the release workflow |
 | Ubuntu 24.04, whose bubblewrap is too old | A release carries a bubblewrap of its own; tested by the release workflow |
 | Inside a container, or wherever user namespaces are forbidden | `--boundary landlock`: files and processes are held, and there is no network yet |
+| GitHub Actions | `- uses: JaeMinBird/cardboard@main` installs the latest release on a Linux runner and makes the runner ready |
 | Windows, through WSL 2 | Works; it is where cardboard is developed |
 | macOS, and Windows itself | Not supported |
 
