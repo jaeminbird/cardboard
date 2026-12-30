@@ -7,6 +7,8 @@
   first is let go when it ends, and the box goes on until the last has ended. Ctrl-C, `kill` and `--seconds` end the command
   they are for and not those beside it. `cardboard stop` ends all, and each has ten seconds to end by itself. A command that
   was started with a name still ends with the box.
+- A command that joined and is stopped takes what it had started with it, and a tool call that ends is answered at once though
+  something it left behind holds its output open.
 - A command that joins a running box may be given the options that the first was given. Two calls at once with `--network` each
   were one call and a refusal.
 - `cardboard completions bash`, `zsh` and `fish`: commands, options, boxes, images, marks and what else fits are finished at

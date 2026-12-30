@@ -230,3 +230,42 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!(refused["error"]["code"].as_i64(), Some(-32602), "{refused}");
     assert_eq!(new.leaves(), Some(0));
 }
+
+#[test]
+fn calls_that_are_made_at_once_each_come_back_with_their_own_end() {
+    use serde_json::{Value, json};
+    let dir = base("mcp-at-once");
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let mut client = Speaks::to_a_server(&dir);
+    client.asks(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params":
+        {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "a test", "version": "0"}}}));
+    client.says(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let run = |id: u64, more: Value, line: String| {
+        let mut given = json!({"name": "a", "command": ["sh", "-c", line], "memory_mb": 700, "allow": ["example.com"]});
+        given.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "box_run", "arguments": given}})
+    };
+    // One that runs too long, one that is taken back, and six that are left alone, all with the same options.
+    client.says(run(1, json!({"seconds": 1}), "(setsid sleep 3 &); sleep 30".into()));
+    client.says(run(2, json!({}), "sleep 30".into()));
+    for id in 3..9 {
+        client.says(run(id, json!({}), format!("sleep 2.{id}; echo {id}; exit {id}")));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    client.says(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}}));
+    let began = std::time::Instant::now();
+    let mut came: Vec<(u64, Value)> = (0..7)
+        .map(|_| client.hears())
+        .map(|answer| (answer["id"].as_u64().unwrap(), answer["result"]["structuredContent"].clone()))
+        .collect();
+    // The one that runs too long left a program behind that holds its output, and is answered all the same.
+    let first_at = came.iter().position(|(id, _)| *id == 1).unwrap();
+    assert!(first_at < 6 && began.elapsed().as_secs() < 10, "{first_at} {:?}: {came:?}", began.elapsed());
+    came.sort_by_key(|(id, _)| *id);
+    assert!(came[0].0 == 1 && came[0].1["stopped_for_time"] == true, "{came:?}");
+    for ((id, end), wanted) in came[1..].iter().zip(3u64..) {
+        let whole = json!({"code": wanted, "out": format!("{wanted}\n"), "err": "", "stopped_for_time": false});
+        assert_eq!((*id, end), (wanted, &whole));
+    }
+    assert_eq!(client.leaves(), Some(0));
+}
