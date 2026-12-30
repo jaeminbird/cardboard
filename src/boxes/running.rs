@@ -618,6 +618,7 @@ fn groups(name: &str, dir: &Path, made: &Made, room: &Room) -> Result<Cgroups, S
 fn entered(name: &str, dir: &Path, made: &Made, room: &Room, command: &[String]) -> Result<Entered, String> {
     let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (began, mut joins_left) = (std::time::Instant::now(), JOINS_MOST);
+    let mut nothing_ran_since = began;
     while !taken(&lock) {
         let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
         if let Some(cgroup) = running {
@@ -625,7 +626,8 @@ fn entered(name: &str, dir: &Path, made: &Made, room: &Room, command: &[String])
                 return Ok(Entered::Beside(ended));
             }
             joins_left = joins_left.saturating_sub(1);
-        } else if began.elapsed() > std::time::Duration::from_secs(3) {
+            nothing_ran_since = std::time::Instant::now();
+        } else if nothing_ran_since.elapsed() > std::time::Duration::from_secs(3) {
             return Err(format!("{name} is in use by something that is not a command in it; try again in a moment"));
         }
         std::thread::sleep(LOOKS_AGAIN);
