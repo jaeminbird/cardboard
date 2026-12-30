@@ -101,7 +101,8 @@ $ cardboard machine                                         # what this machine 
 
 The script checks the release file against its checksum and puts one program into `~/.local/bin`. Each archive of a release
 after 0.1.0 is also signed as made by this repository's own workflow, which
-[`SECURITY.md`](SECURITY.md#checking-a-release) says how to check. It carries a
+[`SECURITY.md`](SECURITY.md#checking-a-release) says how to check. `cardboard completions bash`, `zsh` or `fish` prints what
+that shell needs to finish commands, options and the names of boxes and images at the Tab key. It carries a
 bubblewrap for a system whose own is too old or missing. Or build it from source, with Rust 1.89 or later, which
 uses the system's bubblewrap:
 

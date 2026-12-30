@@ -20,6 +20,7 @@ src/command/asked.rs     `asked` and `answer`
 src/command/log.rs       `log`
 src/command/lists.rs     `list`, `usage`, `disk` and `drop`
 src/command/machine.rs   `machine`
+src/command/completions.rs  `completions`: what a shell offers at the Tab key
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
 src/boxes/mod.rs       a box as it is written down and found: what it stands on, its marks, its lock, list, drop
 src/boxes/making.rs    putting a box up: on an image, on a folder or a copy of one, with an agent in it

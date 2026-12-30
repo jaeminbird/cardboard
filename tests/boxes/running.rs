@@ -209,6 +209,58 @@ fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
 }
 
 #[test]
+fn a_shell_finishes_what_is_typed() {
+    let dir = base("completions");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small:1", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["image", "add", "small:2", "--from", linux.to_str().unwrap()]).status.success());
+    for name in ["fix", "fig"] {
+        assert!(cardboard(&dir, &["make", name]).status.success());
+    }
+    assert_eq!(inside(&dir, "fix", &[], &["sh", "-c", "echo > new; echo made"]).0, "made");
+    assert!(cardboard(&dir, &["mark", "fix"]).status.success());
+    let bin = built().0.parent().unwrap();
+    // What bash hands to such a function: the line, and its words, which end at a colon and at an equals sign too.
+    let finished = |line: &str| {
+        let words = line.replace(':', " : ").replace('=', " = ");
+        let last = if line.ends_with(' ') { " ''" } else { "" };
+        let script = format!(
+            "eval \"$(cardboard completions bash)\"; COMP_LINE='{line}'; COMP_POINT=${{#COMP_LINE}}; COMP_WORDS=({words}{last}); \
+             COMP_CWORD=$((${{#COMP_WORDS[@]}} - 1)); _cardboard; echo \"${{COMPREPLY[*]}}\""
+        );
+        let mut c = Command::new("bash");
+        c.args(["--norc", "-c", &script]).current_dir(&dir);
+        c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
+        let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
+        format!("{}{}", out(&o), err(&o)).trim_end().to_string()
+    };
+    for (line, may_be) in [
+        ("cardboard hi", "history"),
+        ("cardboard ma", "make mark machine"),
+        ("cardboard in f", "fig fix"),
+        ("cardboard in fix --mem", "--memory"),
+        ("cardboard in fix --memory ", ""),
+        ("cardboard drop fix ", "fig"),
+        ("cardboard back fix ", "1"),
+        ("cardboard image ", "add drop list pull push save"),
+        ("cardboard image drop small:", "1 2"),
+        ("cardboard make new --image sm", "small:1 small:2"),
+        ("cardboard make new --image small:2", "2"),
+        ("cardboard make new --agent c", "claude"),
+        ("cardboard make new --of li", "linux"),
+        ("cardboard cache add n", "npm"),
+        ("cardboard answer fix 1 a", "always"),
+        ("cardboard help im", "image"),
+        ("cardboard nothing ", ""),
+    ] {
+        assert_eq!(finished(line), may_be, "{line}");
+    }
+    for shell in ["zsh", "fish"] {
+        assert!(out(&cardboard(&dir, &["completions", shell])).contains("cardboard completions words --"));
+    }
+}
+
+#[test]
 fn one_name_is_one_box_however_many_put_it_up_at_once() {
     let dir = base("at-once");
     let repo = dir.join("repo");

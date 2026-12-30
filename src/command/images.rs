@@ -71,7 +71,7 @@ pub fn images(words: &[String]) -> Result<i32, String> {
             say(&format!("dropped: the image {name}"));
         }
         _ => {
-            return Err(how("image"));
+            return Err(write_it_as("image"));
         }
     }
     Ok(0)
@@ -104,7 +104,7 @@ pub fn caches(words: &[String]) -> Result<i32, String> {
             say(&format!("dropped: the cache {cache}"));
         }
         _ => {
-            return Err(how("cache"));
+            return Err(write_it_as("cache"));
         }
     }
     Ok(0)

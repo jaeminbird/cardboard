@@ -1,6 +1,7 @@
 //! The commands: each takes the words that were typed after its name and says with which exit code the program ends.
 
 mod asked;
+mod completions;
 mod entering;
 mod images;
 mod lists;
@@ -179,6 +180,7 @@ pub fn run(words: &[String]) -> Result<i32, String> {
         "disk" => lists::disk(rest),
         "drop" => lists::drop(rest),
         "machine" => machine::machine(rest),
+        "completions" => completions::completions(rest),
         "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
         "mcp" => Err(write_it_as("mcp")),
         "help" | "--help" | "-h" => help(rest),

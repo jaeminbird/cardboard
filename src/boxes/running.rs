@@ -275,6 +275,19 @@ pub(super) fn called_now(dir: &Path) -> Vec<String> {
     now
 }
 
+/// The names that commands were started under in a box, also of those that are over.
+pub fn called(name: &str) -> Vec<String> {
+    let files = found(name).ok().and_then(|found| fs::read_dir(found.dir.join("called")).ok());
+    let names = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| file.file_name().to_str().and_then(|file| file.strip_suffix(".said")).map(String::from));
+    let mut all: Vec<String> = names.collect();
+    all.sort();
+    all
+}
+
 /// `cardboard start NAME ...`: a command in the box that goes on when this program has ended. One that is `called`
 /// something joins what the box runs already, where it runs something.
 pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Option<i32>, String> {

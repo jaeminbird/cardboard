@@ -227,6 +227,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
       with --stop the command is ended first, as `cardboard stop` does
   cardboard machine [--json]
       what this machine has for boxes, and what to do about what is missing
+  cardboard completions bash|zsh|fish
+      what that shell reads to finish commands, options, and the names of boxes, images and marks at the Tab
+      key. For bash, a line in ~/.bashrc: `eval \"$(cardboard completions bash)\"`
   cardboard mcp
       serve these commands as tools to a program that speaks the Model Context Protocol, over standard
       input and output, until its input ends: an editor or a harness starts it as it starts any such server
@@ -292,16 +295,11 @@ fn synopses(verb: &str) -> Vec<String> {
 
 /// How a command is written, all of it in one line.
 pub fn how(verb: &str) -> String {
-    let mut ways = synopses(verb);
-    let last = ways.pop().unwrap_or_default();
-    if ways.is_empty() {
-        return last;
-    }
-    format!("{}, or {}", ways.join(", "), last.trim_start_matches("cardboard ")).replace(", cardboard ", ", ")
+    synopses(verb).join(", or ")
 }
 
 /// The options that a command takes, as the usage text names them.
-fn options(verb: &str) -> Vec<String> {
+pub fn options(verb: &str) -> Vec<String> {
     let as_in = ["make", "run", "with", "start", "race"].contains(&verb).then(|| usage_of("in")).flatten();
     let said = usage_of(verb).unwrap_or_default() + &as_in.unwrap_or_default();
     let words = said.split(|c: char| !c.is_ascii_lowercase() && c != '-');
@@ -356,8 +354,10 @@ pub fn put_dashes(verb: &str, words: &[String], at: usize) -> String {
 
 /// What is said where a command has too few words, or too many.
 pub fn write_it_as(verb: &str) -> String {
-    let ways: Vec<String> = synopses(verb).iter().map(|way| format!("`{way}`")).collect();
-    format!("write it as {}", ways.join(", or "))
+    match synopses(verb).as_slice() {
+        [way] => format!("write it as `{way}`"),
+        ways => format!("write it as one of these:\n  {}", ways.join("\n  ")),
+    }
 }
 
 #[cfg(test)]
@@ -392,7 +392,10 @@ mod tests {
             "cardboard make NAME [--agent AGENT [--fresh]] [--image IMAGE [--signed-by KEY]] [--of DIR [--same-path] \
              [--frozen]] [--git-author] [--cache CACHE]... [--boundary landlock] [OPTIONS]"
         );
-        assert_eq!(how("cache"), "cardboard cache add CACHE --from-box BOX, cache list [--json], or cache drop CACHE");
+        assert!(
+            write_it_as("cache")
+                .starts_with("write it as one of these:\n  cardboard cache add CACHE --from-box BOX\n  card")
+        );
         assert_eq!(write_it_as("fork"), "write it as `cardboard fork NAME NEW`");
     }
 

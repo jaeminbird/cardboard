@@ -7,6 +7,8 @@
   first is let go when it ends, and the box goes on until the last has ended. Ctrl-C and `kill` end the command they are sent
   to and not those beside it; `cardboard stop` ends all. A command that was started with a name still ends with the box.
   With `--network` whoever waits for the first waits for the last, and is told so.
+- `cardboard completions bash`, `zsh` and `fish`: commands, options, boxes, images, marks and what else fits are finished at
+  the Tab key.
 - What is written wrong is answered with what was meant: `--memroy` with `--memory`, `cardboard ps` with `cardboard list`,
   the name of a box that is not there with one that is, and a command without the `--` before it with the whole line as it
   should be. A command that was given too few words said that it is not something cardboard does; it says how it is written.
