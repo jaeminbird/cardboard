@@ -3,9 +3,77 @@
 Every number here is one round unless it says otherwise, with the machine it was taken on. Most were taken on
 GitHub's hosted runners, so that anyone can take them again. shaketable's were taken on runners with 4 processors
 and 16 GB. The runners this repository gets said of themselves on 2026-12-28 that they have 2 processors and
-7.9 GB; for the rounds taken here before that day's last, it was not written down.
+7.9 GB; for the rounds taken here before that day's last, it was not written down. Since the repository is public, which
+was on 2026-12-30, they say 4 processors and 16 GB. So figures of the two days are not to be held against each other.
 
 ## Boxes beside Docker, Podman and gVisor
+
+Taken on 2026-12-30 with `.github/workflows/measure.yml`, which anyone with the repository can start again. Two rounds,
+each on a hosted runner of its own, and both figures are given, the first round's first. The runners said of themselves: 4
+processors, 15,983 MB, Ubuntu 26.04 with kernel 7.0.0-1024-azure, Docker 29.4.2, Podman 5.7.0, gVisor's `runsc`
+release-20261230.0 as a runtime of Docker. cardboard was the commit `f2610ea`, which is after 0.1.1. The images came from
+Google's mirror of Docker's library.
+
+**From an image's name to a command in it,** with the image not yet fetched, and then a second box or container on the
+image that is there:
+
+| Image | cardboard | `docker run` | `podman run` |
+|---|--:|--:|--:|
+| Alpine 3.25 | 1.57 s, 1.86 s | 2.61 s, 2.48 s | 2.28 s, 2.23 s |
+| Ubuntu 26.04 | 2.21 s, 2.73 s | 2.55 s, 2.52 s | 3.34 s, 2.97 s |
+| Python 3.13, slim | 2.40 s, 3.24 s | 3.74 s, 4.06 s | 3.10 s, 2.93 s |
+| Node 24 | 8.69 s, 11.5 s | 13.3 s, 17.3 s | 11.8 s, 9.76 s |
+| A second one, on any of the four | 0.025 to 0.028 s | 0.197 to 0.249 s | 0.096 to 0.206 s |
+
+- In the second round Docker was the sooner for Ubuntu, and Podman for Python and for Node 24.
+
+**Work inside,** three pieces of it in the Python image, each timed by the program that does it, so that putting the
+sandbox up is not in the figure. 4 GB of memory were asked for with each:
+
+| | cardboard | Docker | Podman | gVisor |
+|---|--:|--:|--:|--:|
+| Python's library compiled again: many small files read and written | 2.26 s, 1.68 s | 2.21 s, 1.65 s | 2.14 s, 1.72 s | 2.89 s, 2.05 s |
+| `/usr` put into an archive in `/tmp` | 0.26 s, 0.23 s | 0.24 s, 0.20 s | 0.21 s, 0.18 s | 0.67 s, 0.44 s |
+| Thirty million squares added up | 3.37 s, 1.72 s | 3.31 s, 1.69 s | 3.26 s, 1.71 s | 3.24 s, 1.70 s |
+
+**Limits,** with 512 MB and 256 processes asked for. A program that takes memory a megabyte at a time was stopped when it
+held 502 MB in a box, 503 MB in a Docker container, 502 and 503 MB in a Podman container, and 484 MB under gVisor. A
+program that starts threads was refused one after 253 in a box and after 255 in a Docker and in a Podman container, in
+both rounds.
+
+**Two hundred at once,** each on the Python image and running a program that waits:
+
+| | cardboard | Docker | Podman |
+|---|--:|--:|--:|
+| Until all 200 ran | 9.6 s, 4.5 s | 18.3 s, 13.1 s | 196 of 200 after 6 minutes, in both rounds |
+| What the machine had less of memory while they ran | 498 MB, 461 MB | 1,225 MB, 1,472 MB | 3,373 MB, 3,220 MB |
+| Until all were ended | 0.30 s, 0.17 s | 10.7 s, 8.4 s with removing them | 2 min 41 s in both rounds, with removing them |
+
+- The 200 boxes were put up in 0.31 s and 0.25 s before that, and taken apart in 0.41 s and 0.48 s after.
+- Memory is what `/proc/meminfo` calls available, before and after, with the kernel's own caches given back first.
+- **What two hundred boxes hold moves with the machine and the moment.** On two more such runners the same day, three
+  builds took turns, twice each: the one that the tables of 2026-12-28 are of, 0.1.1, and this day's. They held 304 to
+  426 MB, 248 to 322 MB and 238 to 319 MB. So what those tables have, 197 and 134 MB, is of runners with half the
+  processors and is not to be had here, and the program did not come to need more.
+- The boxes had no network, and the containers had their default one.
+
+**One of each by itself,** on the Python image, running a program that waits, with no network:
+
+| | cardboard | Docker | Podman |
+|---|--:|--:|--:|
+| The program that stays for it | 2,842 kB, 2,838 kB: cardboard itself | 10,792 kB, 10,916 kB: its shim | 510 kB, 505 kB: `conmon` |
+| Its cgroup | 1,114,112 bytes, 1,183,744 bytes | 1,077,248 bytes, 794,624 bytes | 774,144 bytes, 770,048 bytes |
+
+**Twenty commands, one after the other,** each `true` on the Python image with a folder of the machine's, in the `box` job
+of `ci.yml`, two runs of it the same day, on runners like these:
+
+| 20 commands | cardboard | Docker | Podman |
+|---|--:|--:|--:|
+| Each in a box put up for it and taken apart: `cardboard run`; `docker run --rm`, `podman run --rm` | 1.34 s, 1.35 s | 4.37 s, 3.72 s | 2.35 s, 1.96 s |
+| Each in a box that stands: `cardboard in` | 0.60 s, 0.64 s | | |
+| Beside a program that is running: `cardboard in`, `docker exec`, `podman exec` | 0.14 s, 0.10 s | 0.95 s, 0.79 s | 1.93 s, 1.87 s |
+
+## The same on smaller runners, two days before
 
 Taken on 2026-12-28 with `.github/workflows/measure.yml`, which anyone with the repository can start again. Two
 rounds, each on a hosted runner of its own, and both figures are given, the first round's first. The runners said

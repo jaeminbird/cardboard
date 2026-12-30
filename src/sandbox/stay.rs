@@ -404,9 +404,9 @@ fn variables(
 }
 
 /// Takes away the empty file that an earlier command left where something was laid over it, so that the image's shows.
-fn is_shown_again(file: &Path) {
-    if file.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
-        let _ = fs::remove_file(file);
+fn is_shown_again(top: &Path, place: &str) {
+    if places::left_empty(top, place) {
+        let _ = fs::remove_file(top.join(place.trim_start_matches('/')));
     }
 }
 
@@ -520,17 +520,26 @@ impl Shown<'_> {
     /// Makes real what is mounted in a system of the sandbox's own, and shows the files of it that are not the image's.
     fn own_system(&self, c: &mut Command, system: &System) -> Result<(), String> {
         for list in secret::LISTS {
-            is_shown_again(&system.top.join(list.trim_start_matches('/')));
+            is_shown_again(&system.top, list);
         }
         for folder in places::FOLDERS {
             places::real(&system.top, folder, true)?;
         }
         for file in places::FILES {
-            if system.as_root && Path::new("/").join(file) == Path::new(places::ZONE) {
-                is_shown_again(&system.top.join(file));
-                continue;
+            is_shown_again(&system.top, file);
+        }
+        let layers: Vec<PathBuf> = std::iter::once(&system.top).chain(system.layers.iter().rev()).cloned().collect();
+        let whole = crate::changed::Stack::of(&layers);
+        for file in places::FILES {
+            let of_dnf = places::DNF.iter().any(|(at, _)| *at == file);
+            let zone = Path::new("/").join(file) == Path::new(places::ZONE);
+            if !of_dnf && !(zone && (system.as_root || places::has_a_zone_of_its_own(&system.top))) {
+                places::real(&system.top, file, false)?;
             }
-            places::real(&system.top, file, false)?;
+        }
+        match system.as_root {
+            true => self.tells_dnf(c, system, &whole)?,
+            false => self.names_the_user(c, &whole)?,
         }
         for tool in self.place.tools {
             places::real(&system.top, tool, true)?;
@@ -539,6 +548,37 @@ impl Shown<'_> {
         fs::write(&hosts, places::hosts(&host_name(self.keep))).map_err(during(hosts.display()))?;
         fs::write(&resolver, "").map_err(during(resolver.display()))?;
         c.arg("--ro-bind").arg(&hosts).arg("/etc/hosts").arg("--bind").arg(&resolver).arg("/etc/resolv.conf");
+        Ok(())
+    }
+
+    /// Tells dnf, where a system has one, to leave out what a file may do beyond its user, which nobody in a box can give:
+    /// a package with such a file would not be installed.
+    fn tells_dnf(&self, c: &mut Command, system: &System, whole: &crate::changed::Stack) -> Result<(), String> {
+        for (n, (file, says)) in places::DNF.iter().enumerate() {
+            let read = Path::new(file).parent().and_then(|folder| whole.find(folder)).is_some_and(|(_, is)| is.is_dir());
+            if read {
+                places::real(&system.top, file, false)?;
+                let own = self.keep.join(format!("dnf-{n}"));
+                fs::write(&own, says).map_err(during(own.display()))?;
+                c.arg("--ro-bind").arg(&own).arg(Path::new("/").join(file));
+            }
+        }
+        Ok(())
+    }
+
+    /// Shows a system's lists of users and groups with a name for whoever runs the command, where it has such lists.
+    fn names_the_user(&self, c: &mut Command, whole: &crate::changed::Stack) -> Result<(), String> {
+        const LONGEST: u64 = 1 << 20;
+        // SAFETY: these only read numbers and can't fail.
+        let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
+        for (list, id, rest) in [("passwd", user, format!("{group}::/home/user:/bin/sh")), ("group", group, String::new())] {
+            let found = whole.find(&Path::new("etc").join(list)).filter(|(_, is)| is.is_file() && is.len() <= LONGEST);
+            let Some(names) = found.and_then(|(at, _)| fs::read(at).ok()) else { continue };
+            let own = self.keep.join(format!("etc-{list}"));
+            let with = places::with_the_user(&String::from_utf8_lossy(&names), id, &rest);
+            fs::write(&own, with).map_err(during(own.display()))?;
+            c.arg("--ro-bind").arg(&own).arg(Path::new("/etc").join(list));
+        }
         Ok(())
     }
 

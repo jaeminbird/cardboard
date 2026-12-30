@@ -67,6 +67,7 @@ jobs:
             esac
             time "$cardboard" in "$name" --as-root --network --memory 4096 -- sh -c "$line > /dev/null && git --version"
             "$cardboard" in "$name" -- git --version
+            test "$("$cardboard" in "$name" -- whoami)" = user
             # With the whole network, all but where a hosted machine is told its secrets, which answers on this one.
             if test "$name" = ubuntu && "$cardboard" in "$name" --network -- timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80' 2> /dev/null; then
               echo "a box reached the address at which this machine is told its secrets"; exit 1
@@ -80,6 +81,12 @@ jobs:
           done
           time "$cardboard" drop ubuntu alpine fedora
           test -z "$("$cardboard" list)"
+      - name: packages with files that may do more than their user, by both kinds of dnf
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          for image in quay.io/fedora/fedora:43 quay.io/centos/centos:stream9; do
+            "$cardboard" run --image "$image" --as-root --network --memory 4096 -- sh -c 'dnf install -y -q iputils > /dev/null && rpm -q iputils'
+          done
       # bash is on every machine and has a test of its own. These two are put into a box, where cardboard is on the PATH.
       - name: zsh and fish finish what is typed
         run: |

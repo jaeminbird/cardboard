@@ -41,8 +41,36 @@ pub const FOLDERS: [&str; 8] = ["proc", "dev", "tmp", "work", "home/user", "run/
 /// the time zones puts its own file in that place, which can't be done where one is mounted.
 pub const ZONE: &str = "/etc/localtime";
 
+/// Where dnf reads settings, by a folder in which each file is one more: dnf 5's, and the aliases of the dnf before it.
+pub const DNF: [(&str, &str); 2] = [
+    ("etc/dnf/libdnf5.conf.d/cardboard.conf", "[main]\ntsflags=nocaps\n"),
+    (
+        "etc/dnf/aliases.d/cardboard.conf",
+        "[aliases]\n\
+         install = \\install --setopt=tsflags=nocaps\n\
+         reinstall = \\reinstall --setopt=tsflags=nocaps\n\
+         upgrade = \\upgrade --setopt=tsflags=nocaps\n\
+         update = \\upgrade --setopt=tsflags=nocaps\n\
+         downgrade = \\downgrade --setopt=tsflags=nocaps\n\
+         distro-sync = \\distro-sync --setopt=tsflags=nocaps\n\
+         swap = \\swap --setopt=tsflags=nocaps\n\
+         localinstall = \\localinstall --setopt=tsflags=nocaps\n\
+         module = \\module --setopt=tsflags=nocaps\n\
+         group = \\group --setopt=tsflags=nocaps\n\
+         groupinstall = \\groupinstall --setopt=tsflags=nocaps\n",
+    ),
+];
+
+/// A list of users or of groups with a line for the one who runs a command, before all others: `user`, or a name with the
+/// number in it where the list has a `user` already.
+pub fn with_the_user(list: &str, id: u32, rest: &str) -> String {
+    let taken = list.lines().any(|line| line.starts_with("user:") && line.split(':').nth(2) != Some(&id.to_string()));
+    let name = if taken { format!("user-{id}") } else { "user".to_string() };
+    format!("{name}:x:{id}:{rest}\n{list}")
+}
+
 /// The files a box lays its own over.
-pub const FILES: [&str; 8] = [
+pub const FILES: [&str; 10] = [
     "run/inside",
     "run/bin/verdict",
     "run/bin/cardboard",
@@ -51,6 +79,8 @@ pub const FILES: [&str; 8] = [
     "etc/hosts",
     "etc/resolv.conf",
     "etc/localtime",
+    DNF[0].0,
+    DNF[1].0,
 ];
 
 /// Gives the folder that a place lies in its owner's bits again, where a box took them off.
@@ -113,25 +143,50 @@ pub fn real(top: &Path, place: impl AsRef<Path>, folder: bool) -> Result<(), Str
     Ok(())
 }
 
+/// What lies at a path under a folder, where it is reached through real folders alone: no link on the way.
+pub fn plainly(under: &Path, place: impl AsRef<Path>) -> Option<fs::Metadata> {
+    let mut at = under.to_path_buf();
+    let mut found = None;
+    for part in place.as_ref().components().filter(|part| !matches!(part, std::path::Component::RootDir)) {
+        if found.is_some_and(|is: fs::Metadata| !is.is_dir()) {
+            return None;
+        }
+        at.push(part);
+        found = Some(at.symlink_metadata().ok()?);
+    }
+    found
+}
+
 /// Whether a path under a folder is a file that is reached through real folders alone: no link on the way, and none
 /// at the end.
 pub fn plain_file(under: &Path, place: &str) -> bool {
-    let parts: Vec<&str> = place.split('/').filter(|part| !part.is_empty()).collect();
-    let mut at = under.to_path_buf();
-    for (n, part) in parts.iter().enumerate() {
-        at.push(part);
-        let Ok(is) = at.symlink_metadata() else { return false };
-        if (n + 1 < parts.len() && !is.is_dir()) || (n + 1 == parts.len() && !is.is_file()) {
-            return false;
-        }
-    }
-    !parts.is_empty()
+    plainly(under, place).is_some_and(|is| is.is_file())
+}
+
+/// Whether what lies at a place in a box's top is an empty file, as the sandbox leaves one where it lays its own over.
+pub fn left_empty(top: &Path, place: impl AsRef<Path>) -> bool {
+    plainly(top, place).is_some_and(|is| is.is_file() && is.len() == 0)
+}
+
+/// Whether root in a box has said which time zone it is, or that there is none: nothing is mounted over that.
+pub fn has_a_zone_of_its_own(top: &Path) -> bool {
+    plainly(top, ZONE).is_some() && !left_empty(top, ZONE)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn whoever_runs_a_command_is_in_the_list_of_users_once_under_a_name_of_their_own() {
+        let list = "root:x:0:0:root:/root:/bin/bash\n";
+        let rest = "1001::/home/user:/bin/sh";
+        assert_eq!(with_the_user(list, 1001, rest), format!("user:x:1001:1001::/home/user:/bin/sh\n{list}"));
+        let has = format!("{list}user:x:1000:1000::/home/user:/bin/bash\n");
+        assert_eq!(with_the_user(&has, 1001, rest), format!("user-1001:x:1001:1001::/home/user:/bin/sh\n{has}"));
+        assert_eq!(with_the_user(&has, 1000, rest), format!("user:x:1000:1001::/home/user:/bin/sh\n{has}"));
+    }
 
     #[test]
     fn a_place_is_made_real_whatever_was_in_the_way() {
@@ -171,6 +226,15 @@ mod tests {
             real(&top_of_box, Path::new("/srv/code/app"), true).unwrap();
             real(&top_of_box, Path::new(&format!("/srv/code/by-{mode:o}")), true).unwrap();
         }
+        fs::write(outside.join("empty"), "").unwrap();
+        symlink(&outside, top_of_box.join("etc/away")).unwrap();
+        assert!(top_of_box.join("etc/away/empty").is_file() && !left_empty(&top_of_box, "etc/away/empty"));
+        assert!(plainly(&top_of_box, "etc/away").is_some_and(|is| is.is_symlink()) && left_empty(&top_of_box, "/etc/hosts"));
+        assert!(!has_a_zone_of_its_own(&top_of_box));
+        fs::remove_file(top_of_box.join("etc/localtime")).unwrap();
+        assert!(!has_a_zone_of_its_own(&top_of_box));
+        symlink("/usr/share/zoneinfo/Europe/Berlin", top_of_box.join("etc/localtime")).unwrap();
+        assert!(has_a_zone_of_its_own(&top_of_box));
         fs::write(top_of_box.join("etc/hosts"), "x").unwrap();
         assert!(plain_file(&top_of_box, "/etc/hosts") && !plain_file(&top_of_box, "/etc/none"));
         symlink(top_of_box.join("etc"), top_of_box.join("linked")).unwrap();
