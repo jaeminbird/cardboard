@@ -795,16 +795,16 @@ fn what_an_image_opens_to_everybody_is_open_in_a_box_and_the_rest_of_its_system_
         assert!(cardboard(&dir, &["mark", name]).status.success());
         assert_eq!(of(name, &[], &["write", &format!("/{first}/by-the-user"), "x"]), "written", "{name}");
     }
-    // An image that is made of the box opens the same, and a folder that root closed is closed.
+    // An image that is made of the box opens the same.
     let o = cardboard(&dir, &["image", "add", "more", "--from-box", "a"]);
     assert!(o.status.success() && err(&o).contains("what a wrote in /usr/local/cargo is part of more"), "{}", err(&o));
     assert!(cardboard(&dir, &["make", "d", "--image", "more"]).status.success());
     assert_eq!(of("d", &[], &["write", "/usr/local/cargo/env", "again"]), "written");
     let top = dir.join("data/cardboard/boxes/d/system/top/usr/local/cargo");
     assert_eq!(fs::metadata(&top).unwrap().permissions().mode() & 0o7777, 0o777);
+    // An entry point may take the folder for its own, as Postgres' does, and its next command still writes there.
     fs::set_permissions(&top, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(of("d", &[], &["write", "/usr/local/cargo/env", "x"]).starts_with("refused"));
-    assert_eq!(of("d", &[], &["read", "/usr/local/cargo/env"]), "again");
+    assert_eq!(of("d", &[], &["write", "/usr/local/cargo/env", "once more"]), "written");
 }
 
 #[test]

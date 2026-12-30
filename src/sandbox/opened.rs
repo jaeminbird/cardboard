@@ -120,7 +120,8 @@ pub fn all(top: &Path, layers: &[PathBuf]) -> Vec<PathBuf> {
     std::iter::once(top.to_path_buf()).chain(layers.iter().rev().cloned()).collect()
 }
 
-/// Makes the tops of those folders that are still open to everybody, below the top of the system. One of which one line
+/// Makes the tops of the folders that are open, below the top of the system. They stay so whatever mode a command gives
+/// them, as entry points do that take their folder for themselves. One of which one line
 /// can't name all the layers stays closed.
 pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[Open]) -> Result<Vec<Opened>, String> {
     let all = all(top, layers);
@@ -141,8 +142,7 @@ pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[Open]) -> Re
             layers.clear();
         }
         as_below(top, folder, &whole)?;
-        let still_open = || own.symlink_metadata().is_ok_and(|is| crate::changed::is_open(&is));
-        if line(&layers, &own, &beside) > LINE || !(*in_words || still_open()) {
+        if line(&layers, &own, &beside) > LINE {
             continue;
         }
         fs::create_dir_all(&beside).map_err(during(beside.display()))?;

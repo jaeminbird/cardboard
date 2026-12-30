@@ -49,8 +49,8 @@ for the next command.
 - **To a command that is not root the system is closed:** it is mounted read-only for that command. What stays open are the
   folders that the image itself opens to everybody, as those of Rust, Go and Ruby do with the folder that `cargo`, `go` and
   `gem` fill, those in which it says that its data goes (`VOLUME`), and the one its commands start in (`WORKDIR`), but for a folder that is reached by a link. What is written there is the box's work like what root installs, and the image has none of it. Of the
-  first kind the uppermost are looked for once, when an image is taken in, and 64 at most, and one that root in the box closes
-  is closed.
+  first kind the uppermost are looked for once, when an image is taken in, and 64 at most. They stay open whatever mode a
+  command in the box gives them.
 - **A command that is not root is `user`,** with `/home/user`, whatever image it is: the image's lists of users and
   groups are shown to it with that name before all others. Where the image has another `user`, it is `user-` and its number.
 - **Set-user-ID bits are taken off** what a mark seals, of the system, the work and the home folder alike.

@@ -456,6 +456,23 @@ fix: port 3000 of the box is at 127.0.0.1:41873 until its command ends
 - It leads into the box and not out of it: nothing in the box reaches this machine through it.
 - The record of the box has a line for it.
 
+## A database for the agent, in a box of its own
+
+```console
+$ cardboard make db --image postgres:18
+$ cardboard start db --env POSTGRES_PASSWORD=secret     # the image's own command; the data is the box's
+$ cardboard port db 5432 --at 5432 --stay               # at 127.0.0.1 of this machine, and nowhere else
+$ cardboard in fix --allow 127.0.0.1:5432 -- psql -h 127.0.0.1 -U postgres
+```
+
+- **The agent's box reaches that one port of this machine** and nothing else of it. In both boxes the database is at
+  `127.0.0.1:5432`.
+- **The data is kept with the box** through `stop` and `start`, and can be marked and forked like any work: stop the
+  database once it holds what a test needs, `cardboard mark db ready`, and `cardboard fork db db-2` is a second one that
+  copied nothing. `cardboard back db 1` has the data as it was.
+- **Some images want root,** such as those of nginx and Apache: `cardboard start web --as-root`. A box says so when the
+  image's own command ends badly without it.
+
 ## What it needs and was not given
 
 Enter the box with `--ask`, and the agent can ask for a host while it works,
