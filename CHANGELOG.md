@@ -26,6 +26,7 @@
 - `cardboard drop NAME --stop` ends what the box runs first. `drop`, `image drop` and `cache drop` say what they did.
 - `image add` from a file that is no archive says that it is none, and the record says of a command that may ask for hosts and
   was given none that it has a way to no host yet.
+- With `--network` on Ubuntu, a box whose holder was killed outright is ended at once, and not when somebody next uses it.
 - `cardboard version` and `-V` are `--version`.
 - Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
   wrote over each other, and each said that it had made it.

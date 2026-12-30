@@ -369,9 +369,9 @@ fn open_files() -> Vec<RawFd> {
 static BEFORE: AtomicI32 = AtomicI32::new(-1);
 
 /// Makes a second process of this one, which goes on here. The first waits, passes on every stop, and ends when the second
-/// does, or as soon as the second lets it go.
-pub fn stand_before() {
-    let Ok((hears, tells)) = std::io::pipe() else { return };
+/// does, or as soon as the second lets it go: then it has the code to end with, which the second never has.
+pub fn stand_before() -> Option<i32> {
+    let (hears, tells) = std::io::pipe().ok()?;
     // SAFETY: this program has one thread yet. The set of signals lives here, and is put back in the second process.
     let second = unsafe {
         let (mut stops, mut was) = (std::mem::zeroed::<libc::sigset_t>(), std::mem::zeroed::<libc::sigset_t>());
@@ -405,24 +405,25 @@ pub fn stand_before() {
             }
             HAS_A_CALLER.store(true, Ordering::Relaxed);
             BEFORE.store(std::os::fd::IntoRawFd::into_raw_fd(tells), Ordering::Relaxed);
+            None
         }
         (second, stops) if second > 0 => {
             drop(tells);
-            waits(second, hears, stops)
+            Some(waits(second, hears, stops))
         }
-        _ => {}
+        _ => None,
     }
 }
 
 /// The first of the two processes, until its end.
-fn waits(second: libc::pid_t, mut hears: std::io::PipeReader, stops: RawFd) -> ! {
+fn waits(second: libc::pid_t, mut hears: std::io::PipeReader, stops: RawFd) -> i32 {
     let ends = [hears.as_raw_fd(), stops];
     let came_along = CAME_ALONG.get().map_or(&[][..], Vec::as_slice);
     for other in open_files().into_iter().filter(|file| *file > 2 && !ends.contains(file) && !came_along.contains(file)) {
         // SAFETY: a lock or a file of the box, which is the second process's to hold. Nothing here uses it again.
         unsafe { libc::close(other) };
     }
-    let code = loop {
+    loop {
         let mut either = [hears.as_raw_fd(), stops].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
         // SAFETY: two entries, as said. Then room for one stop, which is read from the file that has them.
         unsafe {
@@ -443,8 +444,7 @@ fn waits(second: libc::pid_t, mut hears: std::io::PipeReader, stops: RawFd) -> !
             Ok(()) => i32::from_ne_bytes(code),
             Err(_) => ended(second),
         };
-    };
-    std::process::exit(code)
+    }
 }
 
 /// Lets the program that stands before this one end with a code, and goes on without it, without a terminal and with

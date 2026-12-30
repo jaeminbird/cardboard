@@ -201,6 +201,13 @@ pub(super) fn runs(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Ends what a box still runs though nobody holds it any more: whoever did was killed, and not all of it hears of that.
+fn ends_what_nobody_holds(dir: &Path) {
+    if noted(dir).is_some() && fs::File::open(dir.join("lock")).is_ok_and(|lock| taken(&lock)) {
+        ends_what_was_left(dir);
+    }
+}
+
 /// Ends what runs in the cgroup that is written down for a box, and lets go of the cgroup.
 pub(super) fn ends_what_was_left(dir: &Path) {
     use std::os::unix::fs::MetadataExt;
@@ -567,8 +574,12 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
         ));
     }
     let waited_for = [STARTED, CALLED, RACED].iter().all(|by| std::env::var_os(by).is_none());
-    if room.lets_go && waited_for {
-        sandbox::parting::stand_before();
+    if room.lets_go
+        && waited_for
+        && let Some(code) = sandbox::parting::stand_before()
+    {
+        ends_what_nobody_holds(&dir);
+        std::process::exit(code);
     }
     ends_what_was_left(&dir);
     let _ = fs::write(dir.join("pid"), std::process::id().to_string());
