@@ -298,10 +298,14 @@ impl Place<'_> {
 
 /// Where a program of this machine is that is started by its name.
 pub(super) fn found(program: &Path) -> Option<PathBuf> {
+    found_on(&std::env::var_os("PATH").unwrap_or_else(|| PLAIN.into()), program)
+}
+
+/// The same for a PATH that is not this program's own.
+pub(super) fn found_on(folders: &std::ffi::OsStr, program: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    let folders = std::env::var_os("PATH").unwrap_or_else(|| PLAIN.into());
     let runs = |at: &PathBuf| at.metadata().is_ok_and(|is| is.is_file() && is.permissions().mode() & 0o111 != 0);
-    std::env::split_paths(&folders).map(|folder| folder.join(program)).find(runs)
+    std::env::split_paths(folders).map(|folder| folder.join(program)).find(runs)
 }
 
 /// The PATH of what makes a sandbox, which a program in it can read: this user's own would tell it which programs are
