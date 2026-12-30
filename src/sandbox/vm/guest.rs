@@ -59,21 +59,34 @@ fn begins() -> Result<(), String> {
         let _ = fs::write(format!("{folder}/cgroup.subtree_control"), "+pids +memory");
     }
     std::thread::spawn(lets_go_of_what_ends);
-    let listener = listens(talk::COMMANDS).map_err(|e| format!("the line to this machine's host: {e}"))?;
-    let _up = connects(HOST, talk::UP).map_err(|e| format!("the line to this machine's host: {e}"))?;
+    super::super::direct::opens_every_port();
+    let on_the_line = |e: std::io::Error| format!("the line to this machine's host: {e}");
+    super::lines::mirrors().map_err(|e| format!("the network: {e}"))?;
+    takes(talk::COMMANDS, |line| serves(File::from(line))).map_err(on_the_line)?;
+    let _up = connects(talk::UP).map_err(on_the_line)?;
     loop {
-        // SAFETY: takes a connection from an open file. What it returns is a new file, owned by nobody yet, or -1.
-        let line = unsafe {
-            let line = libc::accept4(listener.as_raw_fd(), std::ptr::null_mut(), std::ptr::null_mut(), libc::SOCK_CLOEXEC);
-            (line >= 0).then(|| File::from_raw_fd(line))
-        };
-        if let Some(line) = line {
-            let _ = std::thread::Builder::new().spawn(move || serves(line));
-        }
+        std::thread::park();
     }
 }
 
-fn mounts(kind: &str, at: &str, with: &str) -> Result<(), String> {
+/// Takes connections from outside at a port of the line, and serves each in a thread of its own.
+pub(super) fn takes(port: u32, serves: fn(OwnedFd)) -> std::io::Result<()> {
+    let listener = listens(port)?;
+    std::thread::spawn(move || {
+        loop {
+            // SAFETY: takes a connection from an open file, and wants to know of nobody who it is from.
+            let line = unsafe {
+                libc::accept4(listener.as_raw_fd(), std::ptr::null_mut(), std::ptr::null_mut(), libc::SOCK_CLOEXEC)
+            };
+            if let Ok(line) = super::lines::opened(line) {
+                let _ = std::thread::Builder::new().spawn(move || serves(line));
+            }
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn mounts(kind: &str, at: &str, with: &str) -> Result<(), String> {
     let [kind_, at_, with_] = [kind, at, with].map(|text| CString::new(text).unwrap_or_default());
     let flags = if kind == "devpts" { libc::MS_NOSUID } else { libc::MS_NOSUID | libc::MS_NODEV };
     // SAFETY: strings that end in a zero and live through the call.
@@ -124,8 +137,9 @@ fn listens(port: u32) -> std::io::Result<OwnedFd> {
     if bound { Ok(socket) } else { Err(std::io::Error::last_os_error()) }
 }
 
-fn connects(number: u32, port: u32) -> std::io::Result<OwnedFd> {
-    let (socket, address) = end_of_line(number, port)?;
+/// Connects to a port of the line outside.
+pub(super) fn connects(port: u32) -> std::io::Result<OwnedFd> {
+    let (socket, address) = end_of_line(HOST, port)?;
     let length = size_of::<libc::sockaddr_vm>() as libc::socklen_t;
     // SAFETY: as above.
     let there = unsafe { libc::connect(socket.as_raw_fd(), (&raw const address).cast(), length) == 0 };

@@ -31,12 +31,19 @@ pub enum Kind {
     Size,
     /// How the command ended: an `End`.
     End,
+    /// What listens in the sandbox around the machine: four bytes of an address and two of a port for each.
+    Listens,
+    /// A question for a name and the answer to it, each after four bytes by which the guest knows it.
+    Question,
+    Answer,
 }
 
 impl Kind {
     fn of(byte: u8) -> Option<Kind> {
         use Kind::*;
-        [Plan, Input, Took, Output, Errors, Signal, Size, End].into_iter().find(|kind| *kind as u8 == byte)
+        [Plan, Input, Took, Output, Errors, Signal, Size, End, Listens, Question, Answer]
+            .into_iter()
+            .find(|kind| *kind as u8 == byte)
     }
 }
 

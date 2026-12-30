@@ -199,11 +199,15 @@ pub fn dispatch(words: &[String]) -> i32 {
         [flag, resolver, dashes, command @ ..] if flag == "--resolver" && dashes == "--" => {
             enter(command, &Way::Resolver(resolver), who)
         }
-        [flag, memory, processes, from, dashes, command @ ..] if flag == "--vm" && dashes == "--" => {
-            match (memory.parse(), processes.parse()) {
-                (Ok(memory), Ok(processes)) => enter_a_machine(command, who, memory, processes, from),
-                _ => 4,
-            }
+        [flag, shape, from, rest @ ..] if flag == "--vm" => {
+            let (gate, command) = match rest {
+                [flag, file, dashes, command @ ..] if flag == "--proxy" && dashes == "--" => (file.parse().ok(), command),
+                [_, command @ ..] => (None, command),
+                [] => return 4,
+            };
+            let way = gate.map_or(Way::None, Way::Proxy);
+            let shape = super::vm::Shape::read(shape, who == Who::Root, gate.is_some());
+            shape.map_or(4, |shape| enter_a_machine(command, &way, who, shape, from))
         }
         [flag, from, dashes, command @ ..] if flag == "--in-vm" && dashes == "--" => super::vm::runs(command, from, None),
         [flag, held @ ..] if flag == "--held" => super::landlock::enter(held),
@@ -258,8 +262,8 @@ pub enum Way<'a> {
 }
 
 /// Opens the proxy's port in the sandbox and hands the socket out.
-fn listen(out: RawFd) -> std::io::Result<()> {
-    fs::write("/etc/resolv.conf", "nameserver 127.0.0.1\n")?;
+fn listen(out: RawFd, root: &str) -> std::io::Result<()> {
+    fs::write(format!("{root}/etc/resolv.conf"), "nameserver 127.0.0.1\n")?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, proxy::PORT))?;
     proxy::hand(out, listener.as_raw_fd())?;
     let mut word = 0u8;
@@ -342,7 +346,7 @@ pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
     let ready = etc(who, "").and_then(|()| match way {
         Way::None => Ok(()),
         Way::Resolver(r) => fs::write("/etc/resolv.conf", format!("nameserver {r}\n")),
-        Way::Proxy(out) => listen(*out),
+        Way::Proxy(out) => listen(*out, ""),
     });
     let ready = ready.and_then(|()| super::filter::put_on(&super::filter::here(who == Who::Root)));
     if let Err(e) = ready {
@@ -361,13 +365,17 @@ pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
 }
 
 /// The same for a box with a kernel of its own: this process starts its machine, and the command is run in there.
-fn enter_a_machine(command: &[String], who: Who, memory_mb: u64, processes: u64, from: &str) -> i32 {
+fn enter_a_machine(command: &[String], way: &Way, who: Who, shape: super::vm::Shape, from: &str) -> i32 {
     let ready = etc(who, super::vm::BOX)
+        .and_then(|()| if let Way::Proxy(out) = way { listen(*out, super::vm::BOX) } else { Ok(()) })
         .and_then(|()| super::filter::put_on(&super::filter::here(false)))
         .map_err(during("the sandbox"))
-        .and_then(|()| super::vm::Machine::ready(memory_mb, processes, from, who == Who::Root));
+        .and_then(|()| super::vm::Machine::ready(shape, from));
     match ready {
-        Ok(machine) => super::parting::stays(|| machine.begins(command), || machine.starts()),
+        Ok(machine) => {
+            let machine = std::cell::RefCell::new(machine);
+            super::parting::stays(|| machine.borrow().begins(command), || machine.borrow_mut().starts())
+        }
         Err(why) => {
             eprintln!("getting the box's virtual machine ready: {why}");
             125

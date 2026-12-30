@@ -2,6 +2,7 @@
 //! files through a server in there, and starts the box's commands. This is the side outside the machine.
 
 pub mod guest;
+pub mod lines;
 mod talk;
 
 use super::{during, places};
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 use talk::{End, Kind, Plan, hear, number, say};
 
 /// The variable that names the folder in which the parts of a virtual machine lie.
@@ -42,7 +44,43 @@ const BESIDES_MB: u64 = 192;
 const BESIDES_THREADS: u64 = 128;
 
 /// How many thousandths of a second a guest has to come up, on however slow a machine.
-const UP_WITHIN: libc::c_int = 60_000;
+const UP_WITHIN: u64 = 60_000;
+
+/// How many processors a machine has where nobody says: each takes its time to start.
+const PROCESSORS_MOST: usize = 4;
+
+/// What a box's machine is made with.
+#[derive(Debug, Clone, Copy)]
+pub struct Shape {
+    pub memory_mb: u64,
+    pub processes: u64,
+    pub processors: u64,
+    /// The box's commands are root in it.
+    pub as_root: bool,
+    /// There is a gate outside, and somebody to ask.
+    pub gate: bool,
+    pub asks: bool,
+}
+
+impl Shape {
+    /// For a box with these limits, and with so many processors' worth of time where that is said.
+    pub fn of(limits: &super::Limits, cpus: Option<f64>, asks: bool) -> Shape {
+        let here = std::thread::available_parallelism().map_or(1, usize::from);
+        let processors = cpus.map_or(here.min(PROCESSORS_MOST), |cpus| (cpus.ceil() as usize).clamp(1, here)) as u64;
+        Shape { memory_mb: limits.memory_mb, processes: limits.processes, processors, as_root: false, gate: false, asks }
+    }
+
+    fn words(&self) -> String {
+        [self.memory_mb, self.processes, self.processors, self.asks.into()].map(|n| n.to_string()).join(",")
+    }
+
+    /// The same as the first program in the sandbox is told it.
+    pub fn read(words: &str, as_root: bool, gate: bool) -> Option<Shape> {
+        let numbers: Vec<u64> = words.split(',').map(str::parse).collect::<Result<_, _>>().ok()?;
+        let [memory_mb, processes, processors, asks] = numbers.try_into().ok()?;
+        Some(Shape { memory_mb, processes, processors, as_root, gate, asks: asks == 1 })
+    }
+}
 
 /// The parts of a virtual machine that lie on this one.
 #[derive(Debug, Clone)]
@@ -89,6 +127,15 @@ pub fn around(limits: &super::Limits) -> super::Limits {
     }
 }
 
+/// What a box has of a limit, where the sandbox around its machine has so much.
+pub fn less_the_machine(of: super::Bound, has: u64) -> u64 {
+    match of {
+        super::Bound::Memory => has.saturating_sub(BESIDES_MB),
+        super::Bound::Processes => has.saturating_sub(BESIDES_THREADS),
+        super::Bound::Disk | super::Bound::Cpus => has,
+    }
+}
+
 /// How many words of bubblewrap's follow an option, and whether the last of them is a place in the sandbox.
 fn takes(option: &OsStr) -> Option<(usize, bool)> {
     Some(match option.to_str()? {
@@ -105,7 +152,7 @@ fn takes(option: &OsStr) -> Option<(usize, bool)> {
 
 /// The command line of a box's sandbox, made into that of the sandbox around its machine: what the box would see lies in a
 /// folder that the machine is served, and beside it are the parts of the machine and nothing else.
-pub fn sandbox(of_box: &Command, parts: &Parts, limits: &super::Limits) -> Result<Command, String> {
+pub fn sandbox(of_box: &Command, parts: &Parts, shape: &Shape) -> Result<Command, String> {
     let mut words = of_box.get_args().map(OsStr::to_os_string);
     let mut c = Command::new(of_box.get_program());
     c.env_clear().envs(of_box.get_envs().filter_map(|(name, value)| Some((name, value?))));
@@ -140,18 +187,15 @@ pub fn sandbox(of_box: &Command, parts: &Parts, limits: &super::Limits) -> Resul
         c.arg(option).args(its);
     }
     let (inside, asks) = inside.zip(asks).ok_or("a sandbox without cardboard in it has no place for a machine")?;
-    c.arg("--dir").arg(at(OsStr::new("/sys")));
+    c.arg("--dir").arg(at(OsStr::new("/sys"))).arg("--dir").arg(at(OsStr::new(WENT_OVER)));
     c.args(["--proc", "/proc", "--dev", "/dev", "--dev-bind", "/dev/kvm", "/dev/kvm", "--tmpfs", "/tmp", "--tmpfs", HERE]);
     for part in [RUNS, SERVES, KERNEL] {
         c.arg("--ro-bind").arg(parts.0.join(part)).arg(Path::new(HERE).join(part));
     }
     c.arg("--ro-bind").arg(inside).arg("/run/inside").arg("--bind").arg(asks).arg(WENT_OVER).args(["--chdir", "/", "--"]);
-    let mut rest = words.peekable();
-    c.args(rest.by_ref().take(2));
-    while rest.peek().is_some() {
-        c.args(rest.by_ref().take(1));
-    }
-    c.args(["--vm", &limits.memory_mb.to_string(), &limits.processes.to_string()]).arg(starts_in);
+    let mut rest: Vec<OsString> = words.collect();
+    let gate = rest.iter().position(|word| word == "--proxy").map(|at| rest.split_off(at)).unwrap_or_default();
+    c.args(rest).args(["--vm", &shape.words()]).arg(starts_in).args(gate);
     Ok(c)
 }
 
@@ -163,20 +207,19 @@ pub fn joining(from: &Path, command: &[String]) -> Vec<String> {
 
 /// A machine that the first program of a sandbox is about to start.
 pub struct Machine {
-    memory_mb: u64,
-    processes: u64,
+    shape: Shape,
     from: String,
-    as_root: bool,
     /// Where the guest says that it is up, and where the server of files is reached.
     up: UnixListener,
+    lines: Option<lines::Outside>,
     files: UnixListener,
     /// A pipe that is held open by what runs the machine and by nobody else.
     lives: (RawFd, RawFd),
 }
 
 impl Machine {
-    pub fn ready(memory_mb: u64, processes: u64, from: &str, as_root: bool) -> Result<Machine, String> {
-        if as_root {
+    pub fn ready(shape: Shape, from: &str) -> Result<Machine, String> {
+        if shape.as_root {
             fs::write(ROOT, "").map_err(during(ROOT))?;
         }
         let listener = |at: String| UnixListener::bind(&at).map_err(during(at));
@@ -186,10 +229,12 @@ impl Machine {
             return Err(format!("a pipe for the machine: {}", std::io::Error::last_os_error()));
         }
         Ok(Machine {
-            memory_mb,
-            processes,
+            shape,
             from: from.to_string(),
-            as_root,
+            lines: (shape.gate || shape.asks)
+                .then(|| lines::Outside::ready(shape.asks))
+                .transpose()
+                .map_err(during("the lines out"))?,
             up: listener(format!("{TALK}_{}", talk::UP))?,
             files: listener(FILES.to_string())?,
             lives: (lives[0], lives[1]),
@@ -197,7 +242,19 @@ impl Machine {
     }
 
     /// Starts the server of files and the machine, which end with the sandbox.
-    pub fn starts(&self) {
+    pub fn starts(&mut self) {
+        if let Some(lines) = self.lines.take() {
+            // SAFETY: makes a second process of this one, which has no other thread. That one serves the machine's network
+            // and nothing else.
+            unsafe {
+                if libc::fork() == 0 {
+                    libc::close(self.lives.0);
+                    libc::close(self.lives.1);
+                    lines.serves();
+                    libc::_exit(0);
+                }
+            }
+        }
         let log = || File::options().create(true).append(true).open(LOG).map_or(Stdio::null(), Stdio::from);
         let begun = self.serves(&log).and_then(|()| self.runs(&log));
         // SAFETY: closes this process's own two ends, which nothing else here has.
@@ -215,7 +272,7 @@ impl Machine {
         let mut c = Command::new(format!("{HERE}/{SERVES}"));
         c.args(["--fd", &files.to_string(), "--shared-dir", BOX, "--sandbox", "none", "--announce-submounts"]);
         c.args(["--inode-file-handles=never", "--cache=auto", "--rlimit-nofile=0", "--log-level=error"]);
-        if self.as_root {
+        if self.shape.as_root {
             // SAFETY: these only read numbers and can't fail.
             let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
             c.arg(format!("--translate-uid=map:0:{user}:1")).arg(format!("--translate-gid=map:0:{group}:1"));
@@ -228,11 +285,10 @@ impl Machine {
 
     fn runs(&self, log: &dyn Fn() -> Stdio) -> Result<(), String> {
         let lives = self.lives.1;
-        let processors = std::thread::available_parallelism().map_or(1, usize::from);
         let mut c = Command::new(format!("{HERE}/{RUNS}"));
         c.arg("--kernel").arg(format!("{HERE}/{KERNEL}"));
-        c.arg("--cpus").arg(format!("boot={processors}"));
-        c.arg("--memory").arg(format!("size={}M,shared=on", self.memory_mb));
+        c.arg("--cpus").arg(format!("boot={}", self.shape.processors));
+        c.arg("--memory").arg(format!("size={}M,shared=on", self.shape.memory_mb));
         c.arg("--fs").arg(format!("tag=box,socket={FILES},num_queues=1,queue_size=1024"));
         c.arg("--vsock").arg(format!("cid=3,socket={TALK}"));
         c.args(["--balloon", "size=0,free_page_reporting=on", "--console", "off", "--serial", "off"]);
@@ -252,14 +308,14 @@ impl Machine {
         unsafe { libc::close(self.lives.1) };
         let mut either = [self.up.as_raw_fd(), self.lives.0].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
         // SAFETY: two entries, as said.
-        while unsafe { libc::poll(either.as_mut_ptr(), 2, UP_WITHIN) } < 0 {}
+        while unsafe { libc::poll(either.as_mut_ptr(), 2, UP_WITHIN as libc::c_int) } < 0 {}
         if either[0].revents == 0 {
             let log = fs::read_to_string(LOG).unwrap_or_default();
             let why = log.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("it said nothing of why");
             eprintln!("the box's virtual machine did not start: {why}");
             return 125;
         }
-        runs(command, &self.from, Some(self.processes))
+        runs(command, &self.from, Some(self.shape.processes))
     }
 }
 
@@ -284,10 +340,10 @@ pub fn runs(command: &[String], from: &str, processes: Option<u64>) -> i32 {
     }
 }
 
-/// Connects to the port at which the guest takes commands.
-fn reaches_the_guest() -> std::io::Result<UnixStream> {
-    let mut there = UnixStream::connect(TALK)?;
-    writeln!(there, "CONNECT {}", talk::COMMANDS)?;
+/// Connects to a port of the guest's by the socket of its machine.
+fn reaches(talk: &Path, port: u32) -> std::io::Result<UnixStream> {
+    let mut there = UnixStream::connect(talk)?;
+    writeln!(there, "CONNECT {port}")?;
     let mut answer = vec![];
     let mut one = [0u8; 1];
     while answer.last() != Some(&b'\n') && answer.len() < 64 {
@@ -300,8 +356,20 @@ fn reaches_the_guest() -> std::io::Result<UnixStream> {
     }
 }
 
+/// The same for a command, which may come before the machine is up. Where that never is, the sandbox ends, and this process
+/// with it.
+fn reaches_for_a_command() -> std::io::Result<UnixStream> {
+    let began = std::time::Instant::now();
+    loop {
+        match reaches(Path::new(TALK), talk::COMMANDS) {
+            Err(_) if began.elapsed() < Duration::from_millis(UP_WITHIN) => std::thread::sleep(Duration::from_millis(5)),
+            there => return there,
+        }
+    }
+}
+
 fn asks_for(command: &[String], from: &str, processes: Option<u64>) -> Result<i32, String> {
-    let there = reaches_the_guest().map_err(during("reaching it"))?;
+    let there = reaches_for_a_command().map_err(during("reaching it"))?;
     let hears = signals()?;
     let terminal = Raw::on();
     // SAFETY: these only read numbers and can't fail.

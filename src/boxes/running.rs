@@ -179,9 +179,6 @@ pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> R
     if found.made.alone() {
         return Err(not_alone(name, "no network of its own, so there is no port of it to reach, and it may open none yet"));
     }
-    if found.made.vm() {
-        return Err(format!("{name} has a kernel of its own, and a port of such a box can't be reached yet"));
-    }
     let noted = fs::read_to_string(found.dir.join("cgroup")).map(|cgroup| PathBuf::from(cgroup.trim()));
     let Some(cgroup) = noted.ok().filter(|cgroup| cgroup.exists()) else {
         return Err(format!(
@@ -189,7 +186,7 @@ pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> R
              {name}` first"
         ));
     };
-    sandbox::forward(&cgroup, inside, outside, |port| {
+    sandbox::forward(&cgroup, inside, outside, found.made.vm(), |port| {
         keep(&found.dir, name, "port", json!({"inside": inside, "outside": port}));
         ready(port);
     })
@@ -937,17 +934,23 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let note = dir.join("cgroup");
     let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
     let said = std::env::var_os(STARTED).map(|_| dir.join("said"));
+    let in_vm = ready.made.vm();
     let more_disk = std::sync::atomic::AtomicU64::new(0);
     let disk_now = || room.disk_mb.map(|mb| mb.max(more_disk.load(std::sync::atomic::Ordering::Relaxed)));
     let has = |of: sandbox::Bound| match of {
         sandbox::Bound::Disk => Some(disk_now().unwrap_or(sandbox::NO_LIMIT)),
         sandbox::Bound::Cpus if room.cpus.is_none() => Some(sandbox::NO_LIMIT),
-        _ => sandbox::bound(&note, of),
+        _ => sandbox::bound(&note, of).map(|has| if in_vm { sandbox::vm::less_the_machine(of, has) } else { has }),
     };
     let raise = |of: sandbox::Bound, to: u64| {
         if of == sandbox::Bound::Disk {
             more_disk.fetch_max(to, std::sync::atomic::Ordering::Relaxed);
             return Ok(());
+        }
+        if in_vm && of != sandbox::Bound::Cpus {
+            return Err("a box with a kernel of its own has the memory and the processes it began with; give its next command more, \
+                        with --memory or --processes"
+                .to_string());
         }
         sandbox::raise(&note, of, to)?;
         let mut raised = raised.lock().unwrap_or_else(|e| e.into_inner());

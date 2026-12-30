@@ -23,7 +23,7 @@ const TCP: u8 = 0;
 const UDP: u8 = 1;
 
 /// Calls a range of addresses this network's own, on its loopback: a socket can then listen on any of them.
-fn local(address: Ipv4Addr, bits: u8) -> io::Result<()> {
+pub(super) fn local(address: Ipv4Addr, bits: u8) -> io::Result<()> {
     let own = [libc::RT_TABLE_LOCAL, libc::RTPROT_BOOT, libc::RT_SCOPE_HOST, libc::RTN_LOCAL];
     route(address.into(), bits, own, (libc::RTA_OIF, 1), libc::NLM_F_EXCL).or_else(|e| match e.raw_os_error() {
         Some(libc::EEXIST) => Ok(()),
@@ -62,7 +62,7 @@ pub fn closes(command: &[String]) -> i32 {
 
 /// Lets every program in the network that this process is in, and has rights over, listen on the ports below 1024 too: it
 /// is a box's own, and nobody else's port is taken by it.
-fn opens_every_port() {
+pub(super) fn opens_every_port() {
     let _ = std::fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0");
 }
 

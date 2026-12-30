@@ -809,7 +809,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         let mut c = Shown { place, means, keep, home: &home, tmp: &tmp, ask: &ask, exe: &exe, gate: &gate, group: &group.0 }
             .command(&ends)?;
         if let Some(parts) = place.vm {
-            c = vm::sandbox(&c, parts, means.limits)?;
+            c = vm::sandbox(&c, parts, &vm::Shape::of(means.limits, means.cpus, means.asked.is_some()))?;
         }
         c.arg("--").args(command);
         if means.network { pasta(&c, &exe)? } else { c }

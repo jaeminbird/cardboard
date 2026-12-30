@@ -146,7 +146,7 @@ impl Way {
 
 /// Listens on a port of this machine and passes every connection on to a port in the sandbox whose cgroup this is,
 /// until that sandbox is gone.
-pub fn forward(cgroup: &Path, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> Result<(), String> {
+pub fn forward(cgroup: &Path, inside: u16, outside: u16, vm: bool, ready: impl FnOnce(u16)) -> Result<(), String> {
     let pid = first_process(cgroup)?;
     let listener =
         TcpListener::bind((Ipv4Addr::LOCALHOST, outside)).map_err(|e| format!("port {outside} of this machine: {e}"))?;
@@ -155,7 +155,9 @@ pub fn forward(cgroup: &Path, inside: u16, outside: u16, ready: impl FnOnce(u16)
     if first_process(cgroup)? != pid {
         return Err("its sandbox ended meanwhile".into());
     }
-    way.go()?;
+    if !vm {
+        way.go()?;
+    }
     ready(port);
     let _ = listener.set_nonblocking(true);
     let busy = Arc::new(AtomicUsize::new(0));
@@ -172,6 +174,11 @@ pub fn forward(cgroup: &Path, inside: u16, outside: u16, ready: impl FnOnce(u16)
         let done = busy.clone();
         busy.fetch_add(1, Ordering::Relaxed);
         let one = move || {
+            if vm {
+                super::vm::lines::into(pid, client, inside);
+                done.fetch_sub(1, Ordering::Relaxed);
+                return;
+            }
             let address = SocketAddr::from((Ipv4Addr::LOCALHOST, inside));
             if let Ok(there) = TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
                 let (client, there) = (&client, &there);

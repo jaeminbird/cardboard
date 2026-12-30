@@ -34,20 +34,20 @@ use std::path::{Path, PathBuf};
 /// The boundary for a machine that forbids namespaces, as it is named.
 pub const LANDLOCK: &str = "landlock";
 
+/// The variable that names the boundary of a box that is created without one.
+pub const BOUNDARY: &str = "CARDBOARD_BOUNDARY";
+
 /// The boundary that gives a box a kernel of its own, as it is named.
 pub const VM: &str = "vm";
 
-/// What leads out of a box, which one with a kernel of its own does not have yet.
-const NOT_IN_A_VM: [&str; 7] = ["--network", "--allow", "--secret", "--request", "--offer", "--ask", "--policy"];
-
-/// Refuses options that a box with a kernel of its own can't be entered with.
+/// Refuses what a box with a kernel of its own can't be entered with yet.
 fn not_for_a_vm<'a>(name: &str, mut options: impl Iterator<Item = &'a str>) -> Result<(), String> {
-    match options.find(|option| NOT_IN_A_VM.contains(option)) {
-        Some(option) => Err(format!(
-            "{name} has a kernel of its own, and such a box has no network and nothing is asked from inside it yet: leave out \
-             {option}"
+    match options.any(|option| option == "--network") {
+        true => Err(format!(
+            "{name} has a kernel of its own, and such a box is given no whole network yet: `--allow '*'` in place of --network \
+             opens every host by its name, on the ports of the web"
         )),
-        None => Ok(()),
+        false => Ok(()),
     }
 }
 

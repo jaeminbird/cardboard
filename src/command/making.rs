@@ -142,7 +142,8 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
     if git_author {
         with.extend(author(folder)?);
     }
-    let (flags, boundary) = ((same_path, frozen), boundary.map(String::as_str));
+    let by_itself = std::env::var(boxes::BOUNDARY).ok().filter(|kind| !kind.is_empty());
+    let (flags, boundary) = ((same_path, frozen), boundary.or(by_itself.as_ref()).map(String::as_str));
     let Some(agent) = agent else {
         if fresh {
             return Err("--fresh installs an agent anew: name it with --agent".into());
