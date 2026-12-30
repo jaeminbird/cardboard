@@ -93,7 +93,8 @@ box as root, and made an image that other boxes stand on:
 
 ```console
 $ cardboard make setup --image ubuntu:26.04
-$ cardboard in setup --as-root --allow archive.ubuntu.com -- sh -c 'apt-get update && apt-get install -y gcc make'
+$ cardboard in setup --as-root --allow archive.ubuntu.com --allow security.ubuntu.com -- \
+    sh -c 'apt-get update && apt-get install -y gcc make'
 $ cardboard image add with-gcc --from-box setup
 $ cardboard drop setup
 $ cardboard make fix --image with-gcc --of ~/code/app
@@ -149,7 +150,7 @@ $ cardboard run --image node:24 --of ~/code/app --cache npm -- npm ci --offline
 ## One command, and nothing left
 
 ```console
-$ cardboard run --image python:3.13 --of ~/code/app -- pytest
+$ cardboard run --image python:3.13 --of ~/code/app -- python -m unittest
 $ cardboard run --take --of ~/code/app --seconds 600 --allow registry.npmjs.org -- npm update
 written into /home/me/code/app: 2 files, and 0 deleted
 ```
@@ -297,7 +298,7 @@ a protocol. In a box that is the same command line with a few words in front:
 - **Commands may be sent all at once,** as agents do with calls that don't depend on each other. Each runs to its own end and
   comes back with its own exit code then, whichever was first and whichever ends first. The box is idle again when the last
   has ended. Who the commands are, the limits and the network stay the first one's until then: a command may ask for the same
-  again, and is refused what the first was not given. A limit that the box goes over,
+  again, and is refused what the first was not given, and `--secret` and `--offer` in any case. A limit that the box goes over,
   on memory, processes or disk, is for all of them.
 
 ## What an agent keeps
@@ -495,8 +496,8 @@ without `--json`: the words may change.
 
 ## As tools, for an agent that speaks the Model Context Protocol
 
-`cardboard mcp` serves most of these commands as tools, over standard input and output. Images are added, sent and
-removed from a shell, and so are `with` and `disk` used. An editor or a harness is told
+`cardboard mcp` serves most of these commands as tools, over standard input and output. Images and caches are
+added, sent and removed from a shell, and so are `with` and `disk` used. An editor or a harness is told
 of it as of any such server, and its agent then works in boxes of its own making:
 
 ```json
@@ -538,8 +539,8 @@ of it as of any such server, and its agent then works in boxes of its own making
   2024-11-05 begin with `initialize`. Nothing is offered but tools.
 - The server ends when its input ends, and tells what still runs to end first.
 
-It has been run against a test that speaks both eras to it, on real boxes. It has not been run under an editor or
-an agent's harness.
+It has been run against a test that speaks both eras to it, on real boxes, and used by Claude Code. It has not been run under
+an editor.
 
 ## What has been run
 

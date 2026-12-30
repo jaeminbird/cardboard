@@ -88,7 +88,7 @@ you are told which requests were asked for and not passed on.
 - **The host is added to the box's list of hosts,** on that port alone. It is not named with `--allow` as well:
   that would open all of it. `--request` does not go together with `--network`.
 - **Only encrypted connections, on the ports the rules name.** A connection to such a host in the clear, or on any
-  other port, is closed and reported: what goes over it could not be held against a rule.
+  other port, is closed or answered with 403, and reported: what goes over it could not be held against a rule.
 - **A request that asks for another protocol is not passed on,** and is answered with 403: one with an `Upgrade`
   line, as a WebSocket begins. After it nothing on the connection would be read as requests, so what followed
   it would be held against no rule. A program that needs such a connection to a host needs the host as a whole.
@@ -168,7 +168,7 @@ of a value that you offered it. The command waits, you answer out here, and on a
 
 ```console
 $ cardboard in a1 --ask --allow api.example.com -- agent "Fix the build"
-a1: a command asks for a way to registry.npmjs.org (in the box's own words: npm ci needs the registry). `cardboard answer a1 1 yes` gives it that for as long as that command runs, and `cardboard answer a1 1 no` refuses
+a1: a command asks for a way to registry.npmjs.org (in the box's own words: npm ci needs the registry). `cardboard answer a1 1 yes` gives it that for as long as that command runs, `always` in place of `yes` for every command of the box from now on, and `no` refuses
 ```
 
 In another terminal, or from the program that started the box:
@@ -295,7 +295,7 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
     take them, read them then, and want `--ask` with them.
 - **What is fixed is not asked about.** A host whose requests are under rules is not opened as a whole, and is
   refused at once: more of it is asked for as a request. So is a host that was refused twice while this command
-  ran, a limit or a request that was, and every asking after the fiftieth.
+  ran, a limit that was, any request to a host after two to it were, and every asking after the fiftieth.
 - **This machine itself is never asked for:** not `localhost`, not `127.0.0.1`, not the address at which a hosted
   machine is told its secrets, and not by way of a request either. Whoever answered would read a host and open
   what listens on this machine. You can open it yourself, with `--allow` or `--request`, and to a place that your

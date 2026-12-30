@@ -654,9 +654,13 @@ fn joins(
         if began.elapsed() < GOES_SOON {
             return Ok(Joining::Again);
         }
+        let why = match option {
+            "--secret" | "--offer" => "first one's, and a value is given to nobody else",
+            _ => "first one's, which was not given the same",
+        };
         return Err(format!(
             "{name} is running a command, and another one joins its sandbox: who it is, its limits and its network are the \
-             first one's, which was not given the same {option}, so leave out {option}"
+             {why}, so leave out {option}"
         ));
     }
     if std::env::var_os(STARTED).is_some() {
