@@ -53,6 +53,7 @@ Commands and boxes:
   and not when somebody next uses the box.
 - Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
   wrote over each other, and each said that it had made it.
+- A command that came in the instant in which another began, in a box held by Landlock, found no `/tmp` and ended with 125.
 - `cardboard make --frozen` and `--boundary landlock` copy a folder in which something vanishes meanwhile, as beside an editor
   or git's own tidying: they go over it again for what came in its place. They stopped with an error.
 - A box whose folder is not there any more says so. It showed an error of bubblewrap's and ended with 1, as a command might.
