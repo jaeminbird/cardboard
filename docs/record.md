@@ -10,6 +10,9 @@ $ cardboard log fix
 2026-12-28 11:20:19  492ede41 ended with 0 after 14.71 s; asked for and on its list: registry.npmjs.org:443
 2026-12-28 11:20:19  mark 1 "set up", over the start: 4012 files written, 0 deleted
 2026-12-28 11:20:25  e6310412 began: agent 'Fix the failing test'  (with a way to api.example.com, with the use of KEY@api.example.com)
+2026-12-28 11:20:31  e6310412 asked api.example.com for POST /v1/messages: sent on, with KEY put in
+2026-12-28 11:20:33  e6310412 had 200 from api.example.com for POST /v1/messages
+...
 2026-12-28 11:31:02  e6310412 ended with 0 after 636.9 s; asked for and on its list: api.example.com:443; asked for and refused: pypi.org:443; KEY was put into 41 requests to api.example.com
 2026-12-28 11:31:07  mark 2, over mark 1: 3 files written, 1 deleted
 ```

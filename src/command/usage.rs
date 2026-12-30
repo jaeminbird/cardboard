@@ -6,7 +6,7 @@ use cardboard::near;
 pub const SHORT: &str = "\
 cardboard: boxes for coding agents, quick to put up and take apart
 
-  cardboard run --image python:3.13 --of . -- pytest     one command in a box of its own, and nothing left
+  cardboard run --image node:24 --of . -- npm test       one command in a box of its own, and nothing left
   cardboard make NAME --image ubuntu:26.04 --of DIR      a box that stays, over a folder that is not written to
   cardboard make NAME --agent claude --of DIR            the same with Claude Code in it
   cardboard in NAME -- COMMAND                           a command in it

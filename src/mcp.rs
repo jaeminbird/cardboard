@@ -176,7 +176,7 @@ static TOOLS: [Tool; 24] = [
         says: "Starts a command in a box and does not wait for it: a server, a long build, or `sleep infinity` to keep \
                a box standing. What it says is read with box_said, box_run runs commands beside it, and box_stop ends \
                it. The options are those of box_run. With `called` it joins what the box runs already, so that a \
-               database, a server and more can run in one box. The box ends when the command that was started first ends.",
+               database, a server and more can run in one box: those end with the command that was started first.",
         takes: runs![NAME, CALLED;],
         needs: &["name", "command"],
     },

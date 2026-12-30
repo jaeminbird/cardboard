@@ -55,7 +55,7 @@ on the same runners and in the same two rounds:
 ```console
 $ cardboard make fix --agent claude --of ~/code/app      # a box with Claude Code in it, your folder at /work
 $ cardboard in fix -- claude                             # sign in once. It reaches Anthropic's hosts and no other
-$ cardboard in fix -- claude -p "Fix the failing test"   # the agent works in the box, not on your machine
+$ cardboard in fix -- claude -p "Fix the failing test" --permission-mode bypassPermissions  # in a box it need not ask
 $ cardboard changed fix                                  # what it did to your files, which it never touched
 changed  /work/src/tally.js
 $ cardboard take fix                                     # its work, written into your folder when you say so
@@ -66,17 +66,17 @@ $ cardboard drop fix                                     # the box is gone, and 
 
 - **Any image, by its name.** `ubuntu:26.04`, `python:3.13-slim`, whatever Docker or Podman would pull. There is
   nothing to build, and a layer is kept once however many boxes stand on it.
-- **Your files are never written to.** A box works over a layer of its own. `cardboard changed` lists what it
+- **Your files are not written to until you say so.** A box works over a layer of its own. `cardboard changed` lists what it
   did, `cardboard diff` gives it as a patch, and `cardboard take` writes it into your folder when you say so.
 - **Snapshots and forks that copy nothing.** `cardboard mark` seals what a box wrote, `cardboard back` returns to
   any mark, and `cardboard fork` starts a second box on the same layers.
-- **One task, several tries at once.** `cardboard race fix --ways 4 --check 'npm test' -- agent "Fix it"` runs an agent in
+- **One task, several tries at once.** `cardboard race fix --ways 4 --check 'npm test' -- claude -p "Fix it"` runs an agent in
   four forks of a box and keeps the first whose work passes the check. The others leave nothing.
 - **Set up once.** `cardboard image add NAME --from-box BOX` makes what was installed in one box an image for
   every other, and an agent that was installed for one box is there at once for the next.
-- **Packages fetched once.** `--cache npm` shows a box the packages that earlier boxes fetched, also with no network. A
-  box reads them and can't change them: only you add to a cache, with `cardboard cache add`.
-- **A throwaway box in one line.** `cardboard run --image python:3.13 --of . -- pytest` puts a box up, runs the
+- **Packages fetched once.** `cardboard cache add npm --from-box fix` keeps what one box fetched, and every box that is made
+  with `--cache npm` has it, also with no network. A box reads a cache and can't change it: only you add to one.
+- **A throwaway box in one line.** `cardboard run --image python:3.13 --of . -- python -m unittest` puts a box up, runs the
   command and leaves nothing. With `--take`, what it changed lands in your folder if it succeeded, and only then.
 - **Root inside, not outside.** The agent installs with apt, apk or dnf as root in its box. On your machine
   that command is still you.
@@ -91,9 +91,9 @@ $ cardboard drop fix                                     # the box is gone, and 
 
 ## Install
 
-cardboard needs Linux with user namespaces and bubblewrap 0.11 or later. The kernel keeps a box's limits where there
+cardboard needs Linux with user namespaces, on x86-64 or ARM64. A release brings the bubblewrap that it needs. The kernel keeps a box's limits where there
 is a systemd user session; [without one](docs/boundary.md#where-no-cgroup-is-to-be-had) cardboard looks after them
-itself. Fetching an image takes `curl` and `tar`.
+itself. Fetching an image takes `curl` and `tar`, and `--network` takes `pasta`, from the package `passt`.
 
 ```console
 $ curl -fsSL https://raw.githubusercontent.com/JaeMinBird/cardboard/main/install.sh | sh
@@ -102,10 +102,13 @@ $ cardboard machine                                         # what this machine 
 
 The script checks the release file against its checksum and puts one program into `~/.local/bin`. Each archive of a release
 after 0.1.0 is also signed as made by this repository's own workflow, which
-[`SECURITY.md`](SECURITY.md#checking-a-release) says how to check. `cardboard completions bash`, `zsh` or `fish` prints what
-that shell needs to finish commands, options and the names of boxes and images at the Tab key. It carries a
-bubblewrap for a system whose own is too old or missing. Or build it from source, with Rust 1.89 or later, which
-uses the system's bubblewrap:
+[`SECURITY.md`](SECURITY.md#checking-a-release) says how to check. With `eval "$(cardboard completions bash)"` in `~/.bashrc`,
+the Tab key finishes commands, options and the names of boxes and images; zsh and fish have theirs, which
+`cardboard help completions` says where to put. This page describes `main`: what the latest release does not have yet is under
+Unreleased in the [changelog](CHANGELOG.md).
+
+Or build it from source, with Rust 1.89 or later and a C compiler for musl (`musl-tools` on Debian and Ubuntu). It then uses
+the system's bubblewrap, which has to be 0.11 or later. On ARM64 the target begins with `aarch64`:
 
 ```console
 $ rustup target add x86_64-unknown-linux-musl
@@ -117,15 +120,15 @@ It is linked statically because a box's first program is cardboard itself, and a
 machine's libraries. Then put up a box on an image, with your project in it:
 
 ```console
-$ cardboard make fix --image ubuntu:26.04 --of ~/code/app   # an image by its name, your folder at /work
-$ cardboard in fix -- ls /work                              # a command, as you, in the image's system
-$ cardboard in fix --as-root --network -- sh -c 'apt-get update && apt-get install -y ripgrep'
-$ cardboard mark fix set up                                 # a snapshot, sealed by a rename
-$ cardboard fork fix try-2                                  # a second box on the same layers
-$ cardboard in fix --ask --allow api.example.com -- agent "Fix the failing test"
-$ cardboard log fix                                         # everything it did, in the order it happened
-$ cardboard back fix 1                                      # what it held at the snapshot, and nothing is lost
-$ cardboard drop fix try-2
+$ cardboard make tidy --image ubuntu:26.04 --of ~/code/app  # an image by its name, your folder at /work
+$ cardboard in tidy -- ls /work                             # a command, as you, in the image's system
+$ cardboard in tidy --as-root --network -- sh -c 'apt-get update && apt-get install -y ripgrep'
+$ cardboard mark tidy set up                                # a snapshot, sealed by a rename
+$ cardboard fork tidy try-2                                 # a second box on the same layers
+$ cardboard in tidy -- sh -c 'rm -r src && ls'              # whatever happens in it
+$ cardboard log tidy                                        # everything it did, in the order it happened
+$ cardboard back tidy 1                                     # what it held at the snapshot, and nothing is lost
+$ cardboard drop tidy try-2
 ```
 
 ## How a box works

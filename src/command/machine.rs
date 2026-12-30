@@ -82,6 +82,14 @@ pub fn machine(words: &[String]) -> Result<i32, String> {
         true => line("ok", "fetching an image by its name: curl and tar are here", ""),
         false => line("note", &format!("fetching an image by its name: {} is not installed", tools.join(" and ")), ""),
     }
+    match first_line("pasta", "--version") {
+        Some(_) => line("ok", "a box with the whole network, by --network: pasta is here", ""),
+        None => line(
+            "note",
+            "a box with the whole network, by --network: pasta is not installed",
+            "install the package passt. A box that is given its hosts by --allow needs none",
+        ),
+    }
     match first_line("diff", "--version") {
         Some(_) => line("ok", "a box's work as a patch: diff is here", ""),
         None => line("note", "a box's work as a patch: diff is not installed", ""),

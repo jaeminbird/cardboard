@@ -8,9 +8,10 @@ What holds a box is in [docs/boundary.md](docs/boundary.md): namespaces, no righ
 and limits. What it may reach is in [docs/gate.md](docs/gate.md). In short:
 
 - A command in a box sees the image's system, your folder under a layer of the box's own, and nothing else of this
-  machine. It sees only the variables given with `--env` and the folders given with `--tool`.
+  machine. Of this machine's variables it sees those given with `--env` alone, beside what the image sets and what a
+  program needs to find the box's own proxy, and of its other folders those given with `--tool`.
 - It has no network unless you give one. With `--network` it reaches everything this machine can reach except this
-  machine's own localhost, and nothing reaches it. With `--allow` it reaches the hosts you name.
+  machine's own localhost and the addresses at which a cloud tells a machine its secrets, and nothing reaches it. With `--allow` it reaches the hosts you name.
 - With `--secret NAME@HOST` the value never enters the box. cardboard, outside it, puts the value into requests
   to that host alone, over a connection on which the host has shown a certificate this machine trusts. To read
   those requests it ends the box's side of the connection with a certificate from an authority that is made for the

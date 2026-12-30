@@ -23,7 +23,7 @@ main() {
     case "$(uname -m)" in
         x86_64 | amd64) arch=x86_64 ;;
         aarch64 | arm64) arch=aarch64 ;;
-        *) fail "there is no prebuilt program for $(uname -m). Build it: cargo install --locked --git $REPO" ;;
+        *) fail "cardboard runs on x86-64 and ARM64, and this is $(uname -m)" ;;
     esac
     for tool in curl tar sha256sum; do
         command -v "$tool" > /dev/null || fail "$tool is needed and was not found. Install it and run this again"

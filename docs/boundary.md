@@ -320,8 +320,8 @@ tree of 15 MB took 0.17 s in every round, which is the copy and its checksums.
 
 What was run of this: the tests put up such a box and try the lines of the table from inside, against a file, a
 folder and a process outside, and put one up with no cgroup, with a warden and without. A step of the checks
-that every change goes through puts one up as root inside a Docker container. The decisions of the answering are tested against calls of the test's own. The
-handing over of a call by the kernel was not run: the development machine is WSL 2. Nothing was run on a kernel
+that every change goes through puts one up as root inside a Docker container. The answering of calls is
+run on the hosted runners alone, on x86-64 and ARM64: the development machine is WSL 2, where the kernel hands none over. Nothing was run on a kernel
 whose Landlock is older than its seventh version, so what the filter does there in Landlock's place is tested as
 a filter and not as a box.
 
