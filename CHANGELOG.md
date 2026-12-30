@@ -21,6 +21,7 @@
 - **An image whose commands start in a folder that is reached by a link found that folder empty,** as Solr's: a box had put a
   folder of its own in the link's place. A box that an earlier version made so is mended with its next command.
 - An image that holds one program and no system, such as `nats` or `hello-world`, is taken in and started.
+- `cardboard image drop` takes several names, in any order.
 - `tmux`, `screen` and `gpg` find their terminal in a command that joins a box: `tty` said `not a tty` there.
 - A command that can't be started says why: that there is no such program in the box, that what starts it is missing, that it
   may not be run, or that it is for another machine. The last two end with 126, as in a shell, where they ended with 127.

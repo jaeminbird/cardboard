@@ -66,15 +66,36 @@ pub fn images(words: &[String]) -> Result<i32, String> {
                 });
             }
         }
-        [verb, name] if verb == "drop" => {
-            image::drop(name)?;
-            say(&format!("dropped: the image {name}"));
+        [verb, names @ ..] if verb == "drop" && names.first().is_some_and(|name| !name.starts_with('-')) => {
+            drops_all(names)?;
         }
         _ => {
             return Err(write_it_as("image"));
         }
     }
     Ok(0)
+}
+
+/// Removes several images. One that another of them stands on goes after that one, in whatever order they are named.
+fn drops_all(names: &[String]) -> Result<(), String> {
+    let mut left = names.to_vec();
+    while !left.is_empty() {
+        let (before, mut why) = (left.len(), String::new());
+        left.retain(|name| match image::drop(name) {
+            Ok(()) => {
+                say(&format!("dropped: the image {name}"));
+                false
+            }
+            Err(e) => {
+                why = e;
+                true
+            }
+        });
+        if left.len() == before {
+            return Err(why);
+        }
+    }
+    Ok(())
 }
 
 /// `cardboard cache`: what boxes share of what they fetched.

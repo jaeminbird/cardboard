@@ -120,7 +120,10 @@ fn next(typed: &[String]) -> Vec<String> {
         ("help", []) => next(&typed[..1]),
         ("completions", []) => these(&["bash", "zsh", "fish"]),
         ("image", []) => these(&["add", "drop", "list", "pull", "push", "save"]),
-        ("image", [what]) if ["drop", "push", "save"].contains(&what.as_str()) => of_images(),
+        ("image", [what]) if ["push", "save"].contains(&what.as_str()) => of_images(),
+        ("image", [what, named @ ..]) if what.as_str() == "drop" => {
+            of_images().into_iter().filter(|name| !named.contains(&name)).collect()
+        }
         ("cache", []) => these(&["add", "drop", "list"]),
         ("cache", [what]) if what.as_str() == "drop" => {
             boxes::caches().unwrap_or_default().into_iter().map(|cache| cache.name).collect()
