@@ -82,6 +82,7 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
                     v.split_once('=').filter(|(k, _)| !k.is_empty()).ok_or(format!("--env {v}: write it as KEY=VALUE"))?;
                 room.env.push((key.to_string(), value.to_string()));
             }
+            _ if verb != "in" => return Err(does_not_know(w, verb)),
             _ if !w.starts_with('-') && read.name.is_none() => read.name = Some(w.clone()),
             _ if !w.starts_with('-') => return Err(put_dashes(verb, words, words.len() - before.len() - 1)),
             _ => return Err(does_not_know(w, verb)),
@@ -190,9 +191,6 @@ pub fn kept(options: &[String], verb: &str) -> Result<Vec<String>, String> {
 pub fn understood(options: &[String], verb: &str) -> Result<(Vec<String>, Entered), String> {
     let mut read = Entered::default();
     entered(&mut read, options, verb)?;
-    if let Some(word) = &read.name {
-        return Err(does_not_know(word, verb));
-    }
     let mut kept = options.to_vec();
     for at in (1..kept.len()).filter(|at| options[at - 1] == "--tool") {
         kept[at] =

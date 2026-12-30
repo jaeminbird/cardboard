@@ -354,7 +354,14 @@ pub fn stays(name: &str) -> Result<(), String> {
 /// making or taking apart. A process in another container that shares this store looks as if it were gone: its box is
 /// held while its command runs, and has a second before that.
 pub fn clear_passing() {
-    let Ok(boxes) = store::home().map(|home| home.join("boxes")) else { return };
+    let Ok(home) = store::home() else { return };
+    let (boxes, claimed) = (home.join("boxes"), home.join("claimed"));
+    for name in store::folders(&claimed) {
+        let left = claimed.join(name);
+        if fs::File::open(&left).is_ok_and(|left| taken(&left)) {
+            let _ = fs::remove_dir(&left);
+        }
+    }
     for name in store::folders(&boxes) {
         if passing(&name).is_none_or(|pid| Path::new("/proc").join(pid.to_string()).exists()) {
             continue;

@@ -8,6 +8,10 @@ pub fn start(words: &[String]) -> Result<i32, String> {
     let Some((name, words)) = words.split_first().filter(|(name, _)| !name.starts_with('-')) else {
         return Err(write_it_as("start"));
     };
+    let own = &words[..words.iter().position(|word| word == "--").unwrap_or(words.len())];
+    if let Some(why) = odd_word("start", name, own) {
+        return Err(why);
+    }
     let (mut called, mut words) = (None, words.to_vec());
     let options = words.iter().position(|word| word == "--").unwrap_or(words.len());
     if let Some(at) = words[..options].iter().position(|word| word == "--called") {
@@ -105,7 +109,9 @@ pub fn stop(words: &[String]) -> Result<i32, String> {
         [name, called] => (name, Some(called.as_str())),
         _ => return Err(write_it_as("stop")),
     };
-    let was_started = boxes::goes_on(name, called)?;
+    let first = if called.is_none() { boxes::began_with(name)? } else { None };
+    let its = called.or(first.as_deref());
+    let was_started = boxes::goes_on(name, its)?;
     let which = called.map_or(name.clone(), |called| format!("{name} {called}"));
     let stopped = match called {
         Some(called) => boxes::stop_called(name, called)?,
@@ -114,7 +120,7 @@ pub fn stop(words: &[String]) -> Result<i32, String> {
     match (stopped, called) {
         (true, _) => {
             say(&format!("stopped: {which}"));
-            if let Some(code) = boxes::ended_with(name, called)?.filter(|_| was_started) {
+            if let Some(code) = boxes::ended_with(name, its)?.filter(|_| was_started) {
                 eprintln!("it ended with exit code {code}");
             }
         }

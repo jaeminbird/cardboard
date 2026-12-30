@@ -334,8 +334,6 @@ pub fn join(
     let events = File::open(cgroup.join("memory.events")).map_err(during("memory.events")).map_err(gone)?;
     let limit = fs::read_to_string(cgroup.join("memory.max")).ok().and_then(|m| m.trim().parse::<u64>().ok());
     let before = stopped_for_memory(&events);
-    // SAFETY: changes a flag of this process.
-    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     let _written = match super::cgroup::real(cgroup) {
         true => {
             let itself = std::process::id().to_string();
@@ -344,6 +342,8 @@ pub fn join(
         }
         false => Some(super::Stand::joined(cgroup)?),
     };
+    // SAFETY: changes a flag of this process.
+    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
     way.go()?;
     let mut c = Command::new(program);
     c.args(args).env_clear().envs(given).envs(env.iter().cloned()).current_dir(work);

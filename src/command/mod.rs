@@ -15,7 +15,7 @@ mod work;
 
 use self::entering::*;
 use self::making::NOT_TAKEN;
-use self::usage::{does_not_know, how, put_dashes, write_it_as};
+use self::usage::{does_not_know, how, odd_word, put_dashes, write_it_as};
 use self::work::{mark_number, taken_out};
 use cardboard::sandbox::secret::{Rules, Secrets};
 use cardboard::sandbox::{self, Allow, Limits};
@@ -79,8 +79,7 @@ pub fn wrong(why: &str) {
 fn help(words: &[String]) -> Result<i32, String> {
     let said = match words {
         [] => usage::USAGE.to_string(),
-        [verb] => usage::usage_of(verb).ok_or_else(|| unknown(verb))?,
-        _ => return Err("write it as `cardboard help` or `cardboard help COMMAND`".into()),
+        [verb, ..] => usage::usage_of(verb).ok_or_else(|| unknown(verb))?,
     };
     say(said.trim_end());
     Ok(0)
@@ -128,7 +127,7 @@ fn apart(words: &[String]) -> Vec<String> {
             Some((option, value)) => all.extend([option.to_string(), value.to_string()]),
             None => all.push(word.clone()),
         }
-        is_a_value = !is_a_value && usage::takes_a_value(word);
+        is_a_value = !is_a_value && word != "--check" && usage::takes_a_value(word);
     }
     all.extend_from_slice(&words[own..]);
     all

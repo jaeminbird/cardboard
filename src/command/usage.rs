@@ -319,6 +319,23 @@ pub fn takes_a_value(option: &str) -> bool {
             .any(|first| first.is_ascii_uppercase() || first == '\'' || option == "--boundary")
 }
 
+/// What is said of the first word before a command that is no option of `cardboard VERB NAME`, where there is one.
+pub fn odd_word(verb: &str, name: &str, before: &[String]) -> Option<String> {
+    let (known, mut is_a_value) = (options(verb), false);
+    for (at, word) in before.iter().enumerate() {
+        if is_a_value {
+            is_a_value = false;
+        } else if !word.starts_with('-') {
+            return Some(put_dashes(verb, &[&[name.to_string()], before].concat(), at + 1));
+        } else if !known.contains(word) {
+            return Some(does_not_know(word, verb));
+        } else {
+            is_a_value = takes_a_value(word);
+        }
+    }
+    None
+}
+
 /// What is said of a word that a command does not take.
 pub fn does_not_know(word: &str, verb: &str) -> String {
     let options = options(verb);

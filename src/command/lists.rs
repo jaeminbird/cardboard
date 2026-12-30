@@ -15,7 +15,7 @@ pub fn list(words: &[String]) -> Result<i32, String> {
             say(&told(boxes::standing(&b)));
             continue;
         }
-        let state = if boxes::running(&b.name)? { "running" } else { "idle   " };
+        let state = if boxes::runs_now(&b) { "running" } else { "idle   " };
         let begins = format!("{:<wide$}  {state}  {}", b.name, b.made.made);
         let system = b.made.image.as_deref().map_or("this machine's programs".to_string(), |i| format!("the image {i}"));
         if b.made.alone() {

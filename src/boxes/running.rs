@@ -122,6 +122,7 @@ pub(super) fn begins(
         kept.map_err(|e| format!("{name} keeps a record of its commands, and this one could not be written into it: {e}"))?;
     let end = match called {
         Some(called) => fs::File::create(end_of(dir, Some(&called))).ok(),
+        None if std::env::var_os(RACED).is_some_and(|step| step == A_CHECK) => None,
         None => std::env::var_os(STARTED).and_then(|_| fs::File::create(end_of(dir, None)).ok()),
     };
     Ok(Begun { record, id, since: std::time::Instant::now(), end })
@@ -317,7 +318,18 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
 
 /// Whether a box is running a command now.
 pub fn running(name: &str) -> Result<bool, String> {
-    Ok(runs(&found(name)?.dir).is_some())
+    Ok(runs_now(&found(name)?))
+}
+
+pub fn runs_now(found: &Found) -> bool {
+    runs(&found.dir).is_some()
+}
+
+/// The name of its own that the command was started under with which the box began, where it has one.
+pub fn began_with(name: &str) -> Result<Option<String>, String> {
+    let dir = found(name)?.dir;
+    let first = fs::read_to_string(dir.join("pid")).ok().and_then(|pid| pid.trim().parse::<u32>().ok());
+    Ok(called_now(&dir).into_iter().find(|called| first.is_some() && runs_called(&dir, called) == first))
 }
 
 /// Whether what `said` shows may still become more.
@@ -443,13 +455,6 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
             "{name} has no system of its own, and root in a box is root over the box's own system: put it up with --image"
         ));
     }
-    if let Some(of) = made.of.as_ref().filter(|of| made.frozen.is_none() && !made.alone() && !of.is_dir()) {
-        return Err(format!(
-            "{name} works on the folder {}, which is not there any more: put it back. `cardboard take {name} --to DIR` writes \
-             what the box wrote into another",
-            of.display()
-        ));
-    }
     way_out(room)?;
     if let Some(option) = room.shaping.iter().find(|option| made.alone() && NOT_ALONE.contains(&option.as_str())) {
         return Err(format!(
@@ -572,6 +577,13 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             return Err(format!("{name} is in use by something that is not a command in it; try again in a moment"));
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if let Some(of) = made.of.as_ref().filter(|of| made.frozen.is_none() && !made.alone() && !of.is_dir()) {
+        return Err(format!(
+            "{name} works on the folder {}, which is not there any more: put it back. `cardboard take {name} --to DIR` writes \
+             what the box wrote into another",
+            of.display()
+        ));
     }
     ends_what_was_left(&dir);
     let _ = fs::write(dir.join("pid"), std::process::id().to_string());

@@ -185,6 +185,12 @@ fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
         (&["in", "fix", "--memroy", "5", "--", "true"], "don't know `--memroy`; did you mean `--memory`?"),
         (&["in", "fix", "--env=A=b", "ls", "-l"], "put `--` before the command: `cardboard in fix --env A=b -- ls -l`"),
         (&["run", "--memory", "512", "ls"], "put `--` before the command: `cardboard run --memory 512 -- ls`"),
+        (&["start", "fix", "--called", "web", "npm", "run"], "`cardboard start fix --called web -- npm run`"),
+        (&["start", "fix", "--memroy", "5", "--", "true"], "`cardboard help start` says all it takes"),
+        (&["with", "fix", "memory", "2048"], "don't know `memory`: cardboard with NAME [OPTIONS]"),
+        (&["race", "fix", "--ways", "2", "a", "b", "--", "true"], "don't know `a`: cardboard race NAME"),
+        (&["help", "image", "pull"], "cardboard image pull IMAGE"),
+        (&["log", "--check", "--file=/no/such"], "/no/such is not a file"),
         (&["drop", "fix", "--force"], "don't know `--force`: cardboard drop NAME..."),
         (&["changed", "fix"], "nothing was changed"),
     ] {
@@ -249,9 +255,13 @@ fn what_a_command_can_not_be_given_is_said_in_words() {
     c.args(["in", "a", "--", "echo"]).arg(std::ffi::OsStr::from_bytes(b"\xffx"));
     let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
     assert!(o.status.code() == Some(4) && err(&o).contains(r#""\xFFx" is not text in UTF-8"#), "{}", err(&o));
-    // The folder a box works on is gone: said by name, and what the box wrote still comes out.
+    // The folder a box works on is gone: said by name, and what the box wrote still comes out. A command that joins one
+    // that runs is not kept from it.
+    assert!(cardboard(&dir, &["start", "a", "--", "sleep", "30"]).status.success());
     assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo mine > new; echo done"]).0, "done");
     fs::remove_dir(&folder).unwrap();
+    assert_eq!(inside(&dir, "a", &[], &["cat", "new"]).0, "mine");
+    assert!(cardboard(&dir, &["stop", "a"]).status.success());
     let o = cardboard(&dir, &["in", "a", "--", "true"]);
     let why = format!("a works on the folder {}, which is not there any more", folder.display());
     assert!(o.status.code() == Some(4) && err(&o).contains(&why), "{}", err(&o));
@@ -289,6 +299,9 @@ fn what_a_started_command_ended_with_is_known_afterwards() {
     // A command that is waited for says how it ended to whoever waits, and is not taken for the one that was started.
     assert_eq!(both(&["in", "a", "--", "sh", "-c", "exit 5"]).2, Some(5));
     assert_eq!(both(&["said", "a"]).1, "the command has ended with exit code 143\n");
+    // The first may have a name of its own.
+    assert_eq!(both(&["start", "a", "--called", "b", "--", "sleep", "30"]).0, "started: a b\n");
+    assert_eq!(both(&["stop", "a"]), ("stopped: a\n".into(), "it ended with exit code 143\n".into(), Some(0)));
     // With --stop a box goes whatever it runs, and none goes where one of the names is no box's.
     assert_eq!(both(&["start", "a", "--", "sleep", "30"]).0, "started: a\n");
     assert_eq!(both(&["drop", "a", "none", "--stop"]).2, Some(4));
@@ -1276,7 +1289,7 @@ fn several_commands_are_started_in_one_box_under_names_of_their_own() {
         }
         // What the others had said is not held against the next command's room on disk.
         assert_eq!(started("loud", "head -c 3000000 /dev/zero; sleep 300").1, Some(0));
-        assert_eq!(all(&["stop", name]), (format!("stopped: {name}"), Some(0)));
+        assert_eq!(all(&["stop", name]), (format!("stopped: {name}\nit ended with exit code 143"), Some(0)));
         assert_eq!(all(&["in", name, "--disk", "2", "--", "sleep", "0.7"]).1, Some(0));
         until("all to have ended", || listed()["called"].is_null());
         assert!(all(&["log", name]).0.contains("(called web, beside the command that was running)"));
