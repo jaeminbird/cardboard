@@ -278,6 +278,30 @@ fn a_command_that_can_not_be_started_says_why_and_ends_as_a_shell_has_it() {
 }
 
 #[test]
+fn somebody_at_a_terminal_in_a_box_has_all_that_a_terminal_has() {
+    let dir = base("terminal");
+    let sits = |name: &str| {
+        let sits = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boxes/terminal.py");
+        let mut c = Command::new("python3");
+        c.arg(sits).arg(&built().0).arg(name);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let o = c.output().unwrap();
+        assert_eq!((out(&o).trim(), o.status.code()), ("all as at any terminal", Some(0)), "{name}: {}", err(&o));
+    };
+    for name in ["first", "joined"] {
+        assert!(cardboard(&dir, &["make", name]).status.success());
+    }
+    let mut runs = started(&dir, "joined", &[], &["sleep", "60"]);
+    until("the first command to run", || dir.join("data/cardboard/boxes/joined/cgroup").exists());
+    std::thread::scope(|both| {
+        both.spawn(|| sits("first"));
+        sits("joined");
+    });
+    assert!(cardboard(&dir, &["stop", "joined"]).status.success());
+    runs.wait().unwrap();
+}
+
+#[test]
 fn a_box_on_an_image_runs_with_a_cgroup_and_without_one_by_turns() {
     let dir = base("by-turns");
     let linux = dir.join("linux");

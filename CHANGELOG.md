@@ -11,6 +11,7 @@
   did not start.
 - **`--allow '*'` opens every host by its name,** on the ports of the web: with nothing to install, where `--network` wants
   `pasta`, with your own network closed, and with each host in the record. It goes together with `--secret`.
+- `tmux`, `screen` and `gpg` find their terminal in a command that joins a box: `tty` said `not a tty` there.
 - A command that can't be started says why: that there is no such program in the box, that what starts it is missing, that it
   may not be run, or that it is for another machine. The last two end with 126, as in a shell, where they ended with 127.
 - A box without an image starts on a machine whose `/bin` is a folder of its own and not a link into `/usr`, as Alpine's.

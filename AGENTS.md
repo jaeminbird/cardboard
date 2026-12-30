@@ -79,7 +79,7 @@ packaging/notices.py  the licences of every Rust package in the program, for the
 tests/boxes/        real boxes, a file for each area (images, running, beside, marks, caches, changes, gate, asking,
                    record, tools, landlock) and main.rs for what they share: the built program, a folder for each
                    test, a registry of their own (registry.py), a small static program that is run inside
-                   (probe.rs), a TLS host of their own, and what is tried from inside a box that Landlock
+                   (probe.rs), somebody at a terminal (terminal.py), a TLS host of their own, and what is tried from inside a box that Landlock
                    holds (alone.py)
 tests/rules.rs     the rules of this repository that a machine can hold, each with what to do when it fails
 docs/              design.md, gate.md (hosts, requests, values), boundary.md (what holds a box), risks.md (which box
