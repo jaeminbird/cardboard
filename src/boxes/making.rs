@@ -304,7 +304,7 @@ pub fn make(
     let boundary = alone.then(|| LANDLOCK.to_string());
     let (enters, caches, now) = (enters.to_vec(), caches.to_vec(), store::now());
     let made = Made { image, of, shown, frozen, boundary, enters, caches, made: now, marks: vec![], at: None, given_up: 0 };
-    if let Err(why) = beside_each_other(&made.caches, made.start().as_deref()) {
+    if let Err(why) = not_over_the_start(&made.caches, made.start().as_deref()) {
         store::remove(&dir);
         return Err(why);
     }

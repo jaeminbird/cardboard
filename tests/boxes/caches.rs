@@ -119,6 +119,23 @@ fn what_one_box_fetched_is_there_for_every_box_and_none_can_change_it() {
     ok(&["cache", "drop", "npm"]);
     assert_eq!(layers(), 0);
     ok(&["drop", "g", "h"]);
+    // Nor does the one that was added from, before its next command. And what an adding moved stays where another box had
+    // it from the cache.
+    ok(&["make", "g", "--cache", "npm"]);
+    ok(&["make", "h", "--cache", "npm"]);
+    assert_eq!(sh("g", "echo g > ~/.npm/g"), "");
+    ok(&["cache", "add", "npm", "--from-box", "g"]);
+    ok(&["cache", "drop", "npm"]);
+    assert_eq!(layers(), 0);
+    assert_eq!(sh("g", "echo g > ~/.npm/g"), "");
+    ok(&["cache", "add", "npm", "--from-box", "g"]);
+    assert_eq!(sh("h", "echo h > ~/.npm/h; cat ~/.npm/g"), "g");
+    let on = fs::read_to_string(dir.join("data/cardboard/boxes/h/caches-on/npm")).unwrap();
+    let id = on.trim_matches(['[', ']', '"']);
+    fs::write(dir.join("data/cardboard/boxes/g/caches-adding"), format!(r#"["npm","{id}"]"#)).unwrap();
+    ok(&["cache", "drop", "npm"]);
+    assert_eq!((sh("g", "ls ~/.npm"), sh("h", "cat ~/.npm/g ~/.npm/h | tr '\\n' ' '")), (String::new(), "g h".into()));
+    ok(&["drop", "g", "h"]);
 
     // One command in a box of its own has it too, and one that is added from while it runs is refused.
     ok(&["make", "e", "--cache", "pip"]);

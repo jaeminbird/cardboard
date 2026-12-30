@@ -52,7 +52,7 @@ impl Shows {
     }
 }
 
-/// Holds the caches a box is to show against each other, and against a folder it shows its work at or starts commands in.
+/// Holds the caches a box is to show against each other and against where its work is shown.
 pub(super) fn beside_each_other(caches: &[Shows], work: Option<&Path>) -> Result<(), String> {
     let over = |one: &Path, other: &Path| one.starts_with(other) || other.starts_with(one);
     for (n, shows) in caches.iter().enumerate() {
@@ -63,10 +63,23 @@ pub(super) fn beside_each_other(caches: &[Shows], work: Option<&Path>) -> Result
             ));
         }
         if let Some(work) = work.filter(|work| over(work, &shows.place())) {
-            return Err(format!("--cache {}: it would lie over {}, where the box works", shows.cache, work.display()));
+            return Err(format!("--cache {}: it would lie over the work, at {}", shows.cache, work.display()));
         }
     }
     Ok(())
+}
+
+/// Holds them against the folder in which an image starts its commands, which is not there where a cache lies over it.
+pub(super) fn not_over_the_start(caches: &[Shows], start: Option<&Path>) -> Result<(), String> {
+    let hides = |shows: &&Shows, start: &Path| start != shows.place() && start.starts_with(shows.place());
+    match start.and_then(|start| Some((caches.iter().find(|shows| hides(shows, start))?, start))) {
+        Some((shows, start)) => Err(format!(
+            "--cache {}: it would lie over {}, where the image starts its commands",
+            shows.cache,
+            start.display()
+        )),
+        None => Ok(()),
+    }
 }
 
 /// What is kept of a cache: the layers that hold it, the lowest first.
@@ -130,16 +143,31 @@ fn being_added(dir: &Path) -> Result<Option<(String, String)>, String> {
     }
 }
 
-/// Puts back what an adding to a cache moved out of a box that is held, where the cache did not get it.
+/// What the file says that names the layers which a box's own additions to a cache lie over.
+fn named_in(on: &Path) -> Result<Vec<String>, String> {
+    match fs::read(on) {
+        Ok(text) => serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", on.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("{}: {e}", on.display())),
+    }
+}
+
+/// Puts back what an adding to a cache moved out of a box that is held, where the cache did not get it: neither names it
+/// now, nor has another box had it from there.
 fn put_back_added(dir: &Path) -> Result<(), String> {
     let Some((cache, id)) = being_added(dir)? else { return Ok(()) };
     let ([top, ..], moved) = (of_a_box(dir, &cache), layer(&id)?.join("cache"));
     let has_it = kept_of(&cache)?.is_some_and(|cache| cache.layers.contains(&id));
-    if !has_it && moved.is_dir() {
+    let mut had_it = false;
+    for other in all()?.iter().filter(|other| !has_it && other.dir != dir) {
+        let [.., on] = of_a_box(&other.dir, &cache);
+        had_it |= named_in(&on)?.contains(&id);
+    }
+    if !has_it && !had_it && moved.is_dir() {
         let _ = fs::remove_dir(&top);
         fs::rename(&moved, &top).map_err(|e| {
             format!(
-                "what this box added to the cache {cache} was being put into it when that was stopped, and could not be put                  back: {}: {e}. It is kept in {}",
+                "what this box added to the cache {cache} was being put into it when that was stopped, and could not be put back: {}: {e}. It is kept in {}",
                 top.display(),
                 moved.display()
             )
@@ -152,19 +180,13 @@ fn put_back_added(dir: &Path) -> Result<(), String> {
 /// The layers of caches that a box's own additions lie over, or that the command it runs reads.
 pub(super) fn lies_over(dir: &Path, made: &Made) -> Result<Vec<String>, String> {
     let mut all: Vec<String> = being_added(dir)?.map(|(_, id)| id).into_iter().collect();
-    let is_idle = fs::File::open(dir.join("lock")).is_ok_and(|lock| nobody_holds(&lock));
+    let is_idle = || fs::File::open(dir.join("lock")).is_ok_and(|lock| nobody_holds(&lock));
     for shows in &made.caches {
         let [top, _, on] = of_a_box(dir, &shows.cache);
-        if is_idle && holds_nothing(&top) {
-            continue;
-        }
-        match fs::read(&on) {
-            Ok(text) => {
-                let ids: Vec<String> = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", on.display()))?;
-                all.extend(ids);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{}: {e}", on.display())),
+        let (ids, now) = (named_in(&on)?, kept_of(&shows.cache)?.map(|cache| cache.layers).unwrap_or_default());
+        let added_nothing = || top.symlink_metadata().is_err() || holds_nothing(&top);
+        if ids.iter().all(|id| now.contains(id)) || !added_nothing() || !is_idle() {
+            all.extend(ids);
         }
     }
     Ok(all)
@@ -190,10 +212,7 @@ pub(super) fn shown(dir: &Path, made: &Made) -> Result<Vec<sandbox::Cached>, Str
         if holds_nothing(&top) {
             write_down(&on, &kept_of(&shows.cache)?.map(|cache| cache.layers).unwrap_or_default())?;
         }
-        let ids: Vec<String> = fs::read(&on)
-            .map_err(|e| e.to_string())
-            .and_then(|text| serde_json::from_slice(&text).map_err(|e| e.to_string()))
-            .map_err(|e| format!("{}: {e}", on.display()))?;
+        let ids = named_in(&on)?;
         let layers = ids.iter().map(|id| Ok(layer(id)?.join("cache"))).collect::<Result<_, String>>()?;
         all.push(sandbox::Cached { layers, top, beside, at: shows.at.clone() });
     }
@@ -221,10 +240,7 @@ pub fn add_to_cache(cache: &str, name: &str) -> Result<bool, String> {
     let Some(_one) = store::held(&dir)? else {
         return Err(format!("the cache {cache} is being added to or dropped at this moment; try again after it"));
     };
-    let over: Vec<String> = fs::read(&on)
-        .map_err(|e| e.to_string())
-        .and_then(|text| serde_json::from_slice(&text).map_err(|e| e.to_string()))
-        .map_err(|e| format!("{}: {e}", on.display()))?;
+    let over = named_in(&on)?;
     let over = over.iter().rev().map(|id| Ok(layer(id)?.join("cache"))).collect::<Result<Vec<_>, String>>()?;
     crate::together::starts_only_what_was_there(&top, &over)?;
     let file = dir.join("cache.json");
@@ -311,5 +327,8 @@ mod tests {
         assert!(beside_each_other(&all(&["npm", "mine:.npm/in"]), None).is_err());
         assert!(beside_each_other(&all(&["npm"]), Some(Path::new("/home/user"))).is_err());
         assert!(beside_each_other(&all(&["npm"]), Some(Path::new("/home/user/.npm/app"))).is_err());
+        let starts = |at: &str| not_over_the_start(&all(&["mine:app"]), Some(Path::new(at)));
+        assert!(starts("/home/user").is_ok() && starts("/home/user/app").is_ok() && starts("/srv").is_ok());
+        assert!(starts("/home/user/app/src").is_err());
     }
 }
