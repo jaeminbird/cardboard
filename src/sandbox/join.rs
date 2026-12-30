@@ -366,8 +366,9 @@ pub fn join(
         Ok(child) => child,
         Err(e) => {
             drop(terminal);
-            eprintln!("{program}: {e}");
-            return Ok(Joined { code: 127, over_memory: None, over_time: false });
+            let path = c.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, path)| path).unwrap_or_default();
+            let code = super::not_started(program, path, work, &e);
+            return Ok(Joined { code, over_memory: None, over_time: false });
         }
     };
     time(child.id(), seconds);

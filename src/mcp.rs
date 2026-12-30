@@ -56,7 +56,7 @@ macro_rules! runs {
             Takes("command", "strings", "The command and its arguments, one word each."),
             Takes("as_root", "boolean", "Run as root in the box, to install packages. Needs a box with an image."),
             Takes("network", "boolean", "A way out to the whole network."),
-            Takes("allow", "strings", "Hosts the command may reach, and no others: HOST, HOST:PORT or *.HOST."),
+            Takes("allow", "strings", "Hosts the command may reach, and no others: HOST, HOST:PORT or *.HOST, or * for every host by its name on ports 80 and 443."),
             Takes(
                 "requests",
                 "strings",

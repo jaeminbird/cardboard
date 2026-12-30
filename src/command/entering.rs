@@ -102,7 +102,7 @@ pub fn room(read: Entered) -> Result<boxes::Room, String> {
         return Err("the network is open to every host, or to the hosts that are named: give one of the two".into());
     }
     if !allow.is_empty() {
-        room.allow = Some(Allow::read(&allow)?);
+        room.allow = Some(Allow::read_or_every(&allow)?);
     }
     if !offers.is_empty() && !room.ask {
         return Err(

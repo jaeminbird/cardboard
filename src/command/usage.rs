@@ -103,7 +103,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
     --as-root         the command is root in the box: it may install packages and change the box's system,
                       and what it changes is the box's own. Needs a box with an image
     --network         a way out to the network. Without it there is none
-    --allow HOST      a way out to this host alone: HOST, HOST:PORT or *.HOST. May be given more than once
+    --allow HOST      a way out to this host alone: HOST, HOST:PORT or *.HOST. May be given more than once.
+                      '*' is every host by its name, on the ports of the web, and nothing in your own network
     --secret NAME@HOST  a value the command is to use and never to hold: this shell's variable NAME, for this
                       host. In the box NAME holds a stand-in, which is changed for the value on the way to
                       the host and nowhere else

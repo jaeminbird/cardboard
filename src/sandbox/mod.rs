@@ -93,6 +93,28 @@ fn own_name() -> String {
     String::from_utf8_lossy(name).to_ascii_lowercase()
 }
 
+/// Says why a command of a sandbox could not be started, and gives the exit code that a shell has for that.
+fn not_started(program: &str, path: &std::ffi::OsStr, from: &Path, why: &std::io::Error) -> i32 {
+    let at = if program.contains('/') { Some(from.join(program)) } else { bwrap::found_on(path, Path::new(program)) };
+    let is = at.as_ref().and_then(|at| at.metadata().ok());
+    let (there, folder) = (is.is_some(), is.as_ref().is_some_and(|is| is.is_dir()));
+    let may_run = is.is_some_and(|is| is.permissions().mode() & 0o111 != 0);
+    let (said, code) = match why.raw_os_error() {
+        Some(libc::ENOENT) if !from.is_dir() => ("the folder it is to start in is not in this box", 127),
+        Some(libc::ENOENT) if there => {
+            ("what starts it, its loader or the program that its first line names, is not in this box", 127)
+        }
+        Some(libc::ENOENT) => ("there is no such program in this box", 127),
+        Some(libc::EACCES) if folder => ("it is a folder", 126),
+        Some(libc::EACCES) if may_run => ("this box may not run what lies there", 126),
+        Some(libc::EACCES) => ("it is not a program that may be run: `chmod +x` makes a file one", 126),
+        Some(libc::ENOEXEC) => ("it is no program for this machine, nor a script whose first line says what runs it", 126),
+        _ => ("it could not be started", 126),
+    };
+    eprintln!("{program}: {said} ({why})");
+    code
+}
+
 /// What a shell on a terminal shows before each line, so that one in a box is known for it.
 fn prompt(name: &str) -> String {
     format!("{name}$ ")

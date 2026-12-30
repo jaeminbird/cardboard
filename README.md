@@ -100,6 +100,9 @@ $ curl -fsSL https://raw.githubusercontent.com/JaeMinBird/cardboard/main/install
 $ cardboard machine                                         # what this machine has, and what to do about the rest
 ```
 
+Before a release, the script and a first hour with it are tried on Ubuntu 26.04 and 24.04, Debian 13 and 12, Fedora 43,
+CentOS Stream 10, Rocky 9, Arch, openSUSE and Alpine, as containers with nothing installed but `curl`.
+
 The script checks the release file against its checksum and puts one program into `~/.local/bin`. Each archive of a release
 after 0.1.0 is also signed as made by this repository's own workflow, which
 [`SECURITY.md`](SECURITY.md#checking-a-release) says how to check. With `eval "$(cardboard completions bash)"` in `~/.bashrc`,
@@ -122,7 +125,7 @@ machine's libraries. Then put up a box on an image, with your project in it:
 ```console
 $ cardboard make tidy --image ubuntu:26.04 --of ~/code/app  # an image by its name, your folder at /work
 $ cardboard in tidy -- ls /work                             # a command, as you, in the image's system
-$ cardboard in tidy --as-root --network -- sh -c 'apt-get update && apt-get install -y ripgrep'
+$ cardboard in tidy --as-root --allow '*' -- sh -c 'apt-get update && apt-get install -y ripgrep'
 $ cardboard mark tidy set up                                # a snapshot, sealed by a rename
 $ cardboard fork tidy try-2                                 # a second box on the same layers
 $ cardboard in tidy -- sh -c 'rm -r src && ls'              # whatever happens in it

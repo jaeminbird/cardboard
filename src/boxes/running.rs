@@ -61,7 +61,14 @@ pub fn way_out(room: &Room) -> Result<Option<Allow>, String> {
             .into());
     }
     let under = room.requests.names();
-    if let Some(both) = under.iter().find(|host| room.allow.as_ref().is_some_and(|allow| allow.names(host))) {
+    let on_the_list = |host: &&String| room.allow.as_ref().is_some_and(|allow| allow.names(host));
+    if let Some(both) = under.iter().find(on_the_list) {
+        if room.allow.as_ref().is_some_and(|allow| !allow.has_by_name(both)) {
+            return Err(format!(
+                "--allow '*' opens {both} as a whole, and to a host under --request only the requests that are named go: \
+                 name the hosts in place of `*`"
+            ));
+        }
         return Err(format!(
             "{both} is on the list of hosts as a whole and under --request; to a host under --request only the \
              requests that are named go, so take it off --allow"

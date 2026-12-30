@@ -87,7 +87,7 @@ pub fn machine(words: &[String]) -> Result<i32, String> {
         None => line(
             "note",
             "a box with the whole network, by --network: pasta is not installed",
-            "install the package passt. A box that is given its hosts by --allow needs none",
+            "install the package passt. A box that is given its hosts by --allow needs none, and `--allow '*'` is every host",
         ),
     }
     match first_line("diff", "--version") {

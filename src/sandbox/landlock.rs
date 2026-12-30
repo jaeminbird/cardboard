@@ -413,8 +413,8 @@ pub fn enter(words: &[String]) -> i32 {
         super::tty::take();
         libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
     }
-    eprintln!("{program}: {}", Command::new(program).args(args).exec());
-    127
+    let why = Command::new(program).args(args).exec();
+    super::not_started(program, &std::env::var_os("PATH").unwrap_or_default(), Path::new("."), &why)
 }
 
 /// The command that starts a command under this boundary: this program again, told the folders, which then becomes

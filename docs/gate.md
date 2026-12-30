@@ -27,6 +27,7 @@ $ cardboard in a1 --allow api.example.com --allow '*.npmjs.org' --allow example.
 | `example.org:8080` | That host, on that port |
 | `example.org:*` | That host, on every port |
 | `*.example.com` | Every name below `example.com`, and not `example.com` itself. A port can follow as above |
+| `*` | [Every host by its name](#every-host-by-its-name), on ports 80 and 443. A port can follow as above |
 
 The box still has no route out, and every program in it reaches the hosts on the list all the same, by their
 names. There are two ways in, and a program takes whichever it knows:
@@ -65,6 +66,27 @@ box or counts against its limits, and every connection is held against the same 
   `--allow` is given, and port 53 is where names are asked for.
 - At most 128 connections are passed on at the same time, and more wait their turn. At most 128 names get an address
   in one box.
+
+### Every host by its name
+
+```console
+$ cardboard in a1 --as-root --allow '*' -- sh -c 'apt-get update && apt-get install -y ripgrep'
+```
+
+`--allow '*'` opens the web, where `--network` opens all that this machine reaches:
+
+| | `--allow '*'` | `--network` |
+|---|---|---|
+| Wants | Nothing installed | `pasta`, from the package `passt` |
+| Reaches | Every host by its name, on ports 80 and 443, or on the port after `*:` | Every host and address, on every port, over UDP too |
+| Your own network (`192.168.0.0/16` and its like) | Closed, unless a host in it is named as well | Open |
+| Values with `--secret` | Go together with it | Do not |
+| In the record | Each host that a command asked for | That the network was open |
+
+A value is never given to `*`: that wants a host by its name. `--request` does not go together with it, since `*` opens every
+host as a whole. A program that asks a proxy reaches any number of hosts this way, and one that does not, 128 different ones
+in one command, on ports 80 and 443 also with `*:*`. A name that leads into your own network is refused, is told of when the
+command ends, and can be asked for with `--ask`.
 
 ## Only the requests you name
 

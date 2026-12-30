@@ -243,6 +243,41 @@ fn a_command_has_a_name_on_an_image_and_dnf_is_told_what_a_box_can_not_give() {
 }
 
 #[test]
+fn a_command_that_can_not_be_started_says_why_and_ends_as_a_shell_has_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = base("not-started");
+    let repo = dir.join("repo");
+    for (name, text, mode) in
+        [("no-loader", "#!/no/such/shell\n", 0o755), ("no-right", "#!/bin/sh\n", 0o644), ("no-program", "\u{1}\u{2}", 0o755)]
+    {
+        fs::write(repo.join(name), text).unwrap();
+        fs::set_permissions(repo.join(name), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    assert!(cardboard(&dir, &["make", "a", "--of", repo.to_str().unwrap()]).status.success());
+    let tries = || {
+        for (words, want, why) in [
+            ("not-there", 127, "there is no such program in this box"),
+            ("/work/not-there", 127, "there is no such program in this box"),
+            ("/work/no-loader", 127, "the program that its first line names, is not in this box"),
+            ("/work/no-right", 126, "`chmod +x`"),
+            ("/work/no-program", 126, "no program for this machine"),
+            ("./no-loader", 127, "the program that its first line names, is not in this box"),
+            ("./not-there", 127, "there is no such program in this box"),
+            ("/work", 126, "it is a folder"),
+        ] {
+            let (said, code) = inside(&dir, "a", &[], &[words]);
+            assert!(code == Some(want) && said.starts_with(words) && said.contains(why), "{words}: {code:?} {said}");
+        }
+    };
+    tries();
+    let mut first = started(&dir, "a", &[], &["sleep", "30"]);
+    until("the first command to run", || dir.join("data/cardboard/boxes/a/cgroup").exists());
+    tries();
+    assert!(cardboard(&dir, &["stop", "a"]).status.success());
+    first.wait().unwrap();
+}
+
+#[test]
 fn a_box_on_an_image_runs_with_a_cgroup_and_without_one_by_turns() {
     let dir = base("by-turns");
     let linux = dir.join("linux");

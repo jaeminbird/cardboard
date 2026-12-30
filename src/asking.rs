@@ -187,7 +187,7 @@ impl Answers {
             (Said::Kind(kind), _) => wanted.kind() == *kind,
             (Said::Hosts { named, every }, Wanted::Host(host, list)) => {
                 let address = crate::sandbox::proxy::host_of(host).parse::<std::net::IpAddr>().is_ok();
-                named.covers(list) && !(*yes && *every && address)
+                if *every && address { !*yes && named.covers_the_ports_of(list) } else { named.covers(list) }
             }
             (Said::Hosts { named, every: false }, Wanted::Request(_, rule)) => !*yes && named.covers(&rule.hosts()),
             (Said::UpTo(of, most), Wanted::More(more, amount)) => word(*of) == word(*more) && amount <= most,
@@ -495,7 +495,7 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
     let Ok(list) = Allow::read(&[place.to_string()]) else { return };
     let host = list.written().join(",");
     let name = crate::sandbox::proxy::host_of(&host);
-    let still = || waits() && !held.listed.now().covers(&list) && !(held.ruled)(&name);
+    let still = || waits() && !held.listed.now().covers_by_name(&list) && !(held.ruled)(&name);
     if !list.one_place() || crate::sandbox::proxy::this_machine(&host) || !still() {
         return;
     }
@@ -504,7 +504,7 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
         Some(true) => {
             {
                 let mut given = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
-                if (held.ruled)(&name) || held.listed.now().covers(&list) || *given >= GIVEN_MOST {
+                if (held.ruled)(&name) || held.listed.now().covers_by_name(&list) || *given >= GIVEN_MOST {
                     return;
                 }
                 *given += 1;
@@ -599,7 +599,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
     };
     let has = match wanted {
         Wanted::Host(host, list)
-            if held.listed.now().covers(list) && !(held.ruled)(&crate::sandbox::proxy::host_of(host)) =>
+            if held.listed.now().has_already(list) && !(held.ruled)(&crate::sandbox::proxy::host_of(host)) =>
         {
             return (0, format!("{host} is on this box's list already"));
         }

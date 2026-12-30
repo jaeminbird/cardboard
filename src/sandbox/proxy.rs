@@ -54,12 +54,28 @@ impl Allow {
             let plain = |c: char| c.is_ascii_alphanumeric() || "-._:".contains(c) || c == '_';
             let odd = name.starts_with('-') || (name.contains(':') && name.parse::<std::net::Ipv6Addr>().is_err());
             if name.is_empty() || odd || !name.chars().all(plain) {
-                let all = if host == "*" { "; --network opens every host" } else { "" };
-                return Err(format!("`{word}` is not a host; {how}{all}"));
+                return Err(format!("`{word}` is not a host; {how}"));
             }
             rules.push((host, ports));
         }
         Ok(Allow(rules))
+    }
+
+    /// The same as `--allow` takes it, where `*` is every host by its name: on the two ports of the web, with `*:PORT` on
+    /// one, and with `*:*` on every port. No value is given to that, so what a value is for is not read by this.
+    pub fn read_or_every(words: &[String]) -> Result<Allow, String> {
+        let mut all = Allow::default();
+        for word in words {
+            let one = match word.as_str() {
+                "*" => Allow::every(None),
+                _ => match word.strip_prefix("*:") {
+                    Some(port) => Allow::every(Some(port)).map_err(|e| format!("`{word}`: {e}")),
+                    None => Allow::read(std::slice::from_ref(word)),
+                },
+            };
+            all = all.and(&one?);
+        }
+        Ok(all)
     }
 
     /// The ports a host by this name has for a program that knows of no proxy, which can only be waited for on
@@ -133,11 +149,35 @@ impl Allow {
 
     /// Whether everything another list names is on this one already.
     pub fn covers(&self, other: &Allow) -> bool {
-        other.0.iter().all(|(host, ports)| match ports {
+        other.0.iter().all(|(host, ports)| self.covers_one(host, ports))
+    }
+
+    /// Whether the ports that another list names are on this one, for a host by any name.
+    pub fn covers_the_ports_of(&self, other: &Allow) -> bool {
+        other.0.iter().all(|(_, ports)| self.covers_one("any", ports))
+    }
+
+    fn covers_one(&self, host: &str, ports: &Ports) -> bool {
+        match ports {
             Ports::Web => self.allows(host, 80) && self.allows(host, 443),
             Ports::One(port) => self.allows(host, *port),
             Ports::Any => self.0.iter().any(|(rule, given)| named(rule, host) && *given == Ports::Any),
-        })
+        }
+    }
+
+    /// Whether the list has a host by its own name, or by one that it lies below, and not by a `*` for every name.
+    pub fn has_by_name(&self, host: &str) -> bool {
+        self.0.iter().any(|(rule, _)| rule != "*" && named(rule, host))
+    }
+
+    /// Whether whoever asks for one host has it already: it is on the list by name, or by a `*` that leads to it.
+    pub fn has_already(&self, one: &Allow) -> bool {
+        self.covers_by_name(one) || (self.covers(one) && !one.0.iter().any(|(host, _)| in_a_private_network(host)))
+    }
+
+    /// Whether everything another list names is on this one, and not by a `*` for every name.
+    pub fn covers_by_name(&self, other: &Allow) -> bool {
+        Allow(self.0.iter().filter(|(rule, _)| rule != "*").cloned().collect()).covers(other)
     }
 
     /// Whether the list is one host by its name or address, on the two ports of the web or on one port: what a
@@ -233,7 +273,7 @@ impl Listed {
     /// Adds hosts that nobody named, and that lead to no private network for that reason.
     pub fn add_unnamed(&self, more: &Allow) {
         let named = self.now();
-        let hosts = more.0.iter().map(|(host, _)| host.clone()).filter(|host| !named.names(host));
+        let hosts = more.0.iter().map(|(host, _)| host.clone()).filter(|host| !named.has_by_name(host));
         self.unnamed.write().unwrap_or_else(|e| e.into_inner()).extend(hosts);
         let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
         *list = list.and(more);
@@ -241,13 +281,16 @@ impl Listed {
 
     /// Connects to a host on the list by its name or address.
     fn reach(&self, host: &str, port: u16) -> io::Result<TcpStream> {
-        reach(host, port, !self.unnamed.read().unwrap_or_else(|e| e.into_inner()).contains(host))
+        let given_unnamed = self.unnamed.read().unwrap_or_else(|e| e.into_inner()).contains(host);
+        reach(host, port, !given_unnamed && self.now().has_by_name(host))
     }
 }
 
-/// Whether a rule of the list names a host: the same name, or with `*.` in front any name below it.
+/// Whether a rule of the list names a host: the same name, or with `*.` in front any name below it. `*` alone is every
+/// name, and neither an address nor this machine itself.
 fn named(rule: &str, host: &str) -> bool {
     match rule.strip_prefix('*') {
+        Some("") => !host.is_empty() && host != "localhost" && host.parse::<IpAddr>().is_err(),
         Some(below) => host.ends_with(below) && host.len() > below.len(),
         None => rule == host,
     }
@@ -436,8 +479,9 @@ pub fn serve(
                     let (host, port, log, asked) = (host.clone(), *port, log.clone(), theirs.clone());
                     let (secure, allow) = (secure.clone(), allow.clone());
                     start(Box::new(move || {
-                        note(&log, &asked, &address(&host, port), true);
-                        if let Ok(there) = allow.reach(&host, port) {
+                        let there = allow.reach(&host, port);
+                        note_reached(&log, &asked, &allow, (&host, port), &there);
+                        if let Ok(there) = there {
                             onward(client, there, &[], &host, port, secure.as_deref());
                         }
                     }));
@@ -471,7 +515,7 @@ fn reach(host: &str, port: u16, named: bool) -> io::Result<TcpStream> {
     let mut last = io::Error::other("no address");
     for address in (host, port).to_socket_addrs()? {
         if let Some(why) = kept_from(address.ip(), named).filter(|_| !written_out) {
-            last = io::Error::other(why);
+            last = io::Error::new(io::ErrorKind::PermissionDenied, why);
             continue;
         }
         match TcpStream::connect_timeout(&address, Duration::from_secs(15)) {
@@ -605,6 +649,14 @@ fn private(ip: IpAddr) -> bool {
     }
 }
 
+/// Whether a name leads into a network of somebody's own and nowhere else.
+fn in_a_private_network(host: &str) -> bool {
+    let mut found = (host, 443).to_socket_addrs().map(|all| all.map(|at| at.ip()).collect::<Vec<_>>()).unwrap_or_default();
+    let any = !found.is_empty();
+    found.retain(|ip| !private(*ip));
+    any && found.is_empty()
+}
+
 /// Why a name on the list may not lead to this address, where it may not.
 fn kept_from(ip: IpAddr, named: bool) -> Option<&'static str> {
     match () {
@@ -612,10 +664,19 @@ fn kept_from(ip: IpAddr, named: bool) -> Option<&'static str> {
             Some("the name leads to this machine itself, which the list has to say in so many words")
         }
         () if !named && private(ip) => Some(
-            "the name leads into a private network, and nobody named it: it was given by an answer for every name. \
+            "the name leads into a private network, and nobody named it: it is open by a `*` for every name. \
              Whoever started the box can name it with --allow",
         ),
         () => None,
+    }
+}
+
+/// Notes a host that is on the list as asked for, and as refused where its name leads to what the list does not open.
+fn note_reached(log: &Path, asked: &Asked, allow: &Listed, (host, port): (&str, u16), there: &io::Result<TcpStream>) {
+    let kept_from = there.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+    note(log, asked, &address(host, port), !kept_from);
+    if kept_from {
+        allow.refused(&if [80, 443].contains(&port) { host.to_string() } else { address(host, port) });
     }
 }
 
@@ -655,25 +716,28 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
     let Some(port) = port.map_or(Some(if tunnel { 443 } else { 80 }), |p| p.parse().ok()) else {
         return reply(&mut client, "400 Bad Request", &format!("`{place}` has no port that can be read"));
     };
-    let allowed = allow.now().allows(&host, port);
-    note(log, asked, &address(&host, port), allowed);
-    if !allowed {
+    if !allow.now().allows(&host, port) {
+        note(log, asked, &address(&host, port), false);
         let usual = [80, 443].contains(&port) && host.parse::<IpAddr>().is_err();
         allow.refused(&if usual { host.clone() } else { address(&host, port) });
         let next = match allow.asking {
             true => format!("Ask for it with `cardboard ask host {} --why WORDS`", address(&host, port)),
-            false => format!("Whoever started it can add --allow {host}"),
+            false if [80, 443].contains(&port) => format!("Whoever started it can add --allow {}", address_of(&host)),
+            false => format!("Whoever started it can add --allow {}", address(&host, port)),
         };
         let why = format!("{host}:{port} is not among the hosts this box may reach. {next}");
         return reply(&mut client, "403 Forbidden", &why);
     }
     if !tunnel && secure.is_some_and(|secure| secure.ruled(&host)) {
+        note(log, asked, &address(&host, port), true);
         secure.expect("there is one").closes(format!("a request to {host}:{port} that was not encrypted"));
         let why =
             format!("requests to {host} are held against --request, and only encrypted ones can be: ask for https://{host}");
         return reply(&mut client, "403 Forbidden", &why);
     }
-    let mut there = match allow.reach(&host, port) {
+    let there = allow.reach(&host, port);
+    note_reached(log, asked, allow, (&host, port), &there);
+    let mut there = match there {
         Ok(there) => there,
         Err(e) => return reply(&mut client, "502 Bad Gateway", &format!("{host}:{port} could not be reached: {e}")),
     };
@@ -794,6 +858,33 @@ mod tests {
     }
 
     #[test]
+    fn a_star_is_every_name_and_no_address_and_names_none_of_them() {
+        let read = |words: &[&str]| Allow::read_or_every(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        let all = read(&["*", "db.example.com:5432"]).unwrap();
+        assert_eq!(all.written(), ["*", "db.example.com:5432"]);
+        for (host, port, want) in [
+            ("pypi.org", 443, true),
+            ("pypi.org", 80, true),
+            ("pypi.org", 22, false),
+            ("db.example.com", 5432, true),
+            ("192.0.2.7", 443, false),
+            ("2001:db8::7", 443, false),
+            ("localhost", 80, false),
+            ("", 443, false),
+        ] {
+            assert_eq!(all.allows(host, port), want, "{host}:{port}");
+        }
+        assert!(all.has_by_name("db.example.com") && !all.has_by_name("pypi.org") && all.addresses().is_empty());
+        assert_eq!((all.ports("pypi.org"), all.ports("127.0.0.1")), (Some(vec![80, 443]), None));
+        assert!(read(&["*:22"]).unwrap().allows("example.com", 22) && !read(&["*:22"]).unwrap().allows("example.com", 443));
+        assert!(read(&["*:*"]).unwrap().allows("example.com", 5432));
+        for wrong in ["*:0", "*:", "*:http", "**", "*x"] {
+            assert!(read(&[wrong]).is_err(), "{wrong}");
+        }
+        assert_eq!(read(&["example.com", "*.example.org:*"]), list(&["example.com", "*.example.org:*"]));
+    }
+
+    #[test]
     fn a_name_leads_to_no_address_of_this_machine_and_one_that_nobody_named_into_no_private_network() {
         let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
         if socket.connect("192.0.2.1:9").is_ok() {
@@ -817,6 +908,9 @@ mod tests {
             let address: IpAddr = address.parse().unwrap();
             assert_eq!((kept_from(address, true), kept_from(address, false).is_some()), (None, private), "{address}");
         }
+        let with_a_star = Listed::asking(Allow::read_or_every(&["*".to_string()]).unwrap());
+        with_a_star.add_unnamed(&list(&["other.example.com:5432"]).unwrap());
+        assert!(with_a_star.unnamed.read().unwrap().contains("other.example.com"));
         let listed = Listed::asking(list(&["named.example.com"]).unwrap());
         listed.add_unnamed(&list(&["other.example.com"]).unwrap());
         assert!(listed.now().allows("other.example.com", 443));
@@ -881,7 +975,8 @@ mod tests {
     #[test]
     fn a_list_that_can_not_be_meant_is_refused_with_what_to_write() {
         for (word, why) in [
-            ("*", "--network opens every host"),
+            ("*", "`*` is not a host"),
+            ("*:443", "is not a host"),
             ("", "is not a host"),
             ("exa mple.com", "is not a host"),
             ("http://example.com", "takes the host alone: write `example.com`"),

@@ -332,8 +332,8 @@ pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
     super::parting::stays(|| {
         // SAFETY: this process is about to become the command, and has no thread but this one.
         unsafe { super::tty::take() };
-        eprintln!("{program}: {}", Command::new(program).args(args).exec());
-        127
+        let why = Command::new(program).args(args).exec();
+        super::not_started(program, &std::env::var_os("PATH").unwrap_or_default(), std::path::Path::new("."), &why)
     })
 }
 
