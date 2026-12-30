@@ -497,6 +497,7 @@ pub fn told(kept: &str) -> String {
             let marks = crate::count::of(number("marks").unwrap_or(0) as usize, "mark");
             format!("{marks} given up, all but {} and what came from it", mark(number("up_to")))
         }
+        Some("cached") => format!("what it added to the cache {} is in it for every box", text("cache").unwrap_or("?")),
         Some("raced") => {
             let ways = crate::count::of(number("ways").unwrap_or(0) as usize, "way");
             let how = match (text("first"), line["stopped"] == true) {
@@ -722,6 +723,10 @@ mod tests {
             "2026-12-28 13:03:22  2 marks given up, all but mark 3 and what came from it"
         );
         assert_eq!(line(json!({"what": "forked", "to": "b", "mark": 4})), "2026-12-28 13:03:22  forked to b at mark 4");
+        assert_eq!(
+            line(json!({"what": "cached", "cache": "npm", "layer": "x"})),
+            "2026-12-28 13:03:22  what it added to the cache npm is in it for every box"
+        );
         assert_eq!(
             line(json!({"what": "raced", "ways": 4, "first": "b-2", "passed": 1})),
             "2026-12-28 13:03:22  raced 4 ways: b-2 passed first"

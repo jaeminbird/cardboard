@@ -105,8 +105,21 @@ pub struct Place<'a> {
     pub start: Option<&'a Path>,
     /// What the home folder lies over, from the bottom up: what was sealed of it before.
     pub home: &'a [PathBuf],
+    /// Folders in the home folder that show what boxes share.
+    pub caches: &'a [Cached],
     /// Held by Landlock and the filter alone, in no namespace of its own: for a machine that forbids them.
     pub alone: bool,
+}
+
+/// A folder in a sandbox's home folder that reads what others are shown too, with a top of the sandbox's own over it.
+pub struct Cached {
+    /// From the bottom up.
+    pub layers: Vec<PathBuf>,
+    pub top: PathBuf,
+    /// The folder an overlay needs beside its top.
+    pub beside: PathBuf,
+    /// Where in the home folder.
+    pub at: PathBuf,
 }
 
 /// A system that is a sandbox's own: layers that are only read, with a folder on top that takes what is written to
@@ -254,8 +267,18 @@ pub fn run(
 /// Starts a sandbox that does nothing, to see whether one starts on this machine.
 pub fn probe(keep: Option<&Path>) -> Result<(), String> {
     let work = Path::new(places::WORK);
-    let nothing =
-        Place { layers: &[], tools: &[], env: &[], root: None, system: None, work, start: None, home: &[], alone: false };
+    let nothing = Place {
+        layers: &[],
+        tools: &[],
+        env: &[],
+        root: None,
+        system: None,
+        work,
+        start: None,
+        home: &[],
+        caches: &[],
+        alone: false,
+    };
     let mut c = bwrap(&nothing, false);
     let mut script = "true";
     if let Some(keep) = keep {
@@ -547,6 +570,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     }
     env.extend(place.env.iter().cloned());
     let place = &Place { env: &env, ..*place };
+    let of_caches: Vec<PathBuf> = place.caches.iter().map(|cached| cached.beside.join("work")).collect();
     let alone = place.alone;
     let answering = if alone { Some(UnixStream::pair().map_err(during("a socket for the command"))?) } else { None };
     let mut holds = landlock::held(place, &home, &tmp, &group.0);
@@ -612,6 +636,17 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             true => c.arg("--bind").arg(keep.join("files")).arg(place.work),
             false => c.arg("--overlay").arg(keep.join("files")).arg(keep.join("work")).arg(place.work),
         };
+        for cached in place.caches {
+            places::real(&home, &cached.at, true)?;
+            for layer in &cached.layers {
+                c.arg("--overlay-src").arg(layer);
+            }
+            match cached.layers.is_empty() {
+                true => c.arg("--bind").arg(&cached.top),
+                false => c.arg("--overlay").arg(&cached.top).arg(&cached.beside),
+            };
+            c.arg(Path::new("/home/user").join(&cached.at));
+        }
         c.arg("--ro-bind").arg(&exe).arg("/run/inside").arg("--chdir").arg(place.start.unwrap_or(place.work));
         c.arg("--ro-bind").arg(&exe).arg("/run/bin/verdict").arg("--ro-bind").arg(&exe).arg("/run/bin/cardboard");
         c.arg("--bind").arg(&ask).arg("/run/ask");
@@ -770,7 +805,14 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             });
         }
         if let Some(mb) = means.disk_mb {
-            let mut folders = vec![keep.join("files"), home.clone(), tmp.clone(), keep.join("log"), keep.join("system/top")];
+            let mut folders = vec![
+                keep.join("files"),
+                home.clone(),
+                tmp.clone(),
+                keep.join("log"),
+                keep.join("caches"),
+                keep.join("system/top"),
+            ];
             folders.extend(means.said.map(Path::to_path_buf));
             let called = [keep.join("called")];
             let mut before = takes(&called).0;
@@ -879,8 +921,10 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     }
     drop(told);
     drop(noted);
-    for beside in ["work/work", "home-work/work", "system/work/work"] {
-        let _ = fs::set_permissions(keep.join(beside), fs::Permissions::from_mode(0o700));
+    for beside in
+        ["work/work", "home-work/work", "system/work/work"].map(|beside| keep.join(beside)).into_iter().chain(of_caches)
+    {
+        let _ = fs::set_permissions(beside, fs::Permissions::from_mode(0o700));
     }
     let status = status.map_err(|e| format!("{}: {e}", if alone { "starting the command" } else { "bwrap" }))?;
     let (allowed, refused) = proxy.map(proxy::Proxy::end).unwrap_or_default();

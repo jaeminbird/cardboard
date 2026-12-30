@@ -168,6 +168,16 @@ pub(super) fn lay_together(found: &mut Found, apart: usize) -> Result<Option<u32
     }
 }
 
+/// Holds layers for reading: alone where a folder in one of them is closed, since that is opened meanwhile.
+pub(super) fn to_be_read(layers: &[PathBuf]) -> Result<fs::File, String> {
+    let shared = layers_read(false)?;
+    if crate::changed::closed(layers, true).is_none() {
+        return Ok(shared);
+    }
+    std::mem::drop(shared);
+    layers_read(true)
+}
+
 /// Lays a mark and every mark that leads up to it together as one layer, and notes that layer on the mark.
 pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
     let chain: Vec<Mark> = found.made.up_to(Some(n)).into_iter().cloned().collect();
@@ -188,14 +198,7 @@ pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
     }
     let laid = (|| {
         let all = ids.iter().map(|id| layer(id)).collect::<Result<Vec<_>, _>>()?;
-        let shared = layers_read(false)?;
-        let _reading = match crate::changed::closed(&all, true) {
-            None => shared,
-            Some(_) => {
-                std::mem::drop(shared);
-                layers_read(true)?
-            }
-        };
+        let _reading = to_be_read(&all)?;
         for (part, below) in [("system", &system), ("work", &work), ("home", &home)] {
             let mut parts = vec![];
             for id in &ids {
@@ -238,7 +241,8 @@ pub(super) fn lay_up_to(found: &mut Found, n: u32) -> Result<(), String> {
 pub(super) fn unreadable(home: &Path) -> Option<PathBuf> {
     let not_there = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     type Reads = fn(&[u8]) -> bool;
-    let reads: [(&str, &str, Reads); 2] = [
+    let reads: [(&str, &str, Reads); 3] = [
+        ("caches", "cache.json", |text| serde_json::from_slice::<Cache>(text).is_ok()),
         ("boxes", "box.json", |text| serde_json::from_slice::<Made>(text).is_ok()),
         ("images", "image.json", |text| serde_json::from_slice::<image::Image>(text).is_ok()),
     ];
@@ -280,7 +284,18 @@ pub(crate) fn clear_layers() -> Result<(), String> {
         let of_a_box = |b: &Found| {
             b.made.marks.iter().flat_map(of_a_mark).chain(b.made.frozen.clone()).chain(sealing(b)).collect::<Vec<_>>()
         };
-        let of_boxes: Vec<String> = all()?.iter().flat_map(of_a_box).collect();
+        let boxes = all()?;
+        let mut of_boxes: Vec<String> = boxes.iter().flat_map(of_a_box).collect();
+        of_boxes.extend(caches()?.into_iter().flat_map(|cache| cache.layers));
+        for found in &boxes {
+            match lies_over(&found.dir, &found.made) {
+                Ok(ids) => of_boxes.extend(ids),
+                Err(why) => {
+                    eprintln!("no layer was cleared away: {why}, so what {} stands on is not known", found.name);
+                    return Ok(());
+                }
+            }
+        }
         let images = image::all()?;
         let away = |at: PathBuf, id: &str| _ = fs::rename(at, layers.join(format!(".gone-{id}")));
         for id in store::folders(&layers).into_iter().filter(|id| !of_boxes.contains(id)) {

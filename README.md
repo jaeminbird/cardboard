@@ -73,6 +73,8 @@ $ cardboard drop fix                                     # the box is gone, and 
   four forks of a box and keeps the first whose work passes the check. The others leave nothing.
 - **Set up once.** `cardboard image add NAME --from-box BOX` makes what was installed in one box an image for
   every other, and an agent that was installed for one box is there at once for the next.
+- **Packages fetched once.** `--cache npm` shows a box the packages that earlier boxes fetched, also with no network. A
+  box reads them and can't change them: only you add to a cache, with `cardboard cache add`.
 - **A throwaway box in one line.** `cardboard run --image python:3.13 --of . -- pytest` puts a box up, runs the
   command and leaves nothing. With `--take`, what it changed lands in your folder if it succeeded, and only then.
 - **Root inside, not outside.** The agent installs with apt, apk or dnf as root in its box. On your machine
@@ -206,6 +208,7 @@ the version.
 |---|---|
 | Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image save NAME --to FILE`, `image push NAME HOST/PATH:TAG`, `image list`, `image drop` |
 | Put a box up, see what it uses and take it apart | `cardboard make`, `cardboard list`, `cardboard usage`, `cardboard disk`, `cardboard drop` |
+| Share what package managers fetched between boxes | `cardboard make --cache npm`, `cardboard cache add npm --from-box NAME`, `cache list`, `cache drop` |
 | Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |
 | Run in a box | `cardboard in`, and `cardboard start`, `said`, `stop` and `port` for what is not waited for |
 | Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history`, and `forget` for marks that are not needed any more |

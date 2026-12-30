@@ -421,6 +421,7 @@ mod tests {
             work,
             start: None,
             home: &[],
+            caches: &[],
             alone: false,
         };
         let want = "--ro-bind /usr /usr\n--symlink usr/bin /bin\n--symlink usr/sbin /sbin\n--symlink usr/lib /lib\n\
@@ -472,6 +473,7 @@ mod tests {
             work,
             start: None,
             home: &[],
+            caches: &[],
             alone: false,
         };
         let d = dir.display();
@@ -505,6 +507,7 @@ mod tests {
             work,
             start: None,
             home: &[],
+            caches: &[],
             alone: false,
         };
         let shown = mounts(&bwrap(&place, false));

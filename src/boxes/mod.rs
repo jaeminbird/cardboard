@@ -2,6 +2,7 @@
 //! what the box's commands write and belongs to the box alone.
 
 mod asked;
+mod caches;
 mod changes;
 mod making;
 mod marks;
@@ -11,6 +12,7 @@ mod stands;
 mod uses;
 
 pub use self::asked::*;
+pub use self::caches::*;
 pub use self::changes::*;
 pub use self::making::*;
 pub use self::marks::*;
@@ -98,6 +100,9 @@ pub struct Made {
     /// The options of `cardboard in` that the box is entered with by every command, as they were given.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enters: Vec<String>,
+    /// The caches it shows in its home folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caches: Vec<Shows>,
     pub made: String,
     /// Every mark this box has made or was forked with, in the order they were made.
     #[serde(default)]
@@ -467,12 +472,12 @@ mod tests {
         fs::create_dir_all(home.join("code/app")).unwrap();
         fs::create_dir_all(home.join("srv/start")).unwrap();
         fs::write(home.join("srv/kept"), "the box's").unwrap();
-        let shown = [Some(Path::new("/home/user/code/app")), Some(Path::new("/home/user/srv/start"))];
+        let shown = ["/home/user/code/app", "/home/user/srv/start"].map(|folder| Some(PathBuf::from(folder)));
         without_the_place_of_the_work(&home, shown);
         assert!(!home.join("code").exists() && !home.join("srv/start").exists());
         assert_eq!(fs::read_to_string(home.join("srv/kept")).unwrap(), "the box's");
         fs::create_dir_all(home.join("work")).unwrap();
-        without_the_place_of_the_work(&home, [Some(Path::new("/work")), None]);
+        without_the_place_of_the_work(&home, [Some(PathBuf::from("/work")), None]);
         assert!(home.join("work").is_dir());
         fs::remove_dir_all(home).unwrap();
     }

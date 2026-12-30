@@ -9,7 +9,7 @@ pub fn usage(found: &Found) -> Option<serde_json::Value> {
     let uses = sandbox::uses(&group).ok()?;
     let note = found.dir.join("cgroup");
     let most = |of| sandbox::bound(&note, of).filter(|most| *most != sandbox::NO_LIMIT);
-    let tops = ["files", "home", "tmp", "said", "called", "system/top"].map(|part| found.dir.join(part));
+    let tops = ["files", "home", "tmp", "said", "called", "caches", "system/top"].map(|part| found.dir.join(part));
     Some(json!({
         "name": found.name,
         "memory_mb": uses.memory >> 20, "of_memory_mb": most(sandbox::Bound::Memory),
@@ -19,9 +19,9 @@ pub fn usage(found: &Found) -> Option<serde_json::Value> {
     }))
 }
 
-/// What one box or one image takes on disk, in bytes.
+/// What one box, one image or one cache takes on disk, in bytes.
 pub struct Takes {
-    pub box_or_image: &'static str,
+    pub kind: &'static str,
     pub name: String,
     /// What goes with it: nothing else is made of it.
     pub own: u64,
@@ -37,11 +37,17 @@ pub fn disk() -> Result<(Vec<Takes>, u64), String> {
     let mut made_of: Vec<(&'static str, String, Vec<PathBuf>)> = vec![];
     for found in all()? {
         let layers = found.made.marks.iter().flat_map(|mark| [Some(&mark.layer), mark.whole.as_ref()]);
-        let layers = layers.flatten().chain(&found.made.frozen).map(|id| layer(id)).collect::<Result<Vec<_>, _>>()?;
+        let of_caches = lies_over(&found.dir, &found.made)?;
+        let layers = layers.flatten().chain(&found.made.frozen).chain(&of_caches);
+        let layers = layers.map(|id| layer(id)).collect::<Result<Vec<_>, _>>()?;
         made_of.push(("box", found.name, [vec![found.dir], layers].concat()));
     }
     for image in image::all()? {
         made_of.push(("image", image.name.clone(), image::made_of(&image)?));
+    }
+    for cache in caches()? {
+        let layers = cache.layers.iter().map(|id| layer(id)).collect::<Result<Vec<_>, _>>()?;
+        made_of.push(("cache", cache.name, layers));
     }
     let mut pieces: std::collections::BTreeMap<PathBuf, (u32, u64, bool)> = std::collections::BTreeMap::new();
     for (_, _, of) in &mut made_of {
@@ -56,14 +62,14 @@ pub fn disk() -> Result<(Vec<Takes>, u64), String> {
         }
     }
     let mut takes: Vec<Takes> = vec![];
-    for (box_or_image, name, of) in made_of {
-        let mut one = Takes { box_or_image, name, own: 0, shared: 0, whole: true };
+    for (kind, name, of) in made_of {
+        let mut one = Takes { kind, name, own: 0, shared: 0, whole: true };
         for (by, bytes, whole) in of.iter().filter_map(|piece| pieces.get(piece)) {
             *if *by == 1 { &mut one.own } else { &mut one.shared } += bytes;
             one.whole &= whole;
         }
         takes.push(one);
     }
-    takes.sort_by(|a, b| (a.box_or_image, b.own, &a.name).cmp(&(b.box_or_image, a.own, &b.name)));
+    takes.sort_by(|a, b| (a.kind, b.own, &a.name).cmp(&(b.kind, a.own, &b.name)));
     Ok((takes, pieces.values().map(|(_, bytes, _)| bytes).sum()))
 }

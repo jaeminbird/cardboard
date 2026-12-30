@@ -149,6 +149,7 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | For agents | The same calls for programs: `--json` everywhere, then an MCP server | Done: `--json` on every command that lists or reads, and `cardboard mcp`, see [`agents.md`](agents.md#for-a-program-that-starts-boxes) |
 | Layers | An image's parts kept apart by checksum and fetched at once, so that two images share what they share | Done |
 | Layers | A box's set-up as an image that other boxes stand on, so that an agent is installed once | Done: `cardboard image add NAME --from-box BOX`, and `make --agent` keeps what it installed, see [`agents.md`](agents.md#a-set-up-of-your-own-for-every-box) |
+| Layers | A package cache as layers that boxes share, added to on purpose and by no box | Done: `make --cache` and `cardboard cache add`, see [`agents.md`](agents.md#packages-that-boxes-share). What it saves with real package managers was not measured |
 | Layers | Merging old marks into a new layer, with what they delete carried along | Done |
 | Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Done: `make --of DIR --frozen`, see [`agents.md`](agents.md#the-folder-as-it-was) |
 | Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Begun: the filter refuses what namespaces would have held, and what Landlock's version on the machine does not hold yet. Found on the way: Landlock holds no change to a file's mode, owner or times, so those calls are answered outside |

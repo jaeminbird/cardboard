@@ -484,8 +484,18 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                         .and_then(|kept| serde_json::from_str(&kept).ok())
                         .unwrap_or_default();
                     let (tools, env) = (&tools[..], &room.env[..]);
-                    let place =
-                        Place { layers: &[], tools, env, root: None, system: None, work, start: None, home: &[], alone };
+                    let place = Place {
+                        layers: &[],
+                        tools,
+                        env,
+                        root: None,
+                        system: None,
+                        work,
+                        start: None,
+                        home: &[],
+                        caches: &[],
+                        alone,
+                    };
                     let shell = ["sh".to_string()];
                     let command = if command.is_empty() { &shell[..] } else { command };
                     sandbox::landlock::join(&cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds, up)
@@ -552,9 +562,20 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
         (true, true) => &shell[..],
     };
     let start = made.start();
+    let caches = &shown(&dir, &made)?[..];
     let (tools, start) = (&room.tools[..], start.as_deref());
-    let place =
-        Place { layers: &layers, tools, env: &env, root: None, system: system.as_ref(), work, start, home: &of_home, alone };
+    let place = Place {
+        layers: &layers,
+        tools,
+        env: &env,
+        root: None,
+        system: system.as_ref(),
+        work,
+        start,
+        home: &of_home,
+        caches,
+        alone,
+    };
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(&dir, variable))?;
     let listed =
