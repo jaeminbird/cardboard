@@ -664,22 +664,24 @@ fn stop(process: u32) {
 /// How long the output of a command that has ended is waited for: what it left running may hold it open.
 const READ_AFTER: Duration = Duration::from_millis(500);
 
-/// What a command writes, read to its end by a thread of its own.
+/// What a command writes, read to its end by a thread of its own. What comes once it was asked for is thrown away.
 struct Reads {
-    all: std::sync::Arc<Mutex<Vec<u8>>>,
+    all: std::sync::Arc<Mutex<Option<Vec<u8>>>>,
     ends: std::sync::mpsc::Receiver<()>,
 }
 
 impl Reads {
     fn all_of(mut from: impl Read + Send + 'static) -> Reads {
-        let (all, (over, ends)) = (std::sync::Arc::new(Mutex::new(vec![])), std::sync::mpsc::channel());
+        let (all, (over, ends)) = (std::sync::Arc::new(Mutex::new(Some(vec![]))), std::sync::mpsc::channel());
         let into = all.clone();
         std::thread::spawn(move || {
             let mut some = [0u8; 16 << 10];
             while let Ok(n) = from.read(&mut some)
                 && n > 0
             {
-                into.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&some[..n]);
+                if let Some(all) = into.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    all.extend_from_slice(&some[..n]);
+                }
             }
             let _ = over.send(());
         });
@@ -689,7 +691,7 @@ impl Reads {
     /// All of it, or what there was once so much time has gone by.
     fn so_far(self, most: Duration) -> Vec<u8> {
         let _ = self.ends.recv_timeout(most);
-        std::mem::take(&mut *self.all.lock().unwrap_or_else(|e| e.into_inner()))
+        self.all.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default()
     }
 }
 
