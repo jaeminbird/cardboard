@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2, 2026-12-30
 
 **Commands have plainer names.** A box is created, opened, taped, unpacked and removed, and the rest is called what other
 programs call it. Every old name still works and says the new one on standard error; `cardboard log` alone does not, since
