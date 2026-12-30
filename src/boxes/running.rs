@@ -22,10 +22,9 @@ pub struct Room {
     pub env: Vec<(String, String)>,
     /// Folders of this machine that the command sees at the same path, read-only.
     pub tools: Vec<PathBuf>,
-    /// The options that were given and that shape the sandbox.
-    pub shaping: Vec<String>,
-    /// The same, each with its value, and all that the command is given with what the box is entered with by itself.
+    /// The options that were given and that shape the sandbox, each with its value.
     pub asks: Vec<String>,
+    /// All of them that hold for the command, with what the box is entered with by itself.
     pub has: Vec<String>,
     /// A command in the box may ask for a host it was not given, and whoever started the box answers.
     pub ask: bool,
@@ -38,6 +37,11 @@ pub struct Room {
     pub passing: bool,
     /// Whoever waits for the command is let go when it ends, though others that joined it still run.
     pub lets_go: bool,
+}
+
+/// The name of an option that is kept with its value.
+fn option(asks: &str) -> &str {
+    asks.split(' ').next().unwrap_or_default()
 }
 
 /// The list of hosts a command may reach, with the hosts of its values and of its rules on it: a value is put in,
@@ -495,7 +499,7 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
         ));
     }
     way_out(room)?;
-    if let Some(option) = room.shaping.iter().find(|option| made.alone() && NOT_ALONE.contains(&option.as_str())) {
+    if let Some(option) = room.asks.iter().map(|asks| option(asks)).find(|name| made.alone() && NOT_ALONE.contains(name)) {
         return Err(format!(
             "{name} is held by Landlock, and such a box has no network and nothing is asked from inside it yet, and its \
              system is this machine's: leave out {option}"
@@ -540,22 +544,6 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     while !taken(&lock) {
         let running = fs::read_to_string(dir.join("cgroup")).ok().map(|c| PathBuf::from(c.trim())).filter(|c| c.exists());
         if let Some(cgroup) = running {
-            let has: Vec<String> =
-                fs::read(dir.join(GIVEN)).ok().and_then(|given| serde_json::from_slice(&given).ok()).unwrap_or_default();
-            let other = room.asks.iter().position(|asks| !has.contains(asks)).and_then(|at| room.shaping.get(at));
-            if other.is_some() && began.elapsed() < std::time::Duration::from_secs(1) {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                continue;
-            }
-            if let Some(option) = other {
-                return Err(format!(
-                    "{name} is running a command, and another one joins its sandbox: who it is, its limits and its \
-                     network are the first one's, which was not given the same {option}, so leave out {option}"
-                ));
-            }
-            if std::env::var_os(STARTED).is_some() {
-                return Err(running_already(name));
-            }
             let _beside = match sandbox::parting::beside(&dir, std::env::var_os(CALLED).is_some()) {
                 sandbox::parting::Beside::Held(file) => file,
                 _ if joins_left > 0 => {
@@ -573,6 +561,22 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
                     ));
                 }
             };
+            let has: Vec<String> =
+                fs::read(dir.join(GIVEN)).ok().and_then(|given| serde_json::from_slice(&given).ok()).unwrap_or_default();
+            let other = room.asks.iter().find(|asks| !has.contains(asks)).map(|asks| option(asks));
+            if other.is_some() && began.elapsed() < std::time::Duration::from_secs(1) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            }
+            if let Some(option) = other {
+                return Err(format!(
+                    "{name} is running a command, and another one joins its sandbox: who it is, its limits and its \
+                     network are the first one's, which was not given the same {option}, so leave out {option}"
+                ));
+            }
+            if std::env::var_os(STARTED).is_some() {
+                return Err(running_already(name));
+            }
             let up = std::env::var(CALLED)
                 .ok()
                 .map(|called| fs::OpenOptions::new().write(true).open(of_called(&dir, &called, "up")));
@@ -654,7 +658,8 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
     }
     ends_what_was_left(&dir);
     let _ = fs::write(dir.join("pid"), std::process::id().to_string());
-    let given = serde_json::to_vec(&room.has).map_err(|e| e.to_string())?;
+    let of_no_shell = room.has.iter().filter(|has| !["--secret", "--offer"].contains(&option(has))).collect::<Vec<_>>();
+    let given = serde_json::to_vec(&of_no_shell).map_err(|e| e.to_string())?;
     fs::write(dir.join(GIVEN), given).map_err(|e| format!("{}: {e}", dir.join(GIVEN).display()))?;
     let mut held = found(name)?;
     put_back(&dir, &held.made)?;

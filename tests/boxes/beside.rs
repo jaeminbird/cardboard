@@ -152,13 +152,16 @@ fn a_started_command_waits_for_those_that_are_waited_for_and_takes_the_named_one
 fn what_the_first_command_was_given_another_may_ask_for_too() {
     let dir = base("beside-same");
     for (name, cgroup) in kinds(&dir) {
-        assert!(cardboard(&dir, &["with", name, "--processes", "99"]).status.success());
+        assert!(cardboard(&dir, &["with", name, "--processes", "99", "--memory", "800"]).status.success());
         let first = given(&dir, cgroup, &["in", name, "--memory", "700", "--", "sleep", "30"]).spawn().unwrap();
         until("the first to run", || runs(&dir, name));
         for (options, why) in [
             (&["--memory", "700"][..], None),
             (&["--memory", "700", "--processes", "99", "--env", "A=b"], None),
             (&["--memory", "701"], Some("leave out --memory")),
+            // What the box is entered with by itself does not hold where the first command was given another limit.
+            (&["--memory", "800"], Some("leave out --memory")),
+            (&["--memory", "800", "--memory", "700"], None),
             (&["--memory", "700", "--disk", "5"], Some("leave out --disk")),
         ] {
             let o = given(&dir, cgroup, &[&["in", name], options, &["--", "true"]].concat()).output().unwrap();
@@ -177,6 +180,36 @@ fn what_the_first_command_was_given_another_may_ask_for_too() {
             first.wait_with_output().unwrap();
         }
     }
+}
+
+#[test]
+fn a_command_that_joins_is_not_told_that_it_has_what_another_shell_gave() {
+    let dir = base("beside-shell");
+    for folder in ["one/sdk", "two/sdk"] {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    assert!(cardboard(&dir, &["make", "a"]).status.success());
+    let from = |folder: &str, value: &str, words: &[&str]| {
+        let mut c = given(&dir, None, words);
+        c.current_dir(dir.join(folder)).env("KEY", value);
+        c
+    };
+    let options = ["in", "a", "--tool", "./sdk", "--secret", "KEY@example.com", "--allow", "example.org", "--"];
+    let first = from("one", "a", &[&options[..], &["sleep", "30"]].concat()).spawn().unwrap();
+    until("the first to run", || runs(&dir, "a"));
+    let asks = |folder: &str, options: &[&str]| {
+        let o = from(folder, "b", &[&["in", "a"], options, &["--", "true"]].concat()).output().unwrap();
+        (o.status.code(), err(&o))
+    };
+    assert_eq!(asks("one", &["--tool", "./sdk", "--allow", "example.org"]).0, Some(0));
+    for (folder, options, why) in
+        [("two", ["--tool", "./sdk"], "leave out --tool"), ("one", ["--secret", "KEY@example.com"], "leave out --secret")]
+    {
+        let (code, told) = asks(folder, &options);
+        assert!(code == Some(4) && told.contains(why), "{options:?}: {told}");
+    }
+    assert!(cardboard(&dir, &["stop", "a"]).status.success());
+    first.wait_with_output().unwrap();
 }
 
 #[test]
