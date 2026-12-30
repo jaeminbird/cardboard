@@ -226,7 +226,8 @@ of one command, and --version the version.
 
 exit codes: the command's own from `in` and `run`, 124 when it went over its --seconds, and 125 from
             `run --take` when it ended with 0 and nothing was written all the same; 0 done;
-            1 from `race` when no way passed, or when it was stopped;
+            1 from `race` when no way passed, or when it was stopped, and in its lines 125 for a way that
+            ended with 0 since somebody stopped it, or that went over a limit;
             3 this machine lacks something a box needs;
             4 the words were not understood or the thing is not there
 ";
@@ -923,8 +924,9 @@ fn race(words: &[String]) -> Result<i32, String> {
     if raced.stopped && !raced.passed.is_empty() {
         eprintln!("the race was stopped before every way was over");
     }
-    if raced.kept.len() > 1 || raced.passed.is_empty() && !raced.kept.is_empty() {
-        eprintln!("still there: `cardboard drop {}` takes them apart", raced.kept.join(" "));
+    let did_not: Vec<&str> = raced.kept.iter().filter(|way| !raced.passed.contains(way)).map(String::as_str).collect();
+    if !did_not.is_empty() {
+        eprintln!("still there, and did not pass: `cardboard drop {}` takes them apart", did_not.join(" "));
     }
     Ok(i32::from(raced.stopped || raced.passed.is_empty()))
 }

@@ -499,6 +499,7 @@ fn a_command_is_raced_and_the_first_that_passes_is_kept() {
             "{said}"
         );
         assert!(beside.contains(&format!("{} is still there", way(3))), "{beside}");
+        assert!(beside.contains(&format!("`cardboard drop {}` takes them apart", way(3))), "{beside}");
         assert_eq!(there(), [name.to_string(), way(3), way(4)]);
         assert_eq!(all(&["stop", &way(3)]).2, Some(0));
         open.wait().unwrap();

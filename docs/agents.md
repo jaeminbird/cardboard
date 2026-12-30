@@ -161,12 +161,13 @@ $ cardboard take fix-2
   because it runs the box's work. So it is only as good as what it runs: a command that may write the tests can make
   them pass. Read what was changed before you take it.
 - **The first that passes ends the race.** The others are told to end, have ten seconds to, and are taken apart with all
-  that they did. One that you are looking at in that moment stays, and is named. A way that somebody stopped, or that went
+  that they did. One in which something runs in that moment, or whose work is being taken, stays and
+  is named. A way that somebody stopped, or that went
   over a limit, did not pass, whatever its command ended with. With `--all` each goes on to its end and all are kept, so that you can compare them.
 - **Nothing reaches your folder** until you write `cardboard take` with the way you want.
 - **When none passes, all are kept,** so that you can look at why: `cardboard said fix-1` is what one said, and
   `cardboard changed fix-1` what it did. `cardboard race` ends with 1 then. It is the same when you stop the race before
-  one passed, or with `--all` before each was over.
+  one passed, or with `--all` before each was over. Stopped while the box is still being forked, it leaves nothing.
 - **`CARDBOARD_WAY` is the way's number in its box,** for a command that is to do something else in each: another
   prompt, another model, another seed.
 - **Every option of `cardboard in` holds for each way by itself.** Four ways with `--memory 4096` may hold four times that

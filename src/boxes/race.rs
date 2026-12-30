@@ -94,11 +94,11 @@ pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Rac
         return Ok(Raced { passed: vec![], kept: left, stopped });
     }
     let passed = std::sync::Mutex::new(vec![]);
-    let cut_short = AtomicBool::new(false);
-    let over = || TOLD.load(Ordering::Relaxed) || !race.all && !passed.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+    let [cut_short, won] = [const { AtomicBool::new(false) }; 2];
+    let over = || TOLD.load(Ordering::Relaxed) || won.load(Ordering::Relaxed);
     std::thread::scope(|at_once| {
         for (n, way) in ways.iter().enumerate() {
-            let (passed, over, cut_short) = (&passed, &over, &cut_short);
+            let (passed, over, cut_short, won) = (&passed, &over, &cut_short, &won);
             at_once.spawn(move || {
                 let began = Instant::now();
                 let mut came = tried(way, n + 1, race, over).unwrap_or_else(|why| {
@@ -108,7 +108,10 @@ pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Rac
                 let took = began.elapsed();
                 let mut passed = passed.lock().unwrap_or_else(|e| e.into_inner());
                 match came {
-                    Came::Passed if race.all || passed.is_empty() => passed.push(way.clone()),
+                    Came::Passed if race.all || passed.is_empty() => {
+                        won.store(!race.all, Ordering::Relaxed);
+                        passed.push(way.clone());
+                    }
                     Came::Passed => came = Came::Later,
                     Came::Stopped => cut_short.store(true, Ordering::Relaxed),
                     _ => {}
@@ -138,11 +141,9 @@ fn is_there(way: &str) -> bool {
 fn apart(ways: &[String]) -> Vec<String> {
     let mut left = vec![];
     for way in ways.iter().filter(|way| is_there(way)) {
-        if let Err(why) = drop(std::slice::from_ref(way), None)
-            && is_there(way)
-        {
-            eprintln!("{way} is still there: {}", record::safe(&why));
-            left.push(way.clone());
+        if let Err(why) = drop(std::slice::from_ref(way), None) {
+            eprintln!("{way} is still there, or a part of it: {}", record::safe(&why));
+            left.extend(is_there(way).then(|| way.clone()));
         }
     }
     left
