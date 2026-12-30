@@ -315,10 +315,7 @@ pub fn asks(words: &[String]) -> i32 {
     let (code, text) = match put(words) {
         Ok(answer) => answer,
         Err(Unanswered::NobodyThere) => {
-            eprintln!(
-                "cardboard ask: nobody is there to ask. A command in a box asks, and only in a box that was entered \
-                 with --ask"
-            );
+            eprintln!("cardboard ask: nobody is there to ask. A command in a box asks, and only in a box with --ask");
             return 2;
         }
         Err(Unanswered::CutShort) => {

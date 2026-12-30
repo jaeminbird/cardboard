@@ -781,8 +781,8 @@ struct Ready {
 fn goes_round(name: &str) -> String {
     format!(
         "{name}: the image's own command, begun by root, becomes a user of its own and begins again, which goes round for ever \
-         in a box, where there is no other user: leave out --as-root. `cardboard config {name}` says whether the box is entered \
-         with it"
+         in a box, where there is no other user: leave out --as-root. `cardboard config {name}` says whether the box \
+         has it as an option of its own"
     )
 }
 

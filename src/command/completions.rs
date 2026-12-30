@@ -82,12 +82,12 @@ fn these(words: &[&str]) -> Vec<String> {
 /// The words that may stand where the last of these is being typed.
 fn next(typed: &[String]) -> Vec<String> {
     let Some((now, before)) = typed.split_last() else { return vec![] };
+    let before = &renamed::words(before).0[..];
     let Some((verb, rest)) = before.split_first() else {
         let mut all: Vec<String> = usage::commands().map(String::from).collect();
         all.dedup();
         return all;
     };
-    let verb = renamed::command(verb);
     if rest.iter().any(|word| word == "--") {
         return these(&[FILES]);
     }
@@ -117,7 +117,7 @@ fn next(typed: &[String]) -> Vec<String> {
             is
         })
         .collect();
-    match (verb, plain.as_slice()) {
+    match (verb.as_str(), plain.as_slice()) {
         ("help", []) => next(&typed[..1]),
         ("completions", []) => these(&["bash", "zsh", "fish"]),
         ("image", []) => these(&["add", "list", "pull", "rm", "save", "ship"]),

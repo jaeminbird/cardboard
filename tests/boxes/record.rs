@@ -47,7 +47,7 @@ fn a_box_keeps_one_record_of_what_it_did() {
     let _ = first.wait();
     until("the box to be idle", || !running.exists());
     assert!(cardboard(&dir, &["fork", "a", "b"]).status.success());
-    assert!(said(&["restore", "a", "0"]).0.starts_with("a holds what it stood on at first"));
+    assert!(said(&["restore", "a", "0"]).0.starts_with("a is as it began"));
 
     // The record, as it is kept: one line for each of those, in the order they happened.
     let o = cardboard(&dir, &["audit", "a", "--json"]);

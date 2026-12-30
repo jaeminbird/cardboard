@@ -117,15 +117,15 @@ COMMANDS IN A BOX
                       refused is asked for by that alone, and nobody waits. Not together with --network
     --offer NAME@HOST   a value as with --secret, which is put in only once a command in the box has asked
                       for its use, with `cardboard ask value NAME`, and you said yes. Needs --ask
-    --policy RULE     an answer given beforehand, so that nobody is asked: `yes host HOST` or `no host HOST`,
-                      with a host as --allow takes one or * for every name, for one that is asked for or
-                      tried. A yes is for ports 80 and 443 unless it names a port, or `:*` for all; a no
-                      is for every port unless it names one; and an address is given only by a yes that
-                      names it. `yes memory MB`, and so for processes, disk and cpus, for up to so much;
-                      `yes request METHODS HOST/PATH` for that request and any that is part of it;
-                      `no memory`, `no host`, `no request`, `no value` for all of a kind; and `no` for
-                      all the rest. The first that names what is asked for holds, a command's own before
-                      the box's. What none names is asked of you. Needs --ask
+    --policy RULE     an answer given beforehand, so that nobody is asked, such as 'yes host *.npmjs.org' or
+                      'no'. `yes host HOST` and `no host HOST` are for a host that is asked for or tried,
+                      written as --allow takes one, or * for every name. A yes is for ports 80 and 443
+                      unless it names a port, or `:*` for all; a no is for every port unless it names one;
+                      and an address is given only by a yes that names it. `yes memory MB`, and so for
+                      processes, disk and cpus, for up to so much; `yes request METHODS HOST/PATH` for that
+                      request and any that is part of it; `no memory`, `no host`, `no request`, `no value`
+                      for all of a kind; and `no` for all the rest. The first that names what is asked for
+                      holds, a command's own before the box's. What none names is asked of you. Needs --ask
     While a command runs in the box, another joins it: the same files, network and limits, and no option
     of its own but --env, --timeout and what the first was given too. Each runs to its own end, whichever
     ends first, and Ctrl-C or `kill` ends the one it is sent to. `cardboard stop` ends all
@@ -139,7 +139,7 @@ COMMANDS IN A BOX
   cardboard logs BOX [WORD] [--last N] [--follow]
       what the started command has printed so far, or the last N lines of it; with WORD, the command that was
       started with that --name. With --follow, also what it prints from then on, until it is over. Once it has
-      ended, its exit code is said on standard error
+      ended, its exit code is said on standard error. What the box itself did is in `cardboard audit`
   cardboard stop BOX [WORD]
       end the command the box is running, however it was started, and all beside it: it is told to end and
       has ten seconds. With the WORD that a command was started under, that one alone
@@ -160,7 +160,7 @@ COMMANDS IN A BOX
                       command. Without it the command's own end says it
     --all             let every way go on to its end and keep all of them, to compare
 
-SAVED STATES
+MARKS: SAVED STATES OF A BOX
 
   cardboard tape BOX [WORDS]...
       tape the box: save what it holds now as its next mark, which is never written to again. The box goes on
@@ -174,15 +174,16 @@ SAVED STATES
       create a second box from what the first holds now, which is saved as a mark of the first. The two go on
       apart from each other. Nothing is copied
   cardboard prune BOX N
-      delete every mark but N and those that came from it, and what only they held. What led up to N is
-      laid together as one layer first, so the box holds what it held, and can still be restored to N
+      keep mark N and the marks that came from it, and delete every other one, with what only they held. The
+      box holds what it held, and can still be restored to N
 
 A BOX'S WORK
 
   cardboard status BOX [FROM [TO]] [--json]
       the files the box added, changed and deleted, by the paths the box knows: from mark FROM to mark TO,
       without TO to what the box holds now, and without both since it was created. An empty folder that
-      it made in its work, and a folder that it removed there, is named with a / at its end
+      it made in its work, and a folder that it removed there, is named with a / at its end. Whether a box
+      runs a command is in `cardboard list`
   cardboard diff BOX [FROM [TO]]
       the same for the box's work, as a patch: in your folder, `cardboard diff BOX | git apply -p1`
       or `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
@@ -269,7 +270,8 @@ With --json, what a command lists is written for a program to read: one JSON obj
 nothing in it left out. --help prints this, `cardboard help COMMAND` what is said of one command, and
 --version the version.
 
-Commands that were called otherwise up to 0.1.1, such as `make` and `take`, still work by their old names.
+Commands and options that had other names up to 0.1.1, such as `make` and `take`, still work by those,
+but for `log`: that is `logs` or `audit` now.
 
 exit codes: the command's own from `exec`, `open` and `run`, 124 when it went over its --timeout, and 125 from
             `run --unpack` when it ended with 0 and nothing was written all the same; 0 done;

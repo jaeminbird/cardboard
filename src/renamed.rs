@@ -24,15 +24,25 @@ const OPTIONS: [(&str, &str); 5] = [
     ("--take", "--unpack"),
 ];
 
-/// What `log` was is two commands now, and which of them somebody means can't be told.
-pub const LOG: &str = "`log` could mean two things: `cardboard logs BOX` shows what a started command printed, and \
-                       `cardboard audit BOX` what the box did, from its record";
+/// What is said of a command that is two now, where which of them is meant can't be told.
+pub fn two_now(verb: &str) -> Option<&'static str> {
+    match verb {
+        "log" => Some(
+            "`log` could mean two things: `cardboard logs BOX` shows what a started command printed, and `cardboard audit \
+             BOX` what the box did, from its record",
+        ),
+        "answer" => Some(
+            "`answer` is two commands now: `cardboard approve BOX N [--always]` gives a box what it asks for, and `cardboard \
+             deny BOX N` refuses it",
+        ),
+        _ => None,
+    }
+}
 
 /// What a command is called now: the short form `in` is `exec`, and an old name is its new one.
 pub fn command(verb: &str) -> &str {
     match verb {
         "in" => "exec",
-        "answer" => "approve",
         _ => COMMANDS.iter().find(|(old, _)| *old == verb).map_or(verb, |(_, new)| new),
     }
 }
@@ -54,15 +64,17 @@ pub fn kept<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error>
 pub fn words(typed: &[String]) -> (Vec<String>, Option<String>) {
     let Some((verb, rest)) = typed.split_first() else { return (vec![], None) };
     let (mut rest, mut now, mut renamed) = (rest.to_vec(), command(verb).to_string(), vec![]);
-    if verb == "answer" {
-        match rest.get(2).map(String::as_str) {
-            Some("always") => rest[2] = "--always".into(),
-            Some("no") => {
-                rest.truncate(2);
-                now = "deny".into();
-            }
-            Some("yes") => _ = rest.remove(2),
-            _ => {}
+    if let ("answer", [_, _, answer]) = (verb.as_str(), &rest[..]) {
+        let (its, always) = match answer.as_str() {
+            "yes" => ("approve", false),
+            "always" => ("approve", true),
+            "no" => ("deny", false),
+            _ => ("answer", false),
+        };
+        if its != "answer" {
+            now = its.into();
+            rest.truncate(2);
+            rest.extend(always.then(|| "--always".to_string()));
         }
     }
     if now != *verb && verb != "in" {
@@ -114,6 +126,12 @@ mod tests {
         assert_eq!(now("answer a 1 yes").0, "approve a 1");
         assert_eq!(now("answer a 1 always").0, "approve a 1 --always");
         assert_eq!(now("answer a 1 no"), ("deny a 1".into(), "`cardboard answer` is now `cardboard deny`".into()));
+        for unclear in
+            ["answer a 1", "answer a 1 --always", "answer a 1 no --help", "answer a 1 no more", "answer a 1 maybe"]
+        {
+            assert_eq!(now(unclear), (unclear.into(), String::new()), "nobody said yes or no");
+        }
+        assert!(two_now("answer").is_some() && two_now("log").is_some() && two_now("in").is_none());
         assert_eq!(now("image drop x"), ("image rm x".into(), "`cardboard image drop` is now `cardboard image rm`".into()));
         assert_eq!(now("mark a --of old times").0, "tape a --of old times");
     }

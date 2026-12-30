@@ -109,8 +109,8 @@ const ELSEWHERE: [(&str, &[&str]); 17] = [
 
 /// What is said of a word that is no command.
 fn unknown(verb: &str) -> String {
-    if verb == "log" {
-        return renamed::LOG.into();
+    if let Some(two) = renamed::two_now(verb) {
+        return two.into();
     }
     let elsewhere = ELSEWHERE.iter().find(|(_, others)| others.contains(&verb)).map(|(ours, _)| *ours);
     match elsewhere.or_else(|| near::of(verb, usage::commands())) {
@@ -141,7 +141,7 @@ fn apart(words: &[String]) -> Vec<String> {
 /// Does what the words say, and hands back the exit code of the program.
 pub fn run(words: &[String]) -> Result<i32, String> {
     let (words, said) = renamed::words(words);
-    if let Some(said) = said {
+    if let Some(said) = said.filter(|_| !sandbox::Cgroups::started_again()) {
         eprintln!("cardboard: {said}");
     }
     let Some((verb, rest)) = words.split_first() else {

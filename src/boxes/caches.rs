@@ -238,7 +238,7 @@ pub fn add_to_cache(cache: &str, name: &str) -> Result<bool, String> {
     }
     let dir = folder_of(cache)?;
     let Some(_one) = store::held(&dir)? else {
-        return Err(format!("the cache {cache} is being added to or dropped at this moment; try again after it"));
+        return Err(format!("the cache {cache} is being added to or removed at this moment; try again after it"));
     };
     let over = named_in(&on)?;
     let over = over.iter().rev().map(|id| Ok(layer(id)?.join("cache"))).collect::<Result<Vec<_>, String>>()?;
@@ -300,7 +300,7 @@ pub fn remove_cache(cache: &str) -> Result<(), String> {
     }
     let dir = folder_of(cache)?;
     let Some(_one) = store::held(&dir)? else {
-        return Err(format!("the cache {cache} is being added to or dropped at this moment; try again after it"));
+        return Err(format!("the cache {cache} is being added to or removed at this moment; try again after it"));
     };
     store::remove(&dir);
     clear_layers()

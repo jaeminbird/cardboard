@@ -109,6 +109,11 @@ impl Cgroups {
         super::scope::there() || STARTED_AGAIN.load(Ordering::Relaxed) || bus() && has_one()
     }
 
+    /// Whether this program is the one that `systemd-run` started for another, with the same words.
+    pub fn started_again() -> bool {
+        STARTED_AGAIN.load(Ordering::Relaxed)
+    }
+
     pub fn asked_for_none() -> bool {
         std::env::var_os(CGROUP).is_some_and(|word| word == "none")
     }

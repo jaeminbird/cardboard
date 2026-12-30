@@ -15,7 +15,7 @@ fn a_mark_seals_what_a_box_wrote_and_a_fork_stands_on_it() {
     let probe = |name: &str, words: &[&str]| inside(&dir, name, &[], &[&["/bin/probe"][..], words].concat()).0;
 
     // Nothing written, nothing to mark. Then work and an install, sealed as the first mark.
-    assert_eq!(said(&["tape", "a"]).0, "a has written nothing yet, so there is nothing to mark");
+    assert_eq!(said(&["tape", "a"]).0, "a has written nothing yet, so there is nothing to tape");
     assert_eq!(probe("a", &["write", "/work/one", "first"]), "written");
     assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/usr/bin/tool", "installed"]).0, "written");
     assert_eq!(said(&["tape", "a", "set", "up"]), ("a@1".to_string(), Some(0)));
@@ -52,7 +52,7 @@ fn a_mark_seals_what_a_box_wrote_and_a_fork_stands_on_it() {
     );
 
     // Back to the first mark: what came after is not held, and is not lost either.
-    assert_eq!(said(&["restore", "a", "1"]).0, "a holds what it held at mark 1. What it held before is mark 4");
+    assert_eq!(said(&["restore", "a", "1"]).0, "a is as it was at mark 1. What it held before is saved as mark 4");
     assert_eq!(
         (probe("a", &["there", "/work/two"]), probe("a", &["read", "/work/said"])),
         ("false".into(), "from the folder".into())
@@ -77,9 +77,9 @@ fn a_mark_seals_what_a_box_wrote_and_a_fork_stands_on_it() {
     assert_eq!((marks[3]["over"].as_u64(), marks[3]["label"].as_str()), (Some(3), Some("before going back to 1")));
     assert!(marks.iter().all(|mark| mark["layer"].is_string() && mark["when"].is_string()));
     // Forward again to what it held last, and back to what it stood on at first.
-    assert_eq!(said(&["restore", "a", "4"]).0, "a holds what it held at mark 4");
+    assert_eq!(said(&["restore", "a", "4"]).0, "a is as it was at mark 4");
     assert_eq!(probe("a", &["read", "/work/of-a"]), "a");
-    assert_eq!(said(&["restore", "a", "0"]).0, "a holds what it stood on at first");
+    assert_eq!(said(&["restore", "a", "0"]).0, "a is as it began");
     assert_eq!(
         (probe("a", &["there", "/work/one"]), probe("a", &["there", "/usr/bin/tool"])),
         ("false".into(), "false".into())

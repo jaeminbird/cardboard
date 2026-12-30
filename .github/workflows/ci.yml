@@ -294,7 +294,8 @@ jobs:
           image=$(sh .github/library.sh alpine:3.25)/alpine:3.25
           test "$(cardboard run --image "$image" -- sh -c '. /etc/os-release; echo $ID')" = alpine
           echo here > said
-          cardboard run --image "$image" --dir . --unpack --network --as-root -- sh -c 'apk add -q jq && jq -n .a=1 -c > made.json'
+          # The latest release may be one from before the names of now, which every later one still reads.
+          cardboard run --image "$image" --of . --take --network --as-root -- sh -c 'apk add -q jq && jq -n .a=1 -c > made.json'
           test "$(cat made.json)" = '{"a":1}'
   # The oldest Rust that Cargo.toml promises to build with.
   oldest-rust:

@@ -46,7 +46,7 @@ fn what_one_box_fetched_is_there_for_every_box_and_none_can_change_it() {
     assert_eq!((sh("a", "cat ~/.npm/three"), sh("b", "ls ~/.npm | tr '\\n' ' '")), ("three".into(), "link one".into()));
 
     // It is no part of what a box is marked, forked, changed or made an image of, and a fork shows it.
-    assert_eq!(ok(&["tape", "a"]), "a has written nothing yet, so there is nothing to mark");
+    assert_eq!(ok(&["tape", "a"]), "a has written nothing yet, so there is nothing to tape");
     assert_eq!(ok(&["status", "a"]), "nothing was changed");
     ok(&["fork", "a", "c"]);
     assert_eq!(sh("c", "cat ~/.npm/three"), "three");

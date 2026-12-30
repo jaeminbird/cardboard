@@ -251,11 +251,11 @@ pub(super) fn hold_again(dir: &Path, mark: &Mark) -> Result<(), String> {
 
 /// `cardboard tape BOX [WORDS]`: seals what the box wrote since its last mark.
 pub fn tape(name: &str, label: Option<&str>) -> Result<String, String> {
-    let (mut found, _held) = idle(name, "mark it")?;
+    let (mut found, _held) = idle(name, "tape it")?;
     Ok(match (seal(&mut found, label)?, found.made.at) {
         (Some(n), _) => format!("{name}@{n}"),
         (None, Some(at)) => format!("{name}@{at}: nothing has changed since"),
-        (None, None) => format!("{name} has written nothing yet, so there is nothing to mark"),
+        (None, None) => format!("{name} has written nothing yet, so there is nothing to tape"),
     })
 }
 
@@ -367,7 +367,7 @@ fn holds_a_file(folder: &Path) -> bool {
 /// `cardboard restore BOX N`: the box's tops lie over mark N again, or over nothing but the image and the folder for
 /// 0.
 pub fn restore(name: &str, n: u32) -> Result<String, String> {
-    let (mut found, _held) = idle(name, "go back")?;
+    let (mut found, _held) = idle(name, "restore it")?;
     if n != 0 && !found.made.marks.iter().any(|m| m.n == n) {
         return Err(format!("{name} has no mark {n}; `cardboard history {name}` lists its marks"));
     }
@@ -389,10 +389,10 @@ pub fn restore(name: &str, n: u32) -> Result<String, String> {
     found.made.at = (n != 0).then_some(n);
     save(&found.dir, &found.made)?;
     keep(&found.dir, name, "back", json!({"to": found.made.at}));
-    let before = kept.map_or(String::new(), |k| format!(". What it held before is mark {k}"));
+    let before = kept.map_or(String::new(), |k| format!(". What it held before is saved as mark {k}"));
     Ok(match n {
-        0 => format!("{name} holds what it stood on at first{before}"),
-        n => format!("{name} holds what it held at mark {n}{before}"),
+        0 => format!("{name} is as it began{before}"),
+        n => format!("{name} is as it was at mark {n}{before}"),
     })
 }
 
@@ -414,7 +414,7 @@ pub fn prune(name: &str, n: u32) -> Result<String, String> {
     }
     let given_up = marks.len() - kept.len();
     if given_up == 0 {
-        return Ok(format!("{name} has no mark but {n} and those that came from it"));
+        return Ok(format!("{name} has only mark {n} and what came from it, so nothing was deleted"));
     }
     if !found.made.alone() && found.made.up_to(Some(n)).len() > 1 {
         lay_up_to(&mut found, n)?;

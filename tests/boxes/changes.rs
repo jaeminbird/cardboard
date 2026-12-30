@@ -74,7 +74,7 @@ fn what_a_box_changed_is_listed_and_comes_out_as_a_patch() {
     assert_eq!(fs::read_to_string(repo.join("src/a")).unwrap(), "one\ntwo\nthree\n");
 
     // Gone back to the mark, what was sealed on the way is on another branch: nothing leads from it to now.
-    assert!(said(&["restore", "a", "1"]).0.ends_with("What it held before is mark 2"));
+    assert!(said(&["restore", "a", "1"]).0.ends_with("What it held before is saved as mark 2"));
     assert_eq!(said(&["status", "a", "1"]), ("nothing was changed".into(), Some(0)));
     assert_eq!(said(&["status", "a", "1", "2"]).0, "changed  /work/new\nadded    /work/src/b");
     for (words, why) in [

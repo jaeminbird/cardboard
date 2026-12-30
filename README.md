@@ -221,7 +221,8 @@ is taken only if whoever has that key signed it with `cosign sign --key`, and no
 
 ## Commands
 
-Commands that had other names up to 0.1.1, such as `make`, `mark` and `take`, still work and say what they are called now.
+Commands that had other names up to 0.1.1, such as `make`, `mark` and `take`, still work and say what they are called now, but for `log`, which is
+`logs` or `audit`.
 `cardboard --help` prints what every command takes, `cardboard help COMMAND` what one takes, and `cardboard --version`
 the version.
 

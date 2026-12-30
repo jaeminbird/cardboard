@@ -423,14 +423,14 @@ fn a_box_held_by_landlock_is_marked_forked_and_gone_back_in() {
     assert_eq!(lines(&["status", "a", "3"]), ["nothing was changed"]);
     // Gone back to a mark, it holds what it held then, in its work and in its home folder, and again nothing is
     // told of it as changed since that mark, though every file of it is a new copy.
-    assert_eq!(said(&["restore", "a", "2"]).0, "a holds what it held at mark 2");
+    assert_eq!(said(&["restore", "a", "2"]).0, "a is as it was at mark 2");
     assert_eq!(
         sh("a", "cat said deep/file ~/note; test -p pipe && echo a pipe; ls made 2>&1 | grep -c 'No such'"),
         "first\nx\nkept\na pipe\n1"
     );
     assert_eq!(lines(&["status", "a", "2"]), ["nothing was changed"]);
     assert_eq!(said(&["tape", "a"]).0, "a@2: nothing has changed since");
-    assert_eq!(said(&["restore", "a", "2"]).0, "a holds what it held at mark 2");
+    assert_eq!(said(&["restore", "a", "2"]).0, "a is as it was at mark 2");
     // It goes on from there, and what it then writes is a mark over the one it went back to.
     assert_eq!(sh("a", "echo third > said && echo done"), "done");
     assert_eq!(said(&["tape", "a"]).0, "a@4");
@@ -446,14 +446,14 @@ fn a_box_held_by_landlock_is_marked_forked_and_gone_back_in() {
     // What it wrote and did not mark is kept as a mark when it goes back, so that nothing is lost: a file's time
     // and a folder's mode among it.
     assert_eq!(sh("a", "echo unmarked > said && touch -d 2001-02-03 made 2>/dev/null; echo done"), "done");
-    assert_eq!(said(&["restore", "a", "3"]).0, "a holds what it held at mark 3. What it held before is mark 5");
+    assert_eq!(said(&["restore", "a", "3"]).0, "a is as it was at mark 3. What it held before is saved as mark 5");
     assert_eq!(sh("a", "cat said made ~/note; ls deep 2>&1 | grep -c 'No such'"), "second\nmore\nlater\n1");
-    assert_eq!(said(&["restore", "a", "5"]).0, "a holds what it held at mark 5");
+    assert_eq!(said(&["restore", "a", "5"]).0, "a is as it was at mark 5");
     assert_eq!(sh("a", "cat said"), "unmarked");
     // Back to how it began, which the first mark kept.
-    assert_eq!(said(&["restore", "a", "1"]).0, "a holds what it held at mark 1");
+    assert_eq!(said(&["restore", "a", "1"]).0, "a is as it was at mark 1");
     assert_eq!(sh("a", "cat said; ls | wc -l"), "from the folder\n1");
-    assert_eq!(said(&["restore", "a", "3"]).0, "a holds what it held at mark 3");
+    assert_eq!(said(&["restore", "a", "3"]).0, "a is as it was at mark 3");
     let (text, code) = said(&["restore", "a", "9"]);
     assert!(code == Some(4) && text.contains("a has no mark 9"), "{text}");
     // A file that its owner may not read stops a mark, with what to write, and nothing is lost by it. A command in
@@ -477,7 +477,7 @@ fn a_box_held_by_landlock_is_marked_forked_and_gone_back_in() {
     );
     // The first box is removed, and the fork still goes back to a mark they shared.
     assert_eq!(said(&["rm", "a"]).1, Some(0));
-    assert_eq!(said(&["restore", "b", "2"]).0, "b holds what it held at mark 2. What it held before is mark 4");
+    assert_eq!(said(&["restore", "b", "2"]).0, "b is as it was at mark 2. What it held before is saved as mark 4");
     assert_eq!(sh("b", "cat said deep/file"), "first\nx");
     // Its work is told against the folder and taken into it, as before there were marks: all of it, or what it
     // held at a mark, into its own folder or into another.

@@ -404,6 +404,7 @@ fn a_shell_finishes_what_is_typed() {
         ("cardboard make new --image small:2", "2"),
         ("cardboard make new --agent c", "claude"),
         ("cardboard make new --dir li", "linux"),
+        ("cardboard make new --of li", "linux"),
         ("cardboard cache add n", "npm"),
         ("cardboard approve fix 1 --a", "--always"),
         ("cardboard help im", "image"),
@@ -1639,9 +1640,9 @@ fn a_box_is_opened_and_the_names_of_before_still_work() {
     assert!(both(&["history", "a"]).0.contains("said --take"));
     for (words, new, prints) in [
         (&["changed", "a"][..], "status", "added    /work/new"),
-        (&["back", "a", "0"], "restore", "a holds what it stood on at first"),
-        (&["back", "a", "1"], "restore", "a holds what it held at mark 1"),
-        (&["forget", "a", "1"], "prune", "a has no mark but 1"),
+        (&["back", "a", "0"], "restore", "a is as it began"),
+        (&["back", "a", "1"], "restore", "a is as it was at mark 1"),
+        (&["forget", "a", "1"], "prune", "a has only mark 1"),
         (&["with", "a"], "config", "a runs every command with: --ask --policy no"),
         (&["take", "a"], "unpack", "unpacked a into"),
         (&["asked", "a"], "requests", ""),

@@ -14,8 +14,8 @@ $ cardboard exec fix -- agent "Fix the failing test"
 $ cardboard create fix --agent claude --dir ~/code/app
 fix: git and ripgrep, from Debian
 fix: Claude Code, from npm
-made: fix
-cardboard in fix -- claude
+created: fix
+cardboard exec fix -- claude
 $ cardboard exec fix -- claude
 ```
 

@@ -107,7 +107,7 @@ Each one ships by itself and leaves shaketable working.
 
 | Stage | What is built | Done when |
 |---|---|---|
-| 1. Layers and boxes | A crate `cardboard` beside shaketable in one workspace: the layer store, an image by name, a box with `/` and `/work`, a command in it as the user or as root | `cardboard exec BOX --image ubuntu:26.04 --as-root -- apt-get install -y git` works on a hosted runner, and the table above has its two new rows |
+| 1. Layers and boxes | A crate `cardboard` beside shaketable in one workspace: the layer store, an image by name, a box with `/` and `/work`, a command in it as the user or as root | `cardboard run --image ubuntu:26.04 --as-root --network -- apt-get install -y git` works on a hosted runner, and the table above has its two new rows |
 | 2. Marks, forks and shaketable on top | Marks as sealed layers, fork, going back; shaketable's copies become boxes | shaketable's own tests pass on cardboard, and its history costs a rename where it cost a copy |
 | 3. The Landlock boundary | A box where namespaces are forbidden | The same commands pass inside a Docker container, where a copy does not start |
 | 4. The gate | Requests from inside, and the timeline | An agent asks for a host from inside, is given it, and the timeline shows it |
