@@ -783,12 +783,12 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let which = fs::metadata(&group.0).map(|is| is.ino()).map_err(during(group.0.display()))?;
     parting::on_a_stop(end);
     let outside = parting::Outside::ready(keep, &ask, which)?;
-    let noted = Noted::down(keep, &group, which)?;
     let (home, tmp) = (keep.join("home"), keep.join("tmp"));
     let _ = fs::remove_dir_all(&tmp);
     for d in [&home, &tmp] {
         fs::create_dir_all(d).map_err(during(d.display()))?;
     }
+    let noted = Noted::down(keep, &group, which)?;
     let gate = Gate::of(place, means, keep, &exe, &group)?;
     let env = variables(place, means, keep, &gate, terminal.is_some())?;
     let place = &Place { env: &env, ..*place };
