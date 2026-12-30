@@ -209,6 +209,23 @@ fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
 }
 
 #[test]
+fn root_in_a_box_may_replace_the_file_that_says_the_time_zone() {
+    let dir = base("zone");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    // It is this machine's for a command that is not root, where this machine has one.
+    let zone = |options: &[&str]| inside(&dir, "a", options, &["/bin/probe", "there", "/etc/localtime"]).0;
+    assert_eq!(zone(&[]), Path::new("/etc/localtime").exists().to_string());
+    // Packages that bring the time zones put a file in its place, as Python's do on Ubuntu, and no mount is in the way.
+    assert_eq!(zone(&["--as-root"]), "false");
+    let written = inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/etc/localtime", "the package's"]);
+    assert_eq!(written, ("written".to_string(), Some(0)));
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "read", "/etc/localtime"]).0, "the package's");
+    assert_eq!(zone(&[]), "true");
+}
+
+#[test]
 fn a_shell_finishes_what_is_typed() {
     let dir = base("completions");
     let linux = dir.join("linux");

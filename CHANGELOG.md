@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`apt-get install python3` works in a box on Ubuntu,** and so does whatever else needs `tzdata`: that package replaces the file
+  which says the time zone, and a box had this machine's mounted there. Root in a box finds the image's own there now.
 - **Commands that run in one box at the same time each run to their own end.** The box, and every command in it, was ended
   when the first command ended, so that of twelve short commands sent at once most were killed. Now whoever waits for the
   first is let go when it ends, and the box goes on until the last has ended. Ctrl-C, `kill` and `--seconds` end the command
