@@ -73,9 +73,13 @@ fn whoever_waits_for_the_first_command_is_let_go_and_the_others_go_on() {
         assert_eq!(said(second.wait_with_output().unwrap()), ("second\n".into(), String::new(), Some(4)), "{name}");
         until("the box to be idle", || !runs(&dir, name));
         // The record has the first with its own end and its own time.
-        let record = out(&cardboard(&dir, &["log", name, "--json"]));
-        let line = record.lines().find(|line| line.contains("\"what\":\"ended\"") && line.contains("\"code\":3")).unwrap();
-        let line: serde_json::Value = serde_json::from_str(line).unwrap();
+        let ended = || {
+            let record = out(&cardboard(&dir, &["log", name, "--json"]));
+            let mut lines = record.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+            lines.find(|line| line["what"] == "ended" && line["code"] == 3)
+        };
+        until("its end to be written down", || ended().is_some());
+        let line = ended().unwrap();
         assert!(line["seconds"].as_f64().unwrap() < 1.0, "{name}: {line}");
     }
 }
