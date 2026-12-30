@@ -501,7 +501,9 @@ impl Shown<'_> {
                     let all = opened::all(&system.top, &system.layers);
                     opened::real(&system.top, &crate::changed::Stack::of(&all), folder, true)?
                 }
-                (_, _, Some(system)) => opened::starts_in(&system.layers, &system.top, folder)?,
+                (_, _, Some(system)) => {
+                    opened::starts_in(&system.layers, &system.top, folder)?;
+                }
                 _ => {}
             }
         }
@@ -910,9 +912,13 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         let begun = c.spawn();
         if let Some(Ports { agent: (agent, link), waits, done }) = ports {
             drop(waits);
-            let group = &group.0;
+            let (group, over) = (&group.0, begun.is_err());
+            let ended = &ended;
             scope.spawn(move || {
-                if let Err(e) = direct::opens_ports(agent, link, group) {
+                let is_over = || over || ended.load(Ordering::Relaxed);
+                if let Err(e) = direct::opens_ports(agent, link, group, &is_over)
+                    && !is_over()
+                {
                     eprintln!("the ports below 1024 are not open in this box: {e}");
                 }
                 drop(done);

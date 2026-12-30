@@ -27,10 +27,15 @@ pub(super) fn command_now(cgroup: &Path) -> Result<u32, String> {
 
 /// The first program in the sandbox, which is there for as long as the sandbox is.
 pub(super) fn first_process(cgroup: &Path) -> Result<u32, String> {
+    first_process_unless(cgroup, &|| false)
+}
+
+/// The same, and not waited for once the sandbox is `over`.
+pub(super) fn first_process_unless(cgroup: &Path, over: &dyn Fn() -> bool) -> Result<u32, String> {
     let began = Instant::now();
     loop {
         match now_in(cgroup, "1") {
-            Err(_) if cgroup.exists() && began.elapsed() < Duration::from_secs(3) => {
+            Err(_) if !over() && cgroup.exists() && began.elapsed() < Duration::from_secs(3) => {
                 std::thread::sleep(Duration::from_millis(5))
             }
             found => return found,

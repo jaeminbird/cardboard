@@ -47,9 +47,38 @@ fn lies(whole: &Stack, folder: &Path) -> Lies {
     Lies::There
 }
 
-/// Makes the folder that an image means its commands to start in, where there is none. One that is reached by a link is
-/// left to that link, and an empty folder that a build before this one put in the link's place is taken away.
-pub fn starts_in(layers: &[PathBuf], top: &Path, folder: &Path) -> Result<(), String> {
+/// Whether a path leads to a folder of the system, through whatever links are on the way.
+fn leads_to_a_folder(whole: &Stack, path: &Path) -> bool {
+    const MOST_LINKS: usize = 40;
+    let parts = |path: &Path| path.iter().rev().map(PathBuf::from).collect::<Vec<_>>();
+    let (mut at, mut left, mut links) = (PathBuf::new(), parts(path), 0);
+    while let Some(part) = left.pop() {
+        match part.to_str() {
+            Some("/") => at = PathBuf::new(),
+            Some(".") => {}
+            Some("..") => drop(at.pop()),
+            _ => match whole.find(&at.join(&part)) {
+                Some((_, is)) if is.is_dir() => at.push(&part),
+                Some((link, is)) if is.is_symlink() && links < MOST_LINKS => {
+                    links += 1;
+                    left.extend(fs::read_link(link).map(|to| parts(&to)).unwrap_or_default());
+                }
+                _ => return false,
+            },
+        }
+    }
+    !["tmp", "proc", "dev", "sys"].iter().any(|own| at.starts_with(own))
+}
+
+/// Whether a command can start in a folder of a system as it is now.
+pub fn can_start_in(layers: &[PathBuf], top: &Path, folder: &Path) -> bool {
+    leads_to_a_folder(&Stack::of(&all(top, layers)), folder)
+}
+
+/// Makes the folder that an image means its commands to start in, where there is none, and says whether they can. One that
+/// is reached by a link is left to that link, and an empty folder that a build before this one put in the link's place is
+/// taken away.
+pub fn starts_in(layers: &[PathBuf], top: &Path, folder: &Path) -> Result<bool, String> {
     let folder = folder.strip_prefix("/").unwrap_or(folder);
     let below: Vec<PathBuf> = layers.iter().rev().cloned().collect();
     if lies(&Stack::of(&below), folder) == Lies::Elsewhere {
@@ -64,8 +93,8 @@ pub fn starts_in(layers: &[PathBuf], top: &Path, folder: &Path) -> Result<(), St
     let all = all(top, layers);
     let whole = Stack::of(&all);
     match lies(&whole, folder) {
-        Lies::Elsewhere => Ok(()),
-        _ => real(top, &whole, folder, true),
+        Lies::Elsewhere => Ok(leads_to_a_folder(&whole, folder)),
+        _ => real(top, &whole, folder, true).map(|()| true),
     }
 }
 

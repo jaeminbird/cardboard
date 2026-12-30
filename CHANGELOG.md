@@ -13,7 +13,9 @@
   `pasta`, with your own network closed, and with each host in the record. It goes together with `--secret`.
 - **Images that serve something start in a box:** nginx, Apache, Caddy, Traefik and Varnish listen on port 80 in it, which root in a
   box may now, and so may a command in an image that names such a port. Where an image says that its data goes, and where its
-  commands start, is open to a command that is not root, as Redis and InfluxDB want.
+  commands start, is open to a command that is not root, as Redis and InfluxDB want. An image that an earlier version fetched
+  has neither its ports nor its data written down: `cardboard image drop` it and fetch it again.
+- `cardboard in NAME` with no command joins a box that runs something with the image's own command or a shell. It failed.
 - **An image whose commands start in a folder that is reached by a link found that folder empty,** as Solr's: a box had put a
   folder of its own in the link's place. A box that an earlier version made so is mended with its next command.
 - An image that holds one program and no system, such as `nats` or `hello-world`, is taken in and started.

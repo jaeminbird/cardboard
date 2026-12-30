@@ -842,13 +842,23 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     }
     fs::write(linux.join("opt/app-1/main"), "the image's").unwrap();
     std::os::unix::fs::symlink("app-1/", linux.join("opt/app")).unwrap();
+    std::os::unix::fs::symlink("/no/such/folder", linux.join("opt/nowhere")).unwrap();
+    fs::write(linux.join("var/lib/db/of-the-image"), "").unwrap();
     let serves =
         r#"{"workdir": "/opt/app", "volumes": ["/var/lib/db", "/var/lib/new", "/", "/usr/../etc"], "ports": ["80/tcp"]}"#;
     let starts = r#"{"workdir": "/srv/www", "ports": ["8080/tcp"]}"#;
     let its_own = r#"{"command": ["/bin/probe", "where"], "workdir": "/"}"#;
-    let of_root = r#"{"command": ["/bin/probe", "end", "9"]}"#;
-    let of_somebody = r#"{"command": ["/bin/probe", "end", "9"], "user": "1000:1000"}"#;
-    let all = [("serves", serves), ("starts", starts), ("own", its_own), ("of-root", of_root), ("of-somebody", of_somebody)];
+    let of_root = r#"{"command": ["/bin/probe", "end", "9"], "ports": ["3306/tcp"]}"#;
+    let of_somebody = r#"{"command": ["/bin/probe", "end", "9"], "user": "1000:1000", "ports": ["3306/tcp"]}"#;
+    let nowhere = r#"{"command": ["/bin/probe", "where"], "workdir": "/opt/nowhere"}"#;
+    let all = [
+        ("nowhere", nowhere),
+        ("serves", serves),
+        ("starts", starts),
+        ("own", its_own),
+        ("of-root", of_root),
+        ("of-somebody", of_somebody),
+    ];
     for (image, said) in all {
         assert!(cardboard(&dir, &["image", "add", image, "--from", linux.to_str().unwrap()]).status.success());
         let file = dir.join("data/cardboard/images").join(image).join("image.json");
@@ -867,6 +877,14 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     assert!(cardboard(&dir, &["make", "older", "--image", "serves"]).status.success());
     fs::create_dir_all(dir.join("data/cardboard/boxes/older/system/top/opt/app")).unwrap();
     assert_eq!(of("older", &[], &["read", "/opt/app/main"]), "the image's");
+    // What root deleted of it stays deleted, and is not the image's again once a folder is made there.
+    assert_eq!(of("older", &["--as-root"], &["write", "/var/lib/db/of-the-box", "x"]), "written");
+    let top = dir.join("data/cardboard/boxes/older/system/top/var/lib");
+    fs::remove_dir_all(top.join("db")).unwrap();
+    assert!(Command::new("mknod").arg(top.join("db")).args(["c", "0", "0"]).status().unwrap().success());
+    for options in [&["--as-root"][..], &[], &["--as-root"]] {
+        assert_eq!(of("older", options, &["there", "/var/lib/db/of-the-image"]), "false", "{options:?}");
+    }
     // Where its data goes and where it starts is open to a command that is not root, and nothing else is.
     for (name, file, open) in [
         ("on-serves", "/var/lib/db/new", true),
@@ -882,6 +900,12 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     // An image's own command starts where the image says, from the top on, and one that is given in /work.
     assert_eq!(out(&cardboard(&dir, &["in", "on-own"])).trim(), "/");
     assert_eq!(of("on-own", &[], &["where"]), "/work");
+    assert_eq!(of("on-nowhere", &[], &["where"]), "/work");
+    let mut first = started(&dir, "on-own", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || dir.join("data/cardboard/boxes/on-own/cgroup").exists());
+    assert_eq!(out(&cardboard(&dir, &["in", "on-own"])).trim(), "/work", "the image's own command, beside another");
+    assert!(cardboard(&dir, &["stop", "on-own"]).status.success());
+    first.wait().unwrap();
     // One that is meant for root, and ends badly when it is run by somebody else, is told of.
     for (words, told) in [
         (&["in", "on-of-root"][..], true),

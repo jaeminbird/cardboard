@@ -675,10 +675,14 @@ fn joins(
     }
     let up = std::env::var(CALLED).ok().map(|called| fs::OpenOptions::new().write(true).open(of_called(dir, &called, "up")));
     let up = up.transpose().map_err(|e| format!("{name}: {e}"))?;
+    let command = &what_runs(&made.image.as_deref().map(image::settings).unwrap_or_default(), command)[..];
     let begun = begins(dir, name, room, None, command, true, false)?;
     let joined = match made.alone() {
         false => {
-            let start = made.start();
+            let can = |start: &PathBuf| {
+                stood_on(made).is_ok_and(|on| sandbox::opened::can_start_in(&on.system, &dir.join("system/top"), start))
+            };
+            let start = made.start().filter(can);
             sandbox::join(cgroup, start.as_deref().unwrap_or(made.work()), &room.env, command, room.seconds, up)
         }
         true => joins_alone(dir, made, cgroup, room, command, up).map_err(sandbox::NotJoined::Failed),
@@ -731,8 +735,6 @@ fn joins_alone(
         caches: &[],
         alone: true,
     };
-    let shell = ["sh".to_string()];
-    let command = if command.is_empty() { &shell[..] } else { command };
     sandbox::landlock::join(cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds, up)
 }
 
@@ -760,6 +762,25 @@ struct Ready {
     wants_root: bool,
 }
 
+/// Whether an image's own command is more than a shell, which is somebody's to type in.
+fn serves_something(command: &[String]) -> bool {
+    const SHELLS: [&str; 7] = ["sh", "bash", "ash", "dash", "zsh", "fish", "ksh"];
+    match command {
+        [] => false,
+        [only] => !Path::new(only).file_name().and_then(|name| name.to_str()).is_some_and(|name| SHELLS.contains(&name)),
+        _ => true,
+    }
+}
+
+/// The command that is given, or what the image runs when none is, or a shell.
+fn what_runs(settings: &crate::fetch::Settings, command: &[String]) -> Vec<String> {
+    match (command, &settings.command[..]) {
+        ([], []) => vec!["sh".to_string()],
+        ([], of_the_image) => of_the_image.to_vec(),
+        (given, _) => given.to_vec(),
+    }
+}
+
 impl Ready {
     fn of(name: &str, dir: &Path, room: &Room, command: &[String]) -> Result<Ready, String> {
         let mut held = found(name)?;
@@ -784,17 +805,16 @@ impl Ready {
         let named = |pair: &String| pair.split_once('=').map(|(name, value)| (name.to_string(), value.to_string()));
         let of_the_image = settings.env.iter().filter_map(named).filter(|(name, _)| name != "HOME");
         let env = of_the_image.chain(room.env.iter().cloned()).collect();
-        let is_a_shell = matches!(&settings.command[..], [only] if only.ends_with("sh"));
-        let its_own = command.is_empty() && !settings.command.is_empty() && !is_a_shell;
+        let its_own = command.is_empty() && serves_something(&settings.command);
         let by_root =
             settings.user.as_deref().is_none_or(|user| ["root", "0"].contains(&user.split(':').next().unwrap_or(user)));
-        let command = match (command.is_empty(), settings.command.is_empty()) {
-            (false, _) => command.to_vec(),
-            (true, false) => settings.command,
-            (true, true) => vec!["sh".to_string()],
-        };
+        let by_root = by_root && !settings.ports.is_empty();
+        let command = what_runs(&settings, command);
         let of_no_folder = its_own && made.of.is_none();
         let start = made.start().or_else(|| of_no_folder.then(|| PathBuf::from("/")));
+        let (top, below) = (dir.join("system/top"), &stands.system);
+        let starts = start.as_ref().map(|start| sandbox::opened::starts_in(below, &top, start)).transpose()?;
+        let start = start.filter(|_| starts == Some(true));
         let caches = shown(dir, &made)?;
         Ok(Ready { made, stands, env, command, start, caches, wants_root: its_own && by_root && !room.as_root })
     }
@@ -803,9 +823,6 @@ impl Ready {
     fn system(&self, dir: &Path, room: &Room) -> Result<Option<System>, String> {
         let Some(image) = &self.made.image else { return Ok(None) };
         let (layers, top, work) = (self.stands.system.clone(), dir.join("system/top"), dir.join("system/work"));
-        if let Some(start) = &self.start {
-            sandbox::opened::starts_in(&layers, &top, start)?;
-        }
         let open = match room.as_root {
             true => vec![],
             false => sandbox::opened::ready(&layers, &top, &dir.join("system/open"), &image::open_in_a_box(image)?)?,
@@ -951,7 +968,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let done = done?;
     let (memory_mb, processes) = *raised.lock().unwrap_or_else(|e| e.into_inner());
     says_what_came(name, &done, (memory_mb, processes, disk_now()));
-    if ready.wants_root && (1..=127).contains(&done.code) && !done.over_time {
+    if ready.wants_root && (1..127).contains(&done.code) && !done.over_time {
         eprintln!(
             "{name}: the image's own command, which it means root to run, ended with {}; --as-root runs it so",
             done.code

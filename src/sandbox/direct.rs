@@ -183,10 +183,10 @@ fn ask(mut link: &UnixStream, kind: u8, address: Ipv4Addr, port: u16) -> io::Res
 }
 
 /// Sends the process into the network of the sandbox whose cgroup this is.
-fn enters(link: &UnixStream, cgroup: &Path) -> Result<(), String> {
+fn enters(link: &UnixStream, cgroup: &Path, over: &dyn Fn() -> bool) -> Result<(), String> {
     let wait = Some(Duration::from_secs(5));
     link.set_read_timeout(wait).and_then(|()| link.set_write_timeout(wait)).map_err(during("the socket"))?;
-    let pid = super::join::first_process(cgroup)?;
+    let pid = super::join::first_process_unless(cgroup, over)?;
     let network = File::open(format!("/proc/{pid}/ns/net")).map_err(during("the box's network"))?;
     // SAFETY: asks an open namespace file for the user namespace that owns it. The answer is a new open file.
     let owner = unsafe { libc::ioctl(network.as_raw_fd(), 0xb701 as _) };
@@ -207,8 +207,8 @@ fn enters(link: &UnixStream, cgroup: &Path) -> Result<(), String> {
 }
 
 /// Opens the ports below 1024 in the network of the sandbox whose cgroup this is.
-pub fn opens_ports(mut agent: Child, link: UnixStream, cgroup: &Path) -> Result<(), String> {
-    let entered = enters(&link, cgroup);
+pub fn opens_ports(mut agent: Child, link: UnixStream, cgroup: &Path, over: &dyn Fn() -> bool) -> Result<(), String> {
+    let entered = enters(&link, cgroup, over);
     drop(link);
     let _ = agent.wait();
     entered
@@ -239,7 +239,7 @@ impl Direct {
     /// Sends the process into the network of the sandbox whose cgroup this is, and opens what the list names
     /// without a question: the place where names are asked for, and every address that is written out on the list.
     pub fn enter(agent: Child, link: UnixStream, cgroup: &Path, allow: &Allow) -> Result<Direct, String> {
-        enters(&link, cgroup)?;
+        enters(&link, cgroup, &|| false)?;
         let names = ask(&link, UDP, Ipv4Addr::LOCALHOST, 53).map_err(during("the place where names are asked for"))?;
         let names = UdpSocket::from(names);
         let _ = names.set_nonblocking(true);
