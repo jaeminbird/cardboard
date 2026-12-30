@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.1, 2026-12-30
 
+Update if you use images from more than one registry: 0.1.0 could take one for another. The command that installs
+cardboard also updates it.
+
+- `make` and `run` no longer take an image of the same last name from another registry for the one that is named: with
+  `small:1` here from one place, `--image other.example/small:1` says so and names what fetches the other.
 - `cardboard image pull IMAGE --signed-by KEY`, and the same with `make` and `run`: the image is taken only if it was signed
   with `cosign sign --key` by whoever has the other half of the key, and nothing of it is fetched otherwise. Both ways in
   which cosign keeps a signature are read. Signatures made by a sign-in and not with a key are not checked yet.
-- `make` and `run` no longer take an image of the same last name from another registry for the one that is named: with
-  `small:1` here from one place, `--image other.example/small:1` says so and names what fetches the other.
 - Each archive of a release is signed as made by this repository's release workflow; `SECURITY.md` says how to check it.
 - `cardboard mcp`, after Claude Code did a whole task with nothing but its tools: the hints that come with an answer name a tool
   where there is one, a call that has nothing to show says what it came to, box_said says whether the command still runs,
