@@ -337,7 +337,7 @@ impl Stand {
     }
 
     /// Whether a process has not ended.
-    fn lives(pid: u32, state: &str) -> bool {
+    pub fn lives(pid: u32, state: &str) -> bool {
         if state != "Z" && state != "X" {
             return true;
         }

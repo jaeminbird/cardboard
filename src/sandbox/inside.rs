@@ -164,7 +164,10 @@ pub fn dispatch(words: &[String]) -> i32 {
             &ends[3..]
         }
         [flag, rest @ ..] if flag == "--fetches-ends" => {
-            super::parting::fetches_its_ends();
+            if let Err(e) = super::parting::fetches_its_ends() {
+                eprintln!("the command's input and output did not come into the box: {e}");
+                return 125;
+            }
             rest
         }
         _ => words,

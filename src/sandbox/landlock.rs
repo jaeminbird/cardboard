@@ -509,7 +509,7 @@ extern "C" fn passes_on(signal: libc::c_int) {
         // after it, so that its number is another's only if it is given out again within that moment.
         unsafe {
             libc::signal(libc::SIGALRM, again);
-            libc::kill(command, libc::SIGTERM);
+            libc::kill(command, signal);
             libc::alarm(super::TO_END.as_secs() as libc::c_uint);
         }
         return;

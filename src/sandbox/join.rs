@@ -20,14 +20,22 @@ use std::time::{Duration, Instant};
 /// The kernel's request for the user namespace around a user namespace.
 const PARENT: libc::c_ulong = 0xb702;
 
-/// The process that the sandbox's command runs in, by its number out here.
-pub(super) fn command_process(cgroup: &Path) -> Result<u32, String> {
-    numbered(cgroup, "2")
+/// The process that the sandbox's command runs in, by its number out here, where it is there now.
+pub(super) fn command_now(cgroup: &Path) -> Result<u32, String> {
+    now_in(cgroup, "2")
 }
 
 /// The first program in the sandbox, which is there for as long as the sandbox is.
 pub(super) fn first_process(cgroup: &Path) -> Result<u32, String> {
-    numbered(cgroup, "1")
+    let began = Instant::now();
+    loop {
+        match now_in(cgroup, "1") {
+            Err(_) if cgroup.exists() && began.elapsed() < Duration::from_secs(3) => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            found => return found,
+        }
+    }
 }
 
 /// The same once a command may join it, which it says by its name.
@@ -46,18 +54,6 @@ fn ready_process(cgroup: &Path) -> Result<u32, String> {
 }
 
 /// The process that has this number in the sandbox.
-fn numbered(cgroup: &Path, number: &str) -> Result<u32, String> {
-    let began = Instant::now();
-    loop {
-        match now_in(cgroup, number) {
-            Err(_) if cgroup.exists() && began.elapsed() < Duration::from_secs(3) => {
-                std::thread::sleep(Duration::from_millis(5))
-            }
-            found => return found,
-        }
-    }
-}
-
 fn now_in(cgroup: &Path, number: &str) -> Result<u32, String> {
     let mut found: Option<(usize, u32)> = None;
     for pid in super::cgroup::processes(cgroup)? {

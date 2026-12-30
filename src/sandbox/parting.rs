@@ -32,7 +32,7 @@ impl Outside {
         let (beside, over) = (keep.join(BESIDE), shown.join(OVER));
         let _ = fs::remove_file(&beside);
         let mut lock = File::create(&beside).map_err(during(beside.display()))?;
-        writeln!(lock, "in {which}").map_err(during(beside.display()))?;
+        writeln!(lock, "in {which} by {}", std::process::id()).map_err(during(beside.display()))?;
         fs::hard_link(&beside, shown.join(BESIDE)).map_err(during(beside.display()))?;
         let name = std::ffi::CString::new(over.as_os_str().as_encoded_bytes()).map_err(during(over.display()))?;
         // SAFETY: a string that ends in a zero.
@@ -111,13 +111,13 @@ pub enum Beside {
 /// Writes this process down as one that joins the sandbox of the box in this folder, and holds that up unless `named`: a
 /// command with a name of its own ends with the others.
 pub fn beside(keep: &Path, named: bool) -> Beside {
-    let which = fs::read_to_string(keep.join("cgroup.is")).unwrap_or_default();
+    let [which, holder] = ["cgroup.is", "pid"].map(|file| fs::read_to_string(keep.join(file)).unwrap_or_default());
     let Ok(mut file) = fs::OpenOptions::new().read(true).append(true).open(keep.join(BESIDE)) else {
         return Beside::Unknown;
     };
     let mut said = String::new();
     let _ = file.read_to_string(&mut said);
-    if said.lines().next() != Some(&format!("in {}", which.trim())) {
+    if said.lines().next() != Some(&format!("in {} by {}", which.trim(), holder.trim())) {
         return if which.is_empty() { Beside::Ends } else { Beside::Unknown };
     }
     // SAFETY: an open file of this function's own.
@@ -132,7 +132,17 @@ pub fn beside(keep: &Path, named: bool) -> Beside {
 
 /// The programs that joined the sandbox of the box in this folder and have not ended.
 pub fn joined(keep: &Path) -> Vec<u32> {
-    super::Stand::still(keep, BESIDE)
+    let mut all = super::Stand::still(keep, BESIDE);
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Holds the sandbox of the box in this folder up, as a command that joined does.
+pub fn holds_up(keep: &Path) -> Option<File> {
+    let file = File::open(keep.join(BESIDE)).ok()?;
+    // SAFETY: an open file of this function's own.
+    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0).then_some(file)
 }
 
 /// The name of the first program in a sandbox once the sandbox is ready to be joined.
@@ -180,7 +190,10 @@ pub fn stays(command: impl FnOnce() -> i32) -> i32 {
             all.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).filter(|pid| *pid > 1).collect()
         });
         // SAFETY: what else ends in here from now on is nobody's to wait for.
-        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+        unsafe {
+            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+            while libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) > 0 {}
+        }
         let _ = over.write_all(&code.to_ne_bytes());
         alone(&beside, true);
     }
@@ -204,7 +217,7 @@ pub fn ends_the_session(command: u32, all: &dyn Fn() -> Vec<u32>) {
     let is_left = |pid: &u32| {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
         let said: Vec<&str> = stat.rsplit_once(") ").map(|(_, after)| after.split(' ').collect()).unwrap_or_default();
-        let ended = said.first().is_none_or(|state| ["Z", "X"].contains(state));
+        let ended = said.first().is_none_or(|state| !super::Stand::lives(*pid, state));
         let in_its_session = said.get(3).and_then(|session| session.parse().ok()) == Some(command);
         !ended && (in_its_session || is_of_the_first(*pid))
     };
@@ -291,9 +304,12 @@ pub fn has_no_caller() -> bool {
     LOST_ITS_CALLER.load(Ordering::Relaxed)
 }
 
+/// Whether a program stands before this one, or did until the command had ended.
+static HAS_A_CALLER: AtomicBool = AtomicBool::new(false);
+
 /// Whether a stop is for the command alone: somebody waits for it, and nobody asked for the end of all in the box.
 pub fn by_its_caller() -> bool {
-    BEFORE.load(Ordering::Relaxed) >= 0 && OF_ALL.load(Ordering::Relaxed) == 0
+    HAS_A_CALLER.load(Ordering::Relaxed) && OF_ALL.load(Ordering::Relaxed) == 0
 }
 
 /// Tells whoever holds a box to end all that runs in it.
@@ -356,6 +372,9 @@ pub fn stand_before() {
         let second = libc::fork();
         if second == 0 {
             libc::prctl(libc::PR_SET_PDEATHSIG, NO_CALLER);
+            if libc::isatty(0) != 1 || libc::isatty(1) != 1 {
+                libc::setpgid(0, 0);
+            }
             if libc::getppid() != first {
                 libc::_exit(128 + libc::SIGKILL);
             }
@@ -372,6 +391,7 @@ pub fn stand_before() {
                 // SAFETY: a file that this program was started with and never uses. The first process still holds it.
                 unsafe { libc::close(*file) };
             }
+            HAS_A_CALLER.store(true, Ordering::Relaxed);
             BEFORE.store(std::os::fd::IntoRawFd::into_raw_fd(tells), Ordering::Relaxed);
         }
         (second, stops) if second > 0 => {
@@ -423,7 +443,7 @@ pub fn go_on_alone(code: i32) -> bool {
         return false;
     }
     lets_go_of_its_ends();
-    for stops in [&SENT, &PASSED, &OF_ALL] {
+    for stops in [&SENT, &PASSED] {
         stops.store(0, Ordering::Relaxed);
     }
     // SAFETY: the file is this process's own and is owned by nobody else. The two calls change this process alone.
@@ -471,16 +491,16 @@ impl HandsOut {
 }
 
 /// Fetches the command's input and outputs, in the sandbox, and puts them in their places.
-pub fn fetches_its_ends() {
+pub fn fetches_its_ends() -> std::io::Result<()> {
     let at = Path::new(INSIDE).join(ENDS);
-    let Ok(there) = std::os::unix::net::UnixStream::connect(&at) else { return };
+    let there = std::os::unix::net::UnixStream::connect(&at)?;
     let _ = fs::remove_file(&at);
     for place in 0..3 {
-        if let Ok(end) = super::proxy::take(&there) {
-            // SAFETY: two open files, of which the second is replaced.
-            unsafe { libc::dup2(end.as_raw_fd(), place) };
-        }
+        let end = super::proxy::take(&there)?;
+        // SAFETY: two open files, of which the second is replaced.
+        unsafe { libc::dup2(end.as_raw_fd(), place) };
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -502,6 +522,7 @@ mod tests {
         fs::create_dir_all(keep.join("shown")).unwrap();
         let outside = Outside::ready(&keep, &keep.join("shown"), 7).unwrap();
         assert!(matches!(beside(&keep, false), Beside::Ends), "the sandbox is only just being made");
+        fs::write(keep.join("pid"), std::process::id().to_string()).unwrap();
         fs::write(keep.join("cgroup.is"), "6").unwrap();
         assert!(matches!(beside(&keep, false), Beside::Unknown), "what was left there is of another sandbox");
         fs::write(keep.join("cgroup.is"), "7").unwrap();
@@ -515,7 +536,7 @@ mod tests {
         // SAFETY: lets go of the lock that the look before took, as the end of a process would.
         unsafe { libc::flock(outside.beside.as_raw_fd(), libc::LOCK_UN) };
         let (one, other) = (held(false), held(false));
-        assert!(outside.others() && joined(&keep) == [std::process::id(); 3]);
+        assert!(outside.others() && joined(&keep) == [std::process::id()]);
         drop(one);
         assert!(outside.others());
         drop(other);

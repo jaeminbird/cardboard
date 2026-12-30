@@ -189,11 +189,15 @@ fn a_command_whose_caller_is_killed_ends_and_leaves_the_others() {
     let dir = base("beside-killed");
     for (name, cgroup) in kinds(&dir) {
         let theirs = &landlock::mine(&format!("49{}.", name.len()));
-        let mut first = given(&dir, cgroup, &["in", name, "--", "sleep", theirs]).spawn().unwrap();
+        let mut c = given(&dir, cgroup, &["in", name, "--", "sleep", theirs]);
+        let mut first = std::os::unix::process::CommandExt::process_group(&mut c, 0).spawn().unwrap();
         until("the first to run", || landlock::asleep(theirs) == 1);
         let second = sh(&dir, cgroup, name, "touch ~/up; sleep 1; echo whole");
         until("the second to run", || dir.join("data/cardboard/boxes").join(name).join("home/up").exists());
-        first.kill().unwrap();
+        // By its number, or with all of its group, as a harness ends what it started in a session of its own.
+        let whom = first.id().to_string();
+        let whom = if name == "none" { format!("-{whom}") } else { whom };
+        assert!(Command::new("kill").args(["-KILL", "--", &whom]).status().unwrap().success());
         first.wait().unwrap();
         until("the first to end", || landlock::asleep(theirs) == 0);
         assert_eq!(said(second.wait_with_output().unwrap()), ("whole\n".into(), String::new(), Some(0)), "{name}");
@@ -210,13 +214,17 @@ fn a_stop_of_the_box_gives_every_command_time_to_end_by_itself() {
         };
         let first = sh(&dir, cgroup, name, "until test -e ~/two; do sleep 0.01; done");
         until("the first to run", || runs(&dir, name));
-        let (one, two) = (sh(&dir, cgroup, name, &line("one")), sh(&dir, cgroup, name, &line("two")));
+        let one = sh(&dir, cgroup, name, &line("one"));
+        let named = ["start", name, "--called", "db", "--", "sh", "-c", &line("db")];
+        assert_eq!(said(given(&dir, cgroup, &named).output().unwrap()).2, Some(0), "{name}");
+        let two = sh(&dir, cgroup, name, &line("two"));
         let home = dir.join("data/cardboard/boxes").join(name).join("home");
-        until("the others to run", || home.join("one").exists() && home.join("two").exists());
+        until("the others to run", || ["one", "two", "db"].iter().all(|one| home.join(one).exists()));
         assert_eq!(said(first.wait_with_output().unwrap()).2, Some(0), "{name}");
         assert_eq!(out(&cardboard(&dir, &["stop", name])), format!("stopped: {name}\n"));
         assert_eq!(said(one.wait_with_output().unwrap()).0, "one ended well\n", "{name}");
         assert_eq!(said(two.wait_with_output().unwrap()).0, "two ended well\n", "{name}");
+        assert!(out(&cardboard(&dir, &["said", name, "db"])).ends_with("db ended well\n"), "{name}");
     }
 }
 
