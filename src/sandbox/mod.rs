@@ -174,6 +174,8 @@ pub struct System {
     pub as_root: bool,
     /// The folders that a command which is not root may write to all the same.
     pub open: Vec<opened::Opened>,
+    /// The command may listen on the ports below 1024, as root may and as an image wants that names one.
+    pub low_ports: bool,
 }
 
 /// Passes on to no program that this one starts what this one was started with open, but for its input and its two

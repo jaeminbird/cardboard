@@ -832,3 +832,100 @@ fn a_program_in_a_box_can_ask_for_its_limits_and_for_the_processors() {
     assert!(code == Some(0) && said.contains(&format!("{}\n{here}", 64 << 20)), "{said}");
     assert!(said.ends_with("devices\nfs"), "{said}");
 }
+
+#[test]
+fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
+    let dir = base("image-says");
+    let linux = dir.join("linux");
+    for folder in ["opt/app-1", "var/lib/db", "srv/www"] {
+        fs::create_dir_all(linux.join(folder)).unwrap();
+    }
+    fs::write(linux.join("opt/app-1/main"), "the image's").unwrap();
+    std::os::unix::fs::symlink("app-1/", linux.join("opt/app")).unwrap();
+    std::os::unix::fs::symlink("/no/such/folder", linux.join("opt/nowhere")).unwrap();
+    fs::write(linux.join("var/lib/db/of-the-image"), "").unwrap();
+    let serves =
+        r#"{"workdir": "/opt/app", "volumes": ["/var/lib/db", "/var/lib/new", "/", "/usr/../etc"], "ports": ["80/tcp"]}"#;
+    let starts = r#"{"workdir": "/srv/www", "ports": ["8080/tcp"]}"#;
+    let its_own = r#"{"command": ["/bin/probe", "where"], "workdir": "/"}"#;
+    let of_root = r#"{"command": ["/bin/probe", "end", "9"], "ports": ["3306/tcp"]}"#;
+    let of_somebody = r#"{"command": ["/bin/probe", "end", "9"], "user": "1000:1000", "ports": ["3306/tcp"]}"#;
+    let nowhere = r#"{"command": ["/bin/probe", "where"], "workdir": "/opt/nowhere"}"#;
+    let all = [
+        ("nowhere", nowhere),
+        ("serves", serves),
+        ("starts", starts),
+        ("own", its_own),
+        ("of-root", of_root),
+        ("of-somebody", of_somebody),
+    ];
+    for (image, said) in all {
+        assert!(cardboard(&dir, &["image", "add", image, "--from", linux.to_str().unwrap()]).status.success());
+        let file = dir.join("data/cardboard/images").join(image).join("image.json");
+        let mut is: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        is["settings"] = serde_json::from_str(said).unwrap();
+        fs::write(&file, is.to_string()).unwrap();
+        assert!(cardboard(&dir, &["make", &format!("on-{image}"), "--image", image]).status.success());
+    }
+    let of =
+        |name: &str, options: &[&str], words: &[&str]| inside(&dir, name, options, &[&["/bin/probe"], words].concat()).0;
+    // A folder to start in that is a link is where the link leads, also where a build before this put a folder in its place.
+    for options in [&[][..], &["--as-root"], &[]] {
+        assert_eq!(of("on-serves", options, &["where"]), "/opt/app-1");
+        assert_eq!(of("on-serves", options, &["read", "/opt/app/main"]), "the image's");
+    }
+    assert!(cardboard(&dir, &["make", "older", "--image", "serves"]).status.success());
+    fs::create_dir_all(dir.join("data/cardboard/boxes/older/system/top/opt/app")).unwrap();
+    assert_eq!(of("older", &[], &["read", "/opt/app/main"]), "the image's");
+    // What root deleted of it stays deleted, and is not the image's again once a folder is made there.
+    assert_eq!(of("older", &["--as-root"], &["write", "/var/lib/db/of-the-box", "x"]), "written");
+    let top = dir.join("data/cardboard/boxes/older/system/top/var/lib");
+    fs::remove_dir_all(top.join("db")).unwrap();
+    assert!(Command::new("mknod").arg(top.join("db")).args(["c", "0", "0"]).status().unwrap().success());
+    for options in [&["--as-root"][..], &[], &["--as-root"]] {
+        assert_eq!(of("older", options, &["there", "/var/lib/db/of-the-image"]), "false", "{options:?}");
+    }
+    // Where its data goes and where it starts is open to a command that is not root, and nothing else is.
+    for (name, file, open) in [
+        ("on-serves", "/var/lib/db/new", true),
+        ("on-serves", "/var/lib/new/new", true),
+        ("on-serves", "/var/lib/other", false),
+        ("on-serves", "/etc/other", false),
+        ("on-starts", "/srv/www/new", true),
+        ("on-starts", "/var/lib/db/new", false),
+    ] {
+        assert_eq!(of(name, &[], &["write", file, "x"]) == "written", open, "{name} {file}");
+    }
+    assert_eq!(of("on-serves", &["--as-root"], &["read", "/var/lib/db/new"]), "x");
+    // An image's own command starts where the image says, from the top on, and one that is given in /work.
+    assert_eq!(out(&cardboard(&dir, &["in", "on-own"])).trim(), "/");
+    assert_eq!(of("on-own", &[], &["where"]), "/work");
+    assert_eq!(of("on-nowhere", &[], &["where"]), "/work");
+    let mut first = started(&dir, "on-own", &[], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || dir.join("data/cardboard/boxes/on-own/cgroup").exists());
+    assert_eq!(out(&cardboard(&dir, &["in", "on-own"])).trim(), "/work", "the image's own command, beside another");
+    assert!(cardboard(&dir, &["stop", "on-own"]).status.success());
+    first.wait().unwrap();
+    // One that is meant for root, and ends badly when it is run by somebody else, is told of.
+    for (words, told) in [
+        (&["in", "on-of-root"][..], true),
+        (&["in", "on-of-root", "--as-root"], false),
+        (&["in", "on-of-root", "--", "/bin/probe", "end", "9"], false),
+        (&["in", "on-of-somebody"], false),
+    ] {
+        let o = cardboard(&dir, words);
+        assert_eq!((o.status.code(), err(&o).contains("--as-root runs it so")), (Some(9), told), "{words:?}: {}", err(&o));
+    }
+    // Root listens on any port of the box, and so does a command in an image that names a port below 1024.
+    for (name, options, port, may) in [
+        ("on-serves", &[][..], "80", true),
+        ("on-serves", &["--allow", "example.com"], "80", true),
+        ("on-serves", &["--as-root"], "443", true),
+        ("on-starts", &["--as-root"], "80", true),
+        ("on-starts", &[], "80", false),
+        ("on-starts", &[], "8080", true),
+    ] {
+        let said = of(name, options, &["listens", port]);
+        assert_eq!(said == "listens", may, "{name} {options:?} {port}: {said}");
+    }
+}

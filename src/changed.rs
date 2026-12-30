@@ -43,10 +43,12 @@ pub fn is_open(is: &fs::Metadata) -> bool {
     is.is_dir() && is.permissions().mode() & 0o002 != 0
 }
 
+/// The folders in which a sandbox has its own, whatever an image has there.
+pub const ITS_OWN: [&str; 8] = ["proc", "dev", "sys", "tmp", "work", "home/user", "run/ask", "run/bin"];
+
 /// The folders of a system's layers, the highest first, that everybody may write to, but for those within another and
 /// those in which a sandbox has its own.
 pub fn open_to_all(layers: &[PathBuf]) -> Vec<PathBuf> {
-    const ITS_OWN: [&str; 8] = ["proc", "dev", "sys", "tmp", "work", "home/user", "run/ask", "run/bin"];
     fn within(layer: &Path, folder: &Path, found: &mut BTreeSet<PathBuf>) {
         for entry in fs::read_dir(layer.join(folder)).into_iter().flatten().flatten() {
             let at = folder.join(entry.file_name());

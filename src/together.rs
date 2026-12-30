@@ -32,7 +32,7 @@ fn clear(at: &Path, is: &fs::Metadata) -> io::Result<()> {
 }
 
 /// Notes on a folder that it starts anew over what lies below it.
-fn starts_anew(at: &Path) -> io::Result<()> {
+pub fn starts_anew(at: &Path) -> io::Result<()> {
     let at = named(at)?;
     // SAFETY: two strings that end in a zero and one byte, all of which live through the call.
     match unsafe { libc::lsetxattr(at.as_ptr(), c"user.overlay.opaque".as_ptr(), c"y".as_ptr().cast(), 1, 0) } {

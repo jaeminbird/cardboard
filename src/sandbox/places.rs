@@ -133,6 +133,7 @@ pub fn real(top: &Path, place: impl AsRef<Path>, folder: bool) -> Result<(), Str
                     Some(_) => fs::remove_file(&at).map_err(during(&at))?,
                     None => {}
                 }
+                let deleted = want_folder && found.is_some_and(|kind| std::os::unix::fs::FileTypeExt::is_char_device(&kind));
                 let make = || if want_folder { fs::create_dir(&at) } else { fs::write(&at, "") };
                 let made = match make() {
                     Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -142,6 +143,9 @@ pub fn real(top: &Path, place: impl AsRef<Path>, folder: bool) -> Result<(), Str
                     made => made,
                 };
                 made.map_err(during(&at))?;
+                if deleted {
+                    crate::together::starts_anew(&at).map_err(during(&at))?;
+                }
             }
         }
     }

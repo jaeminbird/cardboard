@@ -146,6 +146,13 @@ fn is_let_go_of(pipe: RawFd) -> bool {
     }
 }
 
+/// Waits until whoever holds the other end of a pipe lets go of it, and closes this one.
+fn waits_for_the_end_of(pipe: RawFd) {
+    // SAFETY: the number came from the command line for this one use.
+    let mut pipe = unsafe { std::fs::File::from_raw_fd(pipe) };
+    let _ = std::io::Read::read(&mut pipe, &mut [0u8; 1]);
+}
+
 /// The words after `inside` on this program's command line, which a sandbox starts it with: what to make ready, and
 /// then the command.
 pub fn dispatch(words: &[String]) -> i32 {
@@ -173,6 +180,13 @@ pub fn dispatch(words: &[String]) -> i32 {
         }
         _ => words,
     };
+    let words = match words {
+        [flag, pipe, rest @ ..] if flag == "--waits" => {
+            pipe.parse().map(waits_for_the_end_of).unwrap_or_default();
+            rest
+        }
+        _ => words,
+    };
     let (who, words) = match words {
         [flag, who, rest @ ..] if flag == "--as" => (if who == "root" { Who::Root } else { Who::InSystem }, rest),
         _ => (Who::User, words),
@@ -189,7 +203,8 @@ pub fn dispatch(words: &[String]) -> i32 {
         [flag, dir, dashes, command @ ..] if flag == "--keeps" && dashes == "--" => {
             super::Stand::keeps(std::path::Path::new(dir), command)
         }
-        [flag, file] if flag == "--agent" => file.parse().map_or(4, super::direct::agent),
+        [flag, file] if flag == "--agent" => file.parse().map_or(4, |file| super::direct::agent(file, true)),
+        [flag, file] if flag == "--opens" => file.parse().map_or(4, |file| super::direct::agent(file, false)),
         [flag, file, dashes, command @ ..] if flag == "--proxy" && dashes == "--" => match file.parse() {
             Ok(file) => enter(command, &Way::Proxy(file), who),
             Err(_) => 4,

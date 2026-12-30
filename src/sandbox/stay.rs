@@ -333,10 +333,30 @@ struct Gate {
     secure: Option<std::sync::Arc<secret::Secure>>,
     /// The proxy at work, and the socket by which the sandbox hands it the place where it listens.
     passes: Option<(proxy::Proxy, UnixStream)>,
+    /// What opens the ports below 1024 in a sandbox with no way out, and the pipe at which the sandbox waits for that.
+    ports: Option<Ports>,
+}
+
+/// The process that opens a sandbox's ports, the socket it is told by, and the two ends of the pipe.
+struct Ports {
+    agent: (std::process::Child, UnixStream),
+    waits: std::io::PipeReader,
+    done: std::io::PipeWriter,
+}
+
+impl Ports {
+    fn opened_for(place: &Place, means: &Means, exe: &Path) -> Option<Ports> {
+        let own = means.allow.is_none() && !means.network && !place.alone;
+        if !own || !place.system.is_some_and(|system| system.low_ports) {
+            return None;
+        }
+        let (waits, done) = std::io::pipe().ok()?;
+        Some(Ports { agent: direct::start(exe, false).ok()?, waits, done })
+    }
 }
 
 impl Gate {
-    fn of(means: &Means, keep: &Path, exe: &Path, group: &Cgroup) -> Result<Gate, String> {
+    fn of(place: &Place, means: &Means, keep: &Path, exe: &Path, group: &Cgroup) -> Result<Gate, String> {
         let (no_secrets, no_rules) = (secret::Secrets::default(), secret::Rules::default());
         let (secrets, rules) = (means.secrets.unwrap_or(&no_secrets), means.rules.unwrap_or(&no_rules));
         let secure = match (secrets.is_empty() && rules.is_empty(), means.allow) {
@@ -360,12 +380,12 @@ impl Gate {
         let proxied = match means.allow {
             Some(allow) => {
                 let (ours, theirs) = UnixStream::pair().map_err(during("a socket for the proxy"))?;
-                let agent = direct::start(exe).ok();
+                let agent = direct::start(exe, true).ok();
                 Some((proxy::serve(ours, allow, &keep.join("asked"), agent, &group.0, secure.clone())?, theirs))
             }
             None => None,
         };
-        Ok(Gate { secure, passes: proxied })
+        Ok(Gate { secure, passes: proxied, ports: Ports::opened_for(place, means, exe) })
     }
 }
 
@@ -451,6 +471,9 @@ impl Shown<'_> {
             (Some(_), true) => vec!["--fetches-ends".to_string()],
             (None, _) => vec![],
         };
+        if let Some(ports) = &self.gate.ports {
+            who.extend(["--waits".to_string(), ports.waits.as_raw_fd().to_string()]);
+        }
         who.extend(
             place
                 .system
@@ -474,9 +497,12 @@ impl Shown<'_> {
             match (below("/home/user"), below("/tmp"), place.system) {
                 (Some(rest), _, _) => places::real(home, rest, true)?,
                 (_, Some(rest), _) => places::real(tmp, rest, true)?,
-                (_, _, Some(system)) => {
+                (_, _, Some(system)) if folder == place.work => {
                     let all = opened::all(&system.top, &system.layers);
                     opened::real(&system.top, &crate::changed::Stack::of(&all), folder, true)?
+                }
+                (_, _, Some(system)) => {
+                    opened::starts_in(&system.layers, &system.top, folder)?;
                 }
                 _ => {}
             }
@@ -763,7 +789,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     for d in [&home, &tmp] {
         fs::create_dir_all(d).map_err(during(d.display()))?;
     }
-    let gate = Gate::of(means, keep, &exe, &group)?;
+    let gate = Gate::of(place, means, keep, &exe, &group)?;
     let env = variables(place, means, keep, &gate, terminal.is_some())?;
     let place = &Place { env: &env, ..*place };
     let open = place.system.iter().flat_map(|system| &system.open).map(|opened| opened.beside.join("work"));
@@ -792,6 +818,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         c = keeper;
     }
     let mut handed_in: Vec<RawFd> = gate.passes.iter().map(|(_, theirs)| theirs.as_raw_fd()).filter(|_| !alone).collect();
+    handed_in.extend(gate.ports.iter().map(|ports| ports.waits.as_raw_fd()));
     handed_in.extend(ends.iter().flatten().map(|end| end.as_raw_fd()).filter(|_| !means.network));
     // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find these files open.
     unsafe {
@@ -831,7 +858,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             Some(place.ok_or("more sandboxes at once than this program keeps count of")?)
         }
     };
-    let Gate { secure, passes } = gate;
+    let Gate { secure, passes, ports } = gate;
     let (proxy, theirs) = passes.unzip();
     let [over_disk, over_time, hides] = [const { AtomicBool::new(false) }; 3];
     let (ended, parted) = (AtomicBool::new(false), AtomicBool::new(false));
@@ -883,6 +910,20 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             calls::adopts();
         }
         let begun = c.spawn();
+        if let Some(Ports { agent: (agent, link), waits, done }) = ports {
+            drop(waits);
+            let (group, over) = (&group.0, begun.is_err());
+            let ended = &ended;
+            scope.spawn(move || {
+                let is_over = || over || ended.load(Ordering::Relaxed);
+                if let Err(e) = direct::opens_ports(agent, link, group, &is_over)
+                    && !is_over()
+                {
+                    eprintln!("the ports below 1024 are not open in this box: {e}");
+                }
+                drop(done);
+            });
+        }
         if begun.is_err() && answering.is_some() {
             calls::releases();
         }
