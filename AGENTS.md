@@ -57,6 +57,7 @@ src/sandbox/bwrap.rs   the bubblewrap command line, the bubblewrap that is used 
 src/sandbox/inside.rs  the first program in a sandbox, which is this program: who the command is, the filter, exec
 src/sandbox/filter.rs  the filter on calls, written out as BPF for x86-64, ARM64 and 32-bit x86
 src/sandbox/places.rs  every place a box mounts something, made real in the box's top before a command
+src/sandbox/opened.rs  the folders an image opens to everybody, open to a command that is not root too
 src/sandbox/cgroup.rs  the limits, in a cgroup of the user's systemd, and what a box uses
 src/sandbox/cgroup/stand.rs  the folder that stands in where no cgroup is: what is the box's, its limits, its end
 src/sandbox/scope.rs   asking the user's systemd for that cgroup, over its socket

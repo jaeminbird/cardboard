@@ -46,10 +46,21 @@ for the next command.
   rpm stops at a package that has such a file. So dnf is told to leave them out (`tsflags=nocaps`), by a file of cardboard's
   that root in the box finds among dnf's settings. For the older dnf, as CentOS Stream 9 and 10 have it, which reads no such file, it is
   an alias for each of its commands that install. `rpm` by itself wants `--nocaps`.
-- **To a command that is not root the system is closed:** it is mounted read-only for that command.
+- **To a command that is not root the system is closed:** it is mounted read-only for that command. What stays open are the
+  folders that the image itself opens to everybody, as those of Rust, Go and Ruby do with the folder that `cargo`, `go` and
+  `gem` fill. What is written there is the box's work like what root installs, and the image has none of it. Such folders
+  are looked for once, when an image is taken in: the uppermost, and 64 at most. One that root in the box closes is closed.
 - **A command that is not root is `user`,** with `/home/user`, whatever image it is: the image's lists of users and
   groups are shown to it with that name before all others. Where the image has another `user`, it is `user-` and its number.
 - **Set-user-ID bits are taken off** what a mark seals, of the system, the work and the home folder alike.
+
+## What a box is told of the machine
+
+Below `/sys` a box finds three things and no more, all of them to be read and not written: the box's own cgroup at
+`/sys/fs/cgroup`, where Java, Node and Go look for how much memory and how many processors they may use; the processors and
+the memory nodes (`/sys/devices/system/cpu` and `node`), without which some programs do not start; and how the kernel hands
+out large pages. How many processors there are, and which, is in `/proc/cpuinfo` too. A box that runs without a cgroup finds
+none there. A box held by Landlock reads all of this machine's `/sys`.
 
 ## A link in an image leads nowhere outside
 

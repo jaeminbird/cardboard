@@ -95,6 +95,23 @@ pub fn layers(name: &str) -> Result<Vec<PathBuf>, String> {
     }
 }
 
+/// The folders of an image that it opens to everybody. They are looked for once, and written down beside the image.
+pub fn opened(name: &str) -> Result<Vec<PathBuf>, String> {
+    const MOST: usize = 64;
+    let file = at(name)?.join("opened.json");
+    if let Some(known) = fs::read(&file).ok().and_then(|text| serde_json::from_slice(&text).ok()) {
+        return Ok(known);
+    }
+    let mut layers = layers(name)?;
+    layers.reverse();
+    let mut open = crate::changed::open_to_all(&layers);
+    open.truncate(MOST);
+    let new = file.with_extension(format!("new-{}", std::process::id()));
+    let text = serde_json::to_vec(&open).map_err(|e| e.to_string())?;
+    let _ = fs::write(&new, text).and_then(|()| fs::rename(&new, &file));
+    Ok(open)
+}
+
 /// What a box's home folder stands on with this image, the lowest first: nothing, but for one that was made of a
 /// box with what its home folder held, which is what the image below has there too.
 pub fn home(name: &str) -> Result<Vec<PathBuf>, String> {
@@ -131,7 +148,8 @@ impl Claimed {
     pub fn is(&self, image: &Image) -> Result<(), String> {
         let text = serde_json::to_vec(image).map_err(|e| e.to_string())?;
         let (new, file) = (self.dir.join("image.json.new"), self.dir.join("image.json"));
-        fs::write(&new, text).and_then(|()| fs::rename(&new, &file)).map_err(|e| format!("{}: {e}", file.display()))
+        fs::write(&new, text).and_then(|()| fs::rename(&new, &file)).map_err(|e| format!("{}: {e}", file.display()))?;
+        opened(&image.name).map(|_| ())
     }
 }
 

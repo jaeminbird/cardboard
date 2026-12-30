@@ -420,6 +420,7 @@ struct Shown<'a> {
     ask: &'a Path,
     exe: &'a Path,
     gate: &'a Gate,
+    group: &'a Path,
 }
 
 impl Shown<'_> {
@@ -435,7 +436,14 @@ impl Shown<'_> {
         if let Some(system) = place.system {
             self.own_system(&mut c, system)?;
         }
-        let closed: &[&str] = if place.system.is_some() && !as_root { &["--remount-ro", "/"] } else { &[] };
+        c.args(["--tmpfs", "/sys"]);
+        for known in places::OF_THE_MACHINE {
+            c.args(["--ro-bind-try", known, known]);
+        }
+        if cgroup::real(self.group) {
+            c.arg("--ro-bind").arg(self.group).arg("/sys/fs/cgroup");
+        }
+        c.args(["--remount-ro", "/sys"]);
         let mut who: Vec<String> = match (ends, means.network) {
             (Some(ends), false) => {
                 std::iter::once("--ends".to_string()).chain(ends.iter().map(|end| end.as_raw_fd().to_string())).collect()
@@ -499,7 +507,7 @@ impl Shown<'_> {
             if self.gate.secure.is_some() {
                 self.authorities(&mut c)?;
             }
-            c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--proxy", &theirs.to_string()]);
+            c.args(["--", "/run/inside", "inside"]).args(who).args(["--proxy", &theirs.to_string()]);
         } else if means.network {
             // SAFETY: these only read numbers and can't fail.
             let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
@@ -510,9 +518,9 @@ impl Shown<'_> {
             for &f in place.of_the_host(&["/etc/nsswitch.conf", "/etc/pki", "/etc/ca-certificates"]) {
                 c.args(["--ro-bind-try", f, f]);
             }
-            c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--resolver", RESOLVER]);
+            c.args(["--", "/run/inside", "inside"]).args(who).args(["--resolver", RESOLVER]);
         } else {
-            c.args(closed).args(["--", "/run/inside", "inside"]).args(who);
+            c.args(["--", "/run/inside", "inside"]).args(who);
         }
         Ok(c)
     }
@@ -754,7 +762,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let gate = Gate::of(means, keep, &exe, &group)?;
     let env = variables(place, means, keep, &gate, terminal.is_some())?;
     let place = &Place { env: &env, ..*place };
-    let of_caches: Vec<PathBuf> = place.caches.iter().map(|cached| cached.beside.join("work")).collect();
+    let open = place.system.iter().flat_map(|system| &system.open).map(|opened| opened.beside.join("work"));
+    let besides: Vec<PathBuf> = place.caches.iter().map(|cached| cached.beside.join("work")).chain(open).collect();
     let alone = place.alone;
     let answering = if alone { Some(UnixStream::pair().map_err(during("a socket for the command"))?) } else { None };
     let mut holds = landlock::held(place, &home, &tmp, &group.0);
@@ -767,8 +776,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let mut c = if let Some((_, theirs)) = &answering {
         landlock::command(&exe, place, &home, &tmp, theirs, command)
     } else {
-        let mut c =
-            Shown { place, means, keep, home: &home, tmp: &tmp, ask: &ask, exe: &exe, gate: &gate }.command(&ends)?;
+        let mut c = Shown { place, means, keep, home: &home, tmp: &tmp, ask: &ask, exe: &exe, gate: &gate, group: &group.0 }
+            .command(&ends)?;
         c.arg("--").args(command);
         if means.network { pasta(&c, &exe)? } else { c }
     };
@@ -981,7 +990,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     drop(told);
     drop(noted);
     for beside in
-        ["work/work", "home-work/work", "system/work/work"].map(|beside| keep.join(beside)).into_iter().chain(of_caches)
+        ["work/work", "home-work/work", "system/work/work"].map(|beside| keep.join(beside)).into_iter().chain(besides)
     {
         let _ = fs::set_permissions(beside, fs::Permissions::from_mode(0o700));
     }

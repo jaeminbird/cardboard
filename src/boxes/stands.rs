@@ -71,6 +71,13 @@ pub(super) fn fits(found: &Found, more: usize) -> Result<bool, String> {
         around + layers.iter().map(|layer| written(layer) + 1).sum::<usize>() + more * another
     };
     let fit = |layers: &[PathBuf], top: &str, beside: &str| line(layers, top, beside) <= LINE;
+    for open in found.made.image.as_deref().map(image::opened).transpose()?.unwrap_or_default() {
+        let has: Vec<PathBuf> = system.iter().map(|layer| layer.join(&open)).filter(|at| at.is_dir()).collect();
+        let (top, deeper) = (Path::new("system/top").join(&open), more * (open.as_os_str().len() + 1));
+        if line(&has, &top.to_string_lossy(), "system/open/00") + deeper > LINE {
+            return Ok(false);
+        }
+    }
     Ok(fit(&system, "system/top", "system/work") && fit(&work, "files", "work") && fit(&home, "home", "home-work"))
 }
 

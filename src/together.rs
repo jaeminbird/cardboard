@@ -78,7 +78,7 @@ fn was_below(at: &Path) -> bool {
 }
 
 /// Notes that on a folder as the kernel does where it can't say which folder it was.
-fn note_was_below(at: &Path) -> io::Result<()> {
+pub fn note_was_below(at: &Path) -> io::Result<()> {
     let at = named(at)?;
     // SAFETY: two strings that end in a zero, and no value.
     match unsafe { libc::lsetxattr(at.as_ptr(), c"user.overlay.origin".as_ptr(), std::ptr::null(), 0, 0) } {

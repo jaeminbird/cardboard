@@ -781,9 +781,14 @@ impl Ready {
     }
 
     /// The box's own system, where it is on an image.
-    fn system(&self, dir: &Path, room: &Room) -> Option<System> {
+    fn system(&self, dir: &Path, room: &Room) -> Result<Option<System>, String> {
+        let Some(image) = &self.made.image else { return Ok(None) };
         let (layers, top, work) = (self.stands.system.clone(), dir.join("system/top"), dir.join("system/work"));
-        self.made.image.is_some().then_some(System { layers, top, work, as_root: room.as_root })
+        let open = match room.as_root {
+            true => vec![],
+            false => sandbox::opened::ready(&layers, &top, &dir.join("system/open"), &image::opened(image)?)?,
+        };
+        Ok(Some(System { layers, top, work, as_root: room.as_root, open }))
     }
 }
 
@@ -794,7 +799,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     fs::write(dir.join(GIVEN), given).map_err(|e| format!("{}: {e}", dir.join(GIVEN).display()))?;
     let (allow, ready) = (way_out(room)?, Ready::of(name, dir, room, command)?);
     let (system, layers, command) =
-        (ready.system(dir, room), ready.stands.work.iter().collect::<Vec<_>>(), &ready.command[..]);
+        (ready.system(dir, room)?, ready.stands.work.iter().collect::<Vec<_>>(), &ready.command[..]);
     let place = Place {
         layers: &layers,
         tools: &room.tools,

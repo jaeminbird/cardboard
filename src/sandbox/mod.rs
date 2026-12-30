@@ -8,6 +8,7 @@ mod filter;
 pub mod inside;
 mod join;
 pub mod landlock;
+pub mod opened;
 pub mod parting;
 pub mod places;
 pub mod proxy;
@@ -149,6 +150,8 @@ pub struct System {
     pub work: PathBuf,
     /// The command is root in the sandbox: id 0 in a user namespace that holds this one user.
     pub as_root: bool,
+    /// The folders that a command which is not root may write to all the same.
+    pub open: Vec<opened::Opened>,
 }
 
 /// Passes on to no program that this one starts what this one was started with open, but for its input and its two
