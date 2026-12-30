@@ -263,10 +263,11 @@ impl Direct {
             self.more(address, name, allow.ports(name).unwrap_or_default());
             return Found::At(address);
         }
+        if name.ends_with(".arpa") {
+            return Found::NoSuchName;
+        }
         let Some(ports) = allow.ports(name) else {
-            if !name.ends_with(".arpa") {
-                refused(name);
-            }
+            refused(name);
             return Found::NoSuchName;
         };
         if self.given.len() >= MOST {

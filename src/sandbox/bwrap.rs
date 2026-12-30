@@ -346,8 +346,13 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
         }
         (None, Some(root)) => root.show(&mut c, place.tools, place.work),
         (None, None) => {
-            c.args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin"]);
-            c.args(["--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64"]);
+            c.args(["--ro-bind", "/usr", "/usr"]);
+            for beside in ["/bin", "/sbin", "/lib", "/lib64"] {
+                match Path::new(beside).symlink_metadata().is_ok_and(|is| is.is_dir()) {
+                    true => c.args(["--ro-bind", beside, beside]),
+                    false => c.args(["--symlink", &format!("usr{beside}"), beside]),
+                };
+            }
         }
     }
     c.args(["--proc", "/proc", "--dev", "/dev"]);

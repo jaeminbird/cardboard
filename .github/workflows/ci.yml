@@ -87,6 +87,15 @@ jobs:
           for image in quay.io/fedora/fedora:43 quay.io/centos/centos:stream9; do
             "$cardboard" run --image "$image" --as-root --network --memory 4096 -- sh -c 'dnf install -y -q iputils > /dev/null && rpm -q iputils'
           done
+      - name: a package is installed with every host open by its name, and nothing of pasta
+        run: |
+          cardboard=$PWD/target/x86_64-unknown-linux-musl/release/cardboard
+          "$cardboard" make web --image "$LIBRARY"/alpine:3.25
+          "$cardboard" in web --as-root --allow '*' -- apk add -q jq git
+          test "$("$cardboard" in web -- jq -n 1+1)" = 2
+          "$cardboard" in web --allow '*' -- git ls-remote https://github.com/JaeMinBird/cardboard HEAD
+          "$cardboard" log web | grep -F dl-cdn.alpinelinux.org
+          "$cardboard" drop web
       # bash is on every machine and has a test of its own. These two are put into a box, where cardboard is on the PATH.
       - name: zsh and fish finish what is typed
         run: |

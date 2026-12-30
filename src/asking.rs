@@ -187,7 +187,7 @@ impl Answers {
             (Said::Kind(kind), _) => wanted.kind() == *kind,
             (Said::Hosts { named, every }, Wanted::Host(host, list)) => {
                 let address = crate::sandbox::proxy::host_of(host).parse::<std::net::IpAddr>().is_ok();
-                named.covers(list) && !(*yes && *every && address)
+                if *every && address { !*yes && named.covers_the_ports_of(list) } else { named.covers(list) }
             }
             (Said::Hosts { named, every: false }, Wanted::Request(_, rule)) => !*yes && named.covers(&rule.hosts()),
             (Said::UpTo(of, most), Wanted::More(more, amount)) => word(*of) == word(*more) && amount <= most,

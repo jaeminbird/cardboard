@@ -269,7 +269,11 @@ impl Stops<'_> {
 fn pasta(inner: &Command, exe: &Path) -> Result<Command, String> {
     let found = Command::new("pasta").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status();
     if !found.is_ok_and(|s| s.success()) {
-        return Err("--network needs pasta, which gives a box a way out and leaves its ports its own: install passt".into());
+        return Err(
+            "--network needs pasta, which gives a box a way out and leaves its ports its own: install passt. Or give \
+                    `--allow '*'`, which needs nothing installed and opens every host by its name on the ports of the web"
+                .into(),
+        );
     }
     let mut c = Command::new(bwrap::found(Path::new("pasta")).ok_or("pasta is not on the PATH")?);
     c.env_clear().envs(inner.get_envs().filter_map(|(k, v)| Some((k, v?))));

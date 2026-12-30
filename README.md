@@ -122,7 +122,7 @@ machine's libraries. Then put up a box on an image, with your project in it:
 ```console
 $ cardboard make tidy --image ubuntu:26.04 --of ~/code/app  # an image by its name, your folder at /work
 $ cardboard in tidy -- ls /work                             # a command, as you, in the image's system
-$ cardboard in tidy --as-root --network -- sh -c 'apt-get update && apt-get install -y ripgrep'
+$ cardboard in tidy --as-root --allow '*' -- sh -c 'apt-get update && apt-get install -y ripgrep'
 $ cardboard mark tidy set up                                # a snapshot, sealed by a rename
 $ cardboard fork tidy try-2                                 # a second box on the same layers
 $ cardboard in tidy -- sh -c 'rm -r src && ls'              # whatever happens in it

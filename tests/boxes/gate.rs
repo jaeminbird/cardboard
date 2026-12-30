@@ -123,3 +123,38 @@ for address in ['169.254.169.254', '169.254.170.2', '168.63.129.16', '100.100.10
     assert!(said.starts_with("169.254.169.254 EHOSTUNREACH"), "{said}");
     assert!(cardboard(&dir, &["drop", "a"]).status.success());
 }
+
+#[test]
+fn a_star_opens_every_host_by_its_name_and_neither_this_machine_nor_an_address() {
+    let dir = base("every-host");
+    assert!(cardboard(&dir, &["make", "a", "--of", dir.join("repo").to_str().unwrap()]).status.success());
+    // Something listens on this machine, at its loopback and at whatever other address it has.
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let away = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let own = away.connect("192.0.2.1:9").ok().and_then(|()| away.local_addr().ok()).map(|at| at.ip().to_string());
+    let called = out(&Command::new("uname").arg("-n").output().unwrap()).trim().to_string();
+    let places: Vec<String> = ["127.0.0.1", "localhost", &called].iter().map(|at| at.to_string()).chain(own).collect();
+    let tries = format!(
+        "import socket\nfor host in {places:?}:\n    s = socket.create_connection(('127.0.0.1', 3128))\n    \
+         s.sendall(f'CONNECT {{host}}:{port} HTTP/1.1\\r\\n\\r\\n'.encode())\n    print(s.recv(99).split()[1].decode())\n\
+         print(socket.gethostbyname('any.example').startswith('198.18.'))\n\
+         try: print(socket.gethostbyaddr('192.0.2.7'))\nexcept OSError: print('no name')"
+    );
+    let (said, code) = inside(&dir, "a", &["--allow", "*:*"], &["python3", "-c", &tries]);
+    let lines: Vec<&str> = said.lines().collect();
+    assert!(code == Some(0) && lines[places.len()..].starts_with(&["True", "no name"]), "{said}");
+    assert!(lines[..places.len()].iter().all(|status| ["403", "502"].contains(status)), "{places:?}: {said}");
+    assert!(listener.accept().is_err(), "something in the box reached this machine");
+    let began = out(&cardboard(&dir, &["log", "a", "--json"]));
+    assert!(began.contains(r#""network":"hosts""#) && began.contains(r#""allow":["*:*"]"#), "{began}");
+    // A value goes to a host that has a name, and rules hold a host that is not open already.
+    for (options, why) in [
+        (&["--secret", "KEY@*"][..], "is not a host"),
+        (&["--allow", "*", "--request", "GET api.example.com/v1/*"], "take it off --allow"),
+    ] {
+        let (said, code) = inside(&dir, "a", options, &["true"]);
+        assert!(code != Some(0) && said.contains(why), "{options:?}: {said}");
+    }
+}
