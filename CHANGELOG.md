@@ -11,9 +11,11 @@
   did not start.
 - **`--allow '*'` opens every host by its name,** on the ports of the web: with nothing to install, where `--network` wants
   `pasta`, with your own network closed, and with each host in the record. It goes together with `--secret`.
-- **Images that serve something start in a box:** nginx, Apache, Caddy, Traefik and Varnish listen on port 80 in it, which root in a
-  box may now, and so may a command in an image that names such a port. Where an image says that its data goes, and where its
-  commands start, is open to a command that is not root, as Redis and InfluxDB want. An image that an earlier version fetched
+- **Images that serve something start in a box:** Postgres, MariaDB, Redis, Mongo, RabbitMQ, Elasticsearch, nginx, Apache,
+  WordPress and more, each with `cardboard start NAME` and nothing else. An image's own command may write to the box's system
+  and listen on the ports below 1024, and root in a box may listen there too. Where an image says that its data goes, and where
+  its commands start, is open to every command. An entry point that becomes another user where it finds itself root, which goes
+  round for ever in a box, is refused as root and told to be started without. An image that an earlier version fetched
   has neither its ports nor its data written down: `cardboard image drop` it and fetch it again.
 - `cardboard in NAME` with no command joins a box that runs something with the image's own command or a shell. It failed.
 - **An image whose commands start in a folder that is reached by a link found that folder empty,** as Solr's: a box had put a

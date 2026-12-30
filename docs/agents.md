@@ -470,8 +470,8 @@ $ cardboard in fix --allow 127.0.0.1:5432 -- psql -h 127.0.0.1 -U postgres
 - **The data is kept with the box** through `stop` and `start`, and can be marked and forked like any work: stop the
   database once it holds what a test needs, `cardboard mark db ready`, and `cardboard fork db db-2` is a second one that
   copied nothing. `cardboard back db 1` has the data as it was.
-- **Some images want root,** such as those of nginx and Apache: `cardboard start web --as-root`. A box says so when the
-  image's own command ends badly without it.
+- **So do most images that serve something:** `cardboard make web --image nginx`, then `cardboard start web`. What is started
+  is the image's own command, as you, and [`boundary.md`](boundary.md#root-in-a-box) says what it may do.
 
 ## What it needs and was not given
 

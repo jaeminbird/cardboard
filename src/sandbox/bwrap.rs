@@ -332,8 +332,9 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
             for layer in &system.layers {
                 c.arg("--overlay-src").arg(layer);
             }
-            if system.as_root {
-                c.arg("--overlay").arg(&system.top).arg(&system.work).arg("/").args(["--uid", "0", "--gid", "0"]);
+            if system.as_root || system.whole {
+                c.arg("--overlay").arg(&system.top).arg(&system.work).arg("/");
+                c.args(if system.as_root { &["--uid", "0", "--gid", "0"][..] } else { &[] });
             } else {
                 c.arg("--overlay-src").arg(&system.top).args(["--ro-overlay", "/"]);
             }

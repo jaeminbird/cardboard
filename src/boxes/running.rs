@@ -760,6 +760,8 @@ struct Ready {
     caches: Vec<sandbox::Cached>,
     /// The command is the image's own, which the image means root to run, and it is run by somebody else.
     wants_root: bool,
+    /// The command is the image's own.
+    its_own: bool,
 }
 
 /// Whether an image's own command is more than a shell, which is somebody's to type in.
@@ -823,21 +825,22 @@ impl Ready {
         let starts = start.as_ref().map(|start| sandbox::opened::starts_in(below, &top, start)).transpose()?;
         let start = start.filter(|_| starts == Some(true));
         let caches = shown(dir, &made)?;
-        Ok(Ready { made, stands, env, command, start, caches, wants_root: its_own && by_root && !room.as_root })
+        Ok(Ready { made, stands, env, command, start, caches, wants_root: its_own && by_root && !room.as_root, its_own })
     }
 
     /// The box's own system, where it is on an image.
     fn system(&self, dir: &Path, room: &Room) -> Result<Option<System>, String> {
         let Some(image) = &self.made.image else { return Ok(None) };
         let (layers, top, work) = (self.stands.system.clone(), dir.join("system/top"), dir.join("system/work"));
-        let open = match room.as_root {
+        let whole = self.its_own;
+        let open = match room.as_root || whole {
             true => vec![],
             false => sandbox::opened::ready(&layers, &top, &dir.join("system/open"), &image::open_in_a_box(image)?)?,
         };
         let low =
             |port: &String| port.split('/').next().and_then(|port| port.parse().ok()).is_some_and(|port: u16| port < 1024);
-        let low_ports = room.as_root || image::settings(image).ports.iter().any(low);
-        Ok(Some(System { layers, top, work, as_root: room.as_root, open, low_ports }))
+        let low_ports = room.as_root || whole || image::settings(image).ports.iter().any(low);
+        Ok(Some(System { layers, top, work, as_root: room.as_root, whole, open, low_ports }))
     }
 }
 

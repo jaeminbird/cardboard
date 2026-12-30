@@ -855,10 +855,12 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     let of_root = r#"{"command": ["/bin/probe", "end", "9"], "ports": ["3306/tcp"]}"#;
     let of_somebody = r#"{"command": ["/bin/probe", "end", "9"], "user": "1000:1000", "ports": ["3306/tcp"]}"#;
     let turns = r#"{"command": ["turns", "serve"], "env": ["PATH=/opt:/bin"], "ports": ["5432/tcp"]}"#;
+    let writes = r#"{"command": ["/bin/probe", "write", "/usr/bin/new", "its own"]}"#;
     let nowhere = r#"{"command": ["/bin/probe", "where"], "workdir": "/opt/nowhere"}"#;
     let all = [
         ("nowhere", nowhere),
         ("turns", turns),
+        ("writes", writes),
         ("serves", serves),
         ("starts", starts),
         ("own", its_own),
@@ -922,6 +924,10 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
         let o = cardboard(&dir, words);
         assert_eq!((o.status.code(), err(&o).contains("--as-root runs it so")), (Some(9), told), "{words:?}: {}", err(&o));
     }
+    // It may write to the system it was made for, and the next command that is given may not.
+    assert_eq!(out(&cardboard(&dir, &["in", "on-writes"])).trim(), "written");
+    assert_eq!(of("on-writes", &[], &["read", "/usr/bin/new"]), "its own");
+    assert!(of("on-writes", &[], &["write", "/usr/bin/new", "x"]).starts_with("refused"));
     // An entry point that becomes another user where it finds itself root is not begun by root: it would do so for ever.
     let o = cardboard(&dir, &["in", "on-turns", "--as-root"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("leave out --as-root"), "{:?} {}", o.status, err(&o));
