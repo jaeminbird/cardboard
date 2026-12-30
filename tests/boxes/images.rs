@@ -843,6 +843,9 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     fs::write(linux.join("opt/app-1/main"), "the image's").unwrap();
     std::os::unix::fs::symlink("app-1/", linux.join("opt/app")).unwrap();
     std::os::unix::fs::symlink("/no/such/folder", linux.join("opt/nowhere")).unwrap();
+    let once = "#!/bin/no-shell\n[ \"$(id -u consul)\" ] && set -- su-exec consul \"$@\"\nexec \"$@\"\n";
+    fs::write(linux.join("opt/app-1/once"), once).unwrap();
+    fs::set_permissions(linux.join("opt/app-1/once"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let turns = "#!/bin/no-shell\nif [ \"$(id -u)\" = 0 ]; then exec gosu postgres \"$0\" \"$@\"; fi\n";
     fs::write(linux.join("opt/app-1/entry"), turns).unwrap();
     fs::set_permissions(linux.join("opt/app-1/entry"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -855,12 +858,18 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     let of_root = r#"{"command": ["/bin/probe", "end", "9"], "ports": ["3306/tcp"]}"#;
     let of_somebody = r#"{"command": ["/bin/probe", "end", "9"], "user": "1000:1000", "ports": ["3306/tcp"]}"#;
     let turns = r#"{"command": ["turns", "serve"], "env": ["PATH=/opt:/bin"], "ports": ["5432/tcp"]}"#;
+    let once = r#"{"command": ["/opt/app-1/once"], "ports": ["8500/tcp"]}"#;
+    let holds = r#"{"command": ["/bin/probe", "write", "/data/deep/new", "its own"], "volumes": ["/data/deep"]}"#;
+    let shell = r#"{"command": ["/bin/bash", "-l"], "ports": ["80/tcp"]}"#;
     let writes = r#"{"command": ["/bin/probe", "write", "/usr/bin/new", "its own"]}"#;
     let nowhere = r#"{"command": ["/bin/probe", "where"], "workdir": "/opt/nowhere"}"#;
     let all = [
         ("nowhere", nowhere),
         ("turns", turns),
         ("writes", writes),
+        ("once", once),
+        ("holds", holds),
+        ("shell", shell),
         ("serves", serves),
         ("starts", starts),
         ("own", its_own),
@@ -931,6 +940,19 @@ fn what_an_image_says_of_its_start_its_data_and_its_ports_holds_in_a_box() {
     // An entry point that becomes another user where it finds itself root is not begun by root: it would do so for ever.
     let o = cardboard(&dir, &["in", "on-turns", "--as-root"]);
     assert!(o.status.code() == Some(4) && err(&o).contains("leave out --as-root"), "{:?} {}", o.status, err(&o));
+    let mut first = started(&dir, "on-turns", &["--as-root"], &["/bin/probe", "wait", "30"]);
+    until("the first command to run", || dir.join("data/cardboard/boxes/on-turns/cgroup").exists());
+    assert!(err(&cardboard(&dir, &["in", "on-turns"])).contains("leave out --as-root"), "beside another of root's");
+    assert!(cardboard(&dir, &["stop", "on-turns"]).status.success());
+    first.wait().unwrap();
+    // One that becomes somebody once, and does not begin itself again, is begun by root like any.
+    let o = cardboard(&dir, &["in", "on-once", "--as-root"]);
+    assert!(o.status.code() == Some(127) && !err(&o).contains("leave out"), "{}", err(&o));
+    // A folder for its data that the image does not hold is made for whoever comes first.
+    for options in [&["in", "on-holds"][..], &["in", "on-holds", "--as-root"]] {
+        assert_eq!(out(&cardboard(&dir, options)).trim(), "written", "{options:?}");
+    }
+    assert!(!err(&cardboard(&dir, &["in", "on-shell"])).contains("--as-root"), "a login shell is a shell");
     let o = cardboard(&dir, &["in", "on-turns"]);
     assert!(err(&o).contains("the program that its first line names") && !err(&o).contains("as-root"), "{}", err(&o));
     // Root listens on any port of the box, and so does a command in an image that names a port below 1024.

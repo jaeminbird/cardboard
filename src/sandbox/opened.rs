@@ -128,6 +128,18 @@ pub fn all(top: &Path, layers: &[PathBuf]) -> Vec<PathBuf> {
     std::iter::once(top.to_path_buf()).chain(layers.iter().rev().cloned()).collect()
 }
 
+/// Makes the folders in which an image says that its data goes, where the system has none.
+pub fn makes_what_is_named(layers: &[PathBuf], top: &Path, open: &[Open]) -> Result<(), String> {
+    let all = all(top, layers);
+    for Open { folder, .. } in open.iter().filter(|open| open.in_words) {
+        let whole = Stack::of(&all);
+        if lies(&whole, folder) == Lies::Nowhere {
+            real(top, &whole, folder, true)?;
+        }
+    }
+    Ok(())
+}
+
 /// Makes the tops of the folders that are open, below the top of the system. They stay so whatever mode a command gives
 /// them, as entry points do that take their folder for themselves. One of which one line
 /// can't name all the layers stays closed.
@@ -135,11 +147,9 @@ pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[Open]) -> Re
     let all = all(top, layers);
     let whole = Stack::of(&all);
     let mut opened = vec![];
-    for (n, Open { folder, in_words }) in open.iter().enumerate() {
-        match lies(&whole, folder) {
-            Lies::There => {}
-            Lies::Nowhere if *in_words => real(top, &whole, folder, true)?,
-            Lies::Nowhere | Lies::Elsewhere => continue,
+    for (n, Open { folder, .. }) in open.iter().enumerate() {
+        if lies(&whole, folder) != Lies::There {
+            continue;
         }
         let (own, beside) = (top.join(folder), beside.join(n.to_string()));
         let mut layers = whole.each(folder);

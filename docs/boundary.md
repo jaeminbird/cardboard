@@ -59,8 +59,10 @@ for the next command.
   port (`EXPOSE`), as nginx's names 80, or where the box has a way out. The network is the box's own, so no port of this machine is taken: `cardboard port`
   leads from one of this machine's to one of the box's.
 - **An image's own command,** which is what runs when none is given, may write to all of the box's system and listen on every
-  port of the box, whoever it is: it was made for that system, as nginx's, which keeps files in `/var/cache`. What it writes is
-  the box's work like the rest. A shell that an image names is no such command, and one that is given in words is not either.
+  port of the box, whoever it is: it was made for that system, as nginx's, which keeps files in `/var/cache`. Its lists of users
+  and of hosts it may only read. What it writes is the box's work like the rest. A shell that an image names is no such
+  command, and one that is given in words is not either. The first command says how the system is for all that join it: beside
+  an image's own the others may write to it too, and an image's own that joins another may not.
 - **An image's `USER` is not followed.** A command is you, or root when you say so. Most that serve something start as you. An
   entry point that begins as root and then becomes a user of its own is refused as root, since it would become nobody else in
   a box and begin again for ever: Postgres, MariaDB, Redis, Mongo. Some others refuse root themselves, such as Solr and Kibana.

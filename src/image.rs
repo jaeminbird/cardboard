@@ -112,24 +112,27 @@ pub fn opened(name: &str) -> Result<Vec<PathBuf>, String> {
     Ok(open)
 }
 
-/// Whether an image's own command begins as a script which, run by root, becomes another user and begins again. A box has no
-/// other user, so there it would begin again for ever.
-pub fn becomes_somebody(name: &str) -> bool {
+/// Whether a command begins as a script which, run by root, becomes another user and begins itself again. A box has no other
+/// user, so there it would begin again for ever. `layers` are the system it is run in, the highest first.
+pub fn begins_again(settings: &crate::fetch::Settings, layers: &[PathBuf]) -> bool {
     const LONGEST: u64 = 1 << 20;
-    let settings = settings(name);
-    let (Some(first), Ok(mut layers)) = (settings.command.first(), layers(name)) else { return false };
-    layers.reverse();
-    let whole = crate::changed::Stack::of(&layers);
-    let path = settings.env.iter().find_map(|pair| pair.strip_prefix("PATH=")).unwrap_or("/usr/local/bin:/usr/bin:/bin");
-    let places: Vec<PathBuf> = match first.contains('/') {
-        true => vec![PathBuf::from(first)],
-        false => path.split(':').map(|folder| Path::new(folder).join(first)).collect(),
+    let whole = crate::changed::Stack::of(layers);
+    let path = settings.env.iter().find_map(|pair| pair.strip_prefix("PATH="));
+    let path = path.unwrap_or("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    let from = settings.workdir.as_deref().unwrap_or("/");
+    let does = |word: &String| {
+        let places: Vec<PathBuf> = match word.contains('/') {
+            true => vec![Path::new(from).join(word)],
+            false => path.split(':').map(|folder| Path::new(folder).join(word)).collect(),
+        };
+        let file = places.iter().find_map(|place| crate::sandbox::opened::leads_to(&whole, place)?.1);
+        let Some(file) = file.filter(|file| file.metadata().is_ok_and(|is| is.len() <= LONGEST)) else { return false };
+        let text = String::from_utf8_lossy(&fs::read(file).unwrap_or_default()).replace("\\\n", " ");
+        let itself = |line: &str| line.contains("$0") || line.contains("${0}") || line.contains("BASH_SOURCE");
+        let turns = |line: &str| ["gosu ", "su-exec ", "setpriv "].iter().any(|by| line.contains(by)) && itself(line);
+        text.starts_with("#!") && text.contains("id -u") && text.lines().any(turns)
     };
-    let file = places.iter().find_map(|place| crate::sandbox::opened::leads_to(&whole, place)?.1);
-    let Some(file) = file.filter(|file| file.metadata().is_ok_and(|is| is.len() <= LONGEST)) else { return false };
-    let text = fs::read(file).unwrap_or_default();
-    let has = |word: &str| text.windows(word.len()).any(|some| some == word.as_bytes());
-    text.starts_with(b"#!") && has("id -u") && ["gosu ", "su-exec ", "setpriv "].iter().any(|by| has(by))
+    settings.command.iter().take_while(|word| !word.starts_with('-') || *word == "--").any(does)
 }
 
 /// The folders of an image that are open in a box to a command which is not root, each without those within another: what
