@@ -1048,13 +1048,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 goes_on(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), terminal.take());
                 outside.wait();
             }
+            if warded && ended.as_ref().is_ok_and(|ended| ended.code().is_none()) {
+                Stand::unwarded(&group.0);
+            }
             if let Some(mut said) = child.stderr.take() {
+                // SAFETY: changes how one open file is read: what is there, since a program that is left may hold it open.
+                unsafe { libc::fcntl(said.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
                 let mut text = vec![];
                 let _ = said.read_to_end(&mut text);
                 let _ = std::io::Write::write_all(&mut std::io::stderr(), &text);
-            }
-            if warded && ended.as_ref().is_ok_and(|ended| ended.code().is_none()) {
-                Stand::unwarded(&group.0);
             }
             ended
         });
