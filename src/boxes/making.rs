@@ -3,41 +3,75 @@
 use super::*;
 
 /// Copies what a folder holds into another that is there: files with their modes and the times they were written,
-/// links as the links they are, folders, and pipes.
+/// links as the links they are, folders, and pipes. Where something vanished meanwhile, the folder is gone over again for what
+/// came in its place, as git writes a pack before it removes what is in it.
 pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
-    copied_of(from, from, to)
+    const TIMES: usize = 20;
+    for _ in 0..TIMES {
+        if copied_of(from, from, to)? {
+            return Ok(());
+        }
+    }
+    Err(format!("{} keeps changing while it is copied; ask again once whatever changes it is done", from.display()))
 }
 
-/// The same for a folder at or below `top`, which is the one that is named where something in it can't be read.
-fn copied_of(top: &Path, from: &Path, to: &Path) -> Result<(), String> {
+/// Goes over a folder at or below `top`, which is the one that is named where something in it can't be read, and copies
+/// what is not copied yet. Says whether everything that it saw was still there when its turn came.
+fn copied_of(top: &Path, from: &Path, to: &Path) -> Result<bool, String> {
+    use std::io::ErrorKind::{AlreadyExists, NotFound, PermissionDenied};
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
-    let entries = fs::read_dir(from).map_err(|e| match e.kind() {
-        std::io::ErrorKind::PermissionDenied => crate::changed::open_it(top, from),
-        _ => format!("{}: {e}", from.display()),
-    })?;
+    let entries = match fs::read_dir(from) {
+        Err(e) if e.kind() == NotFound && from != top => return Ok(false),
+        entries => entries.map_err(|e| match e.kind() {
+            PermissionDenied => crate::changed::open_it(top, from),
+            _ => format!("{}: {e}", from.display()),
+        })?,
+    };
+    let mut all_there = true;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
         let (was, at) = (entry.path(), to.join(entry.file_name()));
         let said = |e: std::io::Error| match e.kind() {
-            std::io::ErrorKind::PermissionDenied => crate::changed::open_it(top, &was),
+            PermissionDenied => crate::changed::open_it(top, &was),
             _ => format!("{}: {e}", was.display()),
         };
-        let is = was.symlink_metadata().map_err(said)?;
+        let is = match was.symlink_metadata() {
+            Err(e) if e.kind() == NotFound => {
+                all_there = false;
+                continue;
+            }
+            is => is.map_err(said)?,
+        };
+        if !is.is_dir() && at.symlink_metadata().is_ok() {
+            continue;
+        }
         let written = fs::FileTimes::new().set_modified(is.modified().map_err(said)?);
         let mode = fs::Permissions::from_mode(is.permissions().mode() & 0o7777);
         match is.file_type() {
             kind if kind.is_dir() => {
-                fs::create_dir(&at).map_err(said)?;
-                copied_of(top, &was, &at)?;
+                match fs::create_dir(&at) {
+                    Err(e) if e.kind() == AlreadyExists => {
+                        fs::set_permissions(&at, fs::Permissions::from_mode(0o700)).map_err(said)?;
+                    }
+                    made => made.map_err(said)?,
+                }
+                all_there &= copied_of(top, &was, &at)?;
                 fs::set_permissions(&at, mode).map_err(said)?;
                 fs::File::open(&at).and_then(|folder| folder.set_times(written)).map_err(said)?;
             }
-            kind if kind.is_symlink() => {
-                std::os::unix::fs::symlink(fs::read_link(&was).map_err(said)?, &at).map_err(said)?
-            }
+            kind if kind.is_symlink() => match fs::read_link(&was) {
+                Err(e) if e.kind() == NotFound => all_there = false,
+                leads => std::os::unix::fs::symlink(leads.map_err(said)?, &at).map_err(said)?,
+            },
             kind if kind.is_file() => {
                 let how = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
-                let mut read = fs::OpenOptions::new().read(true).custom_flags(how).open(&was).map_err(said)?;
+                let mut read = match fs::OpenOptions::new().read(true).custom_flags(how).open(&was) {
+                    Err(e) if e.kind() == NotFound => {
+                        all_there = false;
+                        continue;
+                    }
+                    read => read.map_err(said)?,
+                };
                 if !read.metadata().map_err(said)?.is_file() {
                     return Err(format!("{} was a file and is none any more; ask again", was.display()));
                 }
@@ -58,7 +92,7 @@ fn copied_of(top: &Path, from: &Path, to: &Path) -> Result<(), String> {
             _ => {}
         }
     }
-    Ok(())
+    Ok(all_there)
 }
 
 /// Whether something was not done because this machine lacks what it takes.
@@ -349,4 +383,41 @@ pub(super) fn put_up(made: &Made) -> serde_json::Value {
 /// The caches a box shows, by name.
 pub(super) fn of_caches(made: &Made) -> Option<Vec<&str>> {
     (!made.caches.is_empty()).then(|| made.caches.iter().map(|shows| shows.cache.as_str()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_is_copied_whole_while_what_it_holds_is_moved_into_another_place() {
+        let base = std::env::temp_dir().join(format!("cardboard-copied-{}", std::process::id()));
+        const FILES: usize = 1500;
+        for round in 0..12 {
+            let _ = fs::remove_dir_all(&base);
+            let (from, to, packed) = (base.join("from"), base.join("to"), format!("packed-{round}"));
+            let mut both = [from.join(&packed), from.join("loose")];
+            both.rotate_left(round % 2);
+            both.iter().chain([&to]).for_each(|folder| fs::create_dir_all(folder).unwrap());
+            (0..FILES).for_each(|n| fs::write(from.join(format!("loose/{n}")), n.to_string()).unwrap());
+            std::thread::scope(|both| {
+                both.spawn(|| {
+                    for n in 0..FILES {
+                        fs::write(from.join(&packed).join(n.to_string()), n.to_string()).unwrap();
+                        fs::remove_file(from.join(format!("loose/{n}"))).unwrap();
+                    }
+                });
+                while !from.join(&packed).join("50").exists() {
+                    std::thread::yield_now();
+                }
+                copied(&from, &to).unwrap();
+            });
+            for n in 0..FILES {
+                let has = [packed.as_str(), "loose"].iter().any(|place| to.join(place).join(n.to_string()).exists());
+                assert!(has, "round {round}: {n} is in neither place");
+            }
+        }
+        assert!(copied(&base.join("none"), &base.join("to")).is_err());
+        fs::remove_dir_all(&base).unwrap();
+    }
 }
