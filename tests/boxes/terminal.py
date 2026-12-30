@@ -1,11 +1,14 @@
 """Sits at a terminal in a box as a person does: terminal.py CARDBOARD BOX, with a shell as the command that runs in it."""
 
-import fcntl, os, pty, re, select, struct, sys, termios, time
+import fcntl, os, pty, re, select, signal, struct, sys, termios, time
 
 program, box = sys.argv[1:3]
 pid, screen = pty.fork()
 if pid == 0:
     os.environ["TERM"] = "xterm"
+    # A test that was started behind a shell has Ctrl-C ignored, and so would whatever it starts.
+    for sent in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP):
+        signal.signal(sent, signal.SIG_DFL)
     os.execv(program, [program, "in", box, "--", "bash", "--norc", "-i"])
 
 
@@ -42,6 +45,12 @@ def expects(what, said, *words):
         sys.exit(f"{what}: {said!r}")
 
 
+def sleeps():
+    """Starts what sleeps, and waits until that itself says so: a key that is typed before would go to the shell."""
+    types("""sh -c 'echo sl""eeps; exec sleep 100'\n""")
+    until("sleeps\n")
+
+
 size(24, 80)
 types("PS1='> '; echo rea''dy\n")
 until("ready\n")
@@ -51,32 +60,28 @@ size(40, 120)
 types("while [ \"$(stty size)\" != '40 120' ]; do sleep 0.05; done; echo gr''own\n")
 until("grown\n")
 
-types("echo sl''eeps; sleep 100\n")
-until("sleeps\n")
-time.sleep(0.2)
+sleeps()
 types("\x03")
 expects("Ctrl-C ends the command and not the shell", runs("echo code $?"), "\ncode 130\n")
 
-types("echo sl''eeps; sleep 100\n")
-until("sleeps\n")
-time.sleep(0.2)
+sleeps()
 types("\x1a")
 until("Stopped")
 expects("a stopped command goes on behind", runs("bg; sleep 0.1; jobs"), "Running")
 types("fg\n")
-until("sleep 100\n")
-time.sleep(0.2)
+until("sleep 100'\n")
+time.sleep(0.3)
 types("\x03")
 expects("and is brought back", runs("echo code $?"), "\ncode 130\n")
 
-types("cat > typed; echo wr''itten\n")
-time.sleep(0.2)
+types("""sh -c 'echo ta""kes; exec cat > typed'; echo wr''itten\n""")
+until("takes\n")
 types("a line\n\x04")
 until("written\n")
 expects("Ctrl-D ends what is typed", runs("cat typed"), "\na line\n")
 
-types("read -s -p 'word? ' word; echo; echo has ${#word} let''ters\n")
-until("word? ")
+types("stty -echo; echo wo''rd; read word; stty echo; echo has ${#word} let''ters\n")
+until("word\n")
 types("secret\n")
 said = until("letters\n")
 if "secret" in said:
