@@ -362,7 +362,9 @@ fn what_git_would_run_is_not_taken_out_of_a_box_unasked() {
 #[test]
 fn git_says_the_same_outside_as_in_the_box() {
     let dir = base("git-same");
-    let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com GIT_EDITOR=true
+    // Git tidies up behind a commit by itself, and what is copied here by `cp` would vanish under it.
+    let who = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
+               export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com GIT_EDITOR=true
                export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com GIT_ALLOW_PROTOCOL=file\n";
     let begin = "git init -q -b main . && for n in 1 2 3; do echo $n > f$n; git add .; git commit -qm c$n; done
                  git branch side HEAD~1; git checkout -q side; echo s > f3; git add .; git commit -qm side; git checkout -q main
@@ -451,7 +453,9 @@ fn git_says_the_same_outside_as_in_the_box() {
 #[test]
 fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
     let dir = base("git-meanwhile");
-    let who = "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com GIT_EDITOR=true
+    // Git tidies up behind a commit by itself, and what is copied here by `cp` would vanish under it.
+    let who = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
+               export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@example.com GIT_EDITOR=true
                export GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@example.com\n";
     let commit = |file: &str| format!("echo {file} > {file}; git add {file}; git commit -qm {file}");
     let sh = |at: &Path, words: &str| {
