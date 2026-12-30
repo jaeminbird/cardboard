@@ -7,7 +7,8 @@ use crate::changed::Stack;
 pub struct Opened {
     /// Where in the sandbox.
     pub at: PathBuf,
-    /// The same folder in the layers of the system, from the bottom up.
+    /// The same folder in the layers of the system, from the bottom up, or none where nothing is in any of them: then
+    /// the top is all there is.
     pub layers: Vec<PathBuf>,
     pub top: PathBuf,
     /// The folder an overlay needs beside its top.
@@ -50,6 +51,10 @@ pub fn ready(layers: &[PathBuf], top: &Path, beside: &Path, open: &[PathBuf]) ->
         let mut layers = whole.each(folder);
         layers.retain(|layer| !layer.starts_with(top));
         layers.reverse();
+        let is_empty = |layer: &PathBuf| fs::read_dir(layer).is_ok_and(|mut entries| entries.next().is_none());
+        if layers.iter().all(is_empty) {
+            layers.clear();
+        }
         as_below(top, folder, &whole)?;
         if line(&layers, &own, &beside) > LINE || !own.symlink_metadata().is_ok_and(|is| crate::changed::is_open(&is)) {
             continue;
