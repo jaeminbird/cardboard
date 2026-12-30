@@ -1,0 +1,379 @@
+//! What happens when a sandbox's first command ends and others that joined it still run: the sandbox goes on until the
+//! last of them has ended, and whoever waited for the first is let go at once.
+
+use super::during;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+
+/// A file in a box's folder on which each command that joined and is waited for holds a lock, for as long as it runs.
+const BESIDE: &str = "beside";
+
+/// The pipe by which the first program in a sandbox says out here that the command has ended and others have not.
+const OVER: &str = "over";
+
+/// Where the first program in a sandbox finds both. It takes them away before the command starts.
+const INSIDE: &str = "/run/ask";
+
+/// The side of whoever holds a sandbox.
+pub struct Outside {
+    beside: File,
+    over: File,
+}
+
+impl Outside {
+    /// Makes both files, for a sandbox that is about to be started and that is shown the folder `shown`.
+    pub fn ready(keep: &Path, shown: &Path) -> Result<Outside, String> {
+        let (beside, over) = (keep.join(BESIDE), shown.join(OVER));
+        let _ = fs::remove_file(&beside);
+        let lock = File::create(&beside).map_err(during(beside.display()))?;
+        fs::hard_link(&beside, shown.join(BESIDE)).map_err(during(beside.display()))?;
+        let name = std::ffi::CString::new(over.as_os_str().as_encoded_bytes()).map_err(during(over.display()))?;
+        // SAFETY: a string that ends in a zero.
+        if unsafe { libc::mkfifo(name.as_ptr(), 0o600) } != 0 {
+            return Err(format!("{}: {}", over.display(), std::io::Error::last_os_error()));
+        }
+        let mut how = fs::OpenOptions::new();
+        let over = how.read(true).write(true).custom_flags(libc::O_NONBLOCK).open(&over).map_err(during(over.display()))?;
+        Ok(Outside { beside: lock, over })
+    }
+
+    pub fn pipe(&self) -> RawFd {
+        self.over.as_raw_fd()
+    }
+
+    /// Waits until a process ends, or until the command in its sandbox has ended and others go on: then what it ended with.
+    pub fn first_end(&self, process: u32) -> Option<i32> {
+        // SAFETY: a system call on a number. What it returns is an open file or -1.
+        let ends = unsafe { libc::syscall(libc::SYS_pidfd_open, process as libc::pid_t, 0) } as RawFd;
+        // SAFETY: a file the kernel has just opened for this process, owned by nobody yet.
+        let ends = (ends >= 0).then(|| unsafe { OwnedFd::from_raw_fd(ends) })?;
+        loop {
+            let mut either = [ends.as_raw_fd(), self.pipe()].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+            // SAFETY: two entries, as said.
+            unsafe { libc::poll(either.as_mut_ptr(), 2, -1) };
+            if let Some(code) = self.said() {
+                return Some(code);
+            }
+            if either[0].revents != 0 {
+                return None;
+            }
+        }
+    }
+
+    /// What the command ended with, where the sandbox has said so.
+    pub fn said(&self) -> Option<i32> {
+        let mut code = [0u8; 4];
+        (&self.over).read_exact(&mut code).ok().map(|()| i32::from_ne_bytes(code))
+    }
+
+    /// Whether a command that joined still runs, for a sandbox with no first program of its own to look.
+    pub fn others(&self) -> bool {
+        !alone(&self.beside, false)
+    }
+
+    /// Waits until the last of them has ended.
+    pub fn wait(&self) {
+        alone(&self.beside, true);
+    }
+}
+
+/// Takes the lock that everyone who joined shares: whether nobody has it, or once nobody has it any more.
+fn alone(beside: &File, wait: bool) -> bool {
+    let how = if wait { libc::LOCK_EX } else { libc::LOCK_EX | libc::LOCK_NB };
+    loop {
+        // SAFETY: an open file of the caller's.
+        if unsafe { libc::flock(beside.as_raw_fd(), how) } == 0 {
+            return true;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+/// Held by a command that joins the sandbox of the box in this folder, so that the sandbox waits for it. Nothing where
+/// the sandbox is about to end.
+pub fn beside(keep: &Path) -> Option<File> {
+    let file = File::open(keep.join(BESIDE)).ok()?;
+    // SAFETY: an open file of this function's own.
+    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0).then_some(file)
+}
+
+/// Whether the sandbox of the box in this folder was started by a cardboard that knows of this.
+pub fn known(keep: &Path) -> bool {
+    keep.join(BESIDE).exists()
+}
+
+/// The name of the first program in a sandbox once the sandbox is ready to be joined.
+pub const READY: &std::ffi::CStr = c"box";
+
+/// The side of the first program in a sandbox: it starts the command and stays until that has ended, and until all that
+/// joined have. Hands back what the command ended with.
+pub fn stays(command: impl FnOnce() -> i32) -> i32 {
+    let at = Path::new(INSIDE);
+    let files = File::open(at.join(BESIDE)).ok().zip(fs::OpenOptions::new().write(true).open(at.join(OVER)).ok());
+    for file in [BESIDE, OVER] {
+        let _ = fs::remove_file(at.join(file));
+    }
+    // SAFETY: names this process with a string that ends in a zero, and makes a second one of it, which has no other
+    // thread. In that one the command starts, and what it hands back is that it could not.
+    let first = unsafe {
+        libc::prctl(libc::PR_SET_NAME, READY.as_ptr(), 0, 0, 0);
+        libc::fork()
+    };
+    match first {
+        0 => {
+            // SAFETY: a session of its own, by which what the command leaves behind is known. Then this process, which is
+            // the second one, ends.
+            unsafe {
+                libc::setsid();
+                libc::_exit(command())
+            }
+        }
+        -1 => {
+            eprintln!("starting the command: {}", std::io::Error::last_os_error());
+            return 125;
+        }
+        _ => lets_go_of_its_ends(),
+    }
+    let code = ended(first);
+    if let Some((beside, mut over)) = files
+        && !alone(&beside, false)
+    {
+        // SAFETY: what else ends in here from now on is nobody's to wait for.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+        ends_what_it_left(first);
+        let _ = over.write_all(&code.to_ne_bytes());
+        alone(&beside, true);
+    }
+    code
+}
+
+/// Ends what the command had started and left running, which is what is in its session: whoever joined has one of its own.
+fn ends_what_it_left(command: libc::pid_t) {
+    let session = |pid: &libc::pid_t| {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        stat.rsplit_once(") ").and_then(|(_, after)| after.split(' ').nth(3)?.parse::<libc::pid_t>().ok())
+    };
+    for _ in 0..200 {
+        let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+        let all = all.filter_map(|entry| entry.file_name().to_str()?.parse::<libc::pid_t>().ok());
+        let left: Vec<libc::pid_t> = all.filter(|pid| *pid > 1 && session(pid) == Some(command)).collect();
+        if left.is_empty() {
+            return;
+        }
+        for pid in left {
+            // SAFETY: a signal to a process of this sandbox, by its number in here.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Waits for the end of one child, and lets go of every other that ends meanwhile.
+fn ended(first: libc::pid_t) -> i32 {
+    loop {
+        let mut status = 0;
+        // SAFETY: a number of this function's own is written to. Every child of this process is its to wait for.
+        let one = unsafe { libc::waitpid(-1, &raw mut status, 0) };
+        if one == first {
+            return if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { 128 + libc::WTERMSIG(status) };
+        }
+        if one < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return 125;
+        }
+    }
+}
+
+/// Puts nothing in the place of this process's input and its two outputs: whoever reads them hears of their end when
+/// the command is over, and not when this process is.
+pub fn lets_go_of_its_ends() {
+    let Ok(nothing) = fs::OpenOptions::new().read(true).write(true).open("/dev/null") else { return };
+    for end in 0..3 {
+        // SAFETY: two files that are open, of which the second is replaced.
+        unsafe { libc::dup2(nothing.as_raw_fd(), end) };
+    }
+}
+
+/// The values by which a stop that was passed on is known, and one that is for all that runs in the box.
+const PASSED_ON: usize = 0x6361_7264;
+const FOR_ALL: usize = 0x626f_7865;
+
+/// How many stops were sent to this process, how many were passed on to it, and how many were for all of the box.
+static SENT: AtomicUsize = AtomicUsize::new(0);
+static PASSED: AtomicUsize = AtomicUsize::new(0);
+static OF_ALL: AtomicUsize = AtomicUsize::new(0);
+
+/// What is done about a stop.
+static ABOUT_IT: AtomicUsize = AtomicUsize::new(0);
+
+/// A stop to a whole group of processes comes twice where a program stands before this one: sent, and passed on. It is
+/// one stop, so what is done about it is done when the higher of the two counts goes up.
+extern "C" fn hears(signal: libc::c_int, how: *mut libc::siginfo_t, _: *mut libc::c_void) {
+    // SAFETY: the kernel hands a handler of this kind what it knows of the signal.
+    let marked = unsafe { if (*how).si_code == libc::SI_QUEUE { (*how).si_value().sival_ptr as usize } else { 0 } };
+    let (this, other) = match marked {
+        FOR_ALL => (&OF_ALL, 0),
+        PASSED_ON => (&PASSED, SENT.load(Ordering::Relaxed)),
+        _ => (&SENT, PASSED.load(Ordering::Relaxed)),
+    };
+    let now = this.fetch_add(1, Ordering::Relaxed) + 1;
+    let about_it = ABOUT_IT.load(Ordering::Relaxed);
+    if now > other && about_it != 0 {
+        // SAFETY: only `on_a_stop` stores here, and it stores a function of this kind.
+        unsafe { std::mem::transmute::<usize, extern "C" fn(libc::c_int)>(about_it)(signal) };
+    }
+}
+
+/// Whether a stop is for the command alone: somebody waits for it, and nobody asked for the end of all in the box.
+pub fn by_its_caller() -> bool {
+    BEFORE.load(Ordering::Relaxed) >= 0 && OF_ALL.load(Ordering::Relaxed) == 0
+}
+
+/// Tells whoever holds a box to end all that runs in it.
+pub fn end_all(holder: libc::pid_t) {
+    queue(holder, libc::SIGTERM, FOR_ALL);
+}
+
+fn queue(process: libc::pid_t, signal: libc::c_int, mark: usize) {
+    // SAFETY: a signal to a process by its number, with a number beside it.
+    unsafe { libc::sigqueue(process, signal, libc::sigval { sival_ptr: mark as *mut libc::c_void }) };
+}
+
+/// Says what is done when this program is told to stop: by Ctrl-C, by `kill`, or by a terminal that goes.
+pub fn on_a_stop(done: extern "C" fn(libc::c_int)) {
+    ABOUT_IT.store(done as usize, Ordering::Relaxed);
+    // SAFETY: the handler makes only calls that are allowed in one, as `done` does.
+    unsafe {
+        let mut how: libc::sigaction = std::mem::zeroed();
+        how.sa_sigaction = hears as extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) as usize;
+        how.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaction(signal, &raw const how, std::ptr::null_mut());
+        }
+    }
+}
+
+/// Where the program that stands before this one hears what the command ended with. -1 where none does.
+static BEFORE: AtomicI32 = AtomicI32::new(-1);
+
+/// Makes a second process of this one, which goes on here. The first waits, passes on every stop, and ends when the second
+/// does, or as soon as the second lets it go.
+pub fn stand_before() {
+    let Ok((hears, tells)) = std::io::pipe() else { return };
+    // SAFETY: this program has one thread yet. The set of signals lives here, and is put back in the second process.
+    let second = unsafe {
+        let (mut stops, mut was) = (std::mem::zeroed::<libc::sigset_t>(), std::mem::zeroed::<libc::sigset_t>());
+        libc::sigemptyset(&raw mut stops);
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaddset(&raw mut stops, signal);
+        }
+        libc::sigprocmask(libc::SIG_BLOCK, &raw const stops, &raw mut was);
+        let first = libc::getpid();
+        let second = libc::fork();
+        if second == 0 {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            if libc::getppid() != first {
+                libc::_exit(128 + libc::SIGKILL);
+            }
+        }
+        if second <= 0 {
+            libc::sigprocmask(libc::SIG_SETMASK, &raw const was, std::ptr::null_mut());
+        }
+        let listens = if second > 0 { libc::signalfd(-1, &raw const stops, libc::SFD_CLOEXEC) } else { -1 };
+        (second, listens)
+    };
+    match second {
+        (0, _) => BEFORE.store(std::os::fd::IntoRawFd::into_raw_fd(tells), Ordering::Relaxed),
+        (second, stops) if second > 0 => {
+            drop(tells);
+            waits(second, hears, stops)
+        }
+        _ => {}
+    }
+}
+
+/// The first of the two processes, until its end.
+fn waits(second: libc::pid_t, mut hears: std::io::PipeReader, stops: RawFd) -> ! {
+    let ends = [hears.as_raw_fd(), stops];
+    let open: Vec<RawFd> = fs::read_dir("/proc/self/fd")
+        .into_iter()
+        .flatten()
+        .filter_map(|file| file.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    for other in open.into_iter().filter(|file| *file > 2 && !ends.contains(file)) {
+        // SAFETY: a lock or a file of the box, which is the second process's to hold. Nothing here uses it again.
+        unsafe { libc::close(other) };
+    }
+    let code = loop {
+        let mut either = [hears.as_raw_fd(), stops].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        // SAFETY: two entries, as said. Then room for one stop, which is read from the file that has them.
+        unsafe {
+            libc::poll(either.as_mut_ptr(), 2, -1);
+            if either[1].revents & libc::POLLIN != 0 {
+                let mut stop: libc::signalfd_siginfo = std::mem::zeroed();
+                let long = size_of::<libc::signalfd_siginfo>();
+                if libc::read(stops, (&raw mut stop).cast(), long) == long as isize {
+                    queue(second, stop.ssi_signo as libc::c_int, PASSED_ON);
+                }
+            }
+        }
+        if either[0].revents == 0 {
+            continue;
+        }
+        let mut code = [0u8; 4];
+        break match hears.read_exact(&mut code) {
+            Ok(()) => i32::from_ne_bytes(code),
+            Err(_) => ended(second),
+        };
+    };
+    std::process::exit(code)
+}
+
+/// Lets the program that stands before this one end with a code, and goes on without it, without a terminal and with
+/// nobody to read what this one says. Whether there was one.
+pub fn go_on_alone(code: i32) -> bool {
+    let before = BEFORE.swap(-1, Ordering::Relaxed);
+    if before < 0 {
+        return false;
+    }
+    lets_go_of_its_ends();
+    for stops in [&SENT, &PASSED, &OF_ALL] {
+        stops.store(0, Ordering::Relaxed);
+    }
+    // SAFETY: the file is this process's own and is owned by nobody else. The two calls change this process alone.
+    let mut before = unsafe {
+        libc::prctl(libc::PR_SET_PDEATHSIG, 0);
+        libc::setsid();
+        File::from_raw_fd(before)
+    };
+    before.write_all(&code.to_ne_bytes()).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sandbox_waits_for_whoever_joined_and_takes_in_nobody_once_it_ends() {
+        let keep = std::env::temp_dir().join(format!("cardboard-parting-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&keep);
+        fs::create_dir_all(keep.join("shown")).unwrap();
+        let outside = Outside::ready(&keep, &keep.join("shown")).unwrap();
+        assert_eq!(outside.said(), None);
+        let (one, other) = (beside(&keep).unwrap(), beside(&keep).unwrap());
+        assert!(outside.others());
+        drop(one);
+        assert!(outside.others());
+        drop(other);
+        assert!(!outside.others());
+        assert!(beside(&keep).is_none(), "one joined a sandbox that had found itself alone");
+        fs::OpenOptions::new().write(true).open(keep.join("shown/over")).unwrap().write_all(&7i32.to_ne_bytes()).unwrap();
+        assert_eq!((outside.said(), outside.said()), (Some(7), None));
+        fs::remove_dir_all(keep).unwrap();
+    }
+}

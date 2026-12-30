@@ -192,6 +192,10 @@ impl Stand {
         if let Some((at, shown)) = args.windows(2).position(|two| two == ["/run/inside", "inside"]).zip(shown) {
             args.splice(at + 2..at + 2, ["--kept".to_string(), shown.to_string()]);
         }
+        let own = args.windows(2).position(|two| two == ["/run/inside", "inside"]).map_or(&[][..], |at| &args[at..]);
+        let ends = own.iter().take_while(|word| *word != "--").position(|word| word == "--ends");
+        let ends = ends.and_then(|at| own.get(at + 1..at + 4)).unwrap_or_default();
+        let ends: Vec<libc::c_int> = ends.iter().filter_map(|end| end.parse().ok()).collect();
         let mut c = Command::new(program);
         c.args(args);
         let keeper = std::process::id();
@@ -209,7 +213,12 @@ impl Stand {
                 Ok(())
             });
         }
-        let first = match c.spawn() {
+        let started = c.spawn();
+        for end in ends {
+            // SAFETY: a file this process was started with, which is the command's now.
+            unsafe { libc::close(end) };
+        }
+        let first = match started {
             Ok(child) => child.id() as libc::pid_t,
             Err(e) => {
                 eprintln!("{program}: {e}");

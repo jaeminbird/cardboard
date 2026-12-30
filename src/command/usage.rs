@@ -135,14 +135,15 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       all the rest. The first that names what is asked for holds, a command's own before
                       the box's. What none names is asked of you. Needs --ask
     While a command runs in the box, another `in` joins it: the same files, network and limits, and no
-    option of its own but --env and --seconds. It ends when the first command does
+    option of its own but --env and --seconds. Each runs to its own end, whichever ends first, and Ctrl-C
+    or `kill` ends the one it is sent to. `cardboard stop` ends all of them
   cardboard start NAME [--called WORD] [OPTIONS] [-- COMMAND [ARG]...]
       run a command in the box and do not wait for it: a server, a long build, or `sleep infinity` to keep
       a box standing for the commands that join it. The options are those of `in`. It reads nothing, what
       it says is kept, and it goes on when this terminal is closed. What could not be started, or was
       over at once, is said here with its exit code. With --called it has a name of its own and joins what
-      the box runs already: a database, a server and an agent in one box. The box ends when the command that
-      was started first ends
+      the box runs already: a database, a server and an agent in one box. Those that have a name end when the
+      command that was started first has ended and no `cardboard in` runs any more
   cardboard said NAME [WORD] [--last N] [--follow]
       what the command that was started has said so far, or the last N lines of it. With --follow, also
       what it says from then on, as it says it, until the box's command is over, or with WORD that one.

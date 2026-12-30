@@ -198,7 +198,7 @@ impl Direct {
     pub fn enter(agent: Child, link: UnixStream, cgroup: &Path, allow: &Allow) -> Result<Direct, String> {
         let wait = Some(Duration::from_secs(5));
         link.set_read_timeout(wait).and_then(|()| link.set_write_timeout(wait)).map_err(during("the socket"))?;
-        let pid = super::join::command_process(cgroup)?;
+        let pid = super::join::first_process(cgroup)?;
         let network = File::open(format!("/proc/{pid}/ns/net")).map_err(during("the box's network"))?;
         // SAFETY: asks an open namespace file for the user namespace that owns it. The answer is a new open file.
         let owner = unsafe { libc::ioctl(network.as_raw_fd(), 0xb701 as _) };

@@ -510,7 +510,7 @@ extern "C" fn passes_on(signal: libc::c_int) {
         unsafe {
             libc::signal(libc::SIGALRM, again);
             libc::kill(command, libc::SIGTERM);
-            libc::alarm(super::TO_END as libc::c_uint / 1000);
+            libc::alarm(super::TO_END.as_secs() as libc::c_uint);
         }
         return;
     }
@@ -565,13 +565,7 @@ pub fn join(
     PASSED_AS.store(if warden > 0 { libc::SIGTERM } else { libc::SIGKILL }, std::sync::atomic::Ordering::Relaxed);
     PASSED_ON.store(child.id() as i32, std::sync::atomic::Ordering::Relaxed);
     let mut takes = true;
-    let handler = passes_on as extern "C" fn(libc::c_int) as libc::sighandler_t;
-    // SAFETY: a handler that makes one call, which is allowed in one.
-    unsafe {
-        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-            libc::signal(signal, handler);
-        }
-    }
+    super::parting::on_a_stop(passes_on);
     noted(&ours);
     super::join::time(its, seconds);
     if let Some(up) = &up {
@@ -593,7 +587,7 @@ pub fn join(
         }
     }
     if let Some(terminal) = &terminal {
-        terminal.pass(child.id());
+        terminal.pass(child.id(), None);
     }
     let ended = child.wait();
     TOLD_FIRST.store(0, std::sync::atomic::Ordering::Relaxed);

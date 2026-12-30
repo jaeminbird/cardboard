@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Commands that run in one box at the same time each run to their own end.** The box, and every command in it, was ended
+  when the first command ended, so that of twelve short commands sent at once most were killed. Now whoever waits for the
+  first is let go when it ends, and the box goes on until the last has ended. Ctrl-C and `kill` end the command they are sent
+  to and not those beside it; `cardboard stop` ends all. A command that was started with a name still ends with the box.
+  With `--network` whoever waits for the first waits for the last, and is told so.
 - What is written wrong is answered with what was meant: `--memroy` with `--memory`, `cardboard ps` with `cardboard list`,
   the name of a box that is not there with one that is, and a command without the `--` before it with the whole line as it
   should be. A command that was given too few words said that it is not something cardboard does; it says how it is written.
@@ -16,8 +21,8 @@
 - `cardboard version` and `-V` are `--version`.
 - Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
   wrote over each other, and each said that it had made it.
-- A command that was about to join a box at the moment when the box's command ended starts in the box by itself. It failed
-  with `its net namespace: No such file or directory`.
+- A command that comes at the moment when a box ends starts in the box by itself. It failed with `its net namespace: No such
+  file or directory`.
 - A box whose folder is not there any more says so. It showed an error of bubblewrap's and ended with 1, as a command might.
 - A word that is not text in UTF-8 is refused with a sentence and not with a crash, and `--cpus` and `--processes` say
   what they take where the kernel would not take what was given.

@@ -1,0 +1,164 @@
+//! Commands that run in one box at the same time, and what the end of each is to the others.
+
+use super::*;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+/// The three kinds of box, each with what a command in it is started with: in namespaces with a cgroup and without one,
+/// and held by Landlock.
+fn kinds(dir: &Path) -> Vec<(&'static str, Option<&'static str>)> {
+    let mut kinds = vec![("cgroup", None), ("none", Some("none"))];
+    for (name, _) in &kinds {
+        assert!(cardboard(dir, &["make", name]).status.success());
+    }
+    if cardboard(dir, &["make", "alone", "--boundary", "landlock"]).status.success() {
+        kinds.push(("alone", None));
+    }
+    kinds
+}
+
+fn given(dir: &Path, cgroup: Option<&str>, words: &[&str]) -> Command {
+    let mut c = Command::new(&built().0);
+    c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    c.envs(cgroup.map(|cgroup| ("CARDBOARD_CGROUP", cgroup))).stdin(Stdio::null()).stdout(Stdio::piped());
+    c.stderr(Stdio::piped());
+    c
+}
+
+fn sh(dir: &Path, cgroup: Option<&str>, name: &str, line: &str) -> std::process::Child {
+    given(dir, cgroup, &["in", name, "--", "sh", "-c", line]).spawn().unwrap()
+}
+
+fn said(o: Output) -> (String, String, Option<i32>) {
+    (out(&o), err(&o), o.status.code())
+}
+
+/// Whether a box runs something, as `cardboard list` says it.
+fn runs(dir: &Path, name: &str) -> bool {
+    let all = out(&cardboard(dir, &["list", "--json"]));
+    all.lines().any(|line| line.contains(&format!("\"name\":\"{name}\"")) && line.contains("\"running\":true"))
+}
+
+#[test]
+fn of_many_commands_at_once_each_runs_to_its_own_end() {
+    let dir = base("beside-many");
+    for (name, cgroup) in kinds(&dir) {
+        let all: Vec<_> = (0..24)
+            .map(|n| sh(&dir, cgroup, name, &format!("sleep 0.0{}; echo {n} >> ~/all; echo {n}; exit {}", n % 7, n % 5)))
+            .collect();
+        for (n, one) in all.into_iter().enumerate() {
+            let one = said(one.wait_with_output().unwrap());
+            assert_eq!(one, (format!("{n}\n"), String::new(), Some(n as i32 % 5)), "{name}");
+        }
+        until("the box to be idle", || !runs(&dir, name));
+        assert_eq!(said(sh(&dir, cgroup, name, "wc -l < ~/all").wait_with_output().unwrap()).0.trim(), "24", "{name}");
+    }
+}
+
+#[test]
+fn whoever_waits_for_the_first_command_is_let_go_and_the_others_go_on() {
+    let dir = base("beside-first");
+    for (name, cgroup) in kinds(&dir) {
+        let first = sh(&dir, cgroup, name, "echo first; until test -e ~/go; do sleep 0.01; done; exit 3");
+        until("the first to run", || runs(&dir, name));
+        let second = sh(&dir, cgroup, name, "touch ~/go; sleep 1.2; echo second; exit 4");
+        let began = Instant::now();
+        // Its output is at its end too, which a program that reads all of it waits for.
+        assert_eq!(said(first.wait_with_output().unwrap()), ("first\n".into(), String::new(), Some(3)), "{name}");
+        assert!(began.elapsed() < Duration::from_secs(1), "{name}: it waited for the second");
+        // One that comes now joins what goes on, and a mark waits for all of it.
+        assert!(runs(&dir, name), "{name}");
+        assert_eq!(said(sh(&dir, cgroup, name, "echo third").wait_with_output().unwrap()).0, "third\n", "{name}");
+        assert!(err(&cardboard(&dir, &["mark", name])).contains("is running a command"), "{name}");
+        assert_eq!(said(second.wait_with_output().unwrap()), ("second\n".into(), String::new(), Some(4)), "{name}");
+        until("the box to be idle", || !runs(&dir, name));
+        // The record has the first with its own end and its own time.
+        let record = out(&cardboard(&dir, &["log", name, "--json"]));
+        let line = record.lines().find(|line| line.contains("\"what\":\"ended\"") && line.contains("\"code\":3")).unwrap();
+        let line: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert!(line["seconds"].as_f64().unwrap() < 1.0, "{name}: {line}");
+    }
+}
+
+#[test]
+fn a_stop_of_one_command_leaves_the_others_and_a_stop_of_the_box_ends_all() {
+    let dir = base("beside-stop");
+    let told = |one: &std::process::Child| {
+        assert!(Command::new("kill").arg(one.id().to_string()).status().unwrap().success());
+    };
+    for (name, cgroup) in kinds(&dir) {
+        // The first is stopped by whoever waits for it, once with a command that ends by itself and once with one that
+        // does not hear of it.
+        for (line, code) in
+            [("trap 'exit 5' TERM; touch ~/up; while :; do sleep 0.01; done", 5), ("touch ~/up; sleep 30", 143)]
+        {
+            let first = sh(&dir, cgroup, name, line);
+            until("the box to run something", || runs(&dir, name));
+            until("the first to run", || {
+                said(sh(&dir, cgroup, name, "test -e ~/up").wait_with_output().unwrap()).2 == Some(0)
+            });
+            let second = sh(&dir, cgroup, name, "rm ~/up; until test -e ~/go; do sleep 0.01; done; rm ~/go; echo whole");
+            until("the second to run", || {
+                said(sh(&dir, cgroup, name, "test ! -e ~/up").wait_with_output().unwrap()).2 == Some(0)
+            });
+            told(&first);
+            assert_eq!(said(first.wait_with_output().unwrap()).2, Some(code), "{name}");
+            assert_eq!(said(sh(&dir, cgroup, name, "touch ~/go").wait_with_output().unwrap()).2, Some(0), "{name}");
+            assert_eq!(said(second.wait_with_output().unwrap()), ("whole\n".into(), String::new(), Some(0)), "{name}");
+            until("the box to be idle", || !runs(&dir, name));
+        }
+        // `cardboard stop` is for all of it: while the first runs, and once it is over.
+        for first in ["sleep 30", "until test -e ~/go; do sleep 0.01; done"] {
+            let first = sh(&dir, cgroup, name, first);
+            until("the first to run", || runs(&dir, name));
+            let second = sh(&dir, cgroup, name, "touch ~/go; sleep 30");
+            until("the second to run", || {
+                said(sh(&dir, cgroup, name, "test -e ~/go && rm ~/go").wait_with_output().unwrap()).2 == Some(0)
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            let began = Instant::now();
+            assert_eq!(out(&cardboard(&dir, &["stop", name])), format!("stopped: {name}\n"));
+            assert!(began.elapsed() < Duration::from_secs(5), "{name}: a stop took {:?}", began.elapsed());
+            assert_ne!(said(second.wait_with_output().unwrap()).2, Some(0), "{name}");
+            let _ = first.wait_with_output();
+            assert!(!runs(&dir, name), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_started_command_waits_for_those_that_are_waited_for_and_takes_the_named_ones_with_it() {
+    let dir = base("beside-started");
+    for (name, cgroup) in kinds(&dir) {
+        let run = |words: &[&str]| said(given(&dir, cgroup, words).output().unwrap());
+        let theirs = &landlock::mine(&format!("48{}.", name.len()));
+        assert_eq!(run(&["start", name, "--", "sh", "-c", "until test -e ~/go; do sleep 0.01; done; exit 6"]).2, Some(0));
+        assert_eq!(run(&["start", name, "--called", "db", "--", "sleep", theirs]).2, Some(0), "{name}");
+        let beside = sh(&dir, cgroup, name, "touch ~/go; sleep 1; echo whole");
+        // What was started has ended and says so, though the box goes on.
+        until("the first to end", || run(&["said", name]).1.contains("has ended with exit code 6"));
+        assert!(runs(&dir, name) && landlock::asleep(theirs) == 1, "{name}");
+        assert_eq!(said(beside.wait_with_output().unwrap()), ("whole\n".into(), String::new(), Some(0)), "{name}");
+        until("the box to be idle", || !runs(&dir, name));
+        until("the named one to end with the box", || landlock::asleep(theirs) == 0);
+    }
+}
+
+#[test]
+fn the_time_of_the_first_command_is_not_the_others() {
+    let dir = base("beside-time");
+    for (name, cgroup) in kinds(&dir) {
+        let first = given(&dir, cgroup, &["in", name, "--seconds", "1", "--", "sleep", "30"]).spawn().unwrap();
+        until("the first to run", || runs(&dir, name));
+        let second = sh(&dir, cgroup, name, "sleep 2; echo whole");
+        assert_eq!(said(first.wait_with_output().unwrap()).2, Some(124), "{name}");
+        assert_eq!(said(second.wait_with_output().unwrap()), ("whole\n".into(), String::new(), Some(0)), "{name}");
+        // And one that is over before its time does not end what goes on when that time comes.
+        let first = given(&dir, cgroup, &["in", name, "--seconds", "1", "--", "sleep", "0.3"]).spawn().unwrap();
+        until("the first to run", || runs(&dir, name));
+        let second = sh(&dir, cgroup, name, "sleep 1.5; echo whole");
+        assert_eq!(said(first.wait_with_output().unwrap()).2, Some(0), "{name}");
+        assert_eq!(said(second.wait_with_output().unwrap()), ("whole\n".into(), String::new(), Some(0)), "{name}");
+        until("the box to be idle", || !runs(&dir, name));
+    }
+}

@@ -4,6 +4,7 @@
 #![cfg(target_os = "linux")]
 
 mod asking;
+mod beside;
 mod caches;
 mod changes;
 mod gate;

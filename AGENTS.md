@@ -63,6 +63,7 @@ src/sandbox/direct.rs  the list of hosts, for programs that do not: names answer
 src/sandbox/secret.rs  values that stay outside and requests that are named: the box's TLS ended outside it
 src/sandbox/secret/hidden.rs  a test: requests made at random, which no careless server may read as other requests
 src/sandbox/join.rs    a second command in a running sandbox
+src/sandbox/parting.rs   the first command's end while others go on: who waits for whom, and who is let go
 src/sandbox/landlock.rs  a sandbox in no namespace, for where they are forbidden: Landlock's rules, its command
 src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a file's mode, owner, times, watches
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
@@ -70,7 +71,7 @@ build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there, and packs its source and
                    its licences; bwrap-inside.sh is the part that runs in a container
 packaging/notices.py  the licences of every Rust package in the program, for the release file
-tests/boxes/        real boxes, a file for each area (images, running, marks, caches, changes, gate, asking,
+tests/boxes/        real boxes, a file for each area (images, running, beside, marks, caches, changes, gate, asking,
                    record, tools, landlock) and main.rs for what they share: the built program, a folder for each
                    test, a registry of their own (registry.py), a small static program that is run inside
                    (probe.rs), a TLS host of their own, and what is tried from inside a box that Landlock

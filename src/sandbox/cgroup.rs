@@ -57,6 +57,9 @@ pub struct Cgroups {
 /// Where the kernel keeps its cgroups.
 const KERNELS: &str = "/sys/fs/cgroup";
 
+/// How a command ends that took longer than it may, whatever it ended with itself: as `timeout` has it.
+pub const OVER_TIME: i32 = 124;
+
 /// Whether a sandbox's group is a cgroup, and not a folder that stands in for one.
 pub fn real(group: &Path) -> bool {
     group.starts_with(KERNELS)

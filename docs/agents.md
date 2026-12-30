@@ -286,13 +286,17 @@ a protocol. In a box that is the same command line with a few words in front:
 - **A stop is passed on to the command first.** `kill`, a terminal that goes away, and Ctrl-C where the command
   has no terminal of its own reach cardboard as a signal, and the command is sent the same one. It then has ten seconds to
   write down what it has to and end by itself, which is what a container has under `docker stop`. After that, or
-  at a second stop, everything in the box is ended.
-- **A command that joined is passed the stop that its own `cardboard in` was sent,** and the box's first command
-  runs on. A second stop ends the one that joined.
+  at a second stop, it is ended.
+- **Such a stop is for one command,** the one whose `cardboard in` it was sent to. Whatever else runs in the box goes on.
+  `cardboard stop fix` ends all of it.
 - **A terminal of its own, when there is one.** If cardboard's input and output are both a terminal, the command
   gets a terminal of the box's own. If either is a pipe or a file, it gets them as they are.
 - **A second command joins.** While the agent runs, `cardboard in fix -- COMMAND` runs beside it: the same files,
   the same network, the same limits.
+- **Commands may be sent all at once,** as agents do with calls that don't depend on each other. Each runs to its own end and
+  comes back with its own exit code then, whichever was first and whichever ends first. The box is idle again when the last
+  has ended. Who the commands are, the limits and the network stay the first one's until then. With `--network`, whoever
+  waits for the first command waits for the last, and is told so.
 
 ## What an agent keeps
 
@@ -415,8 +419,8 @@ it ended with exit code 143
   whatever `cardboard in fix` runs. `cardboard said fix db` and `cardboard stop fix db` are about that one. To stop
   one ends what it had started too, all of it told and given ten seconds, but for what made itself a session of its own. In a
   box held by Landlock the command alone is told, and what it had started ends with it.
-  The box ends when the command that was started first ends, and the others end with it. So start the one that is to last
-  first, or `sleep infinity`. `cardboard stop fix` ends it and all the others, and `cardboard stop fix NAME` is refused
+  When the command that was started first has ended, and no `cardboard in` runs any more, the others end too. So start the
+  one that is to last first, or `sleep infinity`. `cardboard stop fix` ends it and all the others, and `cardboard stop fix NAME` is refused
   for it. Who the commands are, the limits and the network are the first one's. `cardboard list --json` has the names of
   those that run, as `called`.
 - **Commands join it** as they join any running box, and a box that runs something already is not started in without

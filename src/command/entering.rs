@@ -118,7 +118,7 @@ pub fn room(read: Entered) -> Result<boxes::Room, String> {
 
 /// `cardboard in NAME`: one command in a box, waited for.
 pub fn inside(words: &[String]) -> Result<i32, String> {
-    let ended = enter(words, false)?;
+    let ended = enter(words, false, true)?;
     let raced = std::env::var_os(boxes::RACED).is_some() && ended.code == 0;
     if raced && sandbox::stopped() {
         eprintln!("the command was stopped");
@@ -128,7 +128,7 @@ pub fn inside(words: &[String]) -> Result<i32, String> {
 }
 
 /// Runs what the words name in the box they name, which is taken apart after it where it is `passing`.
-pub fn enter(words: &[String], passing: bool) -> Result<boxes::Ended, String> {
+pub fn enter(words: &[String], passing: bool, lets_go: bool) -> Result<boxes::Ended, String> {
     let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
     let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
     if dashes < words.len() && command.is_empty() {
@@ -137,7 +137,7 @@ pub fn enter(words: &[String], passing: bool) -> Result<boxes::Ended, String> {
     let mut given = Entered::default();
     entered(&mut given, before, "in")?;
     let name = given.name.ok_or_else(|| format!("name the box: {}", how("in")))?;
-    let room = boxes::Room { fits: Some(fits), passing, ..with_its_own(&name, before)? };
+    let room = boxes::Room { fits: Some(fits), passing, lets_go, ..with_its_own(&name, before)? };
     boxes::run(&name, &room, command)
 }
 

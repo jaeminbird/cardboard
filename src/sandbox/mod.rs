@@ -8,6 +8,7 @@ mod filter;
 pub mod inside;
 mod join;
 pub mod landlock;
+pub mod parting;
 pub mod places;
 pub mod proxy;
 mod scope;
@@ -15,7 +16,7 @@ pub mod secret;
 pub mod tty;
 
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
-pub use cgroup::{Bound, CGROUP, Cgroups, NO_LIMIT, Stand, bound, free_mb, raise, sleep, uses, wake, words};
+pub use cgroup::{Bound, CGROUP, Cgroups, NO_LIMIT, OVER_TIME, Stand, bound, free_mb, raise, sleep, uses, wake, words};
 pub use join::{Joined, NotJoined, forward, join};
 pub use proxy::{Allow, Listed};
 
@@ -25,7 +26,7 @@ use inside::{Plan, Told, ms};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
@@ -332,8 +333,11 @@ static STOPPED: AtomicBool = AtomicBool::new(false);
 static TOLD: AtomicI32 = AtomicI32::new(-1);
 static STOPPED_BY: AtomicI32 = AtomicI32::new(0);
 
-/// How long a command has to end by itself once a stop was passed on to it, in thousandths of a second.
-pub const TO_END: libc::c_int = 10_000;
+/// How long a command has to end by itself once a stop was passed on to it.
+pub const TO_END: Duration = Duration::from_secs(10);
+
+/// How long it has once it was killed, before all that is in its sandbox is.
+const TO_KILL: Duration = Duration::from_secs(2);
 
 /// How many looks in a row may find a folder that can't be read, as one is that is being installed, before what a sandbox
 /// holds on disk is taken to be hidden.
@@ -397,6 +401,8 @@ pub struct Means<'a> {
     pub seconds: Option<u64>,
     /// Nobody uses what the sandbox wrote once its command is over, so that it is ended and not waited for.
     pub passing: bool,
+    /// Told what the command ended with, when others that joined it still run and the sandbox goes on for them.
+    pub parted: Option<&'a (dyn Fn(i32) + Sync + 'a)>,
     /// Who is told of each request to a host whose requests are read: a host a value is for, or one under rules.
     pub each: Option<&'a std::sync::Arc<secret::Each>>,
 }
@@ -457,6 +463,48 @@ fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signal: libc::c_
     command.is_ok_and(|pid| unsafe { libc::kill(pid as libc::pid_t, signal) } == 0)
 }
 
+/// Hears of each stop and of the end, and passes a stop on to the command, which has ten seconds then. A stop of whoever
+/// waits for the command is for the command alone, and any other for all that runs in the sandbox.
+fn passes_stops_on(
+    mut hears: &std::io::PipeReader,
+    group: &Cgroup,
+    started: &std::sync::atomic::AtomicU32,
+    parted: &AtomicBool,
+    ended: &AtomicBool,
+) {
+    let mut next = |most: libc::c_int| {
+        let mut wait = [libc::pollfd { fd: hears.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+        // SAFETY: one entry, as said.
+        let came = unsafe { libc::poll(wait.as_mut_ptr(), 1, most) } > 0;
+        let mut word = [0u8; 1];
+        came.then(|| hears.read(&mut word).map_or(b'e', |n| if n == 1 { word[0] } else { b'e' }))
+    };
+    let goes_on = || parted.load(Ordering::Relaxed);
+    while next(-1) == Some(b's') && !ended.load(Ordering::Relaxed) {
+        let was_over = goes_on();
+        for signal in [STOPPED_BY.load(Ordering::Relaxed), libc::SIGKILL] {
+            if was_over || signal == libc::SIGKILL && !parting::by_its_caller() {
+                break;
+            }
+            let has = if tell(group, started, signal) && signal != libc::SIGKILL { TO_END } else { TO_KILL };
+            let (told, mut waits) = (Instant::now(), true);
+            while waits && !goes_on() {
+                waits = match next(50) {
+                    Some(b's') => false,
+                    Some(_) => return,
+                    None => told.elapsed() < has,
+                };
+            }
+            if goes_on() {
+                break;
+            }
+        }
+        if was_over || !goes_on() {
+            let _ = group.put("cgroup.kill", "1");
+        }
+    }
+}
+
 /// Puts pasta in front of a sandbox, and between the two this program, which closes what no box is to reach. A shell
 /// starts it: Ubuntu's AppArmor profile lets pasta start the programs in /usr/bin and /bin and no other.
 fn pasta(inner: &Command, exe: &Path) -> Result<Command, String> {
@@ -485,7 +533,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             return Ok(Stayed { code: 137, over_disk: true, hides: !over, ..Stayed::default() });
         }
     }
-    let terminal = if means.log.is_none() { tty::Terminal::open() } else { None };
+    let mut terminal = if means.log.is_none() { tty::Terminal::open() } else { None };
     let exe = this_program()?;
     let ask = keep.join("ask");
     let _ = fs::remove_dir_all(&ask);
@@ -494,13 +542,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     if let Some(n) = cpus {
         group.put("cpu.max", &format!("{} 100000", (n * 100_000.0) as u64))?;
     }
-    let handler = end as extern "C" fn(libc::c_int) as libc::sighandler_t;
-    // SAFETY: the handler only writes one byte to each file.
-    unsafe {
-        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::signal(signal, handler);
-        }
-    }
+    parting::on_a_stop(end);
+    let outside = parting::Outside::ready(keep, &ask)?;
     struct Noted(PathBuf, PathBuf);
     impl Drop for Noted {
         fn drop(&mut self) {
@@ -576,10 +619,18 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let alone = place.alone;
     let answering = if alone { Some(UnixStream::pair().map_err(during("a socket for the command"))?) } else { None };
     let mut holds = landlock::held(place, &home, &tmp, &group.0);
+    let apart = !alone && !means.network && means.log.is_none();
+    let ends = match (apart, &terminal) {
+        (false, _) => None,
+        (true, Some(terminal)) => Some(terminal.ends().map_err(during("a terminal for the command"))?),
+        (true, None) => Some(own_ends().map_err(during("this program's input and output"))?),
+    };
+    let numbers: Vec<RawFd> = ends.iter().flatten().map(|end| end.as_raw_fd()).collect();
     let mut c = if let Some((_, theirs)) = &answering {
         landlock::command(&exe, place, &home, &tmp, theirs, command)
     } else {
         let mut c = bwrap(place, false);
+        c.arg("--as-pid-1");
         if as_root {
             c.arg("--ro-bind").arg(&apt).arg("/run/apt.conf");
         }
@@ -605,11 +656,16 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             c.arg("--ro-bind").arg(&hosts).arg("/etc/hosts").arg("--bind").arg(&resolver).arg("/etc/resolv.conf");
         }
         let closed: &[&str] = if place.system.is_some() && !as_root { &["--remount-ro", "/"] } else { &[] };
-        let who: &[&str] = match place.system {
-            Some(system) if system.as_root => &["--as", "root"],
-            Some(_) => &["--as", "system"],
-            None => &[],
+        let mut who: Vec<String> = match ends {
+            Some(_) => std::iter::once("--ends".to_string()).chain(numbers.iter().map(RawFd::to_string)).collect(),
+            None => vec![],
         };
+        who.extend(
+            place
+                .system
+                .iter()
+                .flat_map(|system| ["--as", if system.as_root { "root" } else { "system" }].map(String::from)),
+        );
         for layer in place.home {
             c.arg("--overlay-src").arg(layer);
         }
@@ -700,14 +756,14 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         keeper.args(["inside", "--keeps"]).arg(&group.0).arg("--").arg(c.get_program()).args(c.get_args());
         c = keeper;
     }
-    if let Some(theirs) = proxied.as_ref().map(|(_, theirs)| theirs.as_raw_fd()).filter(|_| !alone) {
-        // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find this socket open.
-        unsafe {
-            c.pre_exec(move || match libc::fcntl(theirs, libc::F_SETFD, 0) {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
-            });
-        }
+    let handed_in: Vec<RawFd> =
+        proxied.iter().map(|(_, theirs)| theirs.as_raw_fd()).filter(|_| !alone).chain(numbers).collect();
+    // SAFETY: fcntl is async-signal-safe. The sandbox's first program has to find these files open.
+    unsafe {
+        c.pre_exec(move || match handed_in.iter().all(|file| libc::fcntl(*file, libc::F_SETFD, 0) == 0) {
+            true => Ok(()),
+            false => Err(std::io::Error::last_os_error()),
+        });
     }
     within(&mut c, &group)?;
     if means.gently && !alone {
@@ -717,7 +773,11 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         let open = || fs::OpenOptions::new().create(true).append(true).open(log).map_err(during(log.display()));
         c.stdin(Stdio::null()).stdout(open()?).stderr(open()?);
     }
-    if let Some(terminal) = &terminal {
+    if ends.is_some() {
+        let names_it = terminal.as_ref().map(tty::Terminal::stdio).transpose().map_err(during("a terminal"))?;
+        let names_it = names_it.map_or(Stdio::null(), |[one, ..]| one);
+        c.stdin(Stdio::null()).stdout(names_it).stderr(Stdio::piped());
+    } else if let Some(terminal) = &terminal {
         let [keys, out, err] = terminal.stdio().map_err(during("a terminal for the command"))?;
         c.stdin(keys).stdout(out).stderr(err);
     }
@@ -734,7 +794,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     };
     let (proxy, theirs) = proxied.unzip();
     let [over_disk, over_time, hides] = [const { AtomicBool::new(false) }; 3];
-    let ended = AtomicBool::new(false);
+    let (ended, parted) = (AtomicBool::new(false), AtomicBool::new(false));
     let (woken, mut wake) = match (alone || means.asked.is_some()).then(std::io::pipe).and_then(Result::ok) {
         Some((woken, wake)) => (Some(woken), Some(wake)),
         None => (None, None),
@@ -779,28 +839,16 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             });
         }
         if let Some((hears, _)) = &told {
-            let (group, mut hears, ended, started) = (&group, hears, &ended, &started);
-            scope.spawn(move || {
-                let mut word = [0u8; 1];
-                if hears.read(&mut word).unwrap_or(0) != 1 || word[0] != b's' || ended.load(Ordering::Relaxed) {
-                    return;
-                }
-                let passed = tell(group, started, STOPPED_BY.load(Ordering::Relaxed));
-                let mut wait = [libc::pollfd { fd: hears.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
-                // SAFETY: one entry, as said.
-                let came = passed && unsafe { libc::poll(wait.as_mut_ptr(), 1, TO_END) } > 0;
-                if !(came && hears.read(&mut word).unwrap_or(0) == 1 && word[0] == b'e') {
-                    let _ = group.put("cgroup.kill", "1");
-                }
-            });
+            let (group, ended, started, parted) = (&group, &ended, &started, &parted);
+            scope.spawn(move || passes_stops_on(hears, group, started, parted, ended));
         }
         if let Some(seconds) = means.seconds {
-            let (group, started, over_time) = (&group, &started, &over_time);
+            let (group, started, over_time, parted) = (&group, &started, &over_time, &parted);
             scope.spawn(move || {
                 let runs_on = |most: Duration| late.recv_timeout(most) == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
-                if runs_on(Duration::from_secs(seconds)) {
+                if runs_on(Duration::from_secs(seconds)) && !parted.load(Ordering::Relaxed) {
                     over_time.store(true, Ordering::Relaxed);
-                    if !tell(group, started, libc::SIGTERM) || runs_on(Duration::from_millis(TO_END as u64)) {
+                    if !tell(group, started, libc::SIGTERM) || runs_on(TO_END) {
                         let _ = group.put("cgroup.kill", "1");
                     }
                 }
@@ -892,10 +940,34 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             if stopped() {
                 let _ = group.put("cgroup.kill", "1");
             }
-            if let Some(terminal) = &terminal {
-                terminal.pass(child.id());
+            drop(ends);
+            let goes_on = |code: i32, terminal: Option<tty::Terminal>| {
+                parted.store(true, Ordering::Relaxed);
+                drop(terminal);
+                if stopped() && !parting::by_its_caller() {
+                    let _ = group.put("cgroup.kill", "1");
+                }
+                if let Some(told) = means.parted {
+                    told(if over_time.load(Ordering::Relaxed) { cgroup::OVER_TIME } else { code });
+                }
+            };
+            let first = match &terminal {
+                Some(terminal) => terminal.pass(child.id(), Some(&outside)),
+                None => outside.first_end(child.id()),
+            };
+            if let Some(code) = first {
+                goes_on(code, terminal.take());
             }
             let ended = child.wait();
+            if let (true, Ok(status)) = (alone && outside.others(), &ended) {
+                goes_on(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), terminal.take());
+                outside.wait();
+            }
+            if let Some(mut said) = child.stderr.take() {
+                let mut text = vec![];
+                let _ = said.read_to_end(&mut text);
+                let _ = std::io::Write::write_all(&mut std::io::stderr(), &text);
+            }
             if warded && ended.as_ref().is_ok_and(|ended| ended.code().is_none()) {
                 Stand::unwarded(&group.0);
             }
@@ -948,6 +1020,17 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
         group.let_go();
     }
     Ok(stayed)
+}
+
+/// This program's own input and outputs, as files beside the three places, where no program that is started has them.
+fn own_ends() -> std::io::Result<[OwnedFd; 3]> {
+    let beside = |end: RawFd| {
+        // SAFETY: a call on a number. What it hands back is a file the kernel has just opened, or -1.
+        let file = unsafe { libc::fcntl(end, libc::F_DUPFD_CLOEXEC, 3) };
+        // SAFETY: that file, which is owned by nobody yet.
+        (file >= 0).then(|| unsafe { OwnedFd::from_raw_fd(file) }).ok_or_else(std::io::Error::last_os_error)
+    };
+    Ok([beside(0)?, beside(1)?, beside(2)?])
 }
 
 /// What these files and folders take on disk, in bytes: none where a folder can't be read.

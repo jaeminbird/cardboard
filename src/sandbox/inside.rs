@@ -158,6 +158,13 @@ pub fn dispatch(words: &[String]) -> i32 {
         }
         _ => words,
     };
+    let words = match words {
+        [flag, ends @ ..] if flag == "--ends" && ends.len() >= 3 => {
+            takes_its_ends(&ends[..3]);
+            &ends[3..]
+        }
+        _ => words,
+    };
     let (who, words) = match words {
         [flag, who, rest @ ..] if flag == "--as" => (if who == "root" { Who::Root } else { Who::InSystem }, rest),
         _ => (Who::User, words),
@@ -180,6 +187,20 @@ pub fn dispatch(words: &[String]) -> i32 {
             Err(_) => 4,
         },
         _ => 4,
+    }
+}
+
+/// Puts the command's input and its two outputs in their places: they were handed in beside them, so that what makes the
+/// sandbox holds none of the three.
+fn takes_its_ends(ends: &[String]) {
+    for (place, end) in ends.iter().enumerate() {
+        if let Ok(end) = end.parse::<RawFd>() {
+            // SAFETY: the numbers came from the command line for this one use, and are above the three places.
+            unsafe {
+                libc::dup2(end, place as RawFd);
+                libc::close(end);
+            }
+        }
     }
 }
 
@@ -286,7 +307,7 @@ pub fn asks(words: &[String]) -> i32 {
     code
 }
 
-/// For a sandbox that stays: the same small /etc, then the command in this process's place.
+/// For a sandbox that stays: the same small /etc, then the command, and this process for as long as anybody runs in it.
 pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
     use std::os::unix::process::CommandExt;
     let Some((program, args)) = command.split_first() else { return 127 };
@@ -300,10 +321,12 @@ pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
         eprintln!("getting the sandbox ready: {e}");
         return 125;
     }
-    // SAFETY: this process is about to become the command, and has no thread but this one.
-    unsafe { super::tty::take() };
-    eprintln!("{program}: {}", Command::new(program).args(args).exec());
-    127
+    super::parting::stays(|| {
+        // SAFETY: this process is about to become the command, and has no thread but this one.
+        unsafe { super::tty::take() };
+        eprintln!("{program}: {}", Command::new(program).args(args).exec());
+        127
+    })
 }
 
 pub fn main(plan: &str) -> i32 {
