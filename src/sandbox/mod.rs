@@ -457,7 +457,8 @@ fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signal: libc::c_
     command.is_ok_and(|pid| unsafe { libc::kill(pid as libc::pid_t, signal) } == 0)
 }
 
-/// Puts pasta in front of a sandbox, and between the two this program, which closes what no box is to reach.
+/// Puts pasta in front of a sandbox, and between the two this program, which closes what no box is to reach. A shell
+/// starts it: Ubuntu's AppArmor profile lets pasta start the programs in /usr/bin and /bin and no other.
 fn pasta(inner: &Command, exe: &Path) -> Result<Command, String> {
     let found = Command::new("pasta").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status();
     if !found.is_ok_and(|s| s.success()) {
@@ -467,6 +468,7 @@ fn pasta(inner: &Command, exe: &Path) -> Result<Command, String> {
     c.env_clear().envs(inner.get_envs().filter_map(|(k, v)| Some((k, v?))));
     c.args(["--quiet", "--config-net", "--no-map-gw", "--dns-forward", RESOLVER]);
     c.args(["-t", "none", "-u", "none", "-T", "none", "-U", "none", "--"]);
+    c.args(["/bin/sh", "-c", "exec \"$@\"", "sh"]);
     c.arg(exe).args(["inside", "--closes", "--"]).arg(inner.get_program()).args(inner.get_args());
     Ok(c)
 }

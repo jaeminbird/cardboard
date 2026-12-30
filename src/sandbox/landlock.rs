@@ -462,6 +462,7 @@ pub(super) fn command(
     }
     path.push("/usr/local/bin:/usr/bin:/bin".into());
     c.env("PATH", path.join(":")).env("HOME", home).env("LANG", "C.UTF-8").env("TMPDIR", tmp);
+    c.env("GIT_CONFIG_NOSYSTEM", "1");
     c.envs(place.env.iter().map(|(name, value)| (name, value)));
     c.current_dir(place.start.unwrap_or(place.work));
     c
