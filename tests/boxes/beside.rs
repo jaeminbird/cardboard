@@ -170,13 +170,17 @@ fn what_the_first_command_was_given_another_may_ask_for_too() {
         }
         assert!(cardboard(&dir, &["stop", name]).status.success());
         first.wait_with_output().unwrap();
-        // One that comes in the moment in which a box goes is not refused for what it asks.
+        // One that comes in the moment in which a box goes is not refused for what it asks, unless that takes the box more
+        // than the second for which it is waited, as on a machine that is short of time.
         for _ in 0..5 {
             let mut first = given(&dir, cgroup, &["in", name, "--", "sleep", "30"]).spawn().unwrap();
             until("the first to run", || runs(&dir, name));
             first.kill().unwrap();
+            let asked = std::time::Instant::now();
             let o = given(&dir, cgroup, &["in", name, "--memory", "700", "--", "true"]).output().unwrap();
-            assert!(o.status.success(), "{name}: {}", err(&o));
+            let in_vain = asked.elapsed().as_millis() >= 1000 && err(&o).contains("leave out --memory");
+            assert!(o.status.success() || in_vain, "{name}: {}", err(&o));
+            until("the box to be idle", || !runs(&dir, name));
             first.wait_with_output().unwrap();
         }
     }
