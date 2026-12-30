@@ -49,6 +49,13 @@ fn lies(whole: &Stack, folder: &Path) -> Lies {
 
 /// Whether a path leads to a folder of the system, through whatever links are on the way.
 fn leads_to_a_folder(whole: &Stack, path: &Path) -> bool {
+    let own = |at: &PathBuf| ["tmp", "proc", "dev", "sys"].iter().any(|own| at.starts_with(own));
+    leads_to(whole, path).is_some_and(|(at, is)| is.is_none() && !own(&at))
+}
+
+/// Where a path of the system leads through whatever links are on the way: the place in the system, and the file out here
+/// where it is one and no folder.
+pub fn leads_to(whole: &Stack, path: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
     const MOST_LINKS: usize = 40;
     let parts = |path: &Path| path.iter().rev().map(PathBuf::from).collect::<Vec<_>>();
     let (mut at, mut left, mut links) = (PathBuf::new(), parts(path), 0);
@@ -63,11 +70,12 @@ fn leads_to_a_folder(whole: &Stack, path: &Path) -> bool {
                     links += 1;
                     left.extend(fs::read_link(link).map(|to| parts(&to)).unwrap_or_default());
                 }
-                _ => return false,
+                Some((file, is)) if is.is_file() && left.is_empty() => return Some((at.join(&part), Some(file))),
+                _ => return None,
             },
         }
     }
-    !["tmp", "proc", "dev", "sys"].iter().any(|own| at.starts_with(own))
+    Some((at, None))
 }
 
 /// Whether a command can start in a folder of a system as it is now.

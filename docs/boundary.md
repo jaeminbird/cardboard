@@ -58,8 +58,9 @@ for the next command.
 - **Every port of the box is root's,** those below 1024 too, and also a command's that is not root where the image names such a
   port (`EXPOSE`), as nginx's names 80, or where the box has a way out. The network is the box's own, so no port of this machine is taken: `cardboard port`
   leads from one of this machine's to one of the box's.
-- **An image's `USER` is not followed.** A command is you, or root when you say so, and an image that is meant to be started by
-  root, as most that serve something, wants `--as-root`: nginx, Apache, MariaDB. `cardboard` says so when
+- **An image's `USER` is not followed.** A command is you, or root when you say so. An image that keeps root for itself wants
+  `--as-root`: nginx, Apache. One whose entry point only begins as root and then becomes a user of its own is started as you,
+  and is refused as root, since it would become nobody else in a box and begin again for ever: Postgres, MariaDB, Redis, Mongo. `cardboard` says so when
   such a command ends badly. Some others refuse root and are started as you: Elasticsearch, Kibana, Solr.
 
 ## What a box is told of the machine

@@ -808,7 +808,14 @@ impl Ready {
         let its_own = command.is_empty() && serves_something(&settings.command);
         let by_root =
             settings.user.as_deref().is_none_or(|user| ["root", "0"].contains(&user.split(':').next().unwrap_or(user)));
-        let by_root = by_root && !settings.ports.is_empty();
+        let becomes_somebody = its_own && made.image.as_deref().is_some_and(image::becomes_somebody);
+        if becomes_somebody && room.as_root {
+            return Err(format!(
+                "{name}: the image's own command, begun by root, becomes a user of its own and begins again, which goes round for \
+                 ever in a box, where there is no other user: leave out --as-root"
+            ));
+        }
+        let by_root = by_root && !settings.ports.is_empty() && !becomes_somebody;
         let command = what_runs(&settings, command);
         let of_no_folder = its_own && made.of.is_none();
         let start = made.start().or_else(|| of_no_folder.then(|| PathBuf::from("/")));

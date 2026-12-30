@@ -112,6 +112,26 @@ pub fn opened(name: &str) -> Result<Vec<PathBuf>, String> {
     Ok(open)
 }
 
+/// Whether an image's own command begins as a script which, run by root, becomes another user and begins again. A box has no
+/// other user, so there it would begin again for ever.
+pub fn becomes_somebody(name: &str) -> bool {
+    const LONGEST: u64 = 1 << 20;
+    let settings = settings(name);
+    let (Some(first), Ok(mut layers)) = (settings.command.first(), layers(name)) else { return false };
+    layers.reverse();
+    let whole = crate::changed::Stack::of(&layers);
+    let path = settings.env.iter().find_map(|pair| pair.strip_prefix("PATH=")).unwrap_or("/usr/local/bin:/usr/bin:/bin");
+    let places: Vec<PathBuf> = match first.contains('/') {
+        true => vec![PathBuf::from(first)],
+        false => path.split(':').map(|folder| Path::new(folder).join(first)).collect(),
+    };
+    let file = places.iter().find_map(|place| crate::sandbox::opened::leads_to(&whole, place)?.1);
+    let Some(file) = file.filter(|file| file.metadata().is_ok_and(|is| is.len() <= LONGEST)) else { return false };
+    let text = fs::read(file).unwrap_or_default();
+    let has = |word: &str| text.windows(word.len()).any(|some| some == word.as_bytes());
+    text.starts_with(b"#!") && has("id -u") && ["gosu ", "su-exec ", "setpriv "].iter().any(|by| has(by))
+}
+
 /// The folders of an image that are open in a box to a command which is not root, each without those within another: what
 /// the image opens to everybody, where it says that its data goes, and where it means its commands to start.
 pub fn open_in_a_box(name: &str) -> Result<Vec<crate::sandbox::opened::Open>, String> {
