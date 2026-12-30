@@ -209,6 +209,23 @@ fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
 }
 
 #[test]
+fn root_in_a_box_may_replace_the_file_that_says_the_time_zone() {
+    let dir = base("zone");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    // It is this machine's for a command that is not root, where this machine has one.
+    let zone = |options: &[&str]| inside(&dir, "a", options, &["/bin/probe", "there", "/etc/localtime"]).0;
+    assert_eq!(zone(&[]), Path::new("/etc/localtime").exists().to_string());
+    // Packages that bring the time zones put a file in its place, as Python's do on Ubuntu, and no mount is in the way.
+    assert_eq!(zone(&["--as-root"]), "false");
+    let written = inside(&dir, "a", &["--as-root"], &["/bin/probe", "write", "/etc/localtime", "the package's"]);
+    assert_eq!(written, ("written".to_string(), Some(0)));
+    assert_eq!(inside(&dir, "a", &["--as-root"], &["/bin/probe", "read", "/etc/localtime"]).0, "the package's");
+    assert_eq!(zone(&[]), "true");
+}
+
+#[test]
 fn a_shell_finishes_what_is_typed() {
     let dir = base("completions");
     let linux = dir.join("linux");
@@ -221,11 +238,11 @@ fn a_shell_finishes_what_is_typed() {
     assert!(cardboard(&dir, &["mark", "fix"]).status.success());
     let bin = built().0.parent().unwrap();
     // What bash hands to such a function: the line, and its words, which end at a colon and at an equals sign too.
-    let finished = |line: &str| {
-        let words = line.replace(':', " : ").replace('=', " = ");
+    let finished = |line: &str, breaks: &str| {
+        let words = breaks.chars().fold(line.to_string(), |line, end| line.replace(end, &format!(" {end} ")));
         let last = if line.ends_with(' ') { " ''" } else { "" };
         let script = format!(
-            "eval \"$(cardboard completions bash)\"; COMP_LINE='{line}'; COMP_POINT=${{#COMP_LINE}}; COMP_WORDS=({words}{last}); \
+            "eval \"$(cardboard completions bash)\"; COMP_WORDBREAKS=' {breaks}'; COMP_LINE='{line}'; COMP_POINT=${{#COMP_LINE}}; COMP_WORDS=({words}{last}); \
              COMP_CWORD=$((${{#COMP_WORDS[@]}} - 1)); _cardboard; echo \"${{COMPREPLY[*]}}\""
         );
         let mut c = Command::new("bash");
@@ -253,8 +270,10 @@ fn a_shell_finishes_what_is_typed() {
         ("cardboard help im", "image"),
         ("cardboard nothing ", ""),
     ] {
-        assert_eq!(finished(line), may_be, "{line}");
+        assert_eq!(finished(line, ":="), may_be, "{line}");
     }
+    // Somebody who has taken the colon out of what ends a word gets the whole name.
+    assert_eq!(finished("cardboard image drop small:", "="), "small:1 small:2");
     for shell in ["zsh", "fish"] {
         assert!(out(&cardboard(&dir, &["completions", shell])).contains("cardboard completions words --"));
     }

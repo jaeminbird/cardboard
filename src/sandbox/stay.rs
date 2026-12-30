@@ -389,6 +389,13 @@ fn variables(
     Ok(env)
 }
 
+/// Takes away the empty file that an earlier command left where something was laid over it, so that the image's shows.
+fn is_shown_again(file: &Path) {
+    if file.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
+        let _ = fs::remove_file(file);
+    }
+}
+
 /// What a sandbox in namespaces is made with.
 struct Shown<'a> {
     place: &'a Place<'a>,
@@ -499,15 +506,16 @@ impl Shown<'_> {
     /// Makes real what is mounted in a system of the sandbox's own, and shows the files of it that are not the image's.
     fn own_system(&self, c: &mut Command, system: &System) -> Result<(), String> {
         for list in secret::LISTS {
-            let left = system.top.join(list.trim_start_matches('/'));
-            if left.symlink_metadata().is_ok_and(|is| is.is_file() && is.len() == 0) {
-                let _ = fs::remove_file(&left);
-            }
+            is_shown_again(&system.top.join(list.trim_start_matches('/')));
         }
         for folder in places::FOLDERS {
             places::real(&system.top, folder, true)?;
         }
         for file in places::FILES {
+            if system.as_root && Path::new("/").join(file) == Path::new(places::ZONE) {
+                is_shown_again(&system.top.join(file));
+                continue;
+            }
             places::real(&system.top, file, false)?;
         }
         for tool in self.place.tools {
