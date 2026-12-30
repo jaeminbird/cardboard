@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" alt="The logo: an open cardboard box with a terminal prompt on it" width="112">
+
 # cardboard
 
 A container system for coding agents: one static program for Linux, with no daemon and no root.

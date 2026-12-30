@@ -36,6 +36,12 @@ fn sources() -> Vec<String> {
     sources
 }
 
+/// The text of the README and of every document in `docs/`, whose pictures are passed over.
+fn documents() -> String {
+    let in_docs = files("docs").into_iter().filter(|file| file.ends_with(".md"));
+    in_docs.chain(["README.md".to_string()]).map(|file| read(&file)).collect()
+}
+
 /// The line comments of a Rust source, each with its line, whether code stands before it on that line, and its text.
 fn comments(source: &str) -> Vec<(usize, bool, String)> {
     let text: Vec<char> = source.chars().collect();
@@ -242,7 +248,7 @@ fn options(text: &str) -> Vec<String> {
 fn an_option_is_in_the_usage_text_in_a_document_and_in_the_changelog() {
     let program: String = files("src/command").iter().map(|file| read(file)).collect();
     let usage = between(&read(USAGE), "const USAGE: &str = \"", "\";");
-    let documents: String = files("docs").iter().chain([&"README.md".to_string()]).map(|file| read(file)).collect();
+    let documents = documents();
     let changelog = read("CHANGELOG.md");
     let mut wrong = vec![];
     for (at, _) in program.match_indices("\"--") {
@@ -267,7 +273,7 @@ fn an_option_is_in_the_usage_text_in_a_document_and_in_the_changelog() {
 #[test]
 fn a_command_is_in_a_document_and_in_the_changelog() {
     let usage = between(&read(USAGE), "const USAGE: &str = \"", "\";");
-    let documents: String = files("docs").iter().chain([&"README.md".to_string()]).map(|file| read(file)).collect();
+    let documents = documents();
     let changelog = read("CHANGELOG.md");
     let mut commands: Vec<&str> =
         usage.lines().filter_map(|line| line.strip_prefix("  cardboard ")?.split_whitespace().next()).collect();
