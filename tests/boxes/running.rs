@@ -209,6 +209,41 @@ fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
 }
 
 #[test]
+fn a_command_has_a_name_on_an_image_and_dnf_is_told_what_a_box_can_not_give() {
+    let dir = base("names");
+    let linux = dir.join("linux");
+    let users = "root:x:0:0:root:/root:/bin/sh\nuser:x:77:77::/srv:/bin/sh\n";
+    fs::write(linux.join("etc/passwd"), users).unwrap();
+    fs::write(linux.join("etc/group"), "root:x:0:\n").unwrap();
+    fs::create_dir_all(linux.join("etc/dnf/libdnf5.conf.d")).unwrap();
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    let probe = |options: &[&str], words: &[&str]| inside(&dir, "a", options, &[&["/bin/probe"], words].concat()).0;
+    let (user, group) = (probe(&[], &["id"]), out(&Command::new("id").arg("-g").output().unwrap()));
+    let group = group.trim();
+    let listed = format!("user-{user}:x:{user}:{group}::/home/user:/bin/sh\n{users}");
+    assert_eq!(probe(&[], &["read", "/etc/passwd"]), listed.trim());
+    assert_eq!(probe(&["--allow", "example.com"], &["read", "/etc/passwd"]), listed.trim());
+    assert_eq!(probe(&[], &["read", "/etc/group"]), format!("user:x:{group}:\nroot:x:0:"));
+    // Root has the image's own, may write it, as a package does that brings a user, and the next command sees it.
+    assert_eq!(probe(&["--as-root"], &["read", "/etc/passwd"]), users.trim());
+    let more = "root:x:0:0:root:/root:/bin/sh\npostgres:x:26:26::/srv:/bin/sh";
+    assert_eq!(probe(&["--as-root"], &["write", "/etc/passwd", more]), "written");
+    assert_eq!(probe(&[], &["read", "/etc/passwd"]), format!("user:x:{user}:{group}::/home/user:/bin/sh\n{more}"));
+    // dnf is told where the system has a folder that it reads, and root installs, and nowhere else.
+    let (told, aliases) = ("/etc/dnf/libdnf5.conf.d/cardboard.conf", "/etc/dnf/aliases.d");
+    assert_eq!(probe(&["--as-root"], &["read", told]), "[main]\ntsflags=nocaps");
+    assert_eq!((probe(&[], &["there", told]), probe(&["--as-root"], &["there", aliases])), ("false".into(), "false".into()));
+    // None of it is the box's work.
+    assert_eq!(probe(&["--as-root"], &["there", told]), "true");
+    assert!(cardboard(&dir, &["mark", "a"]).status.success());
+    let changed = out(&cardboard(&dir, &["changed", "a"]));
+    assert!(changed.contains("etc/passwd") && !changed.contains("dnf") && !changed.contains("etc/group"), "{changed}");
+    let layers = Command::new("find").arg(dir.join("data/cardboard/layers")).args(["-name", "*dnf*"]).output().unwrap();
+    assert_eq!(out(&layers), "");
+}
+
+#[test]
 fn root_in_a_box_may_replace_the_file_that_says_the_time_zone() {
     let dir = base("zone");
     let linux = dir.join("linux");

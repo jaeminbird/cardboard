@@ -41,8 +41,31 @@ pub const FOLDERS: [&str; 8] = ["proc", "dev", "tmp", "work", "home/user", "run/
 /// the time zones puts its own file in that place, which can't be done where one is mounted.
 pub const ZONE: &str = "/etc/localtime";
 
+/// Where dnf reads settings, by a folder in which each file is one more: dnf 5's, and the aliases of the dnf before it.
+pub const DNF: [(&str, &str); 2] = [
+    ("etc/dnf/libdnf5.conf.d/cardboard.conf", "[main]\ntsflags=nocaps\n"),
+    (
+        "etc/dnf/aliases.d/cardboard.conf",
+        "[aliases]\n\
+         install = \\install --setopt=tsflags=nocaps\n\
+         reinstall = \\reinstall --setopt=tsflags=nocaps\n\
+         upgrade = \\upgrade --setopt=tsflags=nocaps\n\
+         update = \\upgrade --setopt=tsflags=nocaps\n\
+         group = \\group --setopt=tsflags=nocaps\n\
+         groupinstall = \\groupinstall --setopt=tsflags=nocaps\n",
+    ),
+];
+
+/// A list of users or of groups with a line for the one who runs a command, before all others: `user`, or a name with the
+/// number in it where the list has a `user` already.
+pub fn with_the_user(list: &str, id: u32, rest: &str) -> String {
+    let taken = list.lines().any(|line| line.starts_with("user:") && line.split(':').nth(2) != Some(&id.to_string()));
+    let name = if taken { format!("user-{id}") } else { "user".to_string() };
+    format!("{name}:x:{id}:{rest}\n{list}")
+}
+
 /// The files a box lays its own over.
-pub const FILES: [&str; 8] = [
+pub const FILES: [&str; 10] = [
     "run/inside",
     "run/bin/verdict",
     "run/bin/cardboard",
@@ -51,6 +74,8 @@ pub const FILES: [&str; 8] = [
     "etc/hosts",
     "etc/resolv.conf",
     "etc/localtime",
+    DNF[0].0,
+    DNF[1].0,
 ];
 
 /// Gives the folder that a place lies in its owner's bits again, where a box took them off.
@@ -132,6 +157,16 @@ pub fn plain_file(under: &Path, place: &str) -> bool {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn whoever_runs_a_command_is_in_the_list_of_users_once_under_a_name_of_their_own() {
+        let list = "root:x:0:0:root:/root:/bin/bash\n";
+        let rest = "1001::/home/user:/bin/sh";
+        assert_eq!(with_the_user(list, 1001, rest), format!("user:x:1001:1001::/home/user:/bin/sh\n{list}"));
+        let has = format!("{list}user:x:1000:1000::/home/user:/bin/bash\n");
+        assert_eq!(with_the_user(&has, 1001, rest), format!("user-1001:x:1001:1001::/home/user:/bin/sh\n{has}"));
+        assert_eq!(with_the_user(&has, 1000, rest), format!("user:x:1000:1001::/home/user:/bin/sh\n{has}"));
+    }
 
     #[test]
     fn a_place_is_made_real_whatever_was_in_the_way() {

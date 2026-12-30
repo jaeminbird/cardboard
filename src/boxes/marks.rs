@@ -17,7 +17,8 @@ pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) {
     let (work, start) = (made.work(), made.start());
     let own = [Some(work), start.as_deref()].into_iter().flatten().map(|folder| folder.strip_prefix("/").unwrap_or(folder));
     let of_lists = sandbox::secret::LISTS.iter().filter_map(|list| Path::new(list.trim_start_matches('/')).parent());
-    let mounted = places::FOLDERS.iter().map(Path::new).chain(own).chain(of_lists);
+    let of_files = places::FILES.iter().filter_map(|file| Path::new(file).parent());
+    let mounted = places::FOLDERS.iter().map(Path::new).chain(own).chain(of_lists).chain(of_files);
     let mut folders: Vec<PathBuf> = mounted.flat_map(|f| f.ancestors().map(PathBuf::from)).collect();
     folders.retain(|f| !f.as_os_str().is_empty());
     folders.sort_by_key(|f| std::cmp::Reverse(f.components().count()));
