@@ -75,6 +75,9 @@ fn a_request_to_a_host_that_is_read_is_held_against_its_rules_and_written_down()
 /// lies elsewhere. A pasta that holds to that by itself stands in for the profile, which not every machine has.
 #[test]
 fn pasta_is_given_no_program_that_its_profile_keeps_it_from() {
+    if in_a_vm() {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt;
     let dir = base("profile");
     let Ok(found) = Command::new("sh").args(["-c", "command -v pasta"]).output() else { return };
@@ -103,6 +106,9 @@ fn pasta_is_given_no_program_that_its_profile_keeps_it_from() {
 /// Nothing is sent: what is tried has no way in the box's network, which is what this is about.
 #[test]
 fn a_box_with_the_whole_network_does_not_reach_where_a_cloud_tells_a_machine_its_secrets() {
+    if in_a_vm() {
+        return;
+    }
     let dir = base("metadata");
     if Command::new("pasta").arg("--version").output().is_err() {
         eprintln!("this machine has no pasta, so no box with the whole network was created");

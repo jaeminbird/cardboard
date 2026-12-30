@@ -210,6 +210,52 @@ pub struct Listed {
     tried: Arc<Tried>,
     /// The hosts on it that nobody named: they were given by an answer beforehand that is for every name.
     unnamed: Arc<RwLock<BTreeSet<String>>>,
+    /// Whether what was added is listened for by now.
+    opens: Arc<Opens>,
+}
+
+/// How often something was added to a list, up to where the gate has listened for it since, and what wakes the gate, where
+/// there is one.
+#[derive(Debug, Default)]
+struct Opens {
+    counts: Mutex<(u64, u64)>,
+    done: Condvar,
+    gate: Mutex<Option<UnixStream>>,
+}
+
+impl Opens {
+    /// How long whoever adds something waits for the gate, which has nothing else to do.
+    const MOST: Duration = Duration::from_secs(1);
+
+    /// Has the gate listen for what was added, and waits until it does.
+    fn now(&self) {
+        let gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut gate) = gate.as_ref() else { return };
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        counts.0 += 1;
+        let added = counts.0;
+        if gate.write_all(&[1]).is_ok() {
+            drop(self.done.wait_timeout_while(counts, Opens::MOST, |counts| counts.1 < added));
+        }
+    }
+
+    /// The gate's end of what wakes it.
+    fn wakes(&self) -> io::Result<UnixStream> {
+        let (ours, theirs) = UnixStream::pair()?;
+        ours.set_nonblocking(true)?;
+        theirs.set_nonblocking(true)?;
+        *self.gate.lock().unwrap_or_else(|e| e.into_inner()) = Some(theirs);
+        Ok(ours)
+    }
+
+    fn added(&self) -> u64 {
+        self.counts.lock().unwrap_or_else(|e| e.into_inner()).0
+    }
+
+    fn listens_for(&self, added: u64) {
+        self.counts.lock().unwrap_or_else(|e| e.into_inner()).1 = added;
+        self.done.notify_all();
+    }
 }
 
 /// The places that were refused and that nobody has taken up yet, whether the sandbox is over, and what wakes
@@ -266,8 +312,11 @@ impl Listed {
     /// Adds hosts to it that somebody named.
     pub fn add(&self, more: &Allow) {
         self.unnamed.write().unwrap_or_else(|e| e.into_inner()).retain(|host| !more.names(host));
-        let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
-        *list = list.and(more);
+        {
+            let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
+            *list = list.and(more);
+        }
+        self.opens.now();
     }
 
     /// Adds hosts that nobody named, and that lead to no private network for that reason.
@@ -275,8 +324,11 @@ impl Listed {
         let named = self.now();
         let hosts = more.0.iter().map(|(host, _)| host.clone()).filter(|host| !named.has_by_name(host));
         self.unnamed.write().unwrap_or_else(|e| e.into_inner()).extend(hosts);
-        let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
-        *list = list.and(more);
+        {
+            let mut list = self.list.write().unwrap_or_else(|e| e.into_inner());
+            *list = list.and(more);
+        }
+        self.opens.now();
     }
 
     /// Connects to a host on the list by its name or address.
@@ -416,6 +468,7 @@ pub fn serve(
                 None
             }
         });
+        let woken = if allow.asking { allow.opens.wakes().ok() } else { None };
         let _ = (&ours).write_all(&[1]);
         drop(ours);
         let _ = listener.set_nonblocking(true);
@@ -441,8 +494,10 @@ pub fn serve(
             }
         };
         loop {
-            if let (true, Some(direct)) = (allow.asking, &mut direct) {
-                direct.written_out(&allow.now());
+            if allow.asking {
+                let added = allow.opens.added();
+                _ = direct.as_mut().map(|direct| direct.written_out(&allow.now()));
+                allow.opens.listens_for(added);
             }
             let full = busy.load(Ordering::Relaxed) >= AT_ONCE;
             let connections = if full { 0 } else { libc::POLLIN };
@@ -452,6 +507,7 @@ pub fn serve(
                 wait.push(asks(direct.names.as_raw_fd(), libc::POLLIN));
                 wait.extend(direct.open.iter().map(|(socket, _, _)| asks(socket.as_raw_fd(), connections)));
             }
+            wait.extend(woken.iter().map(|woken| asks(woken.as_raw_fd(), libc::POLLIN)));
             let patience = match (full, allow.asking) {
                 (true, _) => 20,
                 (false, true) => 250,
@@ -464,6 +520,9 @@ pub fn serve(
             }
             if ready <= 0 {
                 continue;
+            }
+            if let Some(mut woken) = woken.as_ref() {
+                let _ = woken.read(&mut [0u8; 64]);
             }
             if wait[1].revents != 0
                 && let Some(client) = taken(&listener)

@@ -34,7 +34,8 @@ pub fn list(words: &[String]) -> Result<i32, String> {
         };
         let work = b.made.of.as_ref().map_or("an empty folder".to_string(), |of| format!("{copied}{}", of.display()));
         let at = if b.made.shown.is_some() { "its own path".to_string() } else { b.made.work().display().to_string() };
-        say(&cardboard::record::safe(&format!("{begins}  on {system}, with {work} at {at}{with}")));
+        let kernel = if b.made.vm() { ", with a kernel of its own" } else { "" };
+        say(&cardboard::record::safe(&format!("{begins}  on {system}, with {work} at {at}{kernel}{with}")));
     }
     Ok(0)
 }

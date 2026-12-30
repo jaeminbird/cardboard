@@ -115,15 +115,16 @@ pub fn doctor(words: &[String]) -> Result<i32, String> {
         }
         Err(why) => line("note", &format!("no box can be held by Landlock: {why}"), ""),
     }
-    let kvm = std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm");
-    match (kvm, std::path::Path::new("/dev/kvm").exists()) {
-        (Ok(_), _) => line("note", "/dev/kvm can be opened: a box in a machine of its own could be held", ""),
-        (Err(_), true) => line("note", "/dev/kvm is here and not for this user: the group `kvm` may open it", ""),
-        (Err(_), false) => line("note", "/dev/kvm is not here", ""),
+    let vm = sandbox::vm::there();
+    match &vm {
+        Ok(_) => line("ok", "a box with a kernel of its own, in a virtual machine: create it with --boundary vm", ""),
+        Err(why) => line("note", &format!("no box with a kernel of its own, by --boundary vm: {why}"), ""),
     }
     let alone = sandbox::landlock::there().is_ok();
     match (json, missing, alone) {
-        (true, ..) => say(&told(serde_json::json!({"boxes": missing == 0, "by_landlock": alone}))),
+        (true, ..) => {
+            say(&told(serde_json::json!({"boxes": missing == 0, "by_landlock": alone, "by_vm": missing == 0 && vm.is_ok()})))
+        }
         (false, 0, _) => say("this machine can hold boxes"),
         (false, _, true) => say("this machine can hold boxes created with --boundary landlock, and no other kind yet"),
         (false, _, false) => say("this machine can't hold boxes yet"),

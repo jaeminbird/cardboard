@@ -476,6 +476,9 @@ fn a_command_is_raced_and_the_first_that_passes_is_kept() {
         assert_eq!(there(), [name.to_string(), way(1), way(2)]);
         assert!(all(&["audit", name]).0.contains("raced 2 ways: none passed"));
         assert_eq!(all(&["rm", &way(1), &way(2)]).2, Some(0));
+        if in_a_vm() {
+            continue;
+        }
         // A way that somebody stops did not pass, though its command ends with 0 then, and one that is dropped meanwhile
         // or that somebody has open does not keep the others there.
         let line = "trap 'exit 0' TERM; case $CARDBOARD_WAY in 1) while :; do sleep 0.02; done;; 2) exit 3;; 3) exit 4;; esac; until test -e go; do sleep 0.02; done";

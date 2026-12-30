@@ -194,9 +194,9 @@ pub fn askable(
         return Err(format!("there is a box called {name} already; `cardboard rm {name}` removes it"));
     }
     let alone = match boundary {
-        None | Some("namespaces") => false,
+        None | Some("namespaces" | VM) => false,
         Some(LANDLOCK) => true,
-        Some(other) => return Err(format!("--boundary {other}: a box is held by `namespaces` or by `landlock`")),
+        Some(other) => return Err(format!("--boundary {other}: a box is held by `namespaces`, by `landlock` or by a `vm`")),
     };
     if alone {
         let cant = match (image.is_some(), same_path, frozen) {
@@ -214,6 +214,11 @@ pub fn askable(
     } else {
         sandbox::check().map_err(by_landlock)?;
         starts_here(image.is_some() || of.is_some() || !caches.is_empty())?;
+        if boundary == Some(VM) {
+            not_for_a_vm(name, enters.iter().map(String::as_str))?;
+            sandbox::starts_anywhere()?;
+            sandbox::vm::there().map_err(|why| lacking(format!("--boundary vm: {why}")))?;
+        }
     }
     let of = match of {
         Some(folder) => {
@@ -359,7 +364,7 @@ pub fn create(
             Some(work)
         }
     };
-    let boundary = alone.then(|| LANDLOCK.to_string());
+    let boundary = boundary.filter(|kind| [LANDLOCK, VM].contains(kind)).map(String::from);
     let (enters, caches, now) = (enters.to_vec(), caches.to_vec(), store::now());
     let made = Made { image, of, shown, frozen, boundary, enters, caches, made: now, marks: vec![], at: None, given_up: 0 };
     if let Err(why) = not_over_the_start(&made.caches, made.start().as_deref()) {

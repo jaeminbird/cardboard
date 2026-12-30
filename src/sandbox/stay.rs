@@ -676,6 +676,8 @@ struct Time<'a> {
     ended: &'a AtomicBool,
     /// Hears when the sandbox is over.
     late: std::sync::mpsc::Receiver<()>,
+    /// What is there once the command could begin, where that takes a machine of its own.
+    from: Option<PathBuf>,
 }
 
 impl Time<'_> {
@@ -691,6 +693,11 @@ impl Time<'_> {
             }
             !self.parted.load(Ordering::Relaxed)
         };
+        while self.from.as_ref().is_some_and(|from| !from.exists()) {
+            if self.late.recv_timeout(Duration::from_millis(10)) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                return;
+            }
+        }
         let whole = self.late.recv_timeout(most);
         if whole != Err(std::sync::mpsc::RecvTimeoutError::Timeout) || self.parted.load(Ordering::Relaxed) {
             return;
@@ -776,7 +783,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let ask = keep.join("ask");
     let _ = fs::remove_dir_all(&ask);
     fs::create_dir_all(&ask).map_err(during(ask.display()))?;
-    let group = cg.child(means.limits)?;
+    let group = cg.child(&place.vm.map_or_else(|| means.limits.clone(), |_| vm::around(means.limits)))?;
     if let Some(n) = means.cpus {
         group.put("cpu.max", &format!("{} 100000", (n * 100_000.0) as u64))?;
     }
@@ -794,7 +801,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let place = &Place { env: &env, ..*place };
     let open = place.system.iter().flat_map(|system| &system.open).map(|opened| opened.beside.join("work"));
     let besides: Vec<PathBuf> = place.caches.iter().map(|cached| cached.beside.join("work")).chain(open).collect();
-    let alone = place.alone;
+    let (alone, in_vm) = (place.alone, place.vm.is_some());
     let answering = if alone { Some(UnixStream::pair().map_err(during("a socket for the command"))?) } else { None };
     let mut holds = landlock::held(place, &home, &tmp, &group.0);
     let apart = !alone && means.log.is_none();
@@ -808,6 +815,18 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     } else {
         let mut c = Shown { place, means, keep, home: &home, tmp: &tmp, ask: &ask, exe: &exe, gate: &gate, group: &group.0 }
             .command(&ends)?;
+        if let Some(parts) = place.vm {
+            c = vm::sandbox(
+                &c,
+                parts,
+                &vm::Shape::of(
+                    means.limits,
+                    means.cpus,
+                    means.asked.is_some(),
+                    place.system.is_some_and(|system| system.low_ports),
+                ),
+            )?;
+        }
         c.arg("--").args(command);
         if means.network { pasta(&c, &exe)? } else { c }
     };
@@ -898,8 +917,15 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             scope.spawn(move || stops.pass_on());
         }
         if let Some(seconds) = means.seconds {
-            let time =
-                Time { group: &group, started: &started, over_time: &over_time, parted: &parted, ended: &ended, late };
+            let time = Time {
+                group: &group,
+                started: &started,
+                over_time: &over_time,
+                parted: &parted,
+                ended: &ended,
+                late,
+                from: in_vm.then(|| vm::says_that_it_is_up(&ask)),
+            };
             scope.spawn(move || time.holds(Duration::from_secs(seconds)));
         }
         if let Some(mb) = means.disk_mb {
@@ -1043,8 +1069,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let (allowed, refused) = proxy.map(proxy::Proxy::end).unwrap_or_default();
     let stayed = Stayed {
         code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
-        over_memory: group.count("memory.events", "oom_kill ") > 0,
-        over_processes: group.count("pids.events", "max ") > 0,
+        over_memory: group.count("memory.events", "oom_kill ") > 0 || in_vm && vm::said_over(&ask, "memory"),
+        over_processes: if in_vm { vm::said_over(&ask, "processes") } else { group.count("pids.events", "max ") > 0 },
         over_disk: over_disk.load(Ordering::Relaxed),
         hides: hides.load(Ordering::Relaxed),
         over_time: over_time.load(Ordering::Relaxed),

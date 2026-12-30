@@ -32,8 +32,10 @@ jobs:
           sudo loginctl enable-linger "$(id -un)"
           rustup target add "$TARGET"
       # The program carries this bubblewrap, for the systems whose own is too old for it or is not there.
-      - name: A bubblewrap for the program to carry
+      - name: What the program carries, a bubblewrap and the server of files of a box with a kernel of its own
         run: |
+          sh packaging/virtiofsd.sh "$RUNNER_TEMP/server"
+          echo "CARDBOARD_VIRTIOFSD=$RUNNER_TEMP/server/virtiofsd" >> "$GITHUB_ENV"
           sh packaging/bwrap.sh "$RUNNER_TEMP/carried"
           file "$RUNNER_TEMP/carried/bwrap"
           echo "CARDBOARD_BWRAP=$RUNNER_TEMP/carried/bwrap" >> "$GITHUB_ENV"
@@ -56,8 +58,9 @@ jobs:
           mkdir -p dist "$name"
           cp "target/$TARGET/release/cardboard" README.md LICENSE CHANGELOG.md "$name/"
           cp -r "$RUNNER_TEMP/carried/licenses" "$name/"
+          cp "$RUNNER_TEMP/server/licenses/"*.txt "$name/licenses/"
           python3 packaging/notices.py "$TARGET" "$name/licenses"
-          for part in bubblewrap.txt libcap.txt musl.txt crates.txt rust-library.html; do
+          for part in bubblewrap.txt libcap.txt musl.txt crates.txt rust-library.html virtiofsd.txt virtiofsd-crates.txt libseccomp.txt libcap-ng.txt; do
             test -s "$name/licenses/$part" || { echo "the release lacks licenses/$part"; exit 1; }
           done
           tar -czf "dist/$name.tar.gz" "$name"
@@ -66,6 +69,11 @@ jobs:
           tar -tzf "dist/$name-bubblewrap-source.tar.gz" > "$RUNNER_TEMP/source.txt"
           for part in bubblewrap/bubblewrap.c libcap/APKBUILD musl/APKBUILD bwrap-inside.sh; do
             grep -qx "bubblewrap-source/$part" "$RUNNER_TEMP/source.txt" || { echo "the source lacks $part"; exit 1; }
+          done
+          cp "$RUNNER_TEMP/server/virtiofsd-source.tar.gz" "dist/$name-virtiofsd-source.tar.gz"
+          tar -tzf "dist/$name-virtiofsd-source.tar.gz" > "$RUNNER_TEMP/source.txt"
+          for part in virtiofsd/src/main.rs libseccomp/APKBUILD libcap-ng/APKBUILD musl/APKBUILD virtiofsd-inside.sh; do
+            grep -qx "virtiofsd-source/$part" "$RUNNER_TEMP/source.txt" || { echo "the source lacks $part"; exit 1; }
           done
           cd dist && for file in *.tar.gz; do sha256sum "$file" > "$file.sha256"; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

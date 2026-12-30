@@ -193,10 +193,24 @@ pub fn dispatch(words: &[String]) -> i32 {
     };
     match words {
         [flag] if flag == "--listens" => super::landlock::listens(),
+        [flag] if flag == "--guest" => super::vm::guest::main(),
         [plan] => main(plan),
         [dashes, command @ ..] if dashes == "--" => enter(command, &Way::None, who),
         [flag, resolver, dashes, command @ ..] if flag == "--resolver" && dashes == "--" => {
             enter(command, &Way::Resolver(resolver), who)
+        }
+        [flag, shape, from, rest @ ..] if flag == "--vm" => {
+            let (gate, command) = match rest {
+                [flag, file, dashes, command @ ..] if flag == "--proxy" && dashes == "--" => (file.parse().ok(), command),
+                [_, command @ ..] => (None, command),
+                [] => return 4,
+            };
+            let way = gate.map_or(Way::None, Way::Proxy);
+            let shape = super::vm::Shape::read(shape, who == Who::Root, gate.is_some());
+            shape.map_or(4, |shape| enter_a_machine(command, &way, who, shape, from))
+        }
+        [flag, whole, note, from, dashes, command @ ..] if flag == "--in-vm" && dashes == "--" => {
+            super::vm::runs(command, from, None, Some((whole == "whole", note)))
         }
         [flag, held @ ..] if flag == "--held" => super::landlock::enter(held),
         [flag, dashes, command @ ..] if flag == "--closes" && dashes == "--" => super::direct::closes(command),
@@ -228,15 +242,15 @@ fn takes_its_ends(ends: &[String]) {
 }
 
 /// Programs look up `localhost` and the name of their user here.
-fn etc(who: Who) -> std::io::Result<()> {
+fn etc(who: Who, root: &str) -> std::io::Result<()> {
     // SAFETY: these only read numbers and can't fail.
     let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
     if who != Who::User {
         return Ok(());
     }
-    fs::write("/etc/hosts", super::places::hosts(&super::own_name()))?;
-    fs::write("/etc/passwd", format!("user:x:{user}:{group}::/home/user:/bin/sh\n"))?;
-    fs::write("/etc/group", format!("user:x:{group}:\nnogroup:x:65534:\n"))
+    fs::write(format!("{root}/etc/hosts"), super::places::hosts(&super::own_name()))?;
+    fs::write(format!("{root}/etc/passwd"), format!("user:x:{user}:{group}::/home/user:/bin/sh\n"))?;
+    fs::write(format!("{root}/etc/group"), format!("user:x:{group}:\nnogroup:x:65534:\n"))
 }
 
 /// How a sandbox that stays gets out, when it does.
@@ -250,8 +264,8 @@ pub enum Way<'a> {
 }
 
 /// Opens the proxy's port in the sandbox and hands the socket out.
-fn listen(out: RawFd) -> std::io::Result<()> {
-    fs::write("/etc/resolv.conf", "nameserver 127.0.0.1\n")?;
+fn listen(out: RawFd, root: &str) -> std::io::Result<()> {
+    fs::write(format!("{root}/etc/resolv.conf"), "nameserver 127.0.0.1\n")?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, proxy::PORT))?;
     proxy::hand(out, listener.as_raw_fd())?;
     let mut word = 0u8;
@@ -331,27 +345,51 @@ pub fn asks(words: &[String]) -> i32 {
 pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
     use std::os::unix::process::CommandExt;
     let Some((program, args)) = command.split_first() else { return 127 };
-    let ready = etc(who).and_then(|()| match way {
+    let ready = etc(who, "").and_then(|()| match way {
         Way::None => Ok(()),
         Way::Resolver(r) => fs::write("/etc/resolv.conf", format!("nameserver {r}\n")),
-        Way::Proxy(out) => listen(*out),
+        Way::Proxy(out) => listen(*out, ""),
     });
     let ready = ready.and_then(|()| super::filter::put_on(&super::filter::here(who == Who::Root)));
     if let Err(e) = ready {
         eprintln!("getting the sandbox ready: {e}");
         return 125;
     }
-    super::parting::stays(|| {
-        // SAFETY: this process is about to become the command, and has no thread but this one.
-        unsafe { super::tty::take() };
-        let why = Command::new(program).args(args).exec();
-        super::not_started(program, &std::env::var_os("PATH").unwrap_or_default(), std::path::Path::new("."), &why)
-    })
+    super::parting::stays(
+        || {
+            // SAFETY: this process is about to become the command, and has no thread but this one.
+            unsafe { super::tty::take() };
+            let why = Command::new(program).args(args).exec();
+            super::not_started(program, &std::env::var_os("PATH").unwrap_or_default(), std::path::Path::new("."), &why)
+        },
+        || (),
+    )
+}
+
+/// The same for a box with a kernel of its own: this process starts its machine, and the command is run in there.
+fn enter_a_machine(command: &[String], way: &Way, who: Who, shape: super::vm::Shape, from: &str) -> i32 {
+    let ready = etc(who, super::vm::BOX)
+        .and_then(|()| if let Way::Proxy(out) = way { listen(*out, super::vm::BOX) } else { Ok(()) })
+        .and_then(|()| super::filter::put_on(&super::filter::here(false)))
+        .map_err(during("the sandbox"))
+        .and_then(|()| super::vm::Machine::ready(shape, from));
+    match ready {
+        Ok(machine) => {
+            let machine = std::cell::RefCell::new(machine);
+            let code = super::parting::stays(|| machine.borrow().begins(command), || machine.borrow_mut().starts());
+            machine.borrow().is_over();
+            code
+        }
+        Err(why) => {
+            eprintln!("getting the box's virtual machine ready: {why}");
+            125
+        }
+    }
 }
 
 pub fn main(plan: &str) -> i32 {
     let mut told = Told::default();
-    let result = etc(Who::User)
+    let result = etc(Who::User, "")
         .and_then(|()| fs::read_to_string(plan))
         .map_err(during(plan))
         .and_then(|t| serde_json::from_str(&t).map_err(during(plan)));

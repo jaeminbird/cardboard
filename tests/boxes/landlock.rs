@@ -41,7 +41,7 @@ fn a_box_is_held_by_landlock_where_no_namespace_is_to_be_had() {
     let (text, code) = said(&["create", "a", "--image", "small", "--boundary", "landlock"]);
     assert!(code == Some(4) && text.contains("does not go with --image"), "{text}");
     let (text, code) = said(&["create", "a", "--boundary", "walls"]);
-    assert!(code == Some(4) && text.contains("a box is held by `namespaces` or by `landlock`"), "{text}");
+    assert!(code == Some(4) && text.contains("a box is held by `namespaces`, by `landlock` or by a `vm`"), "{text}");
     assert_eq!(said(&["create", "a", "--dir", folder, "--boundary", "landlock"]).1, Some(0));
     let work = fs::canonicalize(dir.join("data/cardboard/boxes/a/files")).unwrap();
     let (listed, _) = said(&["list"]);

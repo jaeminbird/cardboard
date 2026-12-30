@@ -32,6 +32,35 @@ jobs:
           target/release/cardboard create first --dir "$RUNNER_TEMP/boxed"
           test "$(target/release/cardboard exec first -- cat /work/said)" = here
           target/release/cardboard rm first
+  # Every test of boxes once more, on boxes with a kernel of their own. The runner's processor runs virtual machines.
+  vm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap musl-tools passt
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo loginctl enable-linger "$(id -un)"
+          sudo chmod 666 /dev/kvm
+          rustup target add x86_64-unknown-linux-musl
+      - run: sh packaging/virtiofsd.sh "$RUNNER_TEMP/server" && ls -l "$RUNNER_TEMP/server"
+      - name: The parts are fetched, and a box is held with them as somebody would do it
+        run: |
+          export CARDBOARD_VIRTIOFSD="$RUNNER_TEMP/server/virtiofsd"
+          cargo build --locked --release --target x86_64-unknown-linux-musl
+          cardboard=target/x86_64-unknown-linux-musl/release/cardboard
+          $cardboard vm pull
+          $cardboard doctor
+          $cardboard create first --boundary vm
+          test "$($cardboard exec first -- uname -r)" != "$(uname -r)"
+          for n in 1 2 3 4 5; do /usr/bin/time -f "a command in %e s" $cardboard exec first -- true; done
+          $cardboard rm first
+          mkdir "$RUNNER_TEMP/parts" && cp ~/.local/share/cardboard/vm/*/* "$RUNNER_TEMP/server/virtiofsd" "$RUNNER_TEMP/parts/"
+      - run: cargo test --locked --test boxes -- --test-threads 3
+        env: { CARDBOARD_BOUNDARY: vm, CARDBOARD_VM: "${{ runner.temp }}/parts" }
   # What cardboard is for, on real images from real registries: a package manager as root in a box an ordinary user
   # created, and from a name to a command beside Docker. No test does this: the tests reach no network.
   box:

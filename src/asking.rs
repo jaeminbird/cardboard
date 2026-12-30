@@ -475,6 +475,8 @@ pub struct Held<'a> {
     /// What the box has of a limit now, where that can be said, and how the limit is raised.
     pub has: &'a (dyn Fn(Bound) -> Option<u64> + Sync),
     pub raise: &'a (dyn Fn(Bound, u64) -> Result<(), String> + Sync),
+    /// The memory, the processes and the processors are what they were when the box began, as in a virtual machine.
+    pub as_it_began: bool,
     /// A value that was offered to the box, by its name: the hosts it is for, and whether it is put in already.
     pub offer: &'a Offer<'a>,
     pub give: &'a (dyn Fn(&str) -> Option<Allow> + Sync),
@@ -612,6 +614,16 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         }
         Wanted::More(of, amount) => match (held.has)(*of) {
             Some(has) if has >= *amount => return (0, format!("this box has {} already", so_much(*of, has))),
+            _ if held.as_it_began && *of != Bound::Disk => {
+                return (
+                    1,
+                    format!(
+                        "a box with a kernel of its own keeps the {} it began with: whoever started this command can give the \
+                         next one more",
+                        if *of == Bound::Cpus { "processors" } else { word(*of) }
+                    ),
+                );
+            }
             has => has,
         },
         Wanted::Value(_) => None,
@@ -903,6 +915,7 @@ mod tests {
             reads: true,
             has: &|_: Bound| None,
             raise: &|_: Bound, _: u64| Ok(()),
+            as_it_began: false,
             offer: &|_: &str| None,
             give: &|_: &str| None,
             notice: &notice,
@@ -1117,6 +1130,7 @@ mod tests {
             reads: true,
             has: &|_: Bound| Some(*memory.lock().unwrap()),
             raise: &raise,
+            as_it_began: false,
             offer: &|_: &str| None,
             give: &|_: &str| None,
             notice: &notice,
@@ -1225,6 +1239,7 @@ mod tests {
             reads: true,
             has: &has,
             raise: &raise,
+            as_it_began: false,
             offer: &offer,
             give: &give,
             notice: &notice,

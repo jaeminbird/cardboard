@@ -20,6 +20,7 @@ src/command/requests.rs  `requests`, `approve` and `deny`
 src/command/audit.rs     `audit`
 src/command/lists.rs     `list`, `usage`, `disk` and `rm`
 src/command/doctor.rs    `doctor`
+src/command/vm.rs        `vm pull`
 src/command/completions.rs  `completions`: what a shell offers at the Tab key
 src/lib.rs         what a program built on cardboard uses: `cardboard::sandbox`, `cardboard::count`
 src/boxes/mod.rs       a box as it is written down and found: what it stands on, its marks, its lock, list, drop
@@ -55,6 +56,11 @@ src/sandbox/mod.rs     one sandbox: what it is given (`Place`, `System`, `Means`
                        says when it is over (`Stayed`)
 src/sandbox/stay.rs    a box's sandbox from its start to its end: what is mounted, who watches its limits, who is told
 src/sandbox/bwrap.rs   the bubblewrap command line, the bubblewrap that is used (the system's or the carried one)
+src/sandbox/vm.rs      a box with a kernel of its own, out here: the sandbox around its machine, and a command that runs in there
+src/sandbox/vm/guest.rs  the first program in the machine, which is this one: its system, its limits, its commands
+src/sandbox/vm/lines.rs  its network: what listens around the machine is listened for in it, and passed on
+src/sandbox/vm/parts.rs  what the machine is made of: fetched once, held against a checksum, and unpacked
+src/sandbox/vm/talk.rs  what the two sides say to each other
 src/sandbox/inside.rs  the first program in a sandbox, which is this program: who the command is, the filter, exec
 src/sandbox/filter.rs  the filter on calls, written out as BPF for x86-64, ARM64 and 32-bit x86
 src/sandbox/places.rs  every place a box mounts something, made real in the box's top before a command
@@ -71,7 +77,7 @@ src/sandbox/parting.rs   the first command's end while others go on: who waits f
 src/sandbox/landlock.rs  a sandbox in no namespace, for where they are forbidden: Landlock's rules, its command
 src/sandbox/calls.rs   the calls of such a sandbox that are answered out here: a file's mode, owner, times, watches
 src/sandbox/tty.rs     the terminal a command gets when this program is on one
-build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP
+build.rs           lets a build carry a bubblewrap, named by CARDBOARD_BWRAP, and a virtiofsd, by CARDBOARD_VIRTIOFSD
 action.yml         the GitHub Action: installs a release on a runner and makes the runner ready
 packaging/bwrap.sh builds that bubblewrap, statically, at a commit that is written there, and packs its source and
                    its licences; bwrap-inside.sh is the part that runs in a container

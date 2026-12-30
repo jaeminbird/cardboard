@@ -132,7 +132,7 @@ static TOOLS: [Tool; 25] = [
             Takes(
                 "boundary",
                 "string",
-                "`landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image and no network. A mark of it is a whole copy.",
+                "`vm` for code that may be hostile: a kernel of its own, in a virtual machine. `landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image and no network. A mark of it is a whole copy.",
             ),
         ],
         needs: &["name"],

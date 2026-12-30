@@ -142,7 +142,8 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
     if git_author {
         with.extend(author(folder)?);
     }
-    let (flags, boundary) = ((same_path, frozen), boundary.map(String::as_str));
+    let by_itself = std::env::var(boxes::BOUNDARY).ok().filter(|kind| !kind.is_empty());
+    let (flags, boundary) = ((same_path, frozen), boundary.or(by_itself.as_ref()).map(String::as_str));
     let Some(agent) = agent else {
         if fresh {
             return Err("--fresh installs an agent anew: name it with --agent".into());
@@ -177,7 +178,7 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
         let how = serde_json::json!({"image": on, "steps": lot.steps}).to_string();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let agent = image::Installed { called: lot.called.clone(), how, when: now.as_millis() as u64 };
-        let (image, held) = with_agent(name, &on, &agent, steps, fresh)?;
+        let (image, held) = with_agent(name, &on, &agent, steps, fresh, boundary.filter(|kind| *kind == boxes::VM))?;
         on = image;
         standing.push(held);
         installed.push(agent);
@@ -198,6 +199,7 @@ fn with_agent(
     agent: &image::Installed,
     steps: &[(&agents::Step, boxes::Room)],
     fresh: bool,
+    boundary: Option<&str>,
 ) -> Result<(String, std::fs::File), String> {
     let standing = image::standing()?;
     if let Some(here) = image::installed(&agent.how)?.filter(|_| !fresh) {
@@ -209,7 +211,7 @@ fn with_agent(
     _ = sandbox::Cgroups::for_a_box(Path::new(""))?;
     boxes::clear_passing();
     let installing = &format!("installing-{}-{}", agent.when, std::process::id());
-    boxes::create(installing, Some(boxes::On { image: base, signed_by: None }), None, (false, false), None, (&[], &[]))?;
+    boxes::create(installing, Some(boxes::On { image: base, signed_by: None }), None, (false, false), boundary, (&[], &[]))?;
     let install = || -> Result<(String, std::fs::File), String> {
         for (step, room) in steps {
             eprintln!("{name}: {}", step.what);

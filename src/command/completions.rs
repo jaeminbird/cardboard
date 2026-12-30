@@ -96,7 +96,7 @@ fn next(typed: &[String]) -> Vec<String> {
             "--image" => of_images(),
             "--from-box" => of_boxes(),
             "--cache" => boxes::KNOWN_CACHES.iter().map(|(name, _)| name.to_string()).collect(),
-            "--boundary" => these(&[boxes::LANDLOCK]),
+            "--boundary" => these(&[boxes::LANDLOCK, boxes::VM]),
             "--agent" if !now.contains(['/', '.']) => these(&agents::KNOWN.map(|(name, _)| name)),
             "--agent" | "--dir" | "--to" | "--tool" | "--from" | "--file" | "--records" | "--signed-by" => these(&[FILES]),
             _ => vec![],
@@ -142,7 +142,8 @@ fn next(typed: &[String]) -> Vec<String> {
             let asked = boxes::requests(name).unwrap_or_default();
             asked.iter().filter_map(|asking| asking["n"].as_u64()).map(|n| n.to_string()).collect()
         }
-        ("create" | "run" | "list" | "disk" | "doctor" | "mcp", _) => vec![],
+        ("vm", []) => these(&["pull"]),
+        ("create" | "run" | "list" | "disk" | "doctor" | "mcp" | "vm", _) => vec![],
         (_, []) if how(verb).contains(" BOX") => of_boxes(),
         _ => vec![],
     }

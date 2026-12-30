@@ -186,7 +186,7 @@ pub fn port(name: &str, inside: u16, outside: u16, ready: impl FnOnce(u16)) -> R
              {name}` first"
         ));
     };
-    sandbox::forward(&cgroup, inside, outside, |port| {
+    sandbox::forward(&cgroup, inside, outside, found.made.vm(), |port| {
         keep(&found.dir, name, "port", json!({"inside": inside, "outside": port}));
         ready(port);
     })
@@ -532,6 +532,9 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
              system is this machine's: leave out {option}"
         ));
     }
+    if made.vm() {
+        not_for_a_vm(name, room.asks.iter().map(|asks| option(asks)))?;
+    }
     let work = made.work();
     if let Some(tool) = room.tools.iter().find(|tool| tool.starts_with(work) || work.starts_with(tool)) {
         return Err(format!(
@@ -696,7 +699,21 @@ fn joins(
                 stood_on(made).is_ok_and(|on| sandbox::opened::can_start_in(&on.system, &dir.join("system/top"), start))
             };
             let start = made.start().filter(can);
-            sandbox::join(cgroup, start.as_deref().unwrap_or(made.work()), &room.env, command, room.seconds, up)
+            let start = start.as_deref().unwrap_or(made.work());
+            match made.vm() {
+                true => {
+                    let note = format!("over-{}", crate::kept::hash((store::now(), std::process::id())));
+                    let has = sandbox::bound(&dir.join("cgroup"), sandbox::Bound::Memory).unwrap_or_default();
+                    let command = sandbox::vm::joining(start, command, up.is_some(), &note);
+                    sandbox::join(cgroup, Path::new("/"), &room.env, &command, room.seconds, up).map(|mut joined| {
+                        if sandbox::vm::joined_over(&note) {
+                            joined.over_memory = Some(sandbox::vm::less_the_machine(sandbox::Bound::Memory, has));
+                        }
+                        joined
+                    })
+                }
+                false => sandbox::join(cgroup, start, &room.env, command, room.seconds, up),
+            }
         }
         true => joins_alone(dir, made, cgroup, room, command, up).map_err(sandbox::NotJoined::Failed),
     };
@@ -747,6 +764,7 @@ fn joins_alone(
         home: &[],
         caches: &[],
         alone: true,
+        vm: None,
     };
     sandbox::landlock::join(cgroup, &place, &dir.join("home"), &dir.join("tmp"), command, room.seconds, up)
 }
@@ -887,6 +905,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let (allow, ready) = (way_out(room)?, Ready::of(name, dir, room, command)?);
     let (system, layers, command) =
         (ready.system(dir, room)?, ready.stands.work.iter().collect::<Vec<_>>(), &ready.command[..]);
+    let vm = ready.made.vm().then(sandbox::vm::there).transpose().map_err(|why| lacking(format!("{name}: {why}")))?;
     let place = Place {
         layers: &layers,
         tools: &room.tools,
@@ -898,6 +917,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         home: &ready.stands.home,
         caches: &ready.caches,
         alone: ready.made.alone(),
+        vm: vm.as_ref(),
     };
     let mut secrets = room.secrets.clone();
     secrets.stand(|variable| sandbox::secret::stand_in_kept(dir, variable))?;
@@ -921,12 +941,13 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let note = dir.join("cgroup");
     let raised = std::sync::Mutex::new((room.limits.memory_mb, room.limits.processes));
     let said = std::env::var_os(STARTED).map(|_| dir.join("said"));
+    let in_vm = ready.made.vm();
     let more_disk = std::sync::atomic::AtomicU64::new(0);
     let disk_now = || room.disk_mb.map(|mb| mb.max(more_disk.load(std::sync::atomic::Ordering::Relaxed)));
     let has = |of: sandbox::Bound| match of {
         sandbox::Bound::Disk => Some(disk_now().unwrap_or(sandbox::NO_LIMIT)),
         sandbox::Bound::Cpus if room.cpus.is_none() => Some(sandbox::NO_LIMIT),
-        _ => sandbox::bound(&note, of),
+        _ => sandbox::bound(&note, of).map(|has| if in_vm { sandbox::vm::less_the_machine(of, has) } else { has }),
     };
     let raise = |of: sandbox::Bound, to: u64| {
         if of == sandbox::Bound::Disk {
@@ -969,6 +990,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         notice: &notice,
         keep: &keep_more,
         answers: &room.answers,
+        as_it_began: in_vm,
     });
     let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
         Some(held) => asking::serve(held, words, waits),
