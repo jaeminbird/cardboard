@@ -173,7 +173,7 @@ pub fn askable(
         sandbox::landlock::there().map_err(lacking)?;
     } else {
         sandbox::check().map_err(by_landlock)?;
-        starts_here(image.is_some() || of.is_some())?;
+        starts_here(image.is_some() || of.is_some() || !caches.is_empty())?;
     }
     let of = match of {
         Some(folder) => {
@@ -304,6 +304,10 @@ pub fn make(
     let boundary = alone.then(|| LANDLOCK.to_string());
     let (enters, caches, now) = (enters.to_vec(), caches.to_vec(), store::now());
     let made = Made { image, of, shown, frozen, boundary, enters, caches, made: now, marks: vec![], at: None, given_up: 0 };
+    if let Err(why) = beside_each_other(&made.caches, made.start().as_deref()) {
+        store::remove(&dir);
+        return Err(why);
+    }
     changes::Agreed { first: begun, since: begun, gave }.keep(&dir)?;
     save(&dir, &made)?;
     keep(&dir, name, "made", put_up(&made));

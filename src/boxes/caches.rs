@@ -52,7 +52,7 @@ impl Shows {
     }
 }
 
-/// Holds the caches a box is to show against each other and against where its work is shown.
+/// Holds the caches a box is to show against each other, and against a folder it shows its work at or starts commands in.
 pub(super) fn beside_each_other(caches: &[Shows], work: Option<&Path>) -> Result<(), String> {
     let over = |one: &Path, other: &Path| one.starts_with(other) || other.starts_with(one);
     for (n, shows) in caches.iter().enumerate() {
@@ -63,7 +63,7 @@ pub(super) fn beside_each_other(caches: &[Shows], work: Option<&Path>) -> Result
             ));
         }
         if let Some(work) = work.filter(|work| over(work, &shows.place())) {
-            return Err(format!("--cache {}: it would lie over the work, at {}", shows.cache, work.display()));
+            return Err(format!("--cache {}: it would lie over {}, where the box works", shows.cache, work.display()));
         }
     }
     Ok(())
@@ -91,9 +91,9 @@ fn kept_of(cache: &str) -> Result<Option<Cache>, String> {
     }
 }
 
-/// Writes a file whole or not at all.
+/// Writes a file whole or not at all, by way of one whose name no cache can have.
 fn write_down(file: &Path, is: &impl Serialize) -> Result<(), String> {
-    let new = file.with_extension("new");
+    let new = file.with_file_name(format!(".{}.new", file.file_name().unwrap_or_default().to_string_lossy()));
     let text = serde_json::to_vec(is).map_err(|e| e.to_string())?;
     fs::write(&new, text).and_then(|()| fs::rename(&new, file)).map_err(|e| format!("{}: {e}", file.display()))
 }
@@ -117,11 +117,47 @@ fn of_a_box(dir: &Path, cache: &str) -> [PathBuf; 3] {
     [all.join(cache), dir.join("caches-work").join(cache), dir.join("caches-on").join(cache)]
 }
 
-/// The layers of caches that a box's own additions lie over.
+/// The file in a box's folder that names a cache and the layer that what the box added to it is being moved into, from
+/// before it is moved until the cache has it.
+const ADDING: &str = "caches-adding";
+
+fn being_added(dir: &Path) -> Result<Option<(String, String)>, String> {
+    let noted = dir.join(ADDING);
+    match fs::read(&noted) {
+        Ok(text) => serde_json::from_slice(&text).map(Some).map_err(|e| format!("{}: {e}", noted.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", noted.display())),
+    }
+}
+
+/// Puts back what an adding to a cache moved out of a box that is held, where the cache did not get it.
+fn put_back_added(dir: &Path) -> Result<(), String> {
+    let Some((cache, id)) = being_added(dir)? else { return Ok(()) };
+    let ([top, ..], moved) = (of_a_box(dir, &cache), layer(&id)?.join("cache"));
+    let has_it = kept_of(&cache)?.is_some_and(|cache| cache.layers.contains(&id));
+    if !has_it && moved.is_dir() {
+        let _ = fs::remove_dir(&top);
+        fs::rename(&moved, &top).map_err(|e| {
+            format!(
+                "what this box added to the cache {cache} was being put into it when that was stopped, and could not be put                  back: {}: {e}. It is kept in {}",
+                top.display(),
+                moved.display()
+            )
+        })?;
+        let _ = moved.parent().map(fs::remove_dir);
+    }
+    fs::remove_file(dir.join(ADDING)).map_err(|e| format!("{}: {e}", dir.join(ADDING).display()))
+}
+
+/// The layers of caches that a box's own additions lie over, or that the command it runs reads.
 pub(super) fn lies_over(dir: &Path, made: &Made) -> Result<Vec<String>, String> {
-    let mut all = vec![];
+    let mut all: Vec<String> = being_added(dir)?.map(|(_, id)| id).into_iter().collect();
+    let is_idle = fs::File::open(dir.join("lock")).is_ok_and(|lock| nobody_holds(&lock));
     for shows in &made.caches {
-        let [.., on] = of_a_box(dir, &shows.cache);
+        let [top, _, on] = of_a_box(dir, &shows.cache);
+        if is_idle && holds_nothing(&top) {
+            continue;
+        }
         match fs::read(&on) {
             Ok(text) => {
                 let ids: Vec<String> = serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", on.display()))?;
@@ -142,6 +178,7 @@ fn holds_nothing(folder: &Path) -> bool {
 /// they were when it began to where it has.
 pub(super) fn shown(dir: &Path, made: &Made) -> Result<Vec<sandbox::Cached>, String> {
     let mut all = vec![];
+    put_back_added(dir)?;
     for shows in &made.caches {
         let _known = layers_held(false)?;
         let [top, beside, on] = of_a_box(dir, &shows.cache);
@@ -171,6 +208,7 @@ pub fn add_to_cache(cache: &str, name: &str) -> Result<bool, String> {
     if !found.made.caches.iter().any(|shows| shows.cache == cache) {
         return Err(format!("{name} shows no cache called {cache}: a box shows one that it was put up with, by --cache"));
     }
+    put_back_added(&found.dir)?;
     let [top, _, on] = of_a_box(&found.dir, cache);
     if !top.is_dir() {
         return Ok(false);
@@ -199,16 +237,16 @@ pub fn add_to_cache(cache: &str, name: &str) -> Result<bool, String> {
     {
         let _known = layers_held(false)?;
         let during = |e: std::io::Error| format!("{}: {e}", kept.display());
-        fs::create_dir_all(&kept).map_err(during)?;
-        fs::rename(&top, kept.join("cache")).map_err(during)?;
-        let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&kept).output();
+        let _ = std::process::Command::new("chmod").args(["-R", "ug-s", "--"]).arg(&top).output();
+        write_down(&found.dir.join(ADDING), &(cache, &id))?;
         is.layers.push(id.clone());
         is.when = store::now();
-        if let Err(why) = write_down(&file, &is) {
-            fs::rename(kept.join("cache"), &top).map_err(|e| format!("{why}; and {}: {e}", top.display()))?;
-            store::remove(&kept);
-            return Err(why);
-        }
+        let added = fs::create_dir_all(&kept)
+            .and_then(|()| fs::rename(&top, kept.join("cache")))
+            .map_err(during)
+            .and_then(|()| write_down(&file, &is));
+        let put_back = put_back_added(&found.dir);
+        added.and(put_back)?;
     }
     keep(&found.dir, name, "cached", json!({"cache": cache, "layer": id}));
     clear_layers()?;

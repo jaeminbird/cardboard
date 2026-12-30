@@ -477,7 +477,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     keep_files_back();
     let (limits, cpus) = (means.limits, means.cpus);
     if let Some(mb) = means.disk_mb {
-        let (bytes, whole) = takes(&["files", "home", "log", "system/top"].map(|part| keep.join(part)));
+        let (bytes, whole) = takes(&["files", "home", "log", "caches", "system/top"].map(|part| keep.join(part)));
         let over = bytes > mb << 20;
         if over || !whole {
             return Ok(Stayed { code: 137, over_disk: true, hides: !over, ..Stayed::default() });

@@ -28,7 +28,7 @@ fn what_one_box_fetched_is_there_for_every_box_and_none_can_change_it() {
     assert_eq!(sh("a", "echo one > ~/.npm/one; mkdir ~/.npm/in; echo two > ~/.npm/in/two; echo x > ~/.cache/mine/x"), "");
     assert_eq!(sh("b", "ls -A ~/.npm ~/.cache/mine | tr '\\n' ' '"), "/home/user/.cache/mine:  /home/user/.npm:");
     assert_eq!(ok(&["cache", "add", "npm", "--from-box", "a"]), "cache: npm, with what a added");
-    assert!(ok(&["log", "a"]).contains("what it added to the cache npm is in it for every box"));
+    assert!(ok(&["log", "a"]).contains("what it added to the cache npm was put into it, for others to read"));
     for name in ["a", "b"] {
         assert_eq!(sh(name, "cat ~/.npm/one ~/.npm/in/two | tr '\\n' ' '"), "one two");
     }
@@ -63,6 +63,24 @@ fn what_one_box_fetched_is_there_for_every_box_and_none_can_change_it() {
     assert_eq!(probe(&["write", "/home/user/.deep/er/npm/from-d", "d"]), "written");
     assert_eq!(ok(&["mark", "d"]), "d@1: nothing has changed since");
 
+    // An adding that was stopped midway is put back, whether its cache had it by then or not.
+    let of_c = |file: &str| dir.join("data/cardboard/boxes/c").join(file);
+    assert_eq!(sh("c", "echo four > ~/.npm/four"), "");
+    fs::create_dir_all(dir.join("data/cardboard/layers/stopped")).unwrap();
+    fs::rename(of_c("caches/npm"), dir.join("data/cardboard/layers/stopped/cache")).unwrap();
+    fs::write(of_c("caches-adding"), r#"["npm","stopped"]"#).unwrap();
+    ok(&["make", "gone"]);
+    ok(&["drop", "gone"]);
+    assert_eq!(sh("c", "cat ~/.npm/four ~/.npm/three | tr '\n' ' '"), "four three");
+    assert!(!of_c("caches-adding").exists() && !dir.join("data/cardboard/layers/stopped").exists());
+    assert_eq!(sh("c", "rm ~/.npm/four"), "");
+    // What a box added counts against its room on disk before a command starts, and a closed folder on the way is opened.
+    assert_eq!(sh("c", "head -c 3000000 /dev/urandom > ~/.npm/large"), "");
+    let (text, code) = inside(&dir, "c", &["--disk", "2"], &["true"]);
+    assert!(code != Some(0) && text.contains("disk"), "{code:?}: {text}");
+    assert_eq!(sh("c", "rm ~/.npm/large; mkdir -p ~/.cache; chmod 600 ~/.cache"), "");
+    assert_eq!(sh("c", "ls ~/.cache/mine; cat ~/.npm/three"), "three");
+
     // Many addings are laid together, and nothing that is still read is cleared away.
     for n in 0..10 {
         assert_eq!(sh("c", &format!("echo {n} > ~/.npm/n{n}; echo {n} > ~/.npm/last; rm -f ~/.npm/n{}", n - 2)), "");
@@ -91,6 +109,16 @@ fn what_one_box_fetched_is_there_for_every_box_and_none_can_change_it() {
     assert_eq!(probe(&["read", "/home/user/.deep/er/npm/three"]), "three");
     ok(&["drop", "a", "b", "c", "d"]);
     assert_eq!(layers(), 0);
+    // An idle box that added nothing keeps no layer of a cache that is gone.
+    ok(&["make", "g", "--cache", "npm"]);
+    ok(&["make", "h", "--cache", "npm", "--cache", "npm.new:.y"]);
+    assert_eq!(sh("g", "echo g > ~/.npm/g"), "");
+    ok(&["cache", "add", "npm", "--from-box", "g"]);
+    assert_eq!((sh("g", "cat ~/.npm/g"), sh("h", "echo y > ~/.y/y; cat ~/.npm/g")), ("g".into(), "g".into()));
+    assert_eq!(sh("h", "cat ~/.y/y ~/.npm/g | tr '\n' ' '"), "y g");
+    ok(&["cache", "drop", "npm"]);
+    assert_eq!(layers(), 0);
+    ok(&["drop", "g", "h"]);
 
     // One command in a box of its own has it too, and one that is added from while it runs is refused.
     ok(&["make", "e", "--cache", "pip"]);

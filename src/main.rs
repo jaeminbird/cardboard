@@ -80,9 +80,9 @@ cardboard: boxes for coding agents, quick to put up and take apart
                       kept as an image, and the next box for the same agent has it at once
     --fresh           install the agent anew, for a later version of it, and keep that for the next box
   cardboard cache add CACHE --from-box BOX
-      what a box added to a cache is in it from now on, for every box that shows it: packages that one box
-      fetched are there for the next, also for one with no network. Every box that shows the cache reads
-      what this one wrote there, so add from a box that you trust
+      put what a box added to a cache into it: packages that one box fetched are then there for every box
+      that shows it and added none of its own, also with no network. They all read what this one wrote
+      there, so add from a box that you trust
   cardboard cache list [--json]
   cardboard cache drop CACHE
   cardboard run [--take] [OPTIONS of make] [-- COMMAND [ARG]...]
