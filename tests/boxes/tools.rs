@@ -111,6 +111,25 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
     assert_eq!((boxes["name"].as_str(), boxes["at"].as_u64()), (Some("a"), Some(1)));
     let last: Value = serde_json::from_str(&text(&call(&mut old, "box_log", json!({"name": "a", "last": 1})))).unwrap();
     assert_eq!((last["what"].as_str(), last["label"].as_str()), (Some("mark"), Some("by a tool")));
+    // What is told of what to do next names tools, and a call that has nothing to show says what it came to.
+    let race = json!({"name": "a", "ways": 2, "all": true, "command": ["/bin/probe", "pass"]});
+    let raced = text(&call(&mut old, "box_race", race));
+    assert!(raced.contains("`box_changed a-") && raced.contains("`box_take a-") && !raced.contains("`cardboard"), "{raced}");
+    let record = text(&call(&mut old, "box_log", json!({"name": "a", "last": 1})));
+    assert!(record.contains("\"passed\":2"), "{record}");
+    let start = json!({"name": "a", "command": ["/bin/probe", "wait", "60"]});
+    assert_eq!(text(&call(&mut old, "box_start", start)), "started: a");
+    let said = call(&mut old, "box_said", json!({"name": "a"}));
+    assert_eq!(
+        (text(&said).as_str(), &said["result"]["content"][1]["text"]),
+        ("nothing so far", &json!("the command is still running"))
+    );
+    let busy = call(&mut old, "box_mark", json!({"name": "a"}));
+    assert!(busy["result"]["isError"] == true && !text(&busy).contains("`cardboard"), "{busy}");
+    assert_eq!(text(&call(&mut old, "box_stop", json!({"name": "a"}))), "stopped: a");
+    let said = call(&mut old, "box_said", json!({"name": "a"}));
+    assert_eq!(said["result"]["content"][1]["text"], "the command has ended");
+    assert_eq!(text(&call(&mut old, "box_drop", json!({"names": ["a-1", "a-2"]}))), "taken apart: a-1, a-2");
     // A command that takes longer than it may is stopped, and that is said.
     // One command in a box of its own, whose change lands in the folder, and nothing is left of the box.
     let folder = dir.join("repo");

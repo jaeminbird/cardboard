@@ -191,7 +191,7 @@ not open an issue for one.
 |---|---|---|
 | Claude Code | `cardboard make NAME --agent claude --of DIR` | Run end to end: it fixed failing tests in a box and its commit was taken out |
 | Any other agent | A short file and `--agent FILE`, see [`docs/agents.md`](docs/agents.md) | Not yet run by us |
-| A program that speaks the Model Context Protocol | `cardboard mcp` | Tested against the protocol, not yet under a real client |
+| A program that speaks the Model Context Protocol | `cardboard mcp` | Tested against the protocol, and used by Claude Code |
 | An editor or a harness | `cardboard in NAME -- PROGRAM`, with `--same-path` | Tested |
 
 | Platform | Status |

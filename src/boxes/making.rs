@@ -119,6 +119,11 @@ fn starts_here(over_others: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a box can lie over other files in the store that is used here, and why not.
+pub fn store_holds_boxes() -> Result<(), String> {
+    starts_here(true)
+}
+
 /// Whether a folder lies on an overlay.
 fn on_an_overlay(folder: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;

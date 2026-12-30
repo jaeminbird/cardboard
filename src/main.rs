@@ -1042,12 +1042,18 @@ fn machine(json: bool) -> i32 {
     }
     if sandbox::maker().is_ok() {
         match sandbox::probe(None) {
-            Ok(()) => line("ok", "a sandbox starts: user namespaces work", ""),
+            Ok(()) => {
+                line("ok", "a sandbox starts: user namespaces work", "");
+                if let Err(why) = boxes::store_holds_boxes() {
+                    line("missing", &why, "");
+                }
+            }
             Err(e) => line(
                 "missing",
                 &format!("a sandbox does not start: {e}"),
                 "user namespaces are switched off for a program like this one. On Ubuntu 24.04 and later:\n\
-                 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0",
+                 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0\n\
+                 A box held by Landlock, inside a container or out of one, needs none",
             ),
         }
     }

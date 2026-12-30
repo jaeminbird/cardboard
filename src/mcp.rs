@@ -92,8 +92,8 @@ static TOOLS: [Tool; 24] = [
     Tool {
         name: "box_make",
         title: "Put a box up",
-        says: "Puts a box up: a system of its own from an image, and a folder shown under what the box writes. \
-               Nothing is copied. An image that is not here yet is fetched by its name.",
+        says: "Puts a box up: a system of its own from an image, and a folder shown at /work, under what the box writes. \
+               Commands start in the folder. Nothing is copied. An image that is not here yet is fetched by its name.",
         takes: &[
             NAME,
             Takes(
@@ -136,7 +136,8 @@ static TOOLS: [Tool; 24] = [
         name: "box_run",
         title: "Run a command in a box",
         says: "Runs a command in a box and waits for it. Gives what it wrote and its exit code. The box has no \
-               network unless `network` or `allow` gives it one.",
+               network unless `network` or `allow` gives it one. To write a file, give its text as `input` to a command \
+               such as [\"sh\", \"-c\", \"cat > src/new.py\"].",
         takes: runs![
             NAME;
             Takes("input", "string", "What the command reads on its standard input."),
@@ -177,7 +178,8 @@ static TOOLS: [Tool; 24] = [
     Tool {
         name: "box_said",
         title: "What a started command has said",
-        says: "What the command that box_start started has written so far, to standard output and standard error.",
+        says: "What the command that box_start started has written so far, to standard output and standard error, and whether \
+               it still runs. It can be read after the command has ended too, until the next one is started.",
         takes: &[NAME, CALLED, Takes("last", "integer", "Only so many of its last lines. 200 unless given.")],
         needs: &["name"],
     },
@@ -204,21 +206,23 @@ static TOOLS: [Tool; 24] = [
     Tool {
         name: "box_mark",
         title: "Mark a box",
-        says: "Seals what the box wrote since its last mark, as a layer that is never written to again. Nothing is copied.",
+        says: "Seals what the box wrote since its last mark, as a layer that is never written to again. Nothing is copied. \
+               Gives NAME@N; where another tool takes a mark, it takes the number N.",
         takes: &[NAME, Takes("label", "string", "A few words to know the mark by.")],
         needs: &["name"],
     },
     Tool {
         name: "box_fork",
         title: "Fork a box",
-        says: "Makes a second box over the same layers as the first, with a top of its own. Nothing is copied.",
+        says: "Makes a second box over the same layers as the first, with a top of its own. Nothing is copied. \
+               What the first wrote since its last mark is sealed as a mark of it.",
         takes: &[NAME, Takes("new", "string", "The name of the second box.")],
         needs: &["name", "new"],
     },
     Tool {
         name: "box_race",
         title: "Try a command several ways at once",
-        says: "Forks a box once for each way, as NAME-1 to NAME-N, runs the command in all of them at once, and keeps the \
+        says: "Forks a box once for each way, as NAME-1 to NAME-N, which seals what it wrote as a mark of it, runs the command in all of them at once, and keeps the \
                first that passes. The others are told to end and are taken apart, unless `all` is set or none passed. Gives \
                a line for each way and the name of the first that passed: read its work with box_diff and write it into \
                the folder with box_take. In each box CARDBOARD_WAY is the way's number, for a command that is to do \
@@ -277,7 +281,8 @@ static TOOLS: [Tool; 24] = [
     Tool {
         name: "box_history",
         title: "The marks of a box",
-        says: "The marks of a box, one JSON object in a line, with the mark each lies over and where the box is.",
+        says: "The marks of a box, one JSON object in a line, with the mark each lies over (`over`), which the box stands \
+               on (`under`) and where it is now (`here`).",
         takes: &[NAME],
         needs: &["name"],
     },
@@ -309,7 +314,8 @@ static TOOLS: [Tool; 24] = [
         name: "box_log",
         title: "What a box did",
         says: "The record of what a box did, the oldest first, one JSON object in a line: its commands with how they \
-               ended, the hosts they asked for, its marks.",
+               ended, the hosts they asked for, its marks. Its times are UTC, and `after` is the checksum of the lines \
+               before, by which `cardboard log --check` tells whether any was changed.",
         takes: &[NAME, Takes("last", "integer", "Only so many of the latest lines.")],
         needs: &["name"],
     },
@@ -722,6 +728,7 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
         let lines: Vec<&str> = out.lines().collect();
         out = lines[lines.len().saturating_sub(last)..].join("\n");
     }
+    let raw = ["box_said", "box_diff", "box_log", "box_changed"].contains(&tool.name);
     if ["box_run", "box_once"].contains(&tool.name) {
         let mut text = out.clone();
         if !err.trim().is_empty() {
@@ -743,11 +750,65 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
     }
     match code {
         0 => {
-            let beside = if err.trim().is_empty() { String::new() } else { format!("\n{}", err.trim_end()) };
-            json!({"content": [{"type": "text", "text": format!("{}{beside}", out.trim_end())}], "isError": false})
+            let out = if raw { out } else { as_tools(&out) };
+            let text = [out.trim_end(), as_tools(&err).trim_end()].iter().filter(|part| !part.is_empty()).fold(
+                String::new(),
+                |text, part| if text.is_empty() { part.to_string() } else { format!("{text}\n{part}") },
+            );
+            let text = if text.is_empty() { came_to(tool.name, given) } else { text };
+            let mut content = vec![json!({"type": "text", "text": text})];
+            if let ("box_said", Some(name)) = (tool.name, given.get("name").and_then(Value::as_str)) {
+                let runs = crate::boxes::goes_on(name, given.get("called").and_then(Value::as_str)).unwrap_or(false);
+                let state = if runs { "the command is still running" } else { "the command has ended" };
+                content.push(json!({"type": "text", "text": state}));
+            }
+            json!({"content": content, "isError": false})
         }
-        _ => failed(format!("{}{}", out, err).trim().to_string()),
+        _ => failed(format!("{}{}", if raw { out } else { as_tools(&out) }, as_tools(&err)).trim().to_string()),
     }
+}
+
+/// What a call that worked and wrote nothing came to.
+fn came_to(tool: &str, given: &Map<String, Value>) -> String {
+    let names = || given.get("names").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    match tool {
+        "box_drop" => format!("taken apart: {}", names().collect::<Vec<_>>().join(", ")),
+        "box_list" => "no box is up".into(),
+        "box_usage" => "no box runs a command".into(),
+        "box_changed" | "box_diff" => "nothing was changed".into(),
+        "box_history" => "it has no marks".into(),
+        "box_said" => "nothing so far".into(),
+        "box_asked" => "nothing is asked for".into(),
+        "image_list" => "no image is here".into(),
+        _ => "done".into(),
+    }
+}
+
+/// What this program tells a person to write next, told to a client that has the tools in place of a shell: a command
+/// between backticks becomes the tool that does it, where there is one.
+fn as_tools(text: &str) -> String {
+    let mut said = String::new();
+    for (n, part) in text.split('`').enumerate() {
+        if n > 0 {
+            said.push('`');
+        }
+        let command = part.strip_prefix("cardboard ").filter(|_| n % 2 == 1);
+        let tool = command.and_then(|command| {
+            let (verb, rest) = command.split_once(' ').map_or((command, ""), |(verb, rest)| (verb, rest));
+            let name = match verb {
+                "in" => "box_run".to_string(),
+                "machine" => verb.to_string(),
+                "image" if rest.starts_with("list") => return Some("image_list".to_string()),
+                _ => format!("box_{verb}"),
+            };
+            TOOLS
+                .iter()
+                .any(|tool| tool.name == name)
+                .then(|| format!("{name}{}{rest}", if rest.is_empty() { "" } else { " " }))
+        });
+        said.push_str(tool.as_deref().unwrap_or(part));
+    }
+    said
 }
 
 fn refusal(id: &Value, code: i64, message: &str, data: Option<Value>) -> Value {

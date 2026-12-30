@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `cardboard mcp`, after Claude Code did a whole task with nothing but its tools: what a tool tells to do next names tools and
+  no shell commands, a call that has nothing to show says what it came to, box_said says whether the command still runs,
+  and the descriptions say where the folder is, how a file is written, and that a fork and a race seal a mark.
+- The record of a race says how many ways passed in all. It counted the first alone.
+- `cardboard machine` says when no box can lie in the store that is used, as in a container without a volume.
+
 ## 0.1.0, 2026-12-30
 
 The first release: sandboxes for coding agents on Linux, with no daemon and no root. A box holds a command's files,
