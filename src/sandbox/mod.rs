@@ -92,6 +92,11 @@ fn own_name() -> String {
     String::from_utf8_lossy(name).to_ascii_lowercase()
 }
 
+/// What a shell on a terminal shows before each line, so that one in a box is known for it.
+fn prompt(name: &str) -> String {
+    format!("{name}$ ")
+}
+
 /// For `map_err`: the error with what was being done, or the file it was done to, in front.
 fn during<E: std::fmt::Display>(what: impl std::fmt::Display) -> impl FnOnce(E) -> String {
     move |e| format!("{what}: {e}")

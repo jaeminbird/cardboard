@@ -376,7 +376,7 @@ fn variables(
     let mut env = vec![];
     if let Some(kind) = std::env::var("TERM").ok().filter(|_| on_a_terminal) {
         env.push(("TERM".to_string(), kind));
-        env.push(("PS1".to_string(), format!("{}$ ", host_name(keep))));
+        env.push(("PS1".to_string(), prompt(&host_name(keep))));
     }
     if gate.passes.is_some() {
         let at = format!("http://127.0.0.1:{}", proxy::PORT);
