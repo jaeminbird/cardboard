@@ -9,6 +9,9 @@ use std::path::Path;
 pub const SIMPLE: &str = "application/vnd.dev.cosign.simplesigning.v1+json";
 pub const BUNDLE: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
 
+/// What a statement says that is the signature of an image, and no other word about it.
+pub const SIGNS: &str = "https://sigstore.dev/cosign/sign/v1";
+
 /// What stands before the point in a public key for ECDSA on P-256, as X.509 writes one.
 const P256: [u8; 26] = [
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d,
@@ -76,12 +79,19 @@ impl Key {
         }
         let said: Value = serde_json::from_slice(&text).unwrap_or_default();
         said["_type"] == "https://in-toto.io/Statement/v1"
-            && said["predicateType"] == "https://sigstore.dev/cosign/sign/v1"
+            && said["predicateType"] == SIGNS
             && said["subject"].as_array().into_iter().flatten().any(|subject| {
                 let sum = subject["digest"]["sha256"].as_str().unwrap_or_default();
                 image.iter().any(|image| image.strip_prefix("sha256:") == Some(sum))
             })
     }
+}
+
+/// Whether a bundle is meant to be the signature of an image, whoever made it.
+pub fn is_a_signature(bundle: &[u8]) -> bool {
+    let bundle: Value = serde_json::from_slice(bundle).unwrap_or_default();
+    let text = bundle["dsseEnvelope"]["payload"].as_str().and_then(from_base64).unwrap_or_default();
+    serde_json::from_slice::<Value>(&text).is_ok_and(|said| said["predicateType"] == SIGNS)
 }
 
 /// Whether a signature was made by somebody who signed in, and not with a key.
@@ -158,6 +168,7 @@ mod tests {
         assert!(key.signed(&covered, envelope["signatures"][0]["sig"].as_str().unwrap()), "the key did sign it");
         assert!(String::from_utf8_lossy(&text).contains(&NEWER.3[7..]), "and it names the image");
         assert!(!key.signed_in_a_bundle(NEWER.2.as_bytes(), &[NEWER.3.to_string()]));
+        assert!(is_a_signature(NEWER.1.as_bytes()) && !is_a_signature(NEWER.2.as_bytes()));
         assert!(!by_a_sign_in(NEWER.1.as_bytes()));
         assert!(by_a_sign_in(br#"{"verificationMaterial": {"certificate": {"rawBytes": "AA=="}}}"#));
     }

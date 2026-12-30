@@ -51,12 +51,13 @@ taken only if a signature by that key names it, as `cosign sign --key` writes on
 - **The signature names a checksum:** that of what the name led to, which for most images is a list of images for several
   machines, or that of the image for this machine in it. Either is enough. The name that was signed is not looked at, so an
   image that was copied to another registry with its signatures is taken there too.
-- **An older image that was signed is taken as well.** A registry that hands out last year's image under today's name hands
-  out one that was signed. Name the image by its checksum where that matters.
+- **Any image that the key has signed is taken,** an older one and another one too. A registry that hands out last year's
+  image under today's name, or the same signer's database for their web server, hands out one that was signed. Name the
+  image by its checksum where that matters.
 - **What else a key has stated of an image** is not a signature of it, and is passed over: what it is made of, who built it.
 - **The public log is not asked,** and neither is whether a key was given up since. A signature that was made by signing in,
   without a key, is not checked yet: such an image is refused with a line that says so.
-- **An image that is here already** is not fetched again. With `--signed-by` it has to have been held against that key when
+- **An image that is here already** is not fetched again, and one of the same last name from another place is refused. With `--signed-by` it has to have been held against that key when
   it was. `cardboard image list` shows which was, by the checksum of the key.
 
 ## What it can not ask the kernel for

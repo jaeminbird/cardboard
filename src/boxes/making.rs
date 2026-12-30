@@ -119,9 +119,10 @@ fn starts_here(over_others: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a box can lie over other files in the store that is used here, and why not.
-pub fn store_holds_boxes() -> Result<(), String> {
-    starts_here(true)
+/// The store that is used here, where no box can lie over other files in it though a sandbox starts.
+pub fn store_that_holds_no_box() -> Option<PathBuf> {
+    let store = store::home().ok()?;
+    (starts_here(true).is_err() && on_an_overlay(&store)).then_some(store)
 }
 
 /// Whether a folder lies on an overlay.
@@ -244,9 +245,19 @@ pub fn make(
             let reference = crate::fetch::Reference::read(named)
                 .map_err(|e| format!("no image called {named} is here, and it can't be fetched: {e}"))?;
             let name = if store::named("an image", named).is_ok() { named.to_string() } else { reference.short() };
-            if image::layers(&name).is_err() {
-                eprintln!("fetching {named}");
-                image::pull(&name, &reference, named, signed_by)?;
+            match image::layers(&name).and_then(|_| image::found(&name)) {
+                Err(_) => {
+                    eprintln!("fetching {named}");
+                    image::pull(&name, &reference, named, signed_by)?;
+                }
+                Ok(here) if crate::fetch::Reference::read(&here.from).is_ok_and(|from| from == reference) => {}
+                Ok(here) => {
+                    return Err(format!(
+                        "the image {name} that is here is from {} and not from {named}: `cardboard image pull {named} --as \
+                         NAME` fetches that one under a name of its own, for `--image NAME`",
+                        here.from
+                    ));
+                }
             }
             Some(name)
         }

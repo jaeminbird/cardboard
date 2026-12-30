@@ -495,10 +495,10 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_make` | `cardboard make`: `name`, `image`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, `caches`, and `with` for what the box is entered with by every command |
+| `box_make` | `cardboard make`: `name`, `image`, `signed_by`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, `caches`, and `with` for what the box is entered with by every command |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_said`, `box_stop` | each with `called` for one of several; `cardboard start` with what `box_run` takes but `input` and `seconds`; `cardboard said` with `last`, 200 lines unless given; `cardboard stop` |
-| `box_once` | `cardboard run`: `command`, `image`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
+| `box_once` | `cardboard run`: `command`, `image`, `signed_by`, `folder`, `same_path`, `take`, and all that `box_run` takes but `name` |
 | `box_run` | `cardboard in`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `answers`, `ask`, `env`, `memory_mb`, `processes`, `seconds` |
 | `box_race` | `cardboard race`: `name`, `ways`, `check`, `all`, and all that `box_run` takes but `input`. `seconds` is for the command and for the check, each |
 | `box_mark`, `box_fork`, `box_back`, `box_forget`, `box_drop` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_drop` |

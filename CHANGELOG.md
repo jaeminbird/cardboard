@@ -5,9 +5,11 @@
 - `cardboard image pull IMAGE --signed-by KEY`, and the same with `make` and `run`: the image is taken only if it was signed
   with `cosign sign --key` by whoever has the other half of the key, and nothing of it is fetched otherwise. Both ways in
   which cosign keeps a signature are read. Signatures made by a sign-in and not with a key are not checked yet.
-- Each file of a release is signed as made by this repository's release workflow; `SECURITY.md` says how to check it.
-- `cardboard mcp`, after Claude Code did a whole task with nothing but its tools: what a tool tells to do next names tools and
-  no shell commands, a call that has nothing to show says what it came to, box_said says whether the command still runs,
+- `make` and `run` no longer take an image of the same last name from another registry for the one that is named: with
+  `small:1` here from one place, `--image other.example/small:1` says so and names what fetches the other.
+- Each archive of a release is signed as made by this repository's release workflow; `SECURITY.md` says how to check it.
+- `cardboard mcp`, after Claude Code did a whole task with nothing but its tools: the hints that come with an answer name a tool
+  where there is one, a call that has nothing to show says what it came to, box_said says whether the command still runs,
   and the descriptions say where the folder is, how a file is written, and that a fork and a race seal a mark.
 - The record of a race says how many ways passed in all. It counted the first alone.
 - `cardboard machine` says when no box can lie in the store that is used, as in a container without a volume.

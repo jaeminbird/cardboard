@@ -613,7 +613,7 @@ fn an_image_is_taken_only_if_it_is_signed_by_the_key_that_was_named() {
         fs::remove_dir_all(served.join("signed")).unwrap();
         fs::create_dir_all(served.join("signed")).unwrap();
     };
-    let simply = |by: &ring::signature::EcdsaKeyPair, of: &str| {
+    let simply_at = |by: &ring::signature::EcdsaKeyPair, of: &str, at: &str| {
         let text = format!(
             r#"{{"critical":{{"identity":{{"docker-reference":"x"}},"image":{{"docker-manifest-digest":"{of}"}},"type":"cosign container image signature"}},"optional":null}}"#
         );
@@ -623,8 +623,12 @@ fn an_image_is_taken_only_if_it_is_signed_by_the_key_that_was_named() {
             blob(&text),
             signature(by, text.as_bytes())
         );
-        keeps(format!("manifests_{}.sig", tag(&whole)), list);
+        keeps(format!("manifests_{}.sig", tag(at)), list);
     };
+    let simply = |by: &ring::signature::EcdsaKeyPair, of: &str| simply_at(by, of, &whole);
+    let handed = || fs::read_to_string(served.join("handed")).unwrap_or_default();
+    let layer: serde_json::Value = serde_json::from_slice(&fs::read(served.join("manifest.json")).unwrap()).unwrap();
+    let layer = layer["layers"][0]["digest"].as_str().unwrap().to_string();
     let bundled = |by: &ring::signature::EcdsaKeyPair, of: &str, states: &str, place: &str| {
         let kind = "application/vnd.dev.sigstore.bundle.v0.3+json";
         let text = format!(
@@ -651,19 +655,24 @@ fn an_image_is_taken_only_if_it_is_signed_by_the_key_that_was_named() {
         let o = pull(public);
         assert!(o.status.code() == Some(4) && err(&o).contains(why), "{why}: {}", err(&o));
         assert_eq!(out(&cardboard(&dir, &["image", "list"])), "", "{why}");
+        assert!(!handed().contains(&layer), "{why}, and a part of it was fetched");
     };
     let taken = |how: &str| {
         let o = pull(public);
         assert!(o.status.success(), "{how}: {}", err(&o));
         assert!(out(&cardboard(&dir, &["image", "list"])).contains(", signed by the key sha256:"), "{how}");
         assert!(cardboard(&dir, &["image", "drop", "held"]).status.success());
+        assert!(handed().contains(&layer), "{how}");
+        fs::remove_file(served.join("handed")).unwrap();
     };
 
     refused("is not signed: its registry keeps no signature of it");
     simply(&key, &whole);
     taken("the older way");
-    simply(&key, &part);
-    taken("the image for this machine");
+    clear();
+    simply_at(&key, &part, &part);
+    taken("the image for this machine, where its own signatures are");
+    clear();
     simply(&other, &whole);
     refused("1 signature of it, none by that key");
     simply(&key, &format!("sha256:{}", "0".repeat(64)));
@@ -677,7 +686,7 @@ fn an_image_is_taken_only_if_it_is_signed_by_the_key_that_was_named() {
         bundled(&key, &format!("sha256:{}", "0".repeat(64)), sign, place);
         refused("none by that key");
         bundled(&key, &whole, "https://cosign.sigstore.dev/attestation/v1", place);
-        refused("none by that key");
+        refused("keeps no signature of it");
         // One that is right is enough, whatever is kept beside it.
         simply(&key, &whole);
         taken("both ways, of which one holds");
@@ -693,8 +702,16 @@ fn an_image_is_taken_only_if_it_is_signed_by_the_key_that_was_named() {
     assert!(make(&["--signed-by", public]).status.success() && cardboard(&dir, &["drop", "a"]).status.success());
     let o = make(&["--signed-by", others]);
     assert!(o.status.code() == Some(4) && err(&o).contains("is here already and was not held against"), "{}", err(&o));
+    // An image of the same last name from elsewhere is another image, with a key and without one.
+    for more in [&["--signed-by", public][..], &[]] {
+        let elsewhere = image.replace("/test/small:1", "/other/small:1");
+        let o = cardboard(&dir, &[&["make", "a", "--image", &elsewhere], more].concat());
+        assert!(o.status.code() == Some(4) && err(&o).contains("the image small:1 that is here is from"), "{}", err(&o));
+    }
     let o = cardboard(&dir, &["make", "a", "--signed-by", public]);
     assert!(o.status.code() == Some(4) && err(&o).contains("named with --image"), "{}", err(&o));
-    let o = cardboard(&dir, &["image", "pull", &image, "--as", "b", "--signed-by", "/etc/hostname"]);
+    fs::write(dir.join("no-key"), "no key").unwrap();
+    let no_key = dir.join("no-key");
+    let o = cardboard(&dir, &["image", "pull", &image, "--as", "b", "--signed-by", no_key.to_str().unwrap()]);
     assert!(o.status.code() == Some(4) && err(&o).contains("it is no public key"), "{}", err(&o));
 }

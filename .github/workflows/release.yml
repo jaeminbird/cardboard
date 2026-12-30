@@ -1,7 +1,7 @@
 name: release
 on:
   push: { tags: ["v*"] }
-  workflow_dispatch: # builds, tests, packs and installs the program; publishes nothing
+  workflow_dispatch: # builds, tests, packs and installs the program; publishes nothing but, in sigstore's log, that it signed
 permissions: { contents: read }
 env:
   GH_TOKEN: ${{ github.token }}
@@ -124,8 +124,8 @@ jobs:
   # What a user does: the install script, then a box on an image fetched by its name. From the draft for a tag,
   # from the build's own files otherwise.
   verify:
-    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
-    needs: [build, draft]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign.result == 'success' && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
+    needs: [build, sign, draft]
     strategy:
       fail-fast: false
       matrix:

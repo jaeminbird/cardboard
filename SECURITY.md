@@ -30,7 +30,7 @@ Please report a way out of a box privately, through "Report a vulnerability" on 
 
 ## Checking a release
 
-Each release file after 0.1.0 has a `.sigstore.json` beside it. It says that the file was made by the release workflow of
+Each archive of a release after 0.1.0 has a `.sigstore.json` beside it. It says that the file was made by the release workflow of
 this repository, at a tag, and [cosign](https://github.com/sigstore/cosign) checks it:
 
 ```console

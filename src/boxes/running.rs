@@ -303,7 +303,13 @@ pub fn running(name: &str) -> Result<bool, String> {
 pub fn goes_on(name: &str, called: Option<&str>) -> Result<bool, String> {
     match called {
         Some(called) => Ok(runs_called(&found(name)?.dir, called).is_some()),
-        None => running(name),
+        None => {
+            let dir = found(name)?.dir;
+            let Some(pid) = runs(&dir).and_then(|_| fs::read_to_string(dir.join("pid")).ok()) else { return Ok(false) };
+            let (said, open) = (dir.join("said"), fs::read_dir(format!("/proc/{}/fd", pid.trim())));
+            let said = fs::canonicalize(&said).unwrap_or(said);
+            Ok(open.into_iter().flatten().flatten().any(|file| fs::read_link(file.path()).is_ok_and(|at| at == said)))
+        }
     }
 }
 

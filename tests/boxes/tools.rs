@@ -124,11 +124,17 @@ fn a_program_that_speaks_the_model_context_protocol_runs_boxes_as_tools() {
         (text(&said).as_str(), &said["result"]["content"][1]["text"]),
         ("nothing so far", &json!("the command is still running"))
     );
-    let busy = call(&mut old, "box_mark", json!({"name": "a"}));
-    assert!(busy["result"]["isError"] == true && !text(&busy).contains("`cardboard"), "{busy}");
+    let busy = call(&mut old, "box_start", json!({"name": "a", "command": ["/bin/probe", "wait", "60"]}));
+    assert!(busy["result"]["isError"] == true && text(&busy).contains("`box_stop a`"), "{busy}");
     assert_eq!(text(&call(&mut old, "box_stop", json!({"name": "a"}))), "stopped: a");
     let said = call(&mut old, "box_said", json!({"name": "a"}));
     assert_eq!(said["result"]["content"][1]["text"], "the command has ended");
+    let mut another = started(&dir, "a", &[], &["/bin/probe", "wait", "60"]);
+    until("another command to run", || dir.join("data/cardboard/boxes/a/cgroup").exists());
+    let said = call(&mut old, "box_said", json!({"name": "a"}));
+    assert_eq!(said["result"]["content"][1]["text"], "the command has ended", "what runs now is another");
+    assert_eq!(text(&call(&mut old, "box_stop", json!({"name": "a"}))), "stopped: a");
+    another.wait().unwrap();
     assert_eq!(text(&call(&mut old, "box_drop", json!({"names": ["a-1", "a-2"]}))), "taken apart: a-1, a-2");
     // A command that takes longer than it may is stopped, and that is said.
     // One command in a box of its own, whose change lands in the folder, and nothing is left of the box.

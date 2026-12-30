@@ -1063,8 +1063,16 @@ fn machine(json: bool) -> i32 {
         match sandbox::probe(None) {
             Ok(()) => {
                 line("ok", "a sandbox starts: user namespaces work", "");
-                if let Err(why) = boxes::store_holds_boxes() {
-                    line("missing", &why, "");
+                if let Some(store) = boxes::store_that_holds_no_box() {
+                    line(
+                        "missing",
+                        &format!(
+                            "a box on an image or on a folder: cardboard keeps its boxes in {}, on the file system of a \
+                             container, and none can lie over that",
+                            store.display()
+                        ),
+                        "set XDG_DATA_HOME to a folder on a volume",
+                    );
                 }
             }
             Err(e) => line(

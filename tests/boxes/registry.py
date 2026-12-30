@@ -132,6 +132,7 @@ class Registry(http.server.BaseHTTPRequestHandler):
             return self.send(200, manifest.read_bytes(), [("Content-Type", "application/vnd.oci.image.manifest.v1+json")])
         blob = folder / "blobs" / self.path.rsplit(":", 1)[-1]
         if self.path.startswith("/v2/test/small/blobs/sha256:") and blob.is_file():
+            (folder / "handed").open("a").write(f"{self.path}\n")
             return self.send(200, blob.read_bytes())
         self.send(404, b"{}")
 

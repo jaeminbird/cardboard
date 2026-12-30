@@ -723,6 +723,9 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
         Ok(call) => call,
         Err(why) => return failed(why),
     };
+    let started_one = (tool.name == "box_said").then(|| given.get("name").and_then(Value::as_str)).flatten();
+    let goes_on =
+        started_one.map(|name| crate::boxes::goes_on(name, given.get("called").and_then(Value::as_str)).unwrap_or(false));
     let (out, err, code, late) = match started(exe, &call, key, running) {
         Ok(done) => done,
         Err(why) => return failed(why),
@@ -732,7 +735,6 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
         let lines: Vec<&str> = out.lines().collect();
         out = lines[lines.len().saturating_sub(last)..].join("\n");
     }
-    let raw = ["box_said", "box_diff", "box_log", "box_changed"].contains(&tool.name);
     if ["box_run", "box_once"].contains(&tool.name) {
         let mut text = out.clone();
         if !err.trim().is_empty() {
@@ -754,21 +756,19 @@ fn called(exe: &std::path::Path, tool: &Tool, given: &Map<String, Value>, key: &
     }
     match code {
         0 => {
-            let out = if raw { out } else { as_tools(&out) };
             let text = [out.trim_end(), as_tools(&err).trim_end()].iter().filter(|part| !part.is_empty()).fold(
                 String::new(),
                 |text, part| if text.is_empty() { part.to_string() } else { format!("{text}\n{part}") },
             );
             let text = if text.is_empty() { came_to(tool.name, given) } else { text };
             let mut content = vec![json!({"type": "text", "text": text})];
-            if let ("box_said", Some(name)) = (tool.name, given.get("name").and_then(Value::as_str)) {
-                let runs = crate::boxes::goes_on(name, given.get("called").and_then(Value::as_str)).unwrap_or(false);
+            if let Some(runs) = goes_on {
                 let state = if runs { "the command is still running" } else { "the command has ended" };
                 content.push(json!({"type": "text", "text": state}));
             }
             json!({"content": content, "isError": false})
         }
-        _ => failed(format!("{}{}", if raw { out } else { as_tools(&out) }, as_tools(&err)).trim().to_string()),
+        _ => failed(format!("{}{}", out, as_tools(&err)).trim().to_string()),
     }
 }
 
@@ -789,7 +789,7 @@ fn came_to(tool: &str, given: &Map<String, Value>) -> String {
 }
 
 /// What this program tells a person to write next, told to a client that has the tools in place of a shell: a command
-/// between backticks becomes the tool that does it, where there is one.
+/// between backticks becomes the tool that does it, where there is one and the command has no option.
 fn as_tools(text: &str) -> String {
     let mut said = String::new();
     for (n, part) in text.split('`').enumerate() {
@@ -799,6 +799,9 @@ fn as_tools(text: &str) -> String {
         let command = part.strip_prefix("cardboard ").filter(|_| n % 2 == 1);
         let tool = command.and_then(|command| {
             let (verb, rest) = command.split_once(' ').map_or((command, ""), |(verb, rest)| (verb, rest));
+            if rest.split(' ').any(|word| word.starts_with("--") && word.len() > 2) {
+                return None;
+            }
             let name = match verb {
                 "in" => "box_run".to_string(),
                 "machine" => verb.to_string(),
