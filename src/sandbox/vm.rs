@@ -3,9 +3,11 @@
 
 pub mod guest;
 pub mod lines;
+pub mod parts;
 mod talk;
 
 use super::{during, places};
+use parts::{KERNEL, Parts, RUNS, SERVES};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
@@ -13,20 +15,12 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use talk::{End, Kind, May, Plan, hear, number, say};
-
-/// The variable that names the folder in which the parts of a virtual machine lie.
-pub const PARTS: &str = "CARDBOARD_VM";
-
-/// The parts, by their names in that folder: what runs the machine, what serves it the box's files, and its kernel.
-const RUNS: &str = "cloud-hypervisor";
-const SERVES: &str = "virtiofsd";
-const KERNEL: &str = "kernel";
 
 /// Where the sandbox around a machine has the parts, the sockets by which they talk, and the box's files.
 const HERE: &str = "/run/vm";
@@ -98,24 +92,10 @@ impl Shape {
     }
 }
 
-/// The parts of a virtual machine that lie on this one.
-#[derive(Debug, Clone)]
-pub struct Parts(PathBuf);
-
-/// The parts, where this machine has them and may run a virtual one.
+/// The parts of a virtual machine, where they are here and this machine may run one.
 pub fn there() -> Result<Parts, String> {
     runs_machines()?;
-    let folder = match std::env::var_os(PARTS).filter(|named| !named.is_empty()) {
-        Some(named) => PathBuf::from(named),
-        None => crate::store::home()?.join("vm"),
-    };
-    let lacks: Vec<&str> = [RUNS, SERVES, KERNEL].into_iter().filter(|part| !folder.join(part).is_file()).collect();
-    match lacks.is_empty() {
-        true => Ok(Parts(fs::canonicalize(&folder).map_err(during(folder.display()))?)),
-        false => {
-            Err(format!("the parts of a virtual machine are not here: {} has no {}", folder.display(), lacks.join(", no ")))
-        }
-    }
+    parts::here()
 }
 
 /// Whether the kernel here runs virtual machines for this user.
@@ -205,8 +185,8 @@ pub fn sandbox(of_box: &Command, parts: &Parts, shape: &Shape) -> Result<Command
     let (inside, asks) = inside.zip(asks).ok_or("a sandbox without cardboard in it has no place for a machine")?;
     c.arg("--dir").arg(at(OsStr::new("/sys"))).arg("--dir").arg(at(OsStr::new(WENT_OVER)));
     c.args(["--proc", "/proc", "--dev", "/dev", "--dev-bind", "/dev/kvm", "/dev/kvm", "--tmpfs", "/tmp", "--tmpfs", HERE]);
-    for part in [RUNS, SERVES, KERNEL] {
-        c.arg("--ro-bind").arg(parts.0.join(part)).arg(Path::new(HERE).join(part));
+    for (part, name) in [(&parts.runs, RUNS), (&parts.serves, SERVES), (&parts.kernel, KERNEL)] {
+        c.arg("--ro-bind").arg(part).arg(Path::new(HERE).join(name));
     }
     c.arg("--ro-bind").arg(inside).arg("/run/inside").arg("--bind").arg(asks).arg(WENT_OVER).args(["--chdir", "/", "--"]);
     let mut rest: Vec<OsString> = words.collect();

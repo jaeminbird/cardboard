@@ -142,7 +142,8 @@ fn next(typed: &[String]) -> Vec<String> {
             let asked = boxes::requests(name).unwrap_or_default();
             asked.iter().filter_map(|asking| asking["n"].as_u64()).map(|n| n.to_string()).collect()
         }
-        ("create" | "run" | "list" | "disk" | "doctor" | "mcp", _) => vec![],
+        ("vm", []) => these(&["pull"]),
+        ("create" | "run" | "list" | "disk" | "doctor" | "mcp" | "vm", _) => vec![],
         (_, []) if how(verb).contains(" BOX") => of_boxes(),
         _ => vec![],
     }

@@ -130,6 +130,37 @@ that joins, and can't be taken off from inside.
   stops. On ARM64 a 32-bit program does not run in a box.
 - `strace -f` in a box shows a refused call with its error, which is how to tell that the filter was the reason.
 
+## A box with a kernel of its own
+
+`cardboard create BOX --boundary vm` is for code that may be hostile. The box's commands run in a small virtual machine, and the
+machine runs in the sandbox of a box as this page has described it so far:
+
+```
+this machine
+  the sandbox of a box: namespaces, the filter on calls, limits, no capability, no network
+    what runs the machine (Cloud Hypervisor), what serves it files (virtiofsd), /dev/kvm, and nothing else
+      a Linux kernel of the box's own
+        the box's commands, under the same filter on calls
+```
+
+- **What it has.** `cardboard vm pull` fetches Cloud Hypervisor and its Linux from the project that publishes both, once, and holds each
+  against a checksum that is written in cardboard. The released cardboard carries virtiofsd. `CARDBOARD_VM` names a folder with
+  parts of your own, called `cloud-hypervisor`, `virtiofsd` and `kernel`. It takes `/dev/kvm`, which the group `kvm` may open.
+- **Its files** are the box's layers, mounted out here as in every box, so that marks, forks, `status`, `diff` and `unpack` are the same.
+  The machine sees that one folder. The sandbox around it holds nothing else of yours, and the parts are there to be read alone.
+- **Its network** is the gate's. What the gate listens at in the sandbox is listened for in the machine, and each connection is passed on
+  to it, so the list of hosts, the values that stay outside, the requests and the asking are held out here. The machine itself has no
+  network card. `--network` is refused, and `--allow '*'` takes its place.
+- **Its limits.** The box's commands are held to `--memory` and `--processes` by a cgroup in the machine, and the sandbox around it to
+  that and what the machine itself takes, 320 MB and 128 threads more. A command can't ask for more of the two while it runs. A machine
+  has four processors, or as many as `--cpus` says.
+- **It ends with the box.** The first program of the sandbox is the parent of all of it, and the kernel here ends it whole.
+- **It is slower to start, and larger.** On the development machine, itself a virtual one, a command in such a box took 0.27 to 0.34 s
+  where it takes 0.01 s in a box that shares the kernel (ten and three rounds, 20 processors, 15.9 GB), and an idle one held about
+  100 MB. A second command beside a running one took 0.11 s, once. Nothing was measured yet on a machine that is not a virtual one.
+
+What this holds and what not is in [`risks.md`](risks.md).
+
 ## Where namespaces are forbidden: a box held by Landlock
 
 Inside most containers no program may make a namespace, and the box above does not start. There a box is created

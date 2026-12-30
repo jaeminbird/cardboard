@@ -62,24 +62,6 @@ fn version_kept(program: &str) -> Result<(String, bool), String> {
     Ok(said)
 }
 
-/// The carried bubblewrap as a file that can be started: written once into the cache folder, under a name that says
-/// what it holds, and written again when what is there is not it.
-fn unpacked() -> Result<PathBuf, String> {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = crate::kept::cache()?;
-    let file = dir.join(format!("bwrap-{}", crate::kept::hash(CARRIED)));
-    if fs::read(&file).is_ok_and(|there| there == CARRIED) {
-        return Ok(file);
-    }
-    let during = |e: std::io::Error| format!("{}: {e}", file.display());
-    fs::create_dir_all(&dir).map_err(during)?;
-    let new = dir.join(format!("bwrap-{}.{}", crate::kept::hash(CARRIED), std::process::id()));
-    fs::write(&new, CARRIED).map_err(during)?;
-    fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).map_err(during)?;
-    fs::rename(&new, &file).map_err(during)?;
-    Ok(file)
-}
-
 /// The system's bubblewrap when it is new enough, and else the one this program carries.
 pub fn maker() -> Result<&'static Maker, String> {
     static MAKER: std::sync::OnceLock<Result<Maker, String>> = std::sync::OnceLock::new();
@@ -101,8 +83,8 @@ pub fn maker() -> Result<&'static Maker, String> {
                 Err(e) => format!("needs bubblewrap 0.11 or later: {e}; {carries}"),
             });
         }
-        let program =
-            unpacked().map_err(|e| format!("the bubblewrap this program carries could not be written out: {e}"))?;
+        let program = crate::kept::written_out("bwrap", CARRIED)
+            .map_err(|e| format!("the bubblewrap this program carries could not be written out: {e}"))?;
         let (version, _) =
             version(&program).map_err(|e| format!("the bubblewrap this program carries does not start: {e}"))?;
         Ok(Maker { program, version, carried: Some(wrong) })

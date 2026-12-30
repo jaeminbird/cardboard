@@ -12,6 +12,7 @@ How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.m
 | An image, and whoever made it | With what runs in the box | With where a mount lands, or with a file outside the box |
 | A host on the list | With what a box sends it | With leading a box to this machine or its neighbours by its name |
 | The kernel of this machine, bubblewrap, and `pasta` with `--network` | With holding the box | |
+| With `--boundary vm`, KVM, Cloud Hypervisor, virtiofsd, and the kernel that runs in there | The first three with holding the box as well | The kernel in there, once a program in the box may have taken it over |
 
 ## Which box for which risk
 
@@ -23,14 +24,19 @@ How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.m
 | An agent was talked into using your credential for something else | Held with `--secret` to the hosts, and with `--request` to the requests. The credential itself is never in the box | It is given none |
 | A program takes all memory or processes | Held to 1,024 MB and 256 processes unless you say otherwise | The same |
 | A program fills the disk | Held only with `--disk` | Held only with `--disk` |
-| Somebody wrote code to break out of just such a box | **Not what it is for.** It shares this machine's kernel, and one fault in it that the filter does not cover is a way out | **Not what it is for,** and it holds less apart |
+| Somebody wrote code to break out of just such a box | **Not what it is for.** It shares this machine's kernel, and one fault in it that the filter does not cover is a way out. `--boundary vm` is, see below | **Not what it is for,** and it holds less apart |
 
 Where a machine has no cgroup to give, as without systemd and in most containers, memory and processes are [looked at four
 times a second](boundary.md#where-no-cgroup-is-to-be-had) and not held by the kernel: that stops a mistake, and not a
 program that means to take all there is.
 
-For the last line, use a machine of its own: a virtual machine, or a service that gives each task one. A boundary of
-that kind is planned here and not built.
+**For the last line there is a box with a kernel of its own,** `cardboard create BOX --boundary vm`. Its programs speak to the kernel
+of a small virtual machine and never to this machine's. Whoever means to get out has to get the better of that kernel, then of the
+program that runs the machine or the one that serves it files, or of the part of this machine's kernel that runs virtual machines
+(KVM). The first two of those lead into a box in namespaces, with all that the table says of one. KVM is the kernel itself, and a
+fault in it is a way past both. So this is the kind of wall that clouds put between their customers, and not a proof: it is new
+here, nobody outside this project has looked at it, and what it takes from others, KVM, Cloud Hypervisor and virtiofsd, has had
+faults before. Everything else on this page holds for it as for a box in namespaces.
 
 ## What comes out of a box
 

@@ -5,8 +5,8 @@
 - **A box may have a kernel of its own,** for code that may be hostile: `cardboard create BOX --boundary vm`. Its commands run in a
   small virtual machine, and that machine runs in a box like any other, so what gets out of the one is still in the other.
   Images, root, marks, forks, `unpack`, limits, the list of hosts, values that stay outside, requests, asking and the audit are as in
-  every box; `--network` is not there yet, and `--allow '*'` takes its place. It takes a processor that runs virtual machines, and the
-  parts of one, of which `cardboard doctor` says what is missing. `CARDBOARD_BOUNDARY=vm` creates every box so.
+  every box; `--network` is not there yet, and `--allow '*'` takes its place. It takes a processor that runs virtual machines, and
+  `cardboard vm pull` once, which fetches what runs the machine and its kernel. `CARDBOARD_BOUNDARY=vm` creates every box so.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 

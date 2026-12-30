@@ -157,7 +157,7 @@ pub struct Place<'a> {
     /// Held by Landlock and the filter alone, in no namespace of its own: for a machine that forbids them.
     pub alone: bool,
     /// The parts of the virtual machine that it runs in, where it has a kernel of its own.
-    pub vm: Option<&'a vm::Parts>,
+    pub vm: Option<&'a vm::parts::Parts>,
 }
 
 /// A folder in a sandbox's home folder that reads what others are shown too, with a top of the sandbox's own over it.

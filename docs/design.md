@@ -62,7 +62,7 @@ layers, and a top that takes the writes and belongs to the box alone.
 |---|---|---|---|
 | Namespaces | bubblewrap, an overlay, a network of its own, a cgroup | Where user namespaces are allowed | Work 1.1 to 1.25 times no sandbox, the first command 0.02 to 0.03 s |
 | Landlock | Landlock, a seccomp filter, and a whole copy of the files | Wherever the kernel is 5.13 or later: also inside most containers, where the first does not start | Work at the speed of no sandbox; putting up 3 s and 1.3 GB for a 1.3 GB repository |
-| A machine of its own | A small virtual machine on KVM | Where `/dev/kvm` can be opened | Not measured yet |
+| A machine of its own | A small virtual machine on KVM, in the sandbox of the first | Where `/dev/kvm` can be opened | About 0.3 s a command and 100 MB, on one machine |
 
 The same box, the same commands, the same gate. A box says which boundary it wants, or takes the first that this
 machine has. `cardboard doctor` says which those are.
@@ -121,7 +121,7 @@ Each one ships by itself and leaves shaketable working.
 | 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Old marks are laid together when a box stands on more layers than one mount takes. Planned: shaketable's copies as boxes |
 | 3. The Landlock boundary | Begun: `cardboard create --boundary landlock` creates a box in no namespace, on this machine's programs and a whole copy of the folder, held by Landlock, a longer filter, and this program answering the calls about a file that Landlock does not hold; see [`boundary.md`](boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock). It runs inside a Docker container, as root and with no cgroup. Marks, forks and going back are whole copies there. Planned: a network through the gate |
 | 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did with what each host answered, which can be followed as it is written, and asking from inside for a host, for a request, for a higher limit and for the use of a value that was offered |
-| 5. A machine of its own | Planned |
+| 5. A machine of its own | Begun: `create --boundary vm`, a virtual machine in the sandbox of a box, with all that a box has but `--network`; see [`boundary.md`](boundary.md#a-box-with-a-kernel-of-its-own). Planned: the twelve tasks measured in it, a start from a machine that stands ready, and the whole network |
 
 Measured against the table above, one round each on a hosted runner: from an image's name to a command in it with
 the image not yet fetched, 1.6 s for Python 3.13 where `docker run` took 4.6 s, 7.8 s for Node 24 where it took
@@ -153,7 +153,7 @@ repository. Nothing in them was run. What was taken from them, and what is next:
 | Layers | Merging old marks into a new layer, with what they delete carried along | Done |
 | Layers | Saying that `/work` stands on a folder that may change under it, and offering a frozen copy | Done: `create --dir DIR --frozen`, see [`agents.md`](agents.md#the-folder-as-it-was) |
 | Boundaries | The Landlock boundary with a filter that depends on the kernel's version | Begun: the filter refuses what namespaces would have held, and what Landlock's version on the machine does not hold yet. Found on the way: Landlock holds no change to a file's mode, owner or times, so those calls are answered outside |
-| Boundaries | libkrun as the first machine to try, with the box's top inside the guest | Planned, stage 5 |
+| Boundaries | A machine of its own. libkrun was to be the first to try; its second version was days old, and Cloud Hypervisor is published as one static program for both processors | Done with Cloud Hypervisor, stage 5 |
 
 What the notes say cardboard should leave alone: being an OCI runtime, speaking Docker's API, building Dockerfiles,
 lazy image formats that need a daemon or root, CRIU, and a supervisor that answers calls.
@@ -164,7 +164,6 @@ that covers hosts, values and limits alike, and one open list of everything a bo
 
 ## What is not decided
 
-- Which program is the small virtual machine: Firecracker, Cloud Hypervisor or libkrun. To be measured in stage 5.
 - When shaketable takes cardboard from this repository. It carries a copy of the crate as it was on 2026-12-28.
 - When the repository is made public, and whether the crate goes to crates.io. Both are the owner's to say.
 - The fleet across several machines, which is what Agent Substrate is. One machine first.

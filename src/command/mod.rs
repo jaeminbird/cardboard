@@ -12,6 +12,7 @@ mod race;
 mod requests;
 mod started;
 mod usage;
+mod vm;
 mod work;
 
 use self::entering::*;
@@ -190,6 +191,7 @@ pub fn run(words: &[String]) -> Result<i32, String> {
         "disk" => lists::disk(rest),
         "rm" => lists::rm(rest),
         "doctor" => doctor::doctor(rest),
+        "vm" => vm::vm(rest),
         "completions" => completions::completions(rest),
         "mcp" if rest.is_empty() => Ok(cardboard::mcp::serve()),
         "mcp" => Err(write_it_as("mcp")),

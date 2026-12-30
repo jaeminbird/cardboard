@@ -175,7 +175,7 @@ to again, by renaming a folder. Going back to a mark, or forking a second box fr
 trying something three ways costs three thin layers.
 
 **cardboard is not a virtual machine,** and not a replacement for Docker in production. A box shares your
-machine's kernel, cardboard builds no images, and it runs no services for other machines. It takes the images
+machine's kernel unless you give it one of its own, cardboard builds no images, and it runs no services for other machines. It takes the images
 Docker and Podman use and is built for the hour or the afternoon that an agent works on a task.
 
 ## Security model
@@ -194,8 +194,10 @@ says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for an
 - **Limits.** Memory, processes and processor time, kept by a cgroup where there is one, and disk, which cardboard counts.
 - **A record the box can't change.** `cardboard audit` reads every command, host, request, answer and mark.
 
-A box shares your machine's kernel, so it is not yet a boundary for code you do not trust at all. A machine of
-its own for that is planned and not built. To report a weakness, see [`SECURITY.md`](SECURITY.md); please do
+**For code that may be hostile, give the box a kernel of its own:** `cardboard create BOX --boundary vm`, after `cardboard vm pull` once.
+Its commands run in a small virtual machine, and that machine runs in a box like any other. It takes a processor that runs virtual
+machines and about a third of a second a command. Without it a box shares your machine's kernel. No wall is proof, and nobody outside
+this project has reviewed this one: [`docs/risks.md`](docs/risks.md#which-box-for-which-risk) says what each kind holds. To report a weakness, see [`SECURITY.md`](SECURITY.md); please do
 not open an issue for one.
 
 ## Agents and platforms
