@@ -589,7 +589,11 @@ fn deletions(folder: &Path) -> std::io::Result<()> {
 fn said(o: &std::process::Output, what: &str) -> Result<(), String> {
     match o.status.success() {
         true => Ok(()),
-        false => Err(format!("{what}: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("it failed"))),
+        false => {
+            let said = String::from_utf8_lossy(&o.stderr);
+            let last = said.lines().rev().find(|line| !line.contains("Exiting with failure status")).unwrap_or("it failed");
+            Err(format!("{what}: {last}"))
+        }
     }
 }
 

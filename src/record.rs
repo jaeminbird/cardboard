@@ -375,7 +375,10 @@ pub fn told(kept: &str) -> String {
             }
             match text("network") {
                 Some("all") => how.push("with the whole network".to_string()),
-                Some("hosts") => how.push(format!("with a way to {}", listed(&line, "allow").unwrap_or_default())),
+                Some("hosts") => how.push(match listed(&line, "allow").filter(|hosts| !hosts.is_empty()) {
+                    Some(hosts) => format!("with a way to {hosts}"),
+                    None => "with a way to no host yet".to_string(),
+                }),
                 _ => {}
             }
             if let Some(values) = listed(&line, "values") {
@@ -665,6 +668,8 @@ mod tests {
             "2026-12-28 13:03:22  c2 began: agent ''  (beside the command that was running, with a way to \
              api.example.com, example.org:8080, with the use of GH_TOKEN)"
         );
+        let asks = json!({"what": "command", "id": "c3", "words": ["agent"], "network": "hosts", "ask": true});
+        assert!(line(asks).starts_with("2026-12-28 13:03:22  c3 began: agent  (with a way to no host yet"));
         let ended = json!({"what": "ended", "id": "c2", "code": 137, "seconds": 2.5, "over": ["memory"],
             "hosts": {"allowed": ["api.example.com:443"], "refused": ["pypi.org:443"]},
             "values": [{"name": "GH_TOKEN", "host": "api.example.com", "requests": 3}],

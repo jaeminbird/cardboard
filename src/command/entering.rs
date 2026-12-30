@@ -45,6 +45,8 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
             |v: &String| v.parse::<u64>().ok().filter(|n| *n > 0).ok_or(format!("{w} {v}: give a whole number above 0"));
         if w.starts_with("--") && w != "--env" && w != "--seconds" {
             room.shaping.push(w.clone());
+            let its = WITH_A_VALUE.contains(&w.as_str()).then(|| words.get(words.len() - before.len())).flatten();
+            room.asks.push(its.map_or(w.clone(), |its| format!("{w} {its}")));
         }
         match w.as_str() {
             "--secret" => read.secrets.push(value(&mut before, w)?.clone()),
@@ -146,9 +148,11 @@ pub fn with_its_own(name: &str, words: &[String]) -> Result<boxes::Room, String>
     let mut all = Entered::default();
     entered(&mut all, &boxes::enters(name)?, "in")?;
     all.room.shaping.clear();
+    let of_itself = std::mem::take(&mut all.room.asks);
     let of_the_box = all.answers.len();
     entered(&mut all, words, "in")?;
     all.answers.rotate_left(of_the_box);
+    all.room.has = [&of_itself[..], &all.room.asks].concat();
     room(all)
 }
 

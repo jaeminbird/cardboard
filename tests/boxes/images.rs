@@ -75,6 +75,10 @@ fn a_box_has_a_system_of_its_own_and_root_in_it() {
         (vec!["image", "drop", "small"], "2 boxes stand on the image small: a, b; drop them first"),
         (vec!["image", "add", "small", "--from", linux.to_str().unwrap()], "there is an image called small already"),
         (vec!["image", "add", "other", "--from", repo.to_str().unwrap()], "it holds neither `usr` nor `bin`"),
+        (
+            vec!["image", "add", "other", "--from", linux.join("etc/os").to_str().unwrap()],
+            "does not look like a tar archive",
+        ),
         (vec!["make", "a"], "there is a box called a already"),
         (vec!["make", "c", "--image", "no pe"], "no image called no pe is here, and it can't be fetched"),
         (vec!["in", "nope", "--", "true"], "no box called nope"),

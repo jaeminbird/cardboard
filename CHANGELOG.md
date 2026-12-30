@@ -4,9 +4,11 @@
 
 - **Commands that run in one box at the same time each run to their own end.** The box, and every command in it, was ended
   when the first command ended, so that of twelve short commands sent at once most were killed. Now whoever waits for the
-  first is let go when it ends, and the box goes on until the last has ended. Ctrl-C and `kill` end the command they are sent
-  to and not those beside it; `cardboard stop` ends all. A command that was started with a name still ends with the box.
-  With `--network` whoever waits for the first waits for the last, and is told so.
+  first is let go when it ends, and the box goes on until the last has ended. Ctrl-C, `kill` and `--seconds` end the command
+  they are for and not those beside it. `cardboard stop` ends all, and each has ten seconds to end by itself. A command that
+  was started with a name still ends with the box.
+- A command that joins a running box may be given the options that the first was given. Two calls at once with `--network` each
+  were one call and a refusal.
 - `cardboard completions bash`, `zsh` and `fish`: commands, options, boxes, images, marks and what else fits are finished at
   the Tab key.
 - What is written wrong is answered with what was meant: `--memroy` with `--memory`, `cardboard ps` with `cardboard list`,
@@ -20,6 +22,8 @@
 - `cardboard list` says whether a box runs a command. A list that has nothing in it says so, and what fills it, on standard
   error; with `--json` it stays empty.
 - `cardboard drop NAME --stop` ends what the box runs first. `drop`, `image drop` and `cache drop` say what they did.
+- `image add` from a file that is no archive says that it is none, and the record says of a command that may ask for hosts and
+  was given none that it has a way to no host yet.
 - `cardboard version` and `-V` are `--version`.
 - Of several `cardboard make` or `fork` for one new name at the same moment, one makes the box and the others say so. They
   wrote over each other, and each said that it had made it.

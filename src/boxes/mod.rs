@@ -300,11 +300,23 @@ fn nobody_holds(lock: &fs::File) -> bool {
     free
 }
 
+/// Takes the lock on a box, and waits a moment where it is held: what somebody killed is still being ended then.
+fn taken_soon(lock: &fs::File) -> bool {
+    let began = std::time::Instant::now();
+    while !taken(lock) {
+        if began.elapsed() > std::time::Duration::from_millis(250) {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
+}
+
 /// A box that nothing runs in, held for as long as the lock lives.
 fn idle(name: &str, to: &str) -> Result<(Found, fs::File), String> {
     let found = found(name)?;
     let lock = fs::File::create(found.dir.join("lock")).map_err(|e| format!("{}: {e}", found.dir.display()))?;
-    if !taken(&lock) {
+    if !taken_soon(&lock) {
         return Err(format!("{name} is running a command; {to} once it has ended, or end it with `cardboard stop {name}`"));
     }
     let found = self::found(name)?;
@@ -443,7 +455,7 @@ pub fn drop(names: &[String], keep: Option<&Path>) -> Result<(), String> {
     for name in names {
         let Found { dir, .. } = found(name)?;
         let lock = fs::File::create(dir.join("lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
-        if !taken(&lock) {
+        if !taken_soon(&lock) {
             return Err(format!(
                 "{name} is running a command, so nothing was taken apart; `cardboard stop {name}` ends it, and `cardboard \
                  drop --stop` does both"

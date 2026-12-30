@@ -288,15 +288,16 @@ a protocol. In a box that is the same command line with a few words in front:
   write down what it has to and end by itself, which is what a container has under `docker stop`. After that, or
   at a second stop, it is ended.
 - **Such a stop is for one command,** the one whose `cardboard in` it was sent to. Whatever else runs in the box goes on.
-  `cardboard stop fix` ends all of it.
+  `cardboard stop fix` ends all of it, and tells each command first.
 - **A terminal of its own, when there is one.** If cardboard's input and output are both a terminal, the command
   gets a terminal of the box's own. If either is a pipe or a file, it gets them as they are.
 - **A second command joins.** While the agent runs, `cardboard in fix -- COMMAND` runs beside it: the same files,
   the same network, the same limits.
 - **Commands may be sent all at once,** as agents do with calls that don't depend on each other. Each runs to its own end and
   comes back with its own exit code then, whichever was first and whichever ends first. The box is idle again when the last
-  has ended. Who the commands are, the limits and the network stay the first one's until then. With `--network`, whoever
-  waits for the first command waits for the last, and is told so.
+  has ended. Who the commands are, the limits and the network stay the first one's until then: a command may ask for the same
+  again, and is refused what the first was not given. A limit that the box goes over,
+  on memory, processes or disk, is for all of them.
 
 ## What an agent keeps
 

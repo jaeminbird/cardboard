@@ -71,6 +71,8 @@ jobs:
             if test "$name" = ubuntu && "$cardboard" in "$name" --network -- timeout 5 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80' 2> /dev/null; then
               echo "a box reached the address at which this machine is told its secrets"; exit 1
             fi
+            # What it writes goes where it is sent, a file as well as a pipe, through whatever stands between.
+            "$cardboard" in "$name" --network -- echo into a file > into.txt; test "$(cat into.txt)" = "into a file"
             # With no command, the one the image names is run: a shell, which reads what it is to do.
             test "$(echo 'echo the image named a shell' | "$cardboard" in "$name")" = "the image named a shell"
             # And the system is closed to a command that is not root.

@@ -354,7 +354,8 @@ fn with_no_cgroup(test: &str, warden: bool) {
     let fourth = &mine(if warden { "414." } else { "424." });
     let mut holds = quiet(&mut with(&["in", "a", "--", "sh", "-c", &format!("sleep {fourth} & sleep {fourth}")]));
     until("the first command to run", || running.exists() && asleep(fourth) == 2);
-    holds.kill().unwrap();
+    let holder = fs::read_to_string(running.with_file_name("pid")).unwrap();
+    assert!(Command::new("kill").args(["-KILL", holder.trim()]).status().unwrap().success());
     holds.wait().unwrap();
     match warden {
         true => until("the warden to end what was left", || asleep(fourth) == 0),
@@ -532,7 +533,8 @@ fn a_named_command_in_a_box_held_by_landlock_is_told_before_it_is_ended() {
             (format!("{}{}", out(&o), err(&o)).trim_end().to_string(), o.status.code())
         };
         assert_eq!(all(&["make", name, "--boundary", "landlock"]).1, Some(0));
-        assert_eq!(all(&["start", name, "--called", "base", "--", "sleep", "300"]).1, Some(0));
+        let until_over = "until test -e over; do sleep 0.05; done";
+        assert_eq!(all(&["start", name, "--called", "base", "--", "sh", "-c", until_over]).1, Some(0));
         let theirs = &mine(&format!("46{n}."));
         let line =
             format!("sleep {theirs} & trap 'sleep 0.4; echo told; exit 0' TERM; echo up; while :; do sleep 0.05; done");
@@ -548,11 +550,11 @@ fn a_named_command_in_a_box_held_by_landlock_is_told_before_it_is_ended() {
         assert_eq!(asleep(theirs), 0, "what it had started was left: {group:?} {warden:?}");
         assert!(!all(&["log", name]).0.contains("over its"), "{}", all(&["log", name]).0);
         assert_eq!(all(&["in", name, "--", "echo", "still there"]).0, "still there");
-        // When the box itself is over, nobody has ten seconds more, also not a command that does not listen.
+        // When the box itself is over, nobody with a name has ten seconds more, also not one that does not listen.
         let deaf = format!("trap '' TERM; sleep {theirs}; sleep {theirs}");
         assert_eq!(all(&["start", name, "--called", "deaf", "--", "sh", "-c", &deaf]).1, Some(0));
         until("the one that does not listen", || asleep(theirs) == 1);
-        assert_eq!(all(&["stop", name]).1, Some(0));
+        assert_eq!(all(&["in", name, "--", "touch", "over"]).1, Some(0));
         let over = std::time::Instant::now();
         until("all to have ended", || asleep(theirs) == 0 && !all(&["list", "--json"]).0.contains("called"));
         assert!(over.elapsed().as_secs() < 6, "it went on after its box: {group:?} {warden:?}");
