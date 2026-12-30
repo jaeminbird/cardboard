@@ -5,8 +5,13 @@ use super::*;
 /// Takes out of a system's top what the sandbox put there for itself: the empty files it lays its own over, and the
 /// folders it mounts in or starts commands in, the one the work is shown at among them, where nothing else is in
 /// them.
-pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) {
+pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) -> Result<(), String> {
     use crate::sandbox::places;
+    use std::os::unix::fs::PermissionsExt;
+    let open = made.image.as_deref().map(image::opened).transpose()?.unwrap_or_default();
+    let mut below = stood_on(made)?.system;
+    below.reverse();
+    let below = crate::changed::Stack::of(&below);
     let lists = sandbox::secret::LISTS.iter().map(|list| list.trim_start_matches('/'));
     for file in places::FILES.iter().copied().chain(lists) {
         if places::left_empty(top, file) {
@@ -17,17 +22,26 @@ pub(super) fn without_the_sandboxes_own(top: &Path, made: &Made) {
     let own = [Some(work), start.as_deref()].into_iter().flatten().map(|folder| folder.strip_prefix("/").unwrap_or(folder));
     let of_lists = sandbox::secret::LISTS.iter().filter_map(|list| Path::new(list.trim_start_matches('/')).parent());
     let of_files = places::FILES.iter().filter_map(|file| Path::new(file).parent());
-    let mounted = places::FOLDERS.iter().map(Path::new).chain(own).chain(of_lists).chain(of_files);
+    let mounted = places::FOLDERS
+        .iter()
+        .map(Path::new)
+        .chain(own)
+        .chain(of_lists)
+        .chain(of_files)
+        .chain(open.iter().map(PathBuf::as_path));
     let mut folders: Vec<PathBuf> = mounted.flat_map(|f| f.ancestors().map(PathBuf::from)).collect();
     folders.retain(|f| !f.as_os_str().is_empty());
     folders.sort_by_key(|f| std::cmp::Reverse(f.components().count()));
     folders.dedup();
     for folder in folders {
         let at = top.join(&folder);
-        if places::plainly(top, &folder).is_some_and(|is| is.is_dir()) && !made_anew(&at) {
+        let Some(is) = places::plainly(top, &folder).filter(|is| is.is_dir() && !made_anew(&at)) else { continue };
+        let was = below.find(&folder).map(|(_, was)| was.permissions().mode() | 0o700);
+        if !crate::together::was_below(&at) || was.is_none_or(|was| was == is.permissions().mode()) {
             let _ = fs::remove_dir(&at);
         }
     }
+    Ok(())
 }
 
 /// Takes out of a home folder's top the folders the sandbox made there to show the work at, or to start commands
@@ -69,7 +83,7 @@ pub(super) fn seal(found: &mut Found, label: Option<&str>) -> Result<Option<u32>
     for top in [&system, &work, &home] {
         opened(top)?;
     }
-    without_the_sandboxes_own(&system, &found.made);
+    without_the_sandboxes_own(&system, &found.made)?;
     let of_caches = found.made.caches.iter().map(|shows| Some(shows.place()));
     let shown = [Some(found.made.work().to_path_buf()), found.made.start()];
     without_the_place_of_the_work(&home, shown.into_iter().chain(of_caches));
@@ -311,6 +325,12 @@ pub fn as_image(name: &str, claimed: image::Claimed, home: bool, agent: Option<i
     for id in &sealed {
         at_home |= layer(id)?.join("home").is_dir();
     }
+    for open in agent.is_none().then(|| image::opened(&over)).transpose()?.unwrap_or_default() {
+        let holds = |id: &String| Ok::<_, String>(holds_a_file(&layer(id)?.join("system").join(&open)));
+        if open != Path::new("var/tmp") && sealed.iter().map(holds).collect::<Result<Vec<_>, _>>()?.contains(&true) {
+            eprintln!("note: what {name} wrote in /{} is part of {called}: some programs keep logins there", open.display());
+        }
+    }
     let from = match &agent {
         Some(agent) => format!("the agent {}", agent.called),
         None => format!("the box {name}"),
@@ -331,6 +351,15 @@ pub fn as_image(name: &str, claimed: image::Claimed, home: bool, agent: Option<i
     })?;
     keep(&found.dir, name, "image", line);
     Ok(at_home && !home)
+}
+
+/// Whether there is a file anywhere in a folder of a layer.
+fn holds_a_file(folder: &Path) -> bool {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.into_iter().any(|entry| match entry.file_type() {
+        Ok(kind) if kind.is_dir() => holds_a_file(&entry.path()),
+        kind => kind.is_ok_and(|kind| kind.is_file()),
+    })
 }
 
 /// `cardboard back NAME N`: the box's tops lie over mark N again, or over nothing but the image and the folder for

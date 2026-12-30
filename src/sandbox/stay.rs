@@ -470,7 +470,10 @@ impl Shown<'_> {
             match (below("/home/user"), below("/tmp"), place.system) {
                 (Some(rest), _, _) => places::real(home, rest, true)?,
                 (_, Some(rest), _) => places::real(tmp, rest, true)?,
-                (_, _, Some(system)) => places::real(&system.top, folder, true)?,
+                (_, _, Some(system)) => {
+                    let all = opened::all(&system.top, &system.layers);
+                    opened::real(&system.top, &crate::changed::Stack::of(&all), folder, true)?
+                }
                 _ => {}
             }
         }
@@ -526,19 +529,19 @@ impl Shown<'_> {
         for list in secret::LISTS {
             is_shown_again(&system.top, list);
         }
-        for folder in places::FOLDERS {
-            places::real(&system.top, folder, true)?;
-        }
         for file in places::FILES {
             is_shown_again(&system.top, file);
         }
-        let layers: Vec<PathBuf> = std::iter::once(&system.top).chain(system.layers.iter().rev()).cloned().collect();
+        let layers = opened::all(&system.top, &system.layers);
         let whole = crate::changed::Stack::of(&layers);
+        for folder in places::FOLDERS {
+            opened::real(&system.top, &whole, folder, true)?;
+        }
         for file in places::FILES {
             let of_dnf = places::DNF.iter().any(|(at, _)| *at == file);
             let zone = Path::new("/").join(file) == Path::new(places::ZONE);
             if !of_dnf && !(zone && (system.as_root || places::has_a_zone_of_its_own(&system.top))) {
-                places::real(&system.top, file, false)?;
+                opened::real(&system.top, &whole, file, false)?;
             }
         }
         match system.as_root {
@@ -546,7 +549,7 @@ impl Shown<'_> {
             false => self.names_the_user(c, &whole)?,
         }
         for tool in self.place.tools {
-            places::real(&system.top, tool, true)?;
+            opened::real(&system.top, &whole, tool, true)?;
         }
         let (hosts, resolver) = (self.keep.join("hosts"), self.keep.join("resolv.conf"));
         fs::write(&hosts, places::hosts(&host_name(self.keep))).map_err(during(hosts.display()))?;
@@ -561,7 +564,7 @@ impl Shown<'_> {
         for (n, (file, says)) in places::DNF.iter().enumerate() {
             let read = Path::new(file).parent().and_then(|folder| whole.find(folder)).is_some_and(|(_, is)| is.is_dir());
             if read {
-                places::real(&system.top, file, false)?;
+                opened::real(&system.top, whole, file, false)?;
                 let own = self.keep.join(format!("dnf-{n}"));
                 fs::write(&own, says).map_err(during(own.display()))?;
                 c.arg("--ro-bind").arg(&own).arg(Path::new("/").join(file));
@@ -601,7 +604,8 @@ impl Shown<'_> {
         for list in secret::LISTS {
             if kept(list) {
                 if let Some(system) = place.system {
-                    places::real(&system.top, list, false)?;
+                    let all = opened::all(&system.top, &system.layers);
+                    opened::real(&system.top, &crate::changed::Stack::of(&all), list, false)?;
                 }
                 c.arg("--ro-bind").arg(&authorities).arg(list);
             }

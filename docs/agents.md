@@ -104,7 +104,8 @@ $ cardboard make fix --image with-gcc --of ~/code/app
   one layer first.
 - **What is in it** is the box's system. The box's work is not, and is deleted with the box. Neither is its home
   folder, where programs keep their logins and what they remember, nor what the image below has there:
-  `--with-home` puts both in, and every box on the image then has them.
+  `--with-home` puts both in, and every box on the image then has them. A folder that the image below opens to everybody
+  belongs to the system, and `cargo login` on Rust's image keeps its word in one: `image add` names each that holds a file.
 - **What a box may reach is no part of an image.** No host, limit or value goes with it: those are said with each
   box, and a fork of a box has them.
 - **It goes to others through a registry:** `cardboard image push with-gcc ghcr.io/me/with-gcc:1` sends it, and there

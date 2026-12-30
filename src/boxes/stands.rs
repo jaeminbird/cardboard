@@ -1,6 +1,7 @@
 //! The layers a box stands on: how many one mount takes, laying older ones together, and a mark that was stopped midway.
 
 use super::*;
+use crate::sandbox::opened::{LINE, line, written};
 
 /// When a box's marks are laid together to keep its stack short, its latest ones stay apart, so many of them: a box
 /// goes back to those most often, and laying together is done again the sooner the fewer stay.
@@ -8,17 +9,6 @@ pub(super) const APART: usize = 8;
 
 /// No more requests of one command than this get a line of their own in the box's record.
 pub(super) const REQUESTS_KEPT: usize = 10_000;
-
-/// An overlay is handed its layers as one line of text, with the folders it writes to, and the line has to fit into
-/// one page of memory: 4096 bytes on the machines this runs on.
-pub(super) const LINE: usize = 3900;
-
-/// A path as long as bubblewrap writes it into that line: from where bubblewrap sees this machine's files, and with
-/// a mark in front of each character that would end a path there.
-pub(super) fn written(path: &Path) -> usize {
-    let text = path.as_os_str().as_encoded_bytes();
-    "/oldroot".len() + text.len() + text.iter().filter(|byte| b"\\:,".contains(byte)).count()
-}
 
 /// What a box's tops lie over, the lowest first.
 pub(super) struct Stands {
@@ -64,18 +54,21 @@ pub(super) fn stood_on(made: &Made) -> Result<Stands, String> {
 pub(super) fn fits(found: &Found, more: usize) -> Result<bool, String> {
     let Stands { system, work, home } = stood_on(&found.made)?;
     let another = written(&layer("0123456789abcdef")?.join("system")) + 1;
-    let line = |layers: &[PathBuf], top: &str, beside: &str| {
-        let around = "upperdir=,workdir=,lowerdir=,userxattr".len()
-            + written(&found.dir.join(top))
-            + written(&found.dir.join(beside));
-        around + layers.iter().map(|layer| written(layer) + 1).sum::<usize>() + more * another
+    let long = |layers: &[PathBuf], top: &str, beside: &str| {
+        line(layers, &found.dir.join(top), &found.dir.join(beside)) + more * another
     };
-    let fit = |layers: &[PathBuf], top: &str, beside: &str| line(layers, top, beside) <= LINE;
-    for open in found.made.image.as_deref().map(image::opened).transpose()?.unwrap_or_default() {
-        let has: Vec<PathBuf> = system.iter().map(|layer| layer.join(&open)).filter(|at| at.is_dir()).collect();
-        let (top, deeper) = (Path::new("system/top").join(&open), more * (open.as_os_str().len() + 1));
-        if line(&has, &top.to_string_lossy(), "system/open/00") + deeper > LINE {
-            return Ok(false);
+    let fit = |layers: &[PathBuf], top: &str, beside: &str| long(layers, top, beside) <= LINE;
+    if let Some(image) = &found.made.image {
+        let of_the_image = image::layers(image)?;
+        for open in image::opened(image)? {
+            let has = |layers: &[PathBuf]| {
+                let has: Vec<PathBuf> = layers.iter().map(|layer| layer.join(&open)).filter(|at| at.is_dir()).collect();
+                let deeper = more * (open.as_os_str().len() + 1);
+                long(&has, &Path::new("system/top").join(&open).to_string_lossy(), "system/open/00") + deeper
+            };
+            if has(&of_the_image) <= LINE && has(&system) > LINE {
+                return Ok(false);
+            }
         }
     }
     Ok(fit(&system, "system/top", "system/work") && fit(&work, "files", "work") && fit(&home, "home", "home-work"))

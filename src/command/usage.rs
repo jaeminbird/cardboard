@@ -35,7 +35,8 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard image add NAME --from-box BOX [--with-home]
       an image of what a box's system holds, for other boxes to stand on: what was installed in one is then
       in all of them. The box's work is not in it, and neither is its home folder, where
-      programs keep their logins, unless --with-home puts it there
+      programs keep their logins, unless --with-home puts it there. A few keep them in a folder of
+      the image that is open to everybody, as `cargo` does in Rust's: what is in one of those is named
   cardboard image push NAME HOST/PATH:TAG
       send an image to a registry, as one part with all that `image save` writes and what the image says of
       itself, for others to fetch by that name. What `docker login` keeps for the registry is shown to it.

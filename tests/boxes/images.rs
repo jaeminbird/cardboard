@@ -768,8 +768,36 @@ fn what_an_image_opens_to_everybody_is_open_in_a_box_and_the_rest_of_its_system_
     assert_eq!(of("c", &[], &["read", "/usr/local/cargo/env"]), "after the mark");
     assert!(cardboard(&dir, &["back", "a", "1"]).status.success());
     assert_eq!(user(&["read", "/usr/local/cargo/env"]), "the box's");
+    // Without a command that writes, there is nothing to mark, for one that is not root as for one that is.
+    assert!(cardboard(&dir, &["mark", "a"]).status.success());
+    for options in [&[][..], &["--as-root"]] {
+        assert_eq!(of("a", options, &["there", "/srv/all"]), "true");
+        assert!(out(&cardboard(&dir, &["mark", "a"])).contains("nothing has changed"), "{options:?}");
+    }
+    // One that lies on the way to where the box shows its work stays open when root came first.
+    let first = dir.components().nth(1).unwrap().as_os_str().to_str().unwrap();
+    fs::create_dir_all(linux.join(first)).unwrap();
+    fs::set_permissions(linux.join(first), fs::Permissions::from_mode(0o1777)).unwrap();
+    assert!(cardboard(&dir, &["image", "add", "way", "--from", linux.to_str().unwrap()]).status.success());
+    for (name, old) in [("root-first", false), ("of-an-older-build", true)] {
+        let of_it = dir.join("repo");
+        assert!(
+            cardboard(&dir, &["make", name, "--image", "way", "--of", of_it.to_str().unwrap(), "--same-path"])
+                .status
+                .success()
+        );
+        let top = dir.join(format!("data/cardboard/boxes/{name}/system/top")).join(first);
+        if old {
+            fs::create_dir_all(&top).unwrap();
+        }
+        assert_eq!(of(name, &["--as-root"], &["write", &format!("/{first}/by-root"), "x"]), "written");
+        assert_eq!(fs::metadata(&top).unwrap().permissions().mode() & 0o7777, 0o1777, "{name}");
+        assert!(cardboard(&dir, &["mark", name]).status.success());
+        assert_eq!(of(name, &[], &["write", &format!("/{first}/by-the-user"), "x"]), "written", "{name}");
+    }
     // An image that is made of the box opens the same, and a folder that root closed is closed.
-    assert!(cardboard(&dir, &["image", "add", "more", "--from-box", "a"]).status.success());
+    let o = cardboard(&dir, &["image", "add", "more", "--from-box", "a"]);
+    assert!(o.status.success() && err(&o).contains("what a wrote in /usr/local/cargo is part of more"), "{}", err(&o));
     assert!(cardboard(&dir, &["make", "d", "--image", "more"]).status.success());
     assert_eq!(of("d", &[], &["write", "/usr/local/cargo/env", "again"]), "written");
     let top = dir.join("data/cardboard/boxes/d/system/top/usr/local/cargo");
