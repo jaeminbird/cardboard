@@ -1,10 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.1.0, 2026-12-30
 
-What is there, none of it released yet. cardboard began on 2026-12-27 as a crate in shaketable's repository and
-has been a repository of its own since 2026-12-28.
+The first release: sandboxes for coding agents on Linux, with no daemon and no root. A box holds a command's files,
+processes, network and limits, is marked, forked and gone back in within milliseconds, and hands its work over only when
+you take it. Start with the [README](https://github.com/JaeMinBird/cardboard#readme). It limits the damage of mistakes
+and is not made for code that was written to break out: no one has searched it for ways out as an attacker would.
 
+What follows is what was built and put right on the way here, newest first. cardboard began on 2026-12-27 as a
+crate in another project's repository and has been a repository of its own since 2026-12-28.
+
+- `--network` works again where AppArmor holds `pasta` to its profile, as on Ubuntu 26.04: `pasta` may start only what
+  lies in `/usr/bin` and `/bin`, and cardboard is now started through a shell there.
+- git works in a box held by Landlock on a machine that has an `/etc/gitconfig`. Such a box may not read that file, which
+  git took for an error; it is told now to leave the machine's own settings out, as in any other box.
+- A release file has the licenses of all that is in the program, and the source of the bubblewrap it carries is beside
+  it.
 - **A way out of a box is closed: `cardboard take` and `run --take` leave out what git may run or be set by,** and say so:
   hooks, `.git/config` and the like, which a box could write and your next `git` command ran outside it. Where a
   repository would be in pieces without them, as in a rebase that is not over, nothing is written. `--git-settings`

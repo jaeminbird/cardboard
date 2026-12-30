@@ -55,9 +55,19 @@ jobs:
           name="cardboard-$version-$TARGET"
           mkdir -p dist "$name"
           cp "target/$TARGET/release/cardboard" README.md LICENSE CHANGELOG.md "$name/"
-          cp "$RUNNER_TEMP/carried/COPYING" "$name/LICENSE.bubblewrap"
+          cp -r "$RUNNER_TEMP/carried/licenses" "$name/"
+          python3 packaging/notices.py "$TARGET" "$name/licenses"
+          for part in bubblewrap.txt libcap.txt musl.txt crates.txt rust-library.html; do
+            test -s "$name/licenses/$part" || { echo "the release lacks licenses/$part"; exit 1; }
+          done
           tar -czf "dist/$name.tar.gz" "$name"
-          cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          # Whoever hands on a compiled bubblewrap offers its source at the same place: the LGPL asks for it.
+          cp "$RUNNER_TEMP/carried/bubblewrap-source.tar.gz" "dist/$name-bubblewrap-source.tar.gz"
+          tar -tzf "dist/$name-bubblewrap-source.tar.gz" > "$RUNNER_TEMP/source.txt"
+          for part in bubblewrap/bubblewrap.c libcap/APKBUILD musl/APKBUILD bwrap-inside.sh; do
+            grep -qx "bubblewrap-source/$part" "$RUNNER_TEMP/source.txt" || { echo "the source lacks $part"; exit 1; }
+          done
+          cd dist && for file in *.tar.gz; do sha256sum "$file" > "$file.sha256"; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}

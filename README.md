@@ -5,7 +5,7 @@ A container system for coding agents: one static program for Linux, with no daem
 [Performance](#performance) · [Install](#install) · [How a box works](#how-a-box-works) · [Security model](#security-model) · [Documentation](#documentation)
 
 > [!NOTE]
-> cardboard is version 0.1.0 and not yet released. Its commands and its files on disk may still change.
+> cardboard is new: 0.1.0 is its first release. Its commands and its files on disk may still change.
 
 A coding agent that may run any command needs a place where any command is safe to run. cardboard gives it a
 box: an isolated system from any container image, with your project under a layer of its own and no network
@@ -92,14 +92,21 @@ $ cardboard drop fix                                     # the box is gone, and 
 
 cardboard needs Linux with user namespaces and bubblewrap 0.11 or later. The kernel keeps a box's limits where there
 is a systemd user session; [without one](docs/boundary.md#where-no-cgroup-is-to-be-had) cardboard looks after them
-itself. Fetching an image takes `curl` and `tar`. There is no release yet, so it is
-built from source, with Rust 1.89 or later:
+itself. Fetching an image takes `curl` and `tar`.
+
+```console
+$ curl -fsSL https://raw.githubusercontent.com/JaeMinBird/cardboard/main/install.sh | sh
+$ cardboard machine                                         # what this machine has, and what to do about the rest
+```
+
+The script checks the release file against its checksum and puts one program into `~/.local/bin`. It carries a
+bubblewrap for a system whose own is too old or missing. Or build it from source, with Rust 1.89 or later, which
+uses the system's bubblewrap:
 
 ```console
 $ rustup target add x86_64-unknown-linux-musl
 $ cargo build --release --target x86_64-unknown-linux-musl
 $ install -m 755 target/x86_64-unknown-linux-musl/release/cardboard ~/.local/bin/
-$ cardboard machine                                         # what this machine has, and what to do about the rest
 ```
 
 It is linked statically because a box's first program is cardboard itself, and an image has none of your
@@ -238,5 +245,8 @@ that breaks one is told what to do about it.
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). A released program carries bubblewrap, which is under the LGPL, version 2 or
-later; its license is in the release file beside the program.
+MIT, see [`LICENSE`](LICENSE). A released program carries [bubblewrap](https://github.com/containers/bubblewrap),
+unchanged, which is under the LGPL, version 2 or later, and which cardboard starts as a program of its own. Its
+source is beside each release as `...-bubblewrap-source.tar.gz`, with that of the two libraries in it, and
+[`packaging/bwrap.sh`](packaging/bwrap.sh) builds it. The folder `licenses` in the release file has the licenses of
+bubblewrap, of those libraries and of every Rust package in the program.
