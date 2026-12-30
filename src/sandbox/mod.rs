@@ -554,6 +554,7 @@ impl Stops<'_> {
                 other => return other,
             }
         }
+        drop(holds_up);
         let _ = self.group.put("cgroup.kill", "1");
         self.next(-1)
     }
