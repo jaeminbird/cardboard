@@ -476,7 +476,7 @@ line, with what has nothing in it left out:
 | `cardboard disk --json` | box, image and cache: `box`, `image` or `cache` with its name, `own_mb`, what goes with it when it is dropped, `shared_mb`, what others are made of too, and `closed` where a folder in it can't be read. The last line has `all_mb` and the folder they are `in` |
 | `cardboard log NAME --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is dropped or nobody reads any more |
 | `cardboard asked NAME --json [--wait SECONDS \| --follow]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one; with `--follow`, each once as it comes, until the box's command ends |
-| `cardboard image list --json` | image: `name`, `made`, `from`, `checksum`, `over`, the image it stands on, and `home` where a box's home folder is in it |
+| `cardboard image list --json` | image: `name`, `made`, `from`, `checksum`, `signed_by`, the checksum of the key it was held against, `over`, the image it stands on, and `home` where a box's home folder is in it |
 | `cardboard machine --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `boxes` and `by_landlock`, each true or false |
 
 A command in a box is `cardboard in`: its output is the command's, its exit code the command's, and what else there

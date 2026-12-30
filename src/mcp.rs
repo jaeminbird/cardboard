@@ -42,6 +42,8 @@ struct Tool {
 }
 
 const NAME: Takes = Takes("name", "string", "The box's name.");
+const SIGNED_BY: Takes =
+    Takes("signed_by", "string", "A public key, as a file of this machine: the image is taken only if it is signed by it.");
 const CALLED: Takes = Takes("called", "string", "The name of its own that a started command has beside others.");
 const FROM: Takes = Takes("from", "integer", "The mark to start from. Without it, from when the box was put up.");
 const TO: Takes = Takes("to", "integer", "The mark to end at. Without it, what the box holds now.");
@@ -101,6 +103,7 @@ static TOOLS: [Tool; 24] = [
                 "string",
                 "An image by its name, such as ubuntu:26.04. Without one the box sees this machine's programs, read-only.",
             ),
+            SIGNED_BY,
             Takes("folder", "string", "A folder of this machine to work on. What the box writes never reaches it."),
             Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
             Takes(
@@ -157,6 +160,7 @@ static TOOLS: [Tool; 24] = [
                 "string",
                 "An image by its name, such as python:3.13. Without one the command sees this machine's programs, read-only."
             ),
+            SIGNED_BY,
             Takes("folder", "string", "A folder of this machine to work on, where the command starts."),
             Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
             Takes("take", "boolean", "Write what the command changed into the folder, if it ended with 0. Needs `folder`.");
@@ -434,7 +438,7 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
     match tool.name {
         "box_make" => {
             words.extend(["make".to_string(), named("name")?]);
-            for (name, option) in [("image", "--image"), ("folder", "--of")] {
+            for (name, option) in [("image", "--image"), ("signed_by", "--signed-by"), ("folder", "--of")] {
                 if let Some(value) = text(name)? {
                     words.extend([option.to_string(), value]);
                 }
@@ -481,7 +485,7 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                 }
                 _ => {
                     words.push("run".into());
-                    for (name, option) in [("image", "--image"), ("folder", "--of")] {
+                    for (name, option) in [("image", "--image"), ("signed_by", "--signed-by"), ("folder", "--of")] {
                         if let Some(value) = text(name)? {
                             words.extend([option.to_string(), value]);
                         }

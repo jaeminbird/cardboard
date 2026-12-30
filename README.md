@@ -204,7 +204,8 @@ not open an issue for one.
 | macOS, and Windows itself | Not supported |
 
 Images come from any registry by name, with what `docker login` or `podman login` kept where one wants a
-password, or from a folder or archive with `cardboard image add NAME --from DIR`.
+password, or from a folder or archive with `cardboard image add NAME --from DIR`. With `--signed-by cosign.pub` an image
+is taken only if whoever has that key signed it with `cosign sign --key`, and nothing of it is fetched otherwise.
 
 ## Commands
 
@@ -213,7 +214,7 @@ the version.
 
 | To | Use |
 |---|---|
-| Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image save NAME --to FILE`, `image push NAME HOST/PATH:TAG`, `image list`, `image drop` |
+| Fetch, add, list and remove images | `cardboard image pull IMAGE [--as NAME] [--signed-by KEY]`, `image add NAME --from DIR`, `image add NAME --from-box BOX`, `image save NAME --to FILE`, `image push NAME HOST/PATH:TAG`, `image list`, `image drop` |
 | Put a box up, see what it uses and take it apart | `cardboard make`, `cardboard list`, `cardboard usage`, `cardboard disk`, `cardboard drop` |
 | Share what package managers fetched between boxes | `cardboard make --cache npm`, `cardboard cache add npm --from-box NAME`, `cache list`, `cache drop` |
 | Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |

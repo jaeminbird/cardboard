@@ -16,6 +16,9 @@ pub struct Image {
     /// The checksum of what the registry said it is made of, for one that was fetched.
     #[serde(default)]
     pub checksum: Option<String>,
+    /// The checksum of the key that it was held against and is signed by, for one that was fetched so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_by: Option<String>,
     /// What the image says of itself, for one that was fetched: a folder or an archive says nothing.
     #[serde(default)]
     pub settings: crate::fetch::Settings,
@@ -374,12 +377,17 @@ impl Drop for Room {
     }
 }
 
-/// Fetches an image by its name from its registry.
-pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> Result<(), String> {
+/// Fetches an image by its name from its registry, and nothing of it where it is to be signed by a key and is not.
+pub fn pull(
+    name: &str,
+    reference: &crate::fetch::Reference,
+    as_given: &str,
+    signed_by: Option<&crate::signed::Key>,
+) -> Result<(), String> {
     let claimed = claimed(name)?;
     let dir = claimed.dir.clone();
     let fetching = locked("parts", false)?;
-    let taken = crate::fetch::listed(reference, &dir).and_then(|mut listed| {
+    let taken = crate::fetch::listed(reference, &dir, signed_by).and_then(|mut listed| {
         listed.parts = once(std::mem::take(&mut listed.parts));
         let next = std::sync::atomic::AtomicUsize::new(0);
         let wrong = std::sync::Mutex::new(None::<String>);
@@ -409,6 +417,7 @@ pub fn pull(name: &str, reference: &crate::fetch::Reference, as_given: &str) -> 
             from: as_given.to_string(),
             made: store::now(),
             checksum: Some(listed.checksum.clone()),
+            signed_by: signed_by.map(|key| key.sum.clone()),
             settings,
             parts,
             ..Image::default()

@@ -20,5 +20,6 @@ pub(crate) mod kept;
 pub mod mcp;
 pub mod record;
 pub mod sandbox;
+pub mod signed;
 pub mod store;
 pub(crate) mod together;

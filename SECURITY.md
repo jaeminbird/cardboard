@@ -20,7 +20,9 @@ and limits. What it may reach is in [docs/gate.md](docs/gate.md). In short:
 - `--as-root` is root over the box's own layer and over nothing of this machine.
 - An image is unpacked in a sandbox that can write to its own folder alone, and each part is held against the
   checksum the registry named. A registry is trusted to name the image you asked for: ask by checksum
-  (`name@sha256:...`) where that matters. Signatures are not checked.
+  (`name@sha256:...`) where that matters, or name the key it is to be signed by, with `--signed-by`: then nothing
+  of it is taken unless it was signed with `cosign sign --key`. A signature that somebody made by signing in, without a
+  key, is not checked.
 
 Don't list folders with credentials under `--tool`. `~/.cargo` can hold a registry token; `~/.cargo/bin` is enough.
 

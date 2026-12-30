@@ -218,15 +218,22 @@ pub fn askable(
     Ok(Asked { alone, of, shown })
 }
 
+/// The image a box is to stand on, and the key it is to be signed by.
+pub struct On<'a> {
+    pub image: &'a str,
+    pub signed_by: Option<&'a crate::signed::Key>,
+}
+
 /// Puts a box up.
 pub fn make(
     name: &str,
-    image: Option<&str>,
+    on: Option<On>,
     of: Option<&Path>,
     (same_path, frozen): (bool, bool),
     boundary: Option<&str>,
     (enters, caches): (&[String], &[Shows]),
 ) -> Result<(), String> {
+    let (image, signed_by) = on.map_or((None, None), |on| (Some(on.image), on.signed_by));
     let Asked { alone, of, shown } = askable(name, image, of, (same_path, frozen), boundary, (enters, caches))?;
     let dir = at(name)?;
     let begun = changes::moment()?;
@@ -239,7 +246,7 @@ pub fn make(
             let name = if store::named("an image", named).is_ok() { named.to_string() } else { reference.short() };
             if image::layers(&name).is_err() {
                 eprintln!("fetching {named}");
-                image::pull(&name, &reference, named)?;
+                image::pull(&name, &reference, named, signed_by)?;
             }
             Some(name)
         }
@@ -247,7 +254,8 @@ pub fn make(
     };
     let _standing = image::standing()?;
     if let Some(image) = &image {
-        image::found(image)?;
+        let image = image::found(image)?;
+        signed_by.map_or(Ok(()), |key| crate::signed::held_against(&image, key))?;
     }
     let frozen = match (frozen, &of) {
         (false, _) | (_, None) => None,

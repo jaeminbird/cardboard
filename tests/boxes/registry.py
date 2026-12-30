@@ -11,6 +11,8 @@ curl would take for an option.
 `test/moved` says that its parts are to be sent to another place, a second server that takes them from anybody and none
 that shows it a pass.
 
+What is kept of the signatures of `test/small` lies in `signed`, each file named by its path with `_` for `/` and `-` for `:`.
+
 Argument: the folder, with `index.json`, `manifest.json` and `blobs/HEX`. Prints `ready PORT`.
 """
 import hashlib
@@ -120,6 +122,9 @@ class Registry(http.server.BaseHTTPRequestHandler):
                 asked.add(self.path)
                 return self.send(429, b"{}")
             self.path = self.path.replace("/test/busy/", "/test/small/")
+        signed = folder / "signed" / self.path.removeprefix("/v2/test/small/").replace("/", "_").replace(":", "-")
+        if self.path.startswith("/v2/test/small/") and signed.is_file():
+            return self.send(200, signed.read_bytes(), [("Content-Type", "application/vnd.oci.image.index.v1+json")])
         index, manifest = folder / "index.json", folder / "manifest.json"
         if self.path == "/v2/test/small/manifests/1":
             return self.send(200, index.read_bytes(), [("Content-Type", "application/vnd.oci.image.index.v1+json")])

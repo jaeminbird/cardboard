@@ -44,6 +44,21 @@ So a link in an image does not decide where a mount lands.
 An image's parts are unpacked in a sandbox that can write to that part's own folder and to nothing else, with no
 network, and each part is held against the checksum the registry named it by.
 
+A checksum says that an image is the one its registry named, and not whose it is. `--signed-by KEY`, with `cardboard image
+pull`, `make` and `run`, holds it against a key first: KEY is the public half, a file such as `cosign.pub`, and the image is
+taken only if a signature by that key names it, as `cosign sign --key` writes one. What is asked and what is not:
+
+- **The signature names a checksum:** that of what the name led to, which for most images is a list of images for several
+  machines, or that of the image for this machine in it. Either is enough. The name that was signed is not looked at, so an
+  image that was copied to another registry with its signatures is taken there too.
+- **An older image that was signed is taken as well.** A registry that hands out last year's image under today's name hands
+  out one that was signed. Name the image by its checksum where that matters.
+- **What else a key has stated of an image** is not a signature of it, and is passed over: what it is made of, who built it.
+- **The public log is not asked,** and neither is whether a key was given up since. A signature that was made by signing in,
+  without a key, is not checked yet: such an image is refused with a line that says so.
+- **An image that is here already** is not fetched again. With `--signed-by` it has to have been held against that key when
+  it was. `cardboard image list` shows which was, by the checksum of the key.
+
 ## What it can not ask the kernel for
 
 A box shares this machine's kernel, so the kernel is what stands between a box and the machine. A box's programs
