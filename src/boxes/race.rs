@@ -29,6 +29,8 @@ pub enum Came {
     Ended(i32),
     /// The command ended with 0 and the check with something else.
     Unchecked(i32),
+    /// It passed too, a moment after the first, in a race that keeps one.
+    Later,
     /// It was told to end, since another had passed or the race was stopped.
     Stopped,
 }
@@ -46,9 +48,13 @@ pub struct Raced {
     pub passed: Vec<String>,
     /// The boxes that are still there.
     pub kept: Vec<String>,
-    /// It was stopped from outside.
+    /// It was stopped from outside, before a way had passed or before each was over that was to go on to its end.
     pub stopped: bool,
 }
+
+/// Set for the `cardboard in` of a way: a command that ended with 0 since it was stopped, or that went over a limit
+/// meanwhile, did not pass, and that program ends with 125 then.
+pub const RACED: &str = "CARDBOARD_RACED";
 
 /// Set by a signal that tells this program to end.
 static TOLD: AtomicBool = AtomicBool::new(false);
@@ -75,45 +81,71 @@ pub fn race(name: &str, race: &Race, each: &(dyn Fn(&Way) + Sync)) -> Result<Rac
         }
     }
     for (n, way) in ways.iter().enumerate() {
-        if let Err(why) = fork(name, way) {
-            return Err(match drop(&ways[..n], None) {
-                Err(left) if n > 0 => format!("{why}; and what was forked is still there: {left}"),
-                _ => why,
-            });
+        let stopped = TOLD.load(Ordering::Relaxed);
+        let forked = if stopped { Ok(()) } else { fork(name, way) };
+        if !stopped && forked.is_ok() {
+            continue;
         }
+        let left = apart(&ways[..n]);
+        forked.map_err(|why| match left.is_empty() {
+            true => why,
+            false => format!("{why}; and what was forked is still there: {}", left.join(" ")),
+        })?;
+        return Ok(Raced { passed: vec![], kept: left, stopped });
     }
     let passed = std::sync::Mutex::new(vec![]);
+    let cut_short = AtomicBool::new(false);
     let over = || TOLD.load(Ordering::Relaxed) || !race.all && !passed.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
     std::thread::scope(|at_once| {
         for (n, way) in ways.iter().enumerate() {
-            let (passed, over) = (&passed, &over);
+            let (passed, over, cut_short) = (&passed, &over, &cut_short);
             at_once.spawn(move || {
                 let began = Instant::now();
-                let came = tried(way, n + 1, race, over).unwrap_or_else(|why| {
+                let mut came = tried(way, n + 1, race, over).unwrap_or_else(|why| {
                     eprintln!("{way}: {}", record::safe(&why));
                     Came::Ended(4)
                 });
                 let took = began.elapsed();
-                if came == Came::Passed {
-                    passed.lock().unwrap_or_else(|e| e.into_inner()).push(way.clone());
+                let mut passed = passed.lock().unwrap_or_else(|e| e.into_inner());
+                match came {
+                    Came::Passed if race.all || passed.is_empty() => passed.push(way.clone()),
+                    Came::Passed => came = Came::Later,
+                    Came::Stopped => cut_short.store(true, Ordering::Relaxed),
+                    _ => {}
                 }
                 each(&Way { name: way.clone(), came, took });
             });
         }
     });
     let passed = passed.into_inner().unwrap_or_else(|e| e.into_inner());
-    let stopped = TOLD.load(Ordering::Relaxed);
+    let stopped = cut_short.into_inner() && (race.all || passed.is_empty());
     let line =
         json!({"ways": race.ways, "first": passed.first(), "passed": passed.len(), "stopped": stopped.then_some(true)});
     keep(&found.dir, name, "raced", line);
-    let mut kept = ways;
-    if let (Some(first), false) = (passed.first(), race.all) {
-        let rest: Vec<String> = kept.iter().filter(|way| *way != first).cloned().collect();
-        kept = vec![first.clone()];
-        drop(&rest, None)
-            .map_err(|why| format!("{first} passed first, and not all of the others were taken apart: {why}"))?;
-    }
+    let (mut kept, rest): (Vec<String>, Vec<String>) =
+        ways.into_iter().partition(|way| race.all || passed.first().is_none_or(|first| first == way));
+    kept.extend(apart(&rest));
+    kept.retain(|way| is_there(way));
     Ok(Raced { passed, kept, stopped })
+}
+
+fn is_there(way: &str) -> bool {
+    at(way).is_ok_and(|dir| dir.join("box.json").exists())
+}
+
+/// Takes boxes apart, each by itself, and says of those that are left why they are: somebody may look at one meanwhile,
+/// or have dropped it.
+fn apart(ways: &[String]) -> Vec<String> {
+    let mut left = vec![];
+    for way in ways.iter().filter(|way| is_there(way)) {
+        if let Err(why) = drop(std::slice::from_ref(way), None)
+            && is_there(way)
+        {
+            eprintln!("{way} is still there: {}", record::safe(&why));
+            left.push(way.clone());
+        }
+    }
+    left
 }
 
 /// One way from its start to its end: the command, and the check where the command ended with 0.
@@ -152,7 +184,7 @@ fn step(
         c.arg("--").args(command);
     }
     c.stdin(Stdio::null()).stdout(two.0).stderr(two.1);
-    c.env_remove(CALLED).env(STARTED, "1");
+    c.env_remove(CALLED).env(STARTED, "1").env(RACED, "1");
     let me = std::process::id() as libc::pid_t;
     // SAFETY: three calls that are allowed between fork and exec.
     unsafe {

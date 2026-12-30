@@ -476,6 +476,42 @@ fn a_command_is_raced_and_the_first_that_passes_is_kept() {
         assert_eq!(there(), [name.to_string(), way(1), way(2)]);
         assert!(all(&["log", name]).0.contains("raced 2 ways: none passed"));
         assert_eq!(all(&["drop", &way(1), &way(2)]).2, Some(0));
+        // A way that somebody stops did not pass, though its command ends with 0 then, and one that is dropped meanwhile
+        // or that somebody has open does not keep the others there.
+        let line = "trap 'exit 0' TERM; case $CARDBOARD_WAY in 1) while :; do sleep 0.02; done;; 2) exit 3;; 3) exit 4;; esac; until test -e go; do sleep 0.02; done";
+        let mut race = command(&["race", name, "--ways", "4", "--", "sh", "-c", line]);
+        let race = race.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        until("the second and the third to be over", || {
+            let ended = |way: &str| all(&["log", way]).0.contains("ended with");
+            there().len() == 5 && ended(&way(2)) && ended(&way(3))
+        });
+        assert_eq!(all(&["stop", &way(1)]).2, Some(0));
+        assert_eq!(all(&["drop", &way(2)]).2, Some(0));
+        let mut open = command(&["in", &way(3), "--", "sleep", theirs]);
+        let mut open = open.stdout(std::process::Stdio::null()).spawn().unwrap();
+        until("somebody to look at the third", || landlock::asleep(theirs) == 1);
+        assert_eq!(all(&["in", &way(4), "--", "touch", "go"]).2, Some(0));
+        let race = race.wait_with_output().unwrap();
+        let (said, beside) = (out(&race), err(&race));
+        assert!(race.status.code() == Some(0) && said.ends_with(&format!("first: {}\n", way(4))), "{said}{beside}");
+        assert!(
+            said.contains(&format!("{}: ended with 125", way(1))) && said.contains(": the command was stopped"),
+            "{said}"
+        );
+        assert!(beside.contains(&format!("{} is still there", way(3))), "{beside}");
+        assert_eq!(there(), [name.to_string(), way(3), way(4)]);
+        assert_eq!(all(&["stop", &way(3)]).2, Some(0));
+        open.wait().unwrap();
+        assert_eq!(all(&["drop", &way(3), &way(4)]).2, Some(0));
+        // A race for all that is stopped once one has passed says so by its end too.
+        let line = format!("test $CARDBOARD_WAY = 1 || sleep {theirs}");
+        let mut race = command(&["race", name, "--ways", "2", "--all", "--", "sh", "-c", &line]);
+        let race = race.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        until("the first to pass", || landlock::asleep(theirs) == 1 && all(&["log", &way(1)]).0.contains("ended with 0"));
+        assert!(Command::new("kill").arg(race.id().to_string()).status().unwrap().success());
+        let race = race.wait_with_output().unwrap();
+        assert!(race.status.code() == Some(1) && err(&race).contains("before every way was over"), "{}", err(&race));
+        assert_eq!(all(&["drop", &way(1), &way(2)]).2, Some(0));
         // A race that is stopped, or killed, leaves nothing running.
         for signal in ["-TERM", "-KILL"] {
             let mut race = command(&["race", name, "--ways", "2", "--", "sleep", theirs]);
@@ -494,6 +530,8 @@ fn a_command_is_raced_and_the_first_that_passes_is_kept() {
             (vec!["race", name, "--ways", "2"], "write what each way runs"),
             (vec!["race", name, "--ways", "2", "--memory", "none", "--", "true"], "give a whole number above 0"),
             (vec!["race", name, "--ways", "2", "--colour", "--", "true"], "don't know `--colour`"),
+            (vec!["race", name, "--ways", "2", "--as-root", "--", "true"], "has no system of its own"),
+            (vec!["race", name, "--ways", "2", "--answer", "no", "--", "true"], "enter the box with --ask as well"),
             (vec!["race", "nobody", "--ways", "2", "--", "true"], "no box called nobody"),
         ] {
             let (_, beside, code) = all(&words);

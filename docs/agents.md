@@ -155,15 +155,18 @@ $ cardboard take fix-2
 - **Each way is a fork of the box,** `fix-1` to `fix-4`, on the same layers: what was installed in it, its work so far and
   its home folder are in all of them, and nothing is copied. For a box held by Landlock a fork is a whole copy. What
   the box itself wrote since its last mark is sealed first, as by `cardboard fork`, and it is not changed otherwise.
-- **`--check` is a line for a shell in the box,** run once the command ended with 0, on what the command left there. A way
+- **`--check` is a line for a shell in the box,** run once the command ended with 0, on the files the command left there,
+  but for `/tmp`, which each command of a box finds empty, and with nothing running that it had started. A way
   passed when it ends with 0 too. Without `--check` the command's own exit code says it. The check runs in the box
   because it runs the box's work. So it is only as good as what it runs: a command that may write the tests can make
   them pass. Read what was changed before you take it.
 - **The first that passes ends the race.** The others are told to end, have ten seconds to, and are taken apart with all
-  that they did. With `--all` each goes on to its end and all are kept, so that you can compare them.
+  that they did. One that you are looking at in that moment stays, and is named. A way that somebody stopped, or that went
+  over a limit, did not pass, whatever its command ended with. With `--all` each goes on to its end and all are kept, so that you can compare them.
 - **Nothing reaches your folder** until you write `cardboard take` with the way you want.
 - **When none passes, all are kept,** so that you can look at why: `cardboard said fix-1` is what one said, and
-  `cardboard changed fix-1` what it did. `cardboard race` ends with 1 then. It is the same when you stop the race.
+  `cardboard changed fix-1` what it did. `cardboard race` ends with 1 then. It is the same when you stop the race before
+  one passed, or with `--all` before each was over.
 - **`CARDBOARD_WAY` is the way's number in its box,** for a command that is to do something else in each: another
   prompt, another model, another seed.
 - **Every option of `cardboard in` holds for each way by itself.** Four ways with `--memory 4096` may hold four times that
