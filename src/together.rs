@@ -70,7 +70,7 @@ pub fn starts_only_what_was_there(layer: &Path, over: &[PathBuf]) -> Result<(), 
 
 /// Whether a folder of a layer was there below the layer before the box changed something in it: the kernel notes that
 /// on what it copies up, and not on a folder that the box made.
-fn was_below(at: &Path) -> bool {
+pub fn was_below(at: &Path) -> bool {
     // SAFETY: two strings that end in a zero, and nothing to write to.
     named(at).is_ok_and(|at| unsafe {
         libc::lgetxattr(at.as_ptr(), c"user.overlay.origin".as_ptr(), std::ptr::null_mut(), 0) >= 0
@@ -78,7 +78,7 @@ fn was_below(at: &Path) -> bool {
 }
 
 /// Notes that on a folder as the kernel does where it can't say which folder it was.
-fn note_was_below(at: &Path) -> io::Result<()> {
+pub fn note_was_below(at: &Path) -> io::Result<()> {
     let at = named(at)?;
     // SAFETY: two strings that end in a zero, and no value.
     match unsafe { libc::lsetxattr(at.as_ptr(), c"user.overlay.origin".as_ptr(), std::ptr::null(), 0, 0) } {

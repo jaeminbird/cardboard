@@ -719,3 +719,116 @@ fn an_image_is_taken_only_if_it_is_signed_by_the_key_that_was_named() {
     let o = cardboard(&dir, &["image", "pull", &image, "--as", "b", "--signed-by", no_key.to_str().unwrap()]);
     assert!(o.status.code() == Some(4) && err(&o).contains("it is no public key"), "{}", err(&o));
 }
+
+#[test]
+fn what_an_image_opens_to_everybody_is_open_in_a_box_and_the_rest_of_its_system_is_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = base("open-to-all");
+    let linux = dir.join("linux");
+    // As the images of Rust, Go and Ruby have the folder that their package managers fill.
+    for (folder, mode) in [("usr/local/cargo", 0o777), ("usr/local/cargo/registry", 0o755), ("srv/all", 0o1777)] {
+        fs::create_dir_all(linux.join(folder)).unwrap();
+        fs::set_permissions(linux.join(folder), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    fs::write(linux.join("usr/local/cargo/env"), "the image's").unwrap();
+    fs::write(linux.join("usr/local/cargo/old"), "the image's").unwrap();
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    let of =
+        |name: &str, options: &[&str], words: &[&str]| inside(&dir, name, options, &[&["/bin/probe"], words].concat()).0;
+    let user = |words: &[&str]| of("a", &[], words);
+    let root = |words: &[&str]| of("a", &["--as-root"], words);
+    for file in ["/usr/local/cargo/registry/new", "/usr/local/cargo/env", "/srv/all/new"] {
+        assert_eq!(user(&["write", file, "the box's"]), "written");
+    }
+    for file in ["/usr/local/new", "/usr/bin/new", "/srv/new", "/etc/passwd"] {
+        assert!(user(&["write", file, "x"]).starts_with("refused"), "{file}");
+    }
+    assert_eq!(user(&["remove", "/usr/local/cargo/old"]), "removed");
+    // The next command has it, and so has root, who writes into the same; and nobody else has.
+    for who in [&user as &dyn Fn(&[&str]) -> String, &root] {
+        assert_eq!(who(&["read", "/usr/local/cargo/registry/new"]), "the box's");
+        assert_eq!(who(&["read", "/usr/local/cargo/env"]), "the box's");
+        assert_eq!(who(&["there", "/usr/local/cargo/old"]), "false");
+    }
+    assert_eq!(root(&["write", "/usr/local/cargo/by-root", "root's"]), "written");
+    assert_eq!(user(&["write", "/usr/local/cargo/by-root", "the box's"]), "written");
+    assert!(cardboard(&dir, &["make", "b", "--image", "small"]).status.success());
+    assert_eq!(of("b", &[], &["read", "/usr/local/cargo/env"]), "the image's");
+    // It is the box's work: listed, marked, forked and gone back in like the rest of it.
+    let changed = out(&cardboard(&dir, &["changed", "a"]));
+    for line in ["/usr/local/cargo/registry/new", "/usr/local/cargo/env", "/usr/local/cargo/old", "/srv/all/new"] {
+        assert!(changed.contains(line), "{changed}");
+    }
+    assert_eq!(changed.lines().count(), 5, "{changed}");
+    assert!(cardboard(&dir, &["mark", "a"]).status.success());
+    assert_eq!(user(&["there", "/usr/local/cargo/old"]), "false");
+    assert_eq!(user(&["write", "/usr/local/cargo/env", "after the mark"]), "written");
+    assert!(cardboard(&dir, &["fork", "a", "c"]).status.success());
+    assert_eq!(of("c", &[], &["read", "/usr/local/cargo/env"]), "after the mark");
+    assert!(cardboard(&dir, &["back", "a", "1"]).status.success());
+    assert_eq!(user(&["read", "/usr/local/cargo/env"]), "the box's");
+    // Without a command that writes, there is nothing to mark, for one that is not root as for one that is.
+    assert!(cardboard(&dir, &["mark", "a"]).status.success());
+    for options in [&[][..], &["--as-root"]] {
+        assert_eq!(of("a", options, &["there", "/srv/all"]), "true");
+        assert!(out(&cardboard(&dir, &["mark", "a"])).contains("nothing has changed"), "{options:?}");
+    }
+    // One that lies on the way to where the box shows its work stays open when root came first.
+    let first = dir.components().nth(1).unwrap().as_os_str().to_str().unwrap();
+    fs::create_dir_all(linux.join(first)).unwrap();
+    fs::set_permissions(linux.join(first), fs::Permissions::from_mode(0o1777)).unwrap();
+    assert!(cardboard(&dir, &["image", "add", "way", "--from", linux.to_str().unwrap()]).status.success());
+    for (name, old) in [("root-first", false), ("of-an-older-build", true)] {
+        let of_it = dir.join("repo");
+        assert!(
+            cardboard(&dir, &["make", name, "--image", "way", "--of", of_it.to_str().unwrap(), "--same-path"])
+                .status
+                .success()
+        );
+        let top = dir.join(format!("data/cardboard/boxes/{name}/system/top")).join(first);
+        if old {
+            fs::create_dir_all(&top).unwrap();
+        }
+        assert_eq!(of(name, &["--as-root"], &["write", &format!("/{first}/by-root"), "x"]), "written");
+        assert_eq!(fs::metadata(&top).unwrap().permissions().mode() & 0o7777, 0o1777, "{name}");
+        assert!(cardboard(&dir, &["mark", name]).status.success());
+        assert_eq!(of(name, &[], &["write", &format!("/{first}/by-the-user"), "x"]), "written", "{name}");
+    }
+    // An image that is made of the box opens the same, and a folder that root closed is closed.
+    let o = cardboard(&dir, &["image", "add", "more", "--from-box", "a"]);
+    assert!(o.status.success() && err(&o).contains("what a wrote in /usr/local/cargo is part of more"), "{}", err(&o));
+    assert!(cardboard(&dir, &["make", "d", "--image", "more"]).status.success());
+    assert_eq!(of("d", &[], &["write", "/usr/local/cargo/env", "again"]), "written");
+    let top = dir.join("data/cardboard/boxes/d/system/top/usr/local/cargo");
+    assert_eq!(fs::metadata(&top).unwrap().permissions().mode() & 0o7777, 0o777);
+    fs::set_permissions(&top, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(of("d", &[], &["write", "/usr/local/cargo/env", "x"]).starts_with("refused"));
+    assert_eq!(of("d", &[], &["read", "/usr/local/cargo/env"]), "again");
+}
+
+#[test]
+fn a_program_in_a_box_can_ask_for_its_limits_and_for_the_processors() {
+    let dir = base("asks-for-limits");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "a", "--image", "small"]).status.success());
+    assert!(cardboard(&dir, &["make", "here"]).status.success());
+    let (most, all) = ("/sys/fs/cgroup/memory.max", "/sys/devices/system/cpu/possible");
+    let here = fs::read_to_string(all).unwrap();
+    for options in [&["--memory", "64"][..], &["--memory", "64", "--allow", "example.com"]] {
+        for root in [false, true] {
+            let options = [options, if root { &["--as-root"] } else { &[] }].concat();
+            let probe = |words: &[&str]| inside(&dir, "a", &options, &[&["/bin/probe"], words].concat()).0;
+            assert_eq!(probe(&["read", most]), (64 << 20).to_string(), "{options:?}");
+            assert_eq!(probe(&["read", all]), here.trim());
+            assert!(probe(&["write", most, "max"]).starts_with("refused"));
+        }
+    }
+    let both = format!(
+        "cat {most} {all} && ! (echo max > {most}) 2> /dev/null && ! mkdir /sys/fs/cgroup/more 2> /dev/null && ls /sys"
+    );
+    let (said, code) = inside(&dir, "here", &["--memory", "64"], &["sh", "-c", &both]);
+    assert!(code == Some(0) && said.contains(&format!("{}\n{here}", 64 << 20)), "{said}");
+    assert!(said.ends_with("devices\nfs"), "{said}");
+}

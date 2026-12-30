@@ -4,6 +4,11 @@
 
 - **`apt-get install python3` works in a box on Ubuntu,** and so does whatever else needs `tzdata`: that package replaces the file
   which says the time zone, and a box had this machine's mounted there. Root in a box finds the image's own there now.
+- **`cargo`, `go` and `gem` work in a box on the images of Rust, Go and Ruby** without being told of another folder: a folder
+  that an image opens to everybody is open to a command that is not root. It was closed like the rest of the system.
+- **Programs find the box's limits** where they look for them, at `/sys/fs/cgroup`: Java, Node and Go took the whole machine's
+  memory for theirs and were ended at the box's limit. The processors are at `/sys/devices/system/cpu`, without which MongoDB
+  did not start.
 - **`dnf install httpd` works in a box,** and so does every other package with a file that may do more than its user, `iputils`
   among them, on Fedora and CentOS Stream: rpm stopped at such a file, and dnf is told to leave out what a box can't give.
 - **A command in a box on an image has a name.** It was a number that the image did not know, so `initdb`, `psql`, `whoami`,

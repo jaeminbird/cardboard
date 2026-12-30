@@ -328,9 +328,20 @@ pub(super) fn bwrap(place: &Place, network: bool) -> Command {
             for layer in &system.layers {
                 c.arg("--overlay-src").arg(layer);
             }
-            c.arg("--overlay").arg(&system.top).arg(&system.work).arg("/");
             if system.as_root {
-                c.args(["--uid", "0", "--gid", "0"]);
+                c.arg("--overlay").arg(&system.top).arg(&system.work).arg("/").args(["--uid", "0", "--gid", "0"]);
+            } else {
+                c.arg("--overlay-src").arg(&system.top).args(["--ro-overlay", "/"]);
+            }
+            for opened in &system.open {
+                for layer in &opened.layers {
+                    c.arg("--overlay-src").arg(layer);
+                }
+                match opened.layers.is_empty() {
+                    true => c.arg("--bind").arg(&opened.top),
+                    false => c.arg("--overlay").arg(&opened.top).arg(&opened.beside),
+                };
+                c.arg(&opened.at);
             }
         }
         (None, Some(root)) => root.show(&mut c, place.tools, place.work),

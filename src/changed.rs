@@ -38,6 +38,39 @@ enum Within {
     Gone,
 }
 
+/// Whether this is a folder that everybody may write to.
+pub fn is_open(is: &fs::Metadata) -> bool {
+    is.is_dir() && is.permissions().mode() & 0o002 != 0
+}
+
+/// The folders of a system's layers, the highest first, that everybody may write to, but for those within another and
+/// those in which a sandbox has its own.
+pub fn open_to_all(layers: &[PathBuf]) -> Vec<PathBuf> {
+    const ITS_OWN: [&str; 8] = ["proc", "dev", "sys", "tmp", "work", "home/user", "run/ask", "run/bin"];
+    fn within(layer: &Path, folder: &Path, found: &mut BTreeSet<PathBuf>) {
+        for entry in fs::read_dir(layer.join(folder)).into_iter().flatten().flatten() {
+            let at = folder.join(entry.file_name());
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) && !ITS_OWN.iter().any(|own| at == Path::new(own)) {
+                if entry.metadata().is_ok_and(|is| is_open(&is)) {
+                    found.insert(at.clone());
+                }
+                within(layer, &at, found);
+            }
+        }
+    }
+    let mut found = BTreeSet::new();
+    layers.iter().for_each(|layer| within(layer, Path::new(""), &mut found));
+    let whole = Stack::of(layers);
+    let mut open: Vec<PathBuf> = vec![];
+    for folder in found {
+        let within_the_last = open.last().is_some_and(|last| folder.starts_with(last));
+        if !within_the_last && whole.find(&folder).is_some_and(|(_, is)| is_open(&is)) {
+            open.push(folder);
+        }
+    }
+    open
+}
+
 /// Layers as one tree, the highest first, with what was found out of their folders: for one reading of layers that
 /// nobody writes to meanwhile.
 pub struct Stack<'a> {
@@ -107,6 +140,24 @@ impl Stack<'_> {
             }
         }
         None
+    }
+
+    /// A folder as each layer has it, the highest first, down to the one that starts it anew.
+    pub fn each(&self, folder: &Path) -> Vec<PathBuf> {
+        let mut all = vec![];
+        for says in self.all_say(folder) {
+            match says {
+                Says::Nothing => {}
+                Says::Has(found, anew) if found.1.is_dir() => {
+                    all.push(found.0);
+                    if anew {
+                        break;
+                    }
+                }
+                Says::Gone | Says::Has(..) => break,
+            }
+        }
+        all
     }
 
     /// The names in a folder, through all layers.

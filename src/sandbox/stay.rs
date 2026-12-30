@@ -420,6 +420,7 @@ struct Shown<'a> {
     ask: &'a Path,
     exe: &'a Path,
     gate: &'a Gate,
+    group: &'a Path,
 }
 
 impl Shown<'_> {
@@ -435,7 +436,10 @@ impl Shown<'_> {
         if let Some(system) = place.system {
             self.own_system(&mut c, system)?;
         }
-        let closed: &[&str] = if place.system.is_some() && !as_root { &["--remount-ro", "/"] } else { &[] };
+        c.args(["--ro-bind-try", places::PROCESSORS, places::PROCESSORS]);
+        if cgroup::real(self.group) {
+            c.arg("--ro-bind").arg(self.group).arg(places::LIMITS);
+        }
         let mut who: Vec<String> = match (ends, means.network) {
             (Some(ends), false) => {
                 std::iter::once("--ends".to_string()).chain(ends.iter().map(|end| end.as_raw_fd().to_string())).collect()
@@ -466,7 +470,10 @@ impl Shown<'_> {
             match (below("/home/user"), below("/tmp"), place.system) {
                 (Some(rest), _, _) => places::real(home, rest, true)?,
                 (_, Some(rest), _) => places::real(tmp, rest, true)?,
-                (_, _, Some(system)) => places::real(&system.top, folder, true)?,
+                (_, _, Some(system)) => {
+                    let all = opened::all(&system.top, &system.layers);
+                    opened::real(&system.top, &crate::changed::Stack::of(&all), folder, true)?
+                }
                 _ => {}
             }
         }
@@ -499,7 +506,7 @@ impl Shown<'_> {
             if self.gate.secure.is_some() {
                 self.authorities(&mut c)?;
             }
-            c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--proxy", &theirs.to_string()]);
+            c.args(["--", "/run/inside", "inside"]).args(who).args(["--proxy", &theirs.to_string()]);
         } else if means.network {
             // SAFETY: these only read numbers and can't fail.
             let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
@@ -510,9 +517,9 @@ impl Shown<'_> {
             for &f in place.of_the_host(&["/etc/nsswitch.conf", "/etc/pki", "/etc/ca-certificates"]) {
                 c.args(["--ro-bind-try", f, f]);
             }
-            c.args(closed).args(["--", "/run/inside", "inside"]).args(who).args(["--resolver", RESOLVER]);
+            c.args(["--", "/run/inside", "inside"]).args(who).args(["--resolver", RESOLVER]);
         } else {
-            c.args(closed).args(["--", "/run/inside", "inside"]).args(who);
+            c.args(["--", "/run/inside", "inside"]).args(who);
         }
         Ok(c)
     }
@@ -522,19 +529,19 @@ impl Shown<'_> {
         for list in secret::LISTS {
             is_shown_again(&system.top, list);
         }
-        for folder in places::FOLDERS {
-            places::real(&system.top, folder, true)?;
-        }
         for file in places::FILES {
             is_shown_again(&system.top, file);
         }
-        let layers: Vec<PathBuf> = std::iter::once(&system.top).chain(system.layers.iter().rev()).cloned().collect();
+        let layers = opened::all(&system.top, &system.layers);
         let whole = crate::changed::Stack::of(&layers);
+        for folder in places::FOLDERS {
+            opened::real(&system.top, &whole, folder, true)?;
+        }
         for file in places::FILES {
             let of_dnf = places::DNF.iter().any(|(at, _)| *at == file);
             let zone = Path::new("/").join(file) == Path::new(places::ZONE);
             if !of_dnf && !(zone && (system.as_root || places::has_a_zone_of_its_own(&system.top))) {
-                places::real(&system.top, file, false)?;
+                opened::real(&system.top, &whole, file, false)?;
             }
         }
         match system.as_root {
@@ -542,7 +549,7 @@ impl Shown<'_> {
             false => self.names_the_user(c, &whole)?,
         }
         for tool in self.place.tools {
-            places::real(&system.top, tool, true)?;
+            opened::real(&system.top, &whole, tool, true)?;
         }
         let (hosts, resolver) = (self.keep.join("hosts"), self.keep.join("resolv.conf"));
         fs::write(&hosts, places::hosts(&host_name(self.keep))).map_err(during(hosts.display()))?;
@@ -557,7 +564,7 @@ impl Shown<'_> {
         for (n, (file, says)) in places::DNF.iter().enumerate() {
             let read = Path::new(file).parent().and_then(|folder| whole.find(folder)).is_some_and(|(_, is)| is.is_dir());
             if read {
-                places::real(&system.top, file, false)?;
+                opened::real(&system.top, whole, file, false)?;
                 let own = self.keep.join(format!("dnf-{n}"));
                 fs::write(&own, says).map_err(during(own.display()))?;
                 c.arg("--ro-bind").arg(&own).arg(Path::new("/").join(file));
@@ -597,7 +604,8 @@ impl Shown<'_> {
         for list in secret::LISTS {
             if kept(list) {
                 if let Some(system) = place.system {
-                    places::real(&system.top, list, false)?;
+                    let all = opened::all(&system.top, &system.layers);
+                    opened::real(&system.top, &crate::changed::Stack::of(&all), list, false)?;
                 }
                 c.arg("--ro-bind").arg(&authorities).arg(list);
             }
@@ -754,7 +762,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let gate = Gate::of(means, keep, &exe, &group)?;
     let env = variables(place, means, keep, &gate, terminal.is_some())?;
     let place = &Place { env: &env, ..*place };
-    let of_caches: Vec<PathBuf> = place.caches.iter().map(|cached| cached.beside.join("work")).collect();
+    let open = place.system.iter().flat_map(|system| &system.open).map(|opened| opened.beside.join("work"));
+    let besides: Vec<PathBuf> = place.caches.iter().map(|cached| cached.beside.join("work")).chain(open).collect();
     let alone = place.alone;
     let answering = if alone { Some(UnixStream::pair().map_err(during("a socket for the command"))?) } else { None };
     let mut holds = landlock::held(place, &home, &tmp, &group.0);
@@ -767,8 +776,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     let mut c = if let Some((_, theirs)) = &answering {
         landlock::command(&exe, place, &home, &tmp, theirs, command)
     } else {
-        let mut c =
-            Shown { place, means, keep, home: &home, tmp: &tmp, ask: &ask, exe: &exe, gate: &gate }.command(&ends)?;
+        let mut c = Shown { place, means, keep, home: &home, tmp: &tmp, ask: &ask, exe: &exe, gate: &gate, group: &group.0 }
+            .command(&ends)?;
         c.arg("--").args(command);
         if means.network { pasta(&c, &exe)? } else { c }
     };
@@ -981,7 +990,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     drop(told);
     drop(noted);
     for beside in
-        ["work/work", "home-work/work", "system/work/work"].map(|beside| keep.join(beside)).into_iter().chain(of_caches)
+        ["work/work", "home-work/work", "system/work/work"].map(|beside| keep.join(beside)).into_iter().chain(besides)
     {
         let _ = fs::set_permissions(beside, fs::Permissions::from_mode(0o700));
     }

@@ -35,7 +35,12 @@ pub fn shown(at: &Path) -> Result<(), String> {
 }
 
 /// The folders a box mounts over or makes mounts in.
-pub const FOLDERS: [&str; 8] = ["proc", "dev", "tmp", "work", "home/user", "run/bin", "run/ask", "etc"];
+pub const FOLDERS: [&str; 10] =
+    ["proc", "dev", "sys/devices/system/cpu", "sys/fs/cgroup", "tmp", "work", "home/user", "run/bin", "run/ask", "etc"];
+
+/// This machine's processors, which some programs do not start without, and where they look for their own limits.
+pub const PROCESSORS: &str = "/sys/devices/system/cpu";
+pub const LIMITS: &str = "/sys/fs/cgroup";
 
 /// The file that says which time zone it is: this machine's, but for root in a box's own system. A package that brings
 /// the time zones puts its own file in that place, which can't be done where one is mounted.
