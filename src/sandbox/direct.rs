@@ -184,7 +184,6 @@ pub struct Direct {
     used: u32,
     /// Each socket that listens, with the host and the port its connections are for.
     pub open: Vec<(TcpListener, String, u16)>,
-    this_machine: String,
 }
 
 /// What a name is answered with.
@@ -216,15 +215,10 @@ impl Direct {
         if entered != [0] {
             return Err("the box's network could not be entered".into());
         }
-        let mut name = [0u8; 256];
-        // SAFETY: a buffer of this function's own, with its length.
-        let named = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) } == 0;
-        let this_machine = String::from_utf8_lossy(name.split(|b| *b == 0).next().unwrap_or_default()).to_ascii_lowercase();
         let names = ask(&link, UDP, Ipv4Addr::LOCALHOST, 53).map_err(during("the place where names are asked for"))?;
         let names = UdpSocket::from(names);
         let _ = names.set_nonblocking(true);
-        let this_machine = if named { this_machine } else { String::new() };
-        let mut direct = Direct { link, agent, names, given: BTreeMap::new(), used: 0, open: vec![], this_machine };
+        let mut direct = Direct { link, agent, names, given: BTreeMap::new(), used: 0, open: vec![] };
         direct.written_out(allow);
         Ok(direct)
     }
@@ -259,10 +253,10 @@ impl Direct {
         }
     }
 
-    /// The address of a name: the copy's own for itself and for this machine's name, one of the range for a name on
+    /// The address of a name: the copy's own for itself (the name it goes by is in its `/etc/hosts`), one of the range for a name on
     /// the list, and none for any other.
     fn find(&mut self, name: &str, allow: &Allow, refused: &mut dyn FnMut(&str)) -> Found {
-        if name == "localhost" || (!name.is_empty() && name == self.this_machine) {
+        if name == "localhost" {
             return Found::At(Ipv4Addr::LOCALHOST);
         }
         if let Some(address) = self.given.get(name).copied() {

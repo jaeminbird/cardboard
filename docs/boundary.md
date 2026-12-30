@@ -5,7 +5,7 @@ A box is held by three things at once. (Where namespaces are forbidden it is hel
 starts and a command that joins, and can't be taken off from inside.
 
 1. **Namespaces.** The box has its own processes, its own mounts, its own network with nothing in it, its own host
-   name and its own users. It sees the image's system at `/`, your folder at `/work` or at the path it has on
+   name, which is the box's name and not this machine's, and its own users. It sees the image's system at `/`, your folder at `/work` or at the path it has on
    this machine, a home folder and a `/tmp` of its own, and nothing else of this machine.
 2. **No rights in the kernel.** A command in a box has no capabilities, and can make no namespace in which it would
    have some.

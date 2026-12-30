@@ -209,6 +209,24 @@ fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
 }
 
 #[test]
+fn a_box_goes_by_its_own_name_and_does_not_know_this_machines() {
+    let dir = base("own-name");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    assert!(cardboard(&dir, &["make", "Fix.it_2"]).status.success());
+    assert!(cardboard(&dir, &["make", "on-image", "--image", "small"]).status.success());
+    let here = out(&Command::new("uname").arg("-n").output().unwrap());
+    let looks = "import socket; name = socket.gethostname(); print(name, socket.gethostbyname(name))";
+    for options in [&[][..], &["--allow", "example.com"]] {
+        assert_eq!(inside(&dir, "Fix.it_2", options, &["python3", "-c", looks]).0, "fix-it-2 127.0.0.1", "{options:?}");
+    }
+    let all = inside(&dir, "Fix.it_2", &[], &["sh", "-c", "cat /proc/sys/kernel/hostname /etc/hosts /proc/1/environ"]).0;
+    assert!(!all.contains(here.trim()), "{all}");
+    let hosts = inside(&dir, "on-image", &[], &["/bin/probe", "read", "/etc/hosts"]).0;
+    assert!(hosts.starts_with("127.0.0.1 localhost on-image"), "{hosts}");
+}
+
+#[test]
 fn a_shell_finishes_what_is_typed() {
     let dir = base("completions");
     let linux = dir.join("linux");
