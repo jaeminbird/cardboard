@@ -1,7 +1,7 @@
 //! A number with its noun, which stands in the singular when there is one of it: `1 file`, `2 files`, `0 files`.
 
 pub fn of(n: usize, one: &str) -> String {
-    let noun = match (n, one.strip_suffix('y')) {
+    let noun = match (n, one.strip_suffix('y').filter(|stem| !stem.ends_with(['a', 'e', 'o', 'u']))) {
         (1, _) => one.to_string(),
         (_, Some(stem)) => format!("{stem}ies"),
         _ if one.ends_with(['s', 'x']) => format!("{one}es"),

@@ -69,6 +69,8 @@ $ cardboard drop fix                                     # the box is gone, and 
   did, `cardboard diff` gives it as a patch, and `cardboard take` writes it into your folder when you say so.
 - **Snapshots and forks that copy nothing.** `cardboard mark` seals what a box wrote, `cardboard back` returns to
   any mark, and `cardboard fork` starts a second box on the same layers.
+- **One task, several tries at once.** `cardboard race fix --ways 4 --check 'npm test' -- agent "Fix it"` runs an agent in
+  four forks of a box and keeps the first whose work passes the check. The others leave nothing.
 - **Set up once.** `cardboard image add NAME --from-box BOX` makes what was installed in one box an image for
   every other, and an agent that was installed for one box is there at once for the next.
 - **A throwaway box in one line.** `cardboard run --image python:3.13 --of . -- pytest` puts a box up, runs the
@@ -207,6 +209,7 @@ the version.
 | Run one command and leave nothing | `cardboard run`, with `--take` to keep what it changed if it succeeded |
 | Run in a box | `cardboard in`, and `cardboard start`, `said`, `stop` and `port` for what is not waited for |
 | Snapshot, fork and go back | `cardboard mark`, `fork`, `back`, `history`, and `forget` for marks that are not needed any more |
+| Try a command several ways at once and keep the first that passes | `cardboard race NAME --ways N`, with `--check LINE`, and `--all` to compare them |
 | See and take a box's work | `cardboard changed`, `diff`, `take` |
 | Answer what a box asks for | `cardboard asked`, `answer`, and `--answer` beforehand |
 | Read what a box did | `cardboard log` |

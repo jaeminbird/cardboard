@@ -147,6 +147,18 @@ cardboard: boxes for coding agents, quick to put up and take apart
   cardboard fork NAME NEW
       a second box over the same layers as the first, with a top of its own. What the first wrote since its
       last mark is sealed first. Nothing is copied
+  cardboard race NAME --ways N [--check LINE] [--all] [OPTIONS of in] -- COMMAND [ARG]...
+      try a command several ways at once: the box is forked as NAME-1 to NAME-N, the command runs in each,
+      and the first that passes is kept as a box. The others are told to end and are taken apart. Nothing
+      reaches your folder: `cardboard take NAME-2` does that. In the box CARDBOARD_WAY is the way's number,
+      `cardboard said NAME-2` is what one has said so far, and each has limits of its own, such as --memory.
+      NAME stays as it was, but for a mark of what it holds. When none passes, all are kept to look at
+    --ways N          how many, 64 at most
+    --check LINE      what tells whether a way passed, once its command ended with 0: a line for a shell in
+                      its box, such as 'npm test', that ends with 0 too. It runs on the files that the command
+                      left, tests that it changed among them, but not /tmp, which is emptied for each
+                      command. Without it the command's own end says it
+    --all             let every way go on to its end and keep all of them, to compare
   cardboard back NAME N
       the box holds what it held at mark N again, or what it stood on at first for 0. What it wrote since
       its last mark is sealed first, so nothing is lost
@@ -214,6 +226,8 @@ of one command, and --version the version.
 
 exit codes: the command's own from `in` and `run`, 124 when it went over its --seconds, and 125 from
             `run --take` when it ended with 0 and nothing was written all the same; 0 done;
+            1 from `race` when no way passed, or when it was stopped, and in its lines 125 for a way that
+            ended with 0 since somebody stopped it, or that went over a limit;
             3 this machine lacks something a box needs;
             4 the words were not understood or the thing is not there
 ";
@@ -810,14 +824,19 @@ fn enter(words: &[String], passing: bool) -> Result<boxes::Ended, String> {
     let mut given = Entered::default();
     entered(&mut given, before)?;
     let name = given.name.ok_or(format!("name the box: {how}"))?;
+    let room = boxes::Room { fits: Some(fits), passing, ..with_its_own(&name, before)? };
+    boxes::run(&name, &room, command)
+}
+
+/// What a command in a box is given: what the box is entered with, and these words on top of it.
+fn with_its_own(name: &str, words: &[String]) -> Result<boxes::Room, String> {
     let mut all = Entered::default();
-    entered(&mut all, &boxes::enters(&name)?)?;
+    entered(&mut all, &boxes::enters(name)?)?;
     all.room.shaping.clear();
     let of_the_box = all.answers.len();
-    entered(&mut all, before)?;
+    entered(&mut all, words)?;
     all.answers.rotate_left(of_the_box);
-    let room = boxes::Room { fits: Some(fits), passing, ..room(all)? };
-    boxes::run(&name, &room, command)
+    room(all)
 }
 
 /// Whether a box can be entered with these options and nothing besides: what an answer gives a box for good is held
@@ -845,22 +864,110 @@ fn with(words: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+/// `cardboard race NAME`: one command tried several ways at once, each in a fork of the box.
+fn race(words: &[String]) -> Result<i32, String> {
+    let how = "cardboard race NAME --ways N [--check LINE] [--all] [OPTIONS of in] -- COMMAND [ARG]...";
+    let dashes = words.iter().position(|w| w == "--").unwrap_or(words.len());
+    let (before, command) = (&words[..dashes], words.get(dashes + 1..).unwrap_or_default());
+    let (name, before) =
+        before.split_first().filter(|(name, _)| !name.starts_with('-')).ok_or(format!("name the box: {how}"))?;
+    if command.is_empty() {
+        return Err(format!("write what each way runs after `--`: {how}"));
+    }
+    let (mut ways, mut check, mut all, mut options) = (None, None, false, vec![]);
+    let mut before = before.iter();
+    while let Some(w) = before.next() {
+        match w.as_str() {
+            "--ways" => {
+                let n = value(&mut before, w)?;
+                let given = n.parse::<usize>().ok().filter(|n| (1..=boxes::MOST_WAYS).contains(n));
+                ways = Some(given.ok_or(format!("--ways {n}: give a number from 1 to {}", boxes::MOST_WAYS))?);
+            }
+            "--check" => check = Some(value(&mut before, w)?.as_str()),
+            "--all" => all = true,
+            _ => {
+                options.push(w.clone());
+                if WITH_A_VALUE.contains(&w.as_str()) {
+                    options.push(value(&mut before, w)?.clone());
+                }
+            }
+        }
+    }
+    let ways = ways.ok_or(format!("say how many ways with --ways: {how}"))?;
+    let options = &understood(&options, how)?.0[..];
+    boxes::takes_it(name, &with_its_own(name, options)?)?;
+    let raced = boxes::race(name, &boxes::Race { ways, check, all, options, command }, &|way| {
+        let took = format!("after {:.1} s", way.took.as_secs_f64());
+        say(&match way.came {
+            boxes::Came::Passed => format!("{}: passed {took}", way.name),
+            boxes::Came::Ended(code) => format!("{}: ended with {code} {took}{}", way.name, last_words(&way.name)),
+            boxes::Came::Unchecked(code) => {
+                format!("{}: the check ended with {code} {took}{}", way.name, last_words(&way.name))
+            }
+            boxes::Came::Later => format!("{}: passed too {took}, and is not kept", way.name),
+            boxes::Came::Stopped => format!("{}: stopped {took}", way.name),
+        });
+    })?;
+    match raced.passed.first() {
+        Some(first) => {
+            say(&format!("first: {first}"));
+            eprintln!(
+                "`cardboard changed {first}` says what it did, and `cardboard take {first}` writes it into your folder"
+            );
+        }
+        None => {
+            let why = if raced.stopped { "the race was stopped before one passed" } else { "none passed" };
+            let look = raced.kept.first().map_or(String::new(), |way| format!(". `cardboard said {way}` is what one said"));
+            eprintln!("{why}{look}");
+        }
+    }
+    if raced.stopped && !raced.passed.is_empty() {
+        eprintln!("the race was stopped before every way was over");
+    }
+    let did_not: Vec<&str> = raced.kept.iter().filter(|way| !raced.passed.contains(way)).map(String::as_str).collect();
+    if !did_not.is_empty() {
+        eprintln!("still there, and did not pass: `cardboard drop {}` takes them apart", did_not.join(" "));
+    }
+    Ok(i32::from(raced.stopped || raced.passed.is_empty()))
+}
+
+/// The last line that a way has said, for whoever reads that it did not pass.
+fn last_words(way: &str) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let end = |file: &Path| -> std::io::Result<Vec<u8>> {
+        let (mut file, mut end) = (std::fs::File::open(file)?, vec![]);
+        let from = file.metadata()?.len().saturating_sub(4096);
+        file.seek(SeekFrom::Start(from))?;
+        file.take(4096).read_to_end(&mut end).map(|_| end)
+    };
+    let said = boxes::said(way, None).ok().and_then(|said| end(&said).ok()).unwrap_or_default();
+    let said = String::from_utf8_lossy(&said).into_owned();
+    let last = said.lines().rev().map(str::trim).find(|line| !line.is_empty());
+    last.map_or(String::new(), |last| format!(": {}", cardboard::record::safe(&last.chars().take(200).collect::<String>())))
+}
+
 /// The options a box is to be entered with, held against what `cardboard in` takes before they are kept.
 fn kept(options: &[String], how: &str) -> Result<Vec<String>, String> {
-    let mut read = Entered::default();
-    entered(&mut read, options).map_err(|why| why.replace(HOW_IN, how))?;
-    if let Some(word) = read.name {
-        return Err(format!("don't know `{word}`: {how}"));
-    }
+    let (kept, read) = understood(options, how)?;
     if !cardboard::asking::Answers::read(&read.answers)?.is_empty() && !read.room.ask {
         return Err("an answer is given to a command that asks, or tries a host: give --ask as well".into());
+    }
+    Ok(kept)
+}
+
+/// Options as `cardboard in` takes them, with each folder by its whole path, and what they were read as.
+fn understood(options: &[String], how: &str) -> Result<(Vec<String>, Entered), String> {
+    let mut read = Entered::default();
+    entered(&mut read, options).map_err(|why| why.replace(HOW_IN, how))?;
+    if let Some(word) = &read.name {
+        return Err(format!("don't know `{word}`: {how}"));
     }
     let mut kept = options.to_vec();
     for at in (1..kept.len()).filter(|at| options[at - 1] == "--tool") {
         kept[at] =
             std::fs::canonicalize(&options[at]).map_err(|e| format!("--tool {}: {e}", options[at]))?.display().to_string();
     }
-    Ok(kept)
+    Ok((kept, read))
 }
 
 /// The first line of what a program says of itself.
@@ -984,8 +1091,16 @@ fn run(words: &[String]) -> Result<i32, String> {
     match verb.as_str() {
         "image" => images(rest),
         "make" => make(rest),
-        "in" => enter(rest, false).map(|ended| ended.code),
+        "in" => enter(rest, false).map(|ended| match std::env::var_os(boxes::RACED) {
+            Some(_) if ended.code == 0 && sandbox::stopped() => {
+                eprintln!("the command was stopped");
+                NOT_TAKEN
+            }
+            Some(_) if ended.code == 0 && ended.over => NOT_TAKEN,
+            _ => ended.code,
+        }),
         "run" => once(rest),
+        "race" => race(rest),
         "with" if !rest.is_empty() => with(rest),
         "list" if rest.is_empty() || rest == ["--json"] => {
             for b in boxes::all()? {

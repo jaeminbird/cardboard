@@ -1133,7 +1133,16 @@ fn a_program_that_is_replaced_while_it_runs_says_what_to_do() {
     let begun = |words: &[&str]| {
         let mut c = Command::new(&own);
         c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
-        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // A process that another test starts holds the copy open for writing until it is a program of its own.
+        let busy = |e: &std::io::Error| e.kind() == std::io::ErrorKind::ExecutableFileBusy;
+        for _ in 0..100 {
+            match c.spawn() {
+                Err(e) if busy(&e) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                begun => return begun.unwrap(),
+            }
+        }
+        panic!("{} was held open for a second", own.display())
     };
     let steps = r#"{"image": "small", "steps": [{"what": "the first", "run": ["/bin/probe", "wait", "2"]},
         {"what": "the second", "run": ["/bin/probe", "wait", "0"]}]}"#;

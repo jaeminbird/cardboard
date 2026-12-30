@@ -497,6 +497,15 @@ pub fn told(kept: &str) -> String {
             let marks = crate::count::of(number("marks").unwrap_or(0) as usize, "mark");
             format!("{marks} given up, all but {} and what came from it", mark(number("up_to")))
         }
+        Some("raced") => {
+            let ways = crate::count::of(number("ways").unwrap_or(0) as usize, "way");
+            let how = match (text("first"), line["stopped"] == true) {
+                (Some(first), _) => format!("{first} passed first"),
+                (None, true) => "stopped before one passed".to_string(),
+                (None, false) => "none passed".to_string(),
+            };
+            format!("raced {ways}: {how}")
+        }
         Some("forked") => format!("forked to {} at {}", text("to").unwrap_or("?"), mark(number("mark"))),
         _ => return safe(kept),
     };
@@ -713,6 +722,11 @@ mod tests {
             "2026-12-28 13:03:22  2 marks given up, all but mark 3 and what came from it"
         );
         assert_eq!(line(json!({"what": "forked", "to": "b", "mark": 4})), "2026-12-28 13:03:22  forked to b at mark 4");
+        assert_eq!(
+            line(json!({"what": "raced", "ways": 4, "first": "b-2", "passed": 1})),
+            "2026-12-28 13:03:22  raced 4 ways: b-2 passed first"
+        );
+        assert_eq!(line(json!({"what": "raced", "ways": 1, "passed": 0})), "2026-12-28 13:03:22  raced 1 way: none passed");
         let sly = line(json!({"what": "command", "id": "c4", "words": ["printf", "\u{1b}[2J\u{7}"]}));
         assert!(!sly.contains('\u{1b}') && !sly.contains('\u{7}') && sly.contains("\\u{1b}[2J"), "{sly}");
         assert_eq!(told(r#"{"at":"x","what":"slept","for":"a"}"#), r#"{"at":"x","what":"slept","for":"a"}"#);

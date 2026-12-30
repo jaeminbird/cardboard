@@ -12,6 +12,7 @@ src/boxes/mod.rs       a box as it is written down and found: what it stands on,
 src/boxes/making.rs    putting a box up: on an image, on a folder or a copy of one, with an agent in it
 src/boxes/running.rs   a command in a box: what it is given, starting, joining, stopping, what it said
 src/boxes/marks.rs     mark, fork, back, history: a layer sealed by a rename, or a whole copy under Landlock
+src/boxes/race.rs      one command tried several ways at once, each in a fork, and the first that passes kept
 src/boxes/stands.rs    the layers a box stands on: how many one mount takes, and a mark stopped midway
 src/boxes/changes.rs   what a box changed between any two of its moments
 src/boxes/uses.rs      what the boxes use: memory, processes and time while they run, and the disk

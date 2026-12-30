@@ -204,7 +204,7 @@ pub(super) fn running_already(name: &str) -> String {
 }
 
 /// Set for the `cardboard in` of a command that was started under a name of its own: the name.
-const CALLED: &str = "CARDBOARD_CALLED";
+pub(super) const CALLED: &str = "CARDBOARD_CALLED";
 
 /// A file of a command that was started under a name of its own: what it `said`, the `pid` of the program that runs it,
 /// `up`, which holds something until it runs beside others, and `lock`, which whoever starts it holds meanwhile.
@@ -255,7 +255,7 @@ pub fn start(name: &str, called: Option<&str>, words: &[String]) -> Result<Optio
     let me = sandbox::this_program()?;
     let mut c = Command::new(me);
     c.arg("in").arg(name).args(words).stdin(Stdio::null()).stdout(out).stderr(err);
-    c.env_remove(STARTED).env_remove(CALLED);
+    c.env_remove(STARTED).env_remove(CALLED).env_remove(RACED);
     match called {
         Some(called) => c.env(CALLED, called),
         None => c.env(STARTED, "1"),
@@ -408,17 +408,16 @@ pub struct Ended {
     pub over: bool,
 }
 
-/// Runs a command in a box and waits for it.
-pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String> {
-    let Found { dir, made, .. } = found(name)?;
+/// Whether a box of this kind can be entered with what a command is given.
+pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
+    let Found { made, .. } = found(name)?;
     if room.as_root && made.image.is_none() {
         return Err(format!(
             "{name} has no system of its own, and root in a box is root over the box's own system: put it up with --image"
         ));
     }
-    let allow = way_out(room)?;
-    let alone = made.alone();
-    if let Some(option) = room.shaping.iter().find(|option| alone && NOT_ALONE.contains(&option.as_str())) {
+    way_out(room)?;
+    if let Some(option) = room.shaping.iter().find(|option| made.alone() && NOT_ALONE.contains(&option.as_str())) {
         return Err(format!(
             "{name} is held by Landlock, and such a box has no network and nothing is asked from inside it yet, and its \
              system is this machine's: leave out {option}"
@@ -433,6 +432,14 @@ pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String>
             work.display()
         ));
     }
+    Ok(())
+}
+
+/// Runs a command in a box and waits for it.
+pub fn run(name: &str, room: &Room, command: &[String]) -> Result<Ended, String> {
+    takes_it(name, room)?;
+    let Found { dir, made, .. } = found(name)?;
+    let (allow, alone, work) = (way_out(room)?, made.alone(), made.work());
     let cg = match alone {
         true => {
             sandbox::landlock::there().map_err(lacking)?;

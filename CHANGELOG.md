@@ -19,6 +19,10 @@ has been a repository of its own since 2026-12-28.
 - What a box changed is told sooner where there are many files: a folder is looked up once, and not once for each file.
 - The record says what a host answered to a request that is read: a line `answered` with the number, as 200 or 404. Each
   answer is followed to its end, so that a box can't pass a part of one off as another.
+- **`cardboard race NAME --ways N -- COMMAND` tries a command several ways at once** and keeps the first that passes. The box
+  is forked for each way, which copies nothing, `--check LINE` says in each box whether it passed, and the others are
+  told to end and are taken apart. `--all` lets every way go on and keeps them all. In a box `CARDBOARD_WAY` is the way's
+  number. `box_race` is the same for an agent.
 - **A box needs no systemd.** Where a machine has no cgroup to give, a box in namespaces runs too, and cardboard itself
   looks after its memory and its processes, four times a second. Boxes held by Landlock had no such limits there and
   have them now. `CARDBOARD_CGROUP=none` asks for that anywhere.

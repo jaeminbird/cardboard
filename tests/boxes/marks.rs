@@ -411,3 +411,134 @@ fn what_a_box_takes_on_disk_is_told_apart_from_what_it_shares() {
     assert!(cardboard(&dir, &["image", "drop", "small"]).status.success());
     assert!(takes()["all"].0 < 0.1);
 }
+
+/// One command is tried several ways at once: the first that passes is kept, the others end and go, and the folder and
+/// the box that was forked are as they were.
+#[test]
+fn a_command_is_raced_and_the_first_that_passes_is_kept() {
+    let dir = base("race");
+    for (name, group, boundary) in [("a", "", ""), ("b", "none", ""), ("c", "none", "landlock")] {
+        let of = dir.join("repo");
+        let command = |words: &[&str]| {
+            let mut c = Command::new(&built().0);
+            c.args(words).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+            c.env("CARDBOARD_CGROUP", group);
+            c
+        };
+        let all = |words: &[&str]| {
+            let o = command(words).output().unwrap();
+            (out(&o), err(&o), o.status.code())
+        };
+        let there = || -> Vec<String> {
+            let lines = all(&["list", "--json"]).0;
+            let names = lines.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["name"].clone());
+            names.map(|name| name.as_str().unwrap().to_string()).filter(|its| its.starts_with(name)).collect()
+        };
+        let mut make = vec!["make", name, "--of", of.to_str().unwrap()];
+        if !boundary.is_empty() {
+            make.extend(["--boundary", boundary]);
+        }
+        assert!(command(&make).status().unwrap().success());
+        let way = |n: u32| format!("{name}-{n}");
+        // The second passes, and what the others had started is over with them.
+        let theirs = &landlock::mine(&format!("47{}.", name.as_bytes()[0] - b'a'));
+        let line =
+            format!("echo way $CARDBOARD_WAY > new; test $CARDBOARD_WAY = 2 || {{ sleep {theirs} & sleep {theirs}; }}");
+        let (said, beside, code) = all(&["race", name, "--ways", "3", "--", "sh", "-c", &line]);
+        assert!(code == Some(0) && said.contains(&format!("{}: passed after", way(2))), "{said}{beside}");
+        assert!(said.ends_with(&format!("first: {}\n", way(2))) && said.matches(": stopped after").count() == 2, "{said}");
+        assert_eq!((there(), landlock::asleep(theirs)), (vec![name.to_string(), way(2)], 0));
+        assert!(!of.join("new").exists() && !all(&["changed", name]).0.contains("new"));
+        assert!(all(&["log", name]).0.contains(&format!("raced 3 ways: {} passed first", way(2))));
+        let into = dir.join(format!("into-{name}"));
+        fs::create_dir_all(&into).unwrap();
+        assert_eq!(all(&["take", &way(2), "--to", into.to_str().unwrap()]).2, Some(0));
+        assert_eq!(fs::read_to_string(into.join("new")).unwrap(), "way 2\n");
+        // A name that is taken is found before anything is forked.
+        let (_, beside, code) = all(&["race", name, "--ways", "3", "--", "true"]);
+        assert!(code == Some(4) && beside.contains(&format!("there is a box called {} already", way(2))), "{beside}");
+        assert_eq!(there(), [name.to_string(), way(2)]);
+        assert_eq!(all(&["drop", &way(2)]).2, Some(0));
+        // The check says who passed, in the box as the command left it.
+        let line = "echo $CARDBOARD_WAY > new; test $CARDBOARD_WAY != 1 || { echo no luck; exit 7; }";
+        let check = ["race", name, "--ways", "3", "--check", "grep -q 3 new || { echo not three; exit 5; }"];
+        let (said, beside, code) = all(&[&check[..], &["--all", "--", "sh", "-c", line]].concat());
+        assert!(code == Some(0) && said.ends_with(&format!("first: {}\n", way(3))), "{said}{beside}");
+        assert!(said.lines().any(|l| l.starts_with(&format!("{}: ended with 7", way(1))) && l.ends_with(": no luck")));
+        let unchecked = format!("{}: the check ended with 5", way(2));
+        assert!(said.lines().any(|l| l.starts_with(&unchecked) && l.ends_with(": not three")), "{said}");
+        assert_eq!(there(), [name.to_string(), way(1), way(2), way(3)]);
+        assert_eq!(all(&["said", &way(2)]).0, "not three\n");
+        assert_eq!(all(&["drop", &way(1), &way(2), &way(3)]).2, Some(0));
+        // Where none passes, all are kept to look at.
+        let (said, beside, code) = all(&["race", name, "--ways", "2", "--", "false"]);
+        assert!(code == Some(1) && !said.contains("first") && beside.contains("none passed"), "{said}{beside}");
+        assert_eq!(there(), [name.to_string(), way(1), way(2)]);
+        assert!(all(&["log", name]).0.contains("raced 2 ways: none passed"));
+        assert_eq!(all(&["drop", &way(1), &way(2)]).2, Some(0));
+        // A way that somebody stops did not pass, though its command ends with 0 then, and one that is dropped meanwhile
+        // or that somebody has open does not keep the others there.
+        let line = "trap 'exit 0' TERM; case $CARDBOARD_WAY in 1) while :; do sleep 0.02; done;; 2) exit 3;; 3) exit 4;; esac; until test -e go; do sleep 0.02; done";
+        let mut race = command(&["race", name, "--ways", "4", "--", "sh", "-c", line]);
+        let race = race.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        until("the second and the third to be over", || {
+            let ended = |way: &str| all(&["log", way]).0.contains("ended with");
+            there().len() == 5 && ended(&way(2)) && ended(&way(3))
+        });
+        assert_eq!(all(&["stop", &way(1)]).2, Some(0));
+        assert_eq!(all(&["drop", &way(2)]).2, Some(0));
+        let mut open = command(&["in", &way(3), "--", "sleep", theirs]);
+        let mut open = open.stdout(std::process::Stdio::null()).spawn().unwrap();
+        until("somebody to look at the third", || landlock::asleep(theirs) == 1);
+        assert_eq!(all(&["in", &way(4), "--", "touch", "go"]).2, Some(0));
+        let race = race.wait_with_output().unwrap();
+        let (said, beside) = (out(&race), err(&race));
+        assert!(race.status.code() == Some(0) && said.ends_with(&format!("first: {}\n", way(4))), "{said}{beside}");
+        assert!(
+            said.contains(&format!("{}: ended with 125", way(1))) && said.contains(": the command was stopped"),
+            "{said}"
+        );
+        assert!(beside.contains(&format!("{} is still there", way(3))), "{beside}");
+        assert!(beside.contains(&format!("`cardboard drop {}` takes them apart", way(3))), "{beside}");
+        assert_eq!(there(), [name.to_string(), way(3), way(4)]);
+        assert_eq!(all(&["stop", &way(3)]).2, Some(0));
+        open.wait().unwrap();
+        assert_eq!(all(&["drop", &way(3), &way(4)]).2, Some(0));
+        // A race for all that is stopped once one has passed says so by its end too.
+        let line = format!("test $CARDBOARD_WAY = 1 || sleep {theirs}");
+        let mut race = command(&["race", name, "--ways", "2", "--all", "--", "sh", "-c", &line]);
+        let race = race.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        until("the first to pass", || landlock::asleep(theirs) == 1 && all(&["log", &way(1)]).0.contains("ended with 0"));
+        assert!(Command::new("kill").arg(race.id().to_string()).status().unwrap().success());
+        let race = race.wait_with_output().unwrap();
+        assert!(race.status.code() == Some(1) && err(&race).contains("before every way was over"), "{}", err(&race));
+        assert_eq!(all(&["drop", &way(1), &way(2)]).2, Some(0));
+        // A race that is stopped, or killed, leaves nothing running.
+        for signal in ["-TERM", "-KILL"] {
+            let mut race = command(&["race", name, "--ways", "2", "--", "sleep", theirs]);
+            let mut race = race.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            until("both ways to run", || landlock::asleep(theirs) == 2);
+            assert!(Command::new("kill").args([signal, &race.id().to_string()]).status().unwrap().success());
+            assert_eq!(race.wait().unwrap().code(), (signal == "-TERM").then_some(1));
+            until("both ways to be over", || landlock::asleep(theirs) == 0);
+            assert_eq!(there(), [name.to_string(), way(1), way(2)]);
+            until("both boxes to be let go", || all(&["drop", &way(1), &way(2)]).2 == Some(0));
+        }
+        for (words, why) in [
+            (vec!["race", name, "--", "true"], "say how many ways"),
+            (vec!["race", name, "--ways", "0", "--", "true"], "give a number from 1 to 64"),
+            (vec!["race", name, "--ways", "65", "--", "true"], "give a number from 1 to 64"),
+            (vec!["race", name, "--ways", "2"], "write what each way runs"),
+            (vec!["race", name, "--ways", "2", "--memory", "none", "--", "true"], "give a whole number above 0"),
+            (vec!["race", name, "--ways", "2", "--colour", "--", "true"], "don't know `--colour`"),
+            (vec!["race", name, "--ways", "2", "--as-root", "--", "true"], "has no system of its own"),
+            (vec!["race", name, "--ways", "2", "--answer", "no", "--", "true"], "enter the box with --ask as well"),
+            (vec!["race", "nobody", "--ways", "2", "--", "true"], "no box called nobody"),
+        ] {
+            let (_, beside, code) = all(&words);
+            assert!(code == Some(4) && beside.contains(why), "{words:?}: {beside}");
+        }
+        assert_eq!(there(), [name.to_string()]);
+        assert_eq!(all(&["in", name, "--", "cat", "said"]).0, "from the folder\n");
+    }
+}

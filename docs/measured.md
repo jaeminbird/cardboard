@@ -285,6 +285,20 @@ entries:
 | A box held by Landlock put up on the same folder, which copies it and reads every file once more for its checksum: three rounds, the same day and machine | 2.26 s, 2.28 s, 2.66 s; with a build that is not optimised 2.75 s, 2.77 s, 2.66 s |
 | The same box put up on the folder itself, that day | 0.003 s |
 
+One command tried several ways at once with `cardboard race --all -- true`, on the same machine on 2026-12-29 (three
+rounds), in a box on this machine's programs that had written 2,000 files. From the start of `cardboard race` to its
+end, with each way forked, its command run and its box kept:
+
+| Ways | |
+|--:|--:|
+| 1 | 0.067 s, 0.065 s, 0.064 s |
+| 4 | 0.056 s, 0.056 s, 0.057 s |
+| 16 | 0.219 s, 0.231 s, 0.220 s |
+| 64 | 0.863 s, 0.835 s, 0.833 s |
+
+The first of each round also sealed what the box had written since its last mark, where there was something. What the
+ways do is not in it: an agent's work takes as long as it takes.
+
 Laying marks together, on the same machine (one round, a build that is not optimised, ext4, the store under a
 home folder): the 56th mark of a box was the first for which the line was too long. It laid 47 marks together,
 one of them of 4,000 files and 200 MB, in 0.136 s, where a mark that lays nothing together took 0.005 s. The
