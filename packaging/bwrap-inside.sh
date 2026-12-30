@@ -25,9 +25,12 @@ source_of() {
     recipe=$(awk -v RS= -v FS='\n' -v package="P:$1" '$1 == package || index("\n" $0 "\n", "\n" package "\n") {
         for (i = 1; i <= NF; i++) if ($i ~ /^c:/) print substr($i, 3) }' /lib/apk/db/installed)
     test -n "$recipe" || { echo "$1 does not say from what it was built"; exit 1; }
-    mkdir -p "$whole/$2"
-    curl -fsSL --retry 5 "https://gitlab.alpinelinux.org/alpine/aports/-/archive/$recipe/aports.tar.gz?path=main/$2" \
-        | tar -xz -C "$whole/$2" --strip-components=3
+    # From the recipes' copy on GitHub: Alpine's own server turns machines in data centres away.
+    test -d /tmp/aports || git init -q /tmp/aports
+    git -C /tmp/aports fetch -q --depth 1 --filter=blob:none https://github.com/alpinelinux/aports "$recipe"
+    git -C /tmp/aports config remote.origin.url https://github.com/alpinelinux/aports
+    git -C /tmp/aports config remote.origin.promisor true
+    git -C /tmp/aports archive "$recipe" "main/$2" | tar -x -C "$whole" --strip-components=1
     (
         cd "$whole/$2"
         set +eu
