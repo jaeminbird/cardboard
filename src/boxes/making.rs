@@ -180,6 +180,23 @@ pub struct Asked {
     shown: Option<PathBuf>,
 }
 
+/// The boundary that is meant where the strongest is asked for: a kernel of the box's own where this machine can give it one,
+/// for which what that takes is fetched, and namespaces where not, which is said. Any other is what it is.
+pub fn strongest<'a>(name: &str, boundary: Option<&'a str>, enters: &[String]) -> Option<&'a str> {
+    if boundary != Some(STRONGEST) {
+        return boundary;
+    }
+    let can = match not_for_a_vm(name, enters.iter().map(String::as_str)) {
+        Ok(()) => sandbox::vm::there_or_fetched(&|line| eprintln!("{name}: {line}")).map(|_| ()),
+        Err(_) => {
+            Err("a box with one of its own has no --network yet, in place of which --allow '*' opens every host".into())
+        }
+    };
+    let Err(why) = can else { return Some(VM) };
+    eprintln!("{name} shares this machine's kernel: {why}. With `--boundary namespaces` that is meant, and not said");
+    Some(NAMESPACES)
+}
+
 /// Holds what is asked of a box against what can be done, before anything is fetched, installed or made for it.
 pub fn askable(
     name: &str,
@@ -194,9 +211,13 @@ pub fn askable(
         return Err(format!("there is a box called {name} already; `cardboard rm {name}` removes it"));
     }
     let alone = match boundary {
-        None | Some("namespaces" | VM) => false,
+        None | Some(NAMESPACES | VM) => false,
         Some(LANDLOCK) => true,
-        Some(other) => return Err(format!("--boundary {other}: a box is held by `namespaces`, by `landlock` or by a `vm`")),
+        Some(other) => {
+            return Err(format!(
+                "--boundary {other}: a box is held by `namespaces`, by `landlock` or by a `vm`, or by the `strongest`"
+            ));
+        }
     };
     if alone {
         let cant = match (image.is_some(), same_path, frozen) {

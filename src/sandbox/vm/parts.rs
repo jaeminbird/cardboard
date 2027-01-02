@@ -102,6 +102,16 @@ pub fn here() -> Result<Parts, String> {
     Ok(Parts { runs: whole(folder.join(RUNS))?, serves: whole(serves)?, kernel: whole(folder.join(KERNEL))? })
 }
 
+/// The parts, and those that are published are fetched first where only they are missing.
+pub fn here_or_fetched(says: &dyn Fn(&str)) -> Result<Parts, String> {
+    let named = std::env::var_os(FOLDER).is_some_and(|named| !named.is_empty());
+    let serves = !CARRIED.is_empty() || kept()?.join(SERVES).is_file();
+    match here() {
+        Err(_) if !named && serves => pull(says).and_then(|_| here()),
+        known => known,
+    }
+}
+
 /// Fetches the parts that are not here yet, holds each against its checksum, and says where they lie.
 pub fn pull(says: &dyn Fn(&str)) -> Result<PathBuf, String> {
     if PUBLISHED.is_empty() {

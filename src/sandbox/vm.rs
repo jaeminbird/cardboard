@@ -103,6 +103,12 @@ pub fn there() -> Result<Parts, String> {
     parts::here()
 }
 
+/// The same, with what is missing fetched where this machine may run one and all else is here.
+pub fn there_or_fetched(says: &dyn Fn(&str)) -> Result<Parts, String> {
+    runs_machines()?;
+    parts::here_or_fetched(says)
+}
+
 /// Whether the kernel here runs virtual machines for this user.
 fn runs_machines() -> Result<(), String> {
     match fs::OpenOptions::new().read(true).write(true).open("/dev/kvm") {

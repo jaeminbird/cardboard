@@ -269,3 +269,87 @@ fn a_command_that_comes_while_the_machine_ends_has_one_of_its_own() {
     });
     assert_eq!(caught.take(2).count(), 2, "the machine was always gone too soon to be held");
 }
+
+#[test]
+fn a_box_for_an_agent_has_a_kernel_of_its_own_where_one_can_be_had_and_says_where_not() {
+    let dir = base("vm-agent");
+    let there = there(&dir);
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    let agent = dir.join("agent.json");
+    fs::write(&agent, r#"{"image": "small", "with": ["--memory", "512"], "steps": [], "then": ""}"#).unwrap();
+    let (agent, nowhere) = (agent.to_str().unwrap(), dir.join("nowhere"));
+    fs::create_dir(&nowhere).unwrap();
+    // Nobody says which boundary: what is set for all boxes is not set here.
+    let creates = |words: &[&str], parts: Option<&Path>| {
+        let mut c = Command::new(&built().0);
+        c.arg("create").args(words).env_remove("CARDBOARD_BOUNDARY");
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.envs(parts.map(|parts| ("CARDBOARD_VM", parts)));
+        let o = c.output().unwrap();
+        assert_eq!(out(&o), format!("created: {}\n", words[0]), "{}", err(&o));
+        err(&o)
+    };
+    let has_its_own = |name: &str| {
+        let list = out(&cardboard(&dir, &["list"]));
+        list.lines().find(|line| line.starts_with(name)).unwrap().contains("with a kernel of its own")
+    };
+    let said = creates(&["a", "--agent", agent], None);
+    assert_eq!((has_its_own("a"), said.contains("a shares this machine's kernel: ")), (there, !there), "{said}");
+    // Without the parts of a machine it is a box all the same, and says so.
+    let said = creates(&["b", "--agent", agent], Some(&nowhere));
+    assert!(said.contains("b shares this machine's kernel: ") && !has_its_own("b"), "{said}");
+    let said = creates(&["c", "--agent", agent, "--network"], None);
+    assert!(said.contains("c shares this machine's kernel: ") && !has_its_own("c"), "{said}");
+    // Whoever means it is told nothing, and a box that is for no agent is what it was.
+    let said = creates(&["d", "--agent", agent, "--boundary", "namespaces"], None);
+    assert!(!said.contains("kernel") && !has_its_own("d"), "{said}");
+    let said = creates(&["e", "--image", "small"], None);
+    assert!(!said.contains("kernel") && !has_its_own("e"), "{said}");
+    creates(&["f", "--image", "small", "--boundary", "strongest"], None);
+    assert_eq!(has_its_own("f"), there);
+}
+
+#[test]
+fn what_an_agent_creates_by_the_tools_has_a_kernel_of_its_own_where_one_can_be_had() {
+    use serde_json::{Value, json};
+    use std::io::Write;
+    let dir = base("vm-tools");
+    let there = there(&dir);
+    let mut c = Command::new(&built().0);
+    c.arg("mcp").env_remove("CARDBOARD_BOUNDARY");
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut server = c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params":
+        {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "a test", "version": "0"}}});
+    let call = |id: u32, name: &str, with: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": with}});
+    let mut to = server.stdin.take().unwrap();
+    let command = json!({"command": ["uname", "-r"]});
+    for message in [
+        hello,
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        call(2, "box_create", json!({"name": "a"})),
+        call(3, "box_create", json!({"name": "b", "boundary": "namespaces"})),
+        call(4, "box_run", command),
+    ] {
+        writeln!(to, "{message}").unwrap();
+    }
+    let lines = std::io::BufRead::lines(std::io::BufReader::new(server.stdout.take().unwrap()));
+    let answers: Vec<Value> = lines.take(4).map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect();
+    drop(to);
+    assert!(server.wait().unwrap().success());
+    let answer = |id: u64| &answers.iter().find(|answer| answer["id"] == id).unwrap()["result"];
+    let told = answer(1)["instructions"].as_str().unwrap();
+    assert_eq!(
+        (told.contains("a kernel of its own"), told.contains("share this machine's kernel: ")),
+        (there, !there),
+        "{told}"
+    );
+    let list = out(&cardboard(&dir, &["list"]));
+    let has_its_own =
+        |name: &str| list.lines().any(|line| line.starts_with(name) && line.contains("with a kernel of its own"));
+    assert_eq!((has_its_own("a"), has_its_own("b")), (there, false), "{list}");
+    let (kernel, ran) = (fs::read_to_string("/proc/sys/kernel/osrelease").unwrap(), &answer(4)["structuredContent"]);
+    assert_eq!((ran["code"].as_i64(), ran["err"].as_str()), (Some(0), Some("")), "{ran}");
+    assert_eq!(ran["out"].as_str().unwrap() != kernel, there, "{ran}");
+}

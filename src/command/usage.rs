@@ -28,7 +28,7 @@ BOXES
 
   cardboard create BOX [--agent AGENT [--fresh]] [--image IMAGE [--signed-by KEY]]
                        [--dir DIR [--same-path] [--frozen]] [--git-author]
-                       [--cache CACHE]... [--boundary landlock|vm] [OPTIONS]
+                       [--cache CACHE]... [--boundary strongest|vm|namespaces|landlock] [OPTIONS]
       create a box. Its system is the image's, and what the box installs is kept on top; without an image it
       is this machine's programs, read-only. An image that is not here yet is fetched by its name. DIR is
       shown at /work, under what the box writes. Nothing is copied
@@ -52,6 +52,11 @@ BOXES
                       for --network, in place of which --allow '*' opens every host. It takes a processor that
                       runs virtual machines, as `cardboard doctor` says, and `cardboard vm pull` once. With
                       CARDBOARD_BOUNDARY=vm set, every box that names no boundary is created so
+    --boundary strongest  a kernel of its own where this machine can give the box one, for which the parts
+                      are fetched if they are not here, and namespaces where not, which is said. A box with
+                      an --agent is created so, and one that an agent creates by `cardboard mcp`
+    --boundary namespaces  the box shares this machine's kernel, as one that is for no agent does unless told
+                      otherwise. It starts in hundredths of a second, and may be given the whole --network
     OPTIONS           any option of `cardboard exec`, such as --allow HOST or --memory MB. The box keeps them,
                       and every command in it runs with them
     --git-author      commits made in the box carry your name and address: the two that git has for you in
@@ -434,7 +439,8 @@ mod tests {
         assert_eq!(
             how("create"),
             "cardboard create BOX [--agent AGENT [--fresh]] [--image IMAGE [--signed-by KEY]] [--dir DIR [--same-path] \
-             [--frozen]] [--git-author] [--cache CACHE]... [--boundary landlock|vm] [OPTIONS]"
+             [--frozen]] [--git-author] [--cache CACHE]... [--boundary \
+             strongest|vm|namespaces|landlock] [OPTIONS]"
         );
         assert!(
             write_it_as("cache")

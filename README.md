@@ -194,7 +194,8 @@ says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for an
 - **Limits.** Memory, processes and processor time, kept by a cgroup where there is one, and disk, which cardboard counts.
 - **A record the box can't change.** `cardboard audit` reads every command, host, request, answer and mark.
 
-**For code that may be hostile, give the box a kernel of its own:** `cardboard create BOX --boundary vm`, after `cardboard vm pull` once.
+**A box for an agent has a kernel of its own where your machine can give it one,** since an agent runs code that nobody has read: what it
+wrote, and what it installed. Any other box has one with `cardboard create BOX --boundary vm`, after `cardboard vm pull` once.
 Its commands run in a small virtual machine, and that machine runs in a box like any other. It takes a processor that runs virtual
 machines and about a third of a second a command. Without it a box shares your machine's kernel. No wall is proof, and nobody outside
 this project has reviewed this one: [`docs/risks.md`](docs/risks.md#which-box-for-which-risk) says what each kind holds. To report a weakness, see [`SECURITY.md`](SECURITY.md); please do
