@@ -18,7 +18,8 @@
 - **The GitHub Action makes a runner ready for boxes with a kernel of their own** where it can run virtual machines, as GitHub's for x86-64 can.
   `kernel: false` leaves that out.
 - **`--hide PATH` keeps a file or a folder of your project out of a box,** such as `.env`: to the box it is not there, and it stays as it is outside, whatever the
-  box has in its place. A box for an agent names the files at the top of its folder that look like ones to hide.
+  box has in its place. What was hidden once is hidden from that box for good, and what a link leads to is hidden with it. A box for an agent names the files at the
+  top of its folder that look like ones to hide.
 - A box for Claude Code may hold 20,480 MB on disk, unless you say otherwise. What watches that looks when the limit could first be reached, and
   four times a second only near it.
 - **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
@@ -28,7 +29,7 @@
   once, and `cardboard diff` names them. `run --unpack` keeps the box where something was left out.
 - **A file can't hide what is in it from whoever reads `cardboard diff` on a terminal.** Control characters, and those that turn the direction of a
   line round, are written out as text, in `diff` and in `logs`, which keeps its colours. In a pipe or a file both are as they were.
-- Commands that run beside each other in a box ask beside each other: the second asking was not shown until the first was answered.
+- Commands that run beside each other in a box ask beside each other: the second asking was not shown until the first was answered. Of two limits that are answered for good, the higher is kept.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being

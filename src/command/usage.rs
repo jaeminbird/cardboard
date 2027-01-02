@@ -285,7 +285,9 @@ THE REST
       that runs it and its kernel, from those who publish them, each held against its checksum
   cardboard completions bash|zsh|fish
       what that shell reads to finish commands, options, and the names of boxes, images and marks at the Tab
-      key. For bash, a line in ~/.bashrc: `eval \"$(cardboard completions bash)\"`
+      key. For bash, a line in ~/.bashrc: `eval \"$(cardboard completions bash)\"`. For zsh, in ~/.zshrc
+      after compinit: `source <(cardboard completions zsh)`. For fish, in ~/.config/fish/config.fish:
+      `cardboard completions fish | source`
   cardboard mcp
       serve these commands as tools to a program that speaks the Model Context Protocol, over standard
       input and output, until its input ends: an editor or a harness starts it as it starts any such server

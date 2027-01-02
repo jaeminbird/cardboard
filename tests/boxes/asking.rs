@@ -847,6 +847,11 @@ fn several_commands_of_a_box_ask_at_the_same_time() {
             let always = line.contains("memory") || line.contains("processes");
             let words = [&[verb, "a", n][..], if always { &["--always"] } else { &[] }].concat();
             assert!(cardboard(&dir, &words).status.success(), "{line}");
+            // An answer is there before it is acted on, and the next one is to come after that.
+            if line.contains("GET rules.example") {
+                let acted_on = "asked for the request GET rules.example/v1/*: given";
+                until("the request to be given", || out(&cardboard(&dir, &["audit", "a"])).contains(acted_on));
+            }
         }
         let ended: Vec<_> = [more].into_iter().chain(others).map(|one| one.join().unwrap()).collect();
         let codes: Vec<_> = ended.iter().map(|one| one.1).collect();

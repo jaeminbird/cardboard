@@ -65,7 +65,7 @@ will come.
 
 | `what` | When | What it holds |
 |---|---|---|
-| `made` | The box was created | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), `frozen`, `boundary` (`landlock`), `enters` (the options it keeps), `caches`, the names of those it shows, and for a fork `from` with `box` and `mark` |
+| `made` | The box was created | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), `frozen`, `boundary` (`landlock` or `vm`), `enters` (the options it keeps), `caches`, the names of those it shows, and for a fork `from` with `box` and `mark` |
 | `held` | What holds the box was changed, by `cardboard config BOX --boundary` | `boundary`, which is `vm` for a kernel of its own |
 | `with` | The options that every command runs with were set, by `cardboard config` or by a yes with `--always` | `enters`, the options as they were given, without the values of variables |
 | `command` | A command is about to start | `id`, `called`, the name it was started under where it has one, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`, `ask` when the box took askings, and `offers`, the values that were offered and not given. Where the box ran with no cgroup, `watched` is there: its memory and its processes were looked at four times a second, and not held by the kernel. A command that joined a running one has `joined` in place of those, which are the running one's |
@@ -90,7 +90,8 @@ Of a command:
 - **`code`** is the command's exit code, or 128 and the number of the signal that ended it.
 - **`seconds`** is from the moment the command was written down to the moment it had ended, with putting the
   sandbox up and taking it away. `cpu_seconds` is the processor time of everything in the box meanwhile, and
-  `memory_mb` the most memory it held at one time, where the kernel keeps that.
+  `memory_mb` the most memory it held at one time, where the kernel keeps that. For a box with a kernel of its own both are with what
+  its machine takes.
 - **`over`** names the limits it was stopped for: `memory`, `processes`, `disk`, `time`. One that went over
   its time has the `code` 124.
 - **`hosts`** has `allowed` and `refused`: each host and port the command asked for, once, by whether it was on

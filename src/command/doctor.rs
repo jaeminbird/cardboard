@@ -117,16 +117,23 @@ pub fn doctor(words: &[String]) -> Result<i32, String> {
     }
     let vm = sandbox::vm::there();
     match &vm {
-        Ok(_) => line(
-            "ok",
-            "a box with a kernel of its own, in a virtual machine: one for an --agent has it by itself, and any other with \
-             --boundary vm",
-            "",
-        ),
+        Ok(_) => {
+            let by_itself = match sandbox::vm::was_tried() {
+                Ok(()) => "one for an --agent has it by itself, and any other with --boundary vm",
+                Err(_) => {
+                    "with --boundary vm alone, since nobody has tried one on a processor like this one's: a box for an --agent \
+                     shares this machine's kernel"
+                }
+            };
+            line("ok", &format!("a box with a kernel of its own, in a virtual machine: {by_itself}"), "");
+        }
         Err(why) => line(
             "note",
-            &format!("no box with a kernel of its own: {why}"),
-            "Until then a box for an --agent shares this machine's kernel, as any other does",
+            &format!("no box with a kernel of its own yet: {why}"),
+            match sandbox::vm::is_fetched_for_an_agent() {
+                true => "The first box for an --agent fetches that by itself, and has a kernel of its own then",
+                false => "Until then a box for an --agent shares this machine's kernel, as any other does",
+            },
         ),
     }
     let alone = sandbox::landlock::there().is_ok();

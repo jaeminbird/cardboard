@@ -614,18 +614,6 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         }
         Wanted::More(of, amount) => match (held.has)(*of) {
             Some(has) if has >= *amount => return (0, format!("this box has {} already", so_much(*of, has))),
-            _ if (held.most)(*of).is_some_and(|most| *amount > most) => {
-                let most = (held.most)(*of).unwrap_or_default();
-                let why = match of {
-                    Bound::Memory => format!("this machine has no more than {} for a box", so_much(*of, most)),
-                    _ => format!(
-                        "a box with a kernel of its own has the processors it began with, and may use {} at most: whoever started \
-                         this command can give the next one more",
-                        so_much(*of, most)
-                    ),
-                };
-                return (1, why);
-            }
             has => has,
         },
         Wanted::Value(_) => None,
@@ -656,6 +644,20 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
             eprintln!("{}: this could not be written into its record: {e}", held.name);
         }
     };
+    if let Wanted::More(of, amount) = wanted
+        && let Some(most) = (held.most)(*of).filter(|most| amount > most)
+    {
+        kept(None, "no", "rule", None, None);
+        let why = match of {
+            Bound::Memory => format!("this machine has no more than {} for a box", so_much(*of, most)),
+            _ => format!(
+                "a box with a kernel of its own has the processors it began with, and may use {} at most: whoever started \
+                 this command can give the next one more",
+                so_much(*of, most)
+            ),
+        };
+        return (1, why);
+    }
     let name_alone = host.map(crate::sandbox::proxy::host_of);
     if let Some(under) = name_alone.filter(|name| (held.ruled)(name)) {
         kept(None, "no", "rule", None, None);

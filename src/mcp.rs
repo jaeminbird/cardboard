@@ -36,9 +36,13 @@ fn of_their_kernel() -> (String, Option<&'static str>) {
                         name, and a box that needs more is created with the boundary `namespaces`.";
             (says.into(), Some(crate::boxes::STRONGEST))
         }
-        Err(why) => {
-            (format!("Boxes share this machine's kernel: {why}. So run no code in them that is known to be hostile."), None)
-        }
+        Err(why) => (
+            format!(
+                "Boxes share this machine's kernel: {why}. So run no code in them that is known to be hostile. \
+                      A box with an `agent` in it is created with the boundary `strongest` all the same, and box_create says what it has."
+            ),
+            None,
+        ),
     }
 }
 
