@@ -15,6 +15,7 @@
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
 - **A box that is there can be given a kernel of its own,** or have it taken back: `cardboard config BOX --boundary vm`, and `namespaces`. It
   keeps its work, its marks, its home folder and its options.
+- The documents say how Claude Code works with a key or a token that is not in its box, and that a sign-in made in the box can be read by whatever runs there.
 - A box with a kernel of its own gives back what it read of files once its commands have only waited for half a minute. An agent that waited for you held all that
   its last build had read, up to all the memory it may have.
 - **The GitHub Action makes a runner ready for boxes with a kernel of their own** where it can run virtual machines, as GitHub's for x86-64 can.
