@@ -375,7 +375,7 @@ fn into_the_machine(mut line: File) {
 /// Passes a connection on to a port in the machine of the sandbox in which this process runs, from outside of it.
 pub fn into(process: u32, client: TcpStream, port: u16) {
     let talk = format!("/proc/{process}/root{HERE}/talk");
-    let there = super::reaches(Path::new(&talk), INTO);
+    let there = super::reaches(Path::new(&talk), INTO, None);
     if let Ok(there) = there.and_then(|mut there| there.write_all(&port.to_be_bytes()).map(|()| there)) {
         joins(client, there);
     }

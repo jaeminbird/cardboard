@@ -364,6 +364,7 @@ pub fn enter(command: &[String], way: &Way, who: Who) -> i32 {
         },
         || (),
         || (),
+        || (),
     )
 }
 
@@ -380,6 +381,7 @@ fn enter_a_machine(command: &[String], way: &Way, who: Who, shape: super::vm::Sh
             super::parting::stays(
                 || machine.borrow().begins(command),
                 || machine.borrow_mut().starts(),
+                super::vm::is_up_or_never_will_be,
                 || machine.borrow().is_over(),
             )
         }

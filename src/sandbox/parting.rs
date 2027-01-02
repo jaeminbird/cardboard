@@ -161,9 +161,9 @@ pub fn goes_with_its_parent() {
 pub const READY: &std::ffi::CStr = c"box";
 
 /// The side of the first program in a sandbox: it starts the command and stays until that has ended, and until all that
-/// joined have. Hands back what the command ended with. `beside` starts what is there for as long as the sandbox is, and
-/// `last` ends it, when nobody can join any more.
-pub fn stays(command: impl FnOnce() -> i32, beside: impl FnOnce(), last: impl FnOnce()) -> i32 {
+/// joined have. Hands back what the command ended with. `beside` starts what is there for as long as the sandbox is, `over`
+/// hears that the command has ended, and `last` ends the rest, when nobody can join any more.
+pub fn stays(command: impl FnOnce() -> i32, beside: impl FnOnce(), over: impl FnOnce(), last: impl FnOnce()) -> i32 {
     let at = Path::new(INSIDE);
     let mut files = File::open(at.join(BESIDE)).ok().zip(fs::OpenOptions::new().write(true).open(at.join(OVER)).ok());
     for file in [BESIDE, OVER] {
@@ -198,6 +198,7 @@ pub fn stays(command: impl FnOnce() -> i32, beside: impl FnOnce(), last: impl Fn
         }
     }
     let code = ended(first);
+    over();
     if let Some((beside, over)) = &mut files
         && !alone(beside, false)
     {

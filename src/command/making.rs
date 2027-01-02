@@ -146,8 +146,11 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
     let for_an_agent = agent.as_ref().map(|_| boxes::STRONGEST);
     let boundary = boundary.or(by_itself.as_ref()).map(String::as_str).or(for_an_agent);
     let of_agent = agent.iter().flat_map(|agent| agent.with.iter().cloned());
-    let boundary = boxes::strongest(name, boundary, &of_agent.chain(with.iter().cloned()).collect::<Vec<_>>());
-    let flags = (same_path, frozen);
+    let (flags, enters) = ((same_path, frozen), of_agent.chain(with.iter().cloned()).collect::<Vec<_>>());
+    if boundary == Some(boxes::STRONGEST) {
+        boxes::askable(name, image.map(String::as_str), folder, flags, Some(boxes::NAMESPACES), (&enters, &caches))?;
+    }
+    let boundary = boxes::strongest(name, boundary, &enters);
     let Some(agent) = agent else {
         if fresh {
             return Err("--fresh installs an agent anew: name it with --agent".into());

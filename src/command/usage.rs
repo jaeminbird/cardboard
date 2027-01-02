@@ -54,7 +54,8 @@ BOXES
                       CARDBOARD_BOUNDARY=vm set, every box that names no boundary is created so
     --boundary strongest  a kernel of its own where this machine can give the box one, for which the parts
                       are fetched if they are not here, and namespaces where not, which is said. A box with
-                      an --agent is created so, and one that an agent creates by `cardboard mcp`
+                      an --agent is created so, and one that an agent creates by `cardboard mcp` where the
+                      parts are here
     --boundary namespaces  the box shares this machine's kernel, as one that is for no agent does unless told
                       otherwise. It starts in hundredths of a second, and may be given the whole --network
     OPTIONS           any option of `cardboard exec`, such as --allow HOST or --memory MB. The box keeps them,

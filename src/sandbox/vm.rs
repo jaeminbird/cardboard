@@ -370,17 +370,27 @@ impl Machine {
     /// Has the guest end all that runs in it, before the machine is ended from out here: what a program wrote by way of its
     /// memory is written out when it ends, and lost with the machine else.
     pub fn is_over(&self) {
-        let Ok(mut there) = reaches(Path::new(TALK), talk::COMMANDS) else { return };
-        let _ = there.set_read_timeout(Some(ENDS_WITHIN)).and_then(|()| say(&mut there, Kind::End, &[]));
+        let Ok(mut there) = reaches(Path::new(TALK), talk::COMMANDS, Some(ENDS_WITHIN)) else { return };
+        let _ = say(&mut there, Kind::End, &[]);
         let _ = hear(&mut there);
     }
 }
 
-/// Says why a machine never came up, to whoever waits for that too, and gives the exit code for it.
+/// Says why a machine never came up, and gives the exit code for it.
 fn did_not_start(why: &str) -> i32 {
-    let _ = File::create(Path::new(WENT_OVER).join(IS_NOT_UP));
-    eprintln!("the box's virtual machine did not start: {why}");
+    eprintln!(
+        "the box's virtual machine did not start: {why}. A box that is created with `--boundary namespaces` takes none, and \
+         shares this machine's kernel"
+    );
     125
+}
+
+/// Tells whoever waits to join a box that its machine will not come up, where the command that was to begin in it is over and
+/// that has not come about.
+pub fn is_up_or_never_will_be() {
+    if !Path::new(WENT_OVER).join(IS_UP).exists() {
+        let _ = File::create(Path::new(WENT_OVER).join(IS_NOT_UP));
+    }
 }
 
 /// How long a guest has to end what runs in it.
@@ -424,9 +434,10 @@ fn says_how_it_ended(end: Result<i32, String>) -> i32 {
     }
 }
 
-/// Connects to a port of the guest's by the socket of its machine.
-fn reaches(talk: &Path, port: u32) -> std::io::Result<UnixStream> {
+/// Connects to a port of the guest's by the socket of its machine, which has so long for each answer where that is said.
+fn reaches(talk: &Path, port: u32, answers_within: Option<Duration>) -> std::io::Result<UnixStream> {
     let mut there = UnixStream::connect(talk)?;
+    there.set_read_timeout(answers_within)?;
     writeln!(there, "CONNECT {port}")?;
     let mut answer = vec![];
     let mut one = [0u8; 1];
@@ -445,7 +456,7 @@ fn reaches(talk: &Path, port: u32) -> std::io::Result<UnixStream> {
 fn reaches_for_a_command() -> std::io::Result<UnixStream> {
     let began = std::time::Instant::now();
     loop {
-        match reaches(Path::new(TALK), talk::COMMANDS) {
+        match reaches(Path::new(TALK), talk::COMMANDS, None) {
             Err(_) if began.elapsed() < Duration::from_millis(UP_WITHIN) => std::thread::sleep(Duration::from_millis(5)),
             there => return there,
         }

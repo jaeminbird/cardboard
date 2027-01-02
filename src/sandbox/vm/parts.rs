@@ -141,7 +141,8 @@ fn fetches(part: &Published, into: &Path) -> Result<(), String> {
     let o = c.arg("-o").arg(into).arg("--url").arg(part.at).stdin(Stdio::null()).output();
     let o = o.map_err(|e| format!("curl, which fetches: {e}"))?;
     if !o.status.success() {
-        return Err(format!("{} could not be fetched: {}", part.at, String::from_utf8_lossy(&o.stderr).trim()));
+        let said = String::from_utf8_lossy(&o.stderr).trim().to_string();
+        return Err(format!("{} could not be fetched: {}", part.at, said.lines().last().unwrap_or("curl said nothing")));
     }
     match fetch::checksum(into)? {
         sum if sum == part.sum => Ok(()),

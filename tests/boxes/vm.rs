@@ -218,8 +218,9 @@ fn a_command_that_comes_while_the_machine_starts_has_all_of_its_time() {
     }
     assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
     let kept = dir.join("data/cardboard/boxes/v");
-    // The machine comes up late, or not at all, or the command for which it was started is told to end before that.
-    for case in ["late", "never", "stopped"] {
+    // The machine comes up late, or not at all, or the command for which it was started is told to end before that, or is killed
+    // while the machine hangs for good.
+    for case in ["late", "never", "stopped", "killed"] {
         let mut first = started(&dir, "v", &[], &["sleep", "60"]);
         until("the machine to start", || runs_the_machine(&kept).is_some());
         let machine = runs_the_machine(&kept).unwrap();
@@ -235,7 +236,11 @@ fn a_command_that_comes_while_the_machine_starts_has_all_of_its_time() {
                 tells("-INT", &first.id().to_string());
                 std::thread::sleep(Duration::from_millis(200));
             }
-            tells(if case == "never" { "-KILL" } else { "-CONT" }, &machine);
+            match case {
+                "killed" => tells("-KILL", &first.id().to_string()),
+                "never" => tells("-KILL", &machine),
+                _ => tells("-CONT", &machine),
+            }
             second.join().unwrap()
         });
         assert_eq!(second, ("here".into(), Some(0)), "{case}");
@@ -308,6 +313,10 @@ fn a_box_for_an_agent_has_a_kernel_of_its_own_where_one_can_be_had_and_says_wher
     assert!(!said.contains("kernel") && !has_its_own("e"), "{said}");
     creates(&["f", "--image", "small", "--boundary", "strongest"], None);
     assert_eq!(has_its_own("f"), there);
+    // What can't be done is said before anything is fetched or said for it.
+    let o = cardboard(&dir, &["create", "a", "--agent", agent, "--boundary", "strongest", "--network"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("there is a box called a already"), "{}", err(&o));
+    assert!(!err(&o).contains("kernel"), "{}", err(&o));
 }
 
 #[test]

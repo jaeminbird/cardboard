@@ -31,8 +31,9 @@ fn of_their_kernel() -> (String, Option<&'static str>) {
     }
     match crate::sandbox::vm::there() {
         Ok(_) => {
-            let says = "Each box has a kernel of its own, in a virtual machine, unless another boundary is named or it is \
-                        given the whole network.";
+            let says = "A box has a kernel of its own, in a virtual machine, unless box_create is given another boundary or \
+                        box_run the whole network. Such a box takes no `network`: `allow` with `*` opens every host by its \
+                        name, and a box that needs more is created with the boundary `namespaces`.";
             (says.into(), Some(crate::boxes::STRONGEST))
         }
         Err(why) => {
@@ -150,7 +151,7 @@ static TOOLS: [Tool; 25] = [
             Takes(
                 "boundary",
                 "string",
-                "`vm`: a kernel of its own, in a virtual machine, which is what a box has here without this where the machine can give it one. `namespaces`: it shares this machine's kernel, starts sooner and may be given the whole network. `landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image and no network. A mark of it is a whole copy.",
+                "`vm`: a kernel of its own, in a virtual machine, which a box has without this where the instructions of this server say so. It takes no `network`, and `allow` with `*` in its place. `namespaces`: it shares this machine's kernel, starts sooner and may be given the whole network. `landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image and no network. A mark of it is a whole copy.",
             ),
         ],
         needs: &["name"],
