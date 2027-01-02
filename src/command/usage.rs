@@ -44,9 +44,9 @@ BOXES
                       can't change that. What the box adds is its own, until you write `cardboard cache add`
     --boundary landlock  for a machine that forbids namespaces, such as the inside of most containers: the
                       box is held by Landlock and a filter on calls, and nothing is mounted. It runs this
-                      machine's programs, works on a whole copy of DIR at the path where the box is kept,
-                      and has no network and no asking yet. A mark of it is a whole copy too. `cardboard
-                      doctor` says whether this machine can hold such a box
+                      machine's programs, works on a copy of DIR without what --hide names, at the path
+                      where the box is kept, and has no network and no asking yet. A mark of it is a whole
+                      copy too. `cardboard doctor` says whether this machine can hold such a box
     --boundary vm     for code that may be hostile: the box has a kernel of its own, in a small virtual machine
                       that itself runs in a box like any other. Everything else is as in other boxes, but
                       for --network, in place of which --allow '*' opens every host. It takes a processor that

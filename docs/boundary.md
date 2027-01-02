@@ -207,7 +207,7 @@ with `cardboard create BOX --dir DIR --boundary landlock`. It stands in no names
 - **Its programs are this machine's,** read and run where they are: `/usr` and what links into it, the few files
   of `/etc` that programs read to find their libraries, certificates, time zone and users, `/proc`, and the
   devices that hold nothing.
-- **Its work is a whole copy of `DIR`,** in the folder where the box is kept, and that is where a command starts.
+- **Its work is a whole copy of `DIR`,** but for what `--hide` names, in the folder where the box is kept, and that is where a command starts.
   Where the file system can share what two files hold, nothing is copied but names. Beside it the box has a home
   folder and a folder for temporary files. Those three are all it can write to.
 - **`cardboard status`, `diff` and `unpack` tell what the box changed since its copy was made.** The copy is

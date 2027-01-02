@@ -100,7 +100,7 @@ Of a command:
   `{"name": "KEY", "host": "api.example.com", "requests": 41}`.
 - **`kept_back`** is how many requests were not passed on, being on no `--request`, and `kept_back_named` the
   first twenty of them, as `POST api.github.com/gists`. `closed` and `not_taken` are the connections that were
-  closed unread and the hosts whose certificate a program would not take; [`gate.md`](gate.md) says when.
+  closed unread, with the requests that had another key than the one value that is for their host, and the hosts whose certificate a program would not take; [`gate.md`](gate.md) says when.
 
 Of a mark:
 

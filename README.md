@@ -191,8 +191,8 @@ says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for an
   requests you name with `--request`, and nothing else leaves it.
 - **What is not the box's to see is not there.** `--hide .env` keeps a file of your folder out of the box, and a box for an agent says which
   files at the top of it look like ones to hide.
-- **A host for your account alone.** With `--secret-only NAME@HOST` no request goes to a host with somebody else's key, so a bad package
-  can't send your code to its author's account at a host that your agent needs.
+- **A host for your account alone.** With `--secret-only NAME@HOST` a request with somebody else's key in a line or in its address does not go to
+  that host, so a bad package has [no account of its author's](docs/gate.md#a-host-for-your-account-alone) at the host that your agent needs.
 - **Credentials stay outside.** With `--secret NAME@HOST` the box holds a stand-in, and the real value is put
   into its requests on their way to that host alone.
 - **Limits.** Memory, processes and processor time, kept by a cgroup where there is one, and disk, which cardboard counts.
