@@ -1,4 +1,5 @@
-//! What is in the folder of a box and not to be seen in the box: a thin layer right over the folder says that it is not there.
+//! What is in the folder of a box and not to be seen in the box: a thin layer right over the folder says that it is not there, and a
+//! box held by Landlock has a copy without it.
 //! A path that was hidden once is hidden from that box for good, and nothing that is told of the box or taken out of it touches it.
 
 use super::*;
@@ -87,6 +88,15 @@ fn takes_capitals_for_the_same(top: &Path) -> bool {
     })
 }
 
+/// Whether a path is there by the very names that the folders list, where it is there at all.
+fn is_written_so(top: &Path, path: &Path) -> bool {
+    path.ancestors().filter(|one| !one.as_os_str().is_empty()).all(|one| {
+        let at = top.join(one);
+        let lists = |name| fs::read_dir(at.parent()?).ok()?.flatten().find(|entry| entry.file_name() == name);
+        at.symlink_metadata().is_err() || at.file_name().and_then(lists).is_some()
+    })
+}
+
 /// Holds against the folder of a box, and against what the box has, that these can be hidden from it. `of` is the box, where there
 /// is one yet, and `copied` says that it works on a copy of the folder.
 pub(super) fn can_hide(
@@ -96,7 +106,14 @@ pub(super) fn can_hide(
     copied: bool,
 ) -> Result<(), String> {
     let Some(first) = paths.first() else { return Ok(()) };
-    if !copied && takes_capitals_for_the_same(folder) {
+    let takes_any = takes_capitals_for_the_same(folder);
+    if let Some(path) = paths.iter().find(|path| takes_any && !is_written_so(folder, path)) {
+        return Err(format!(
+            "--hide {}: in your folder that is written with other capitals: write it as it is there",
+            path.display()
+        ));
+    }
+    if !copied && takes_any {
         return Err(format!(
             "--hide {}: the disk of this folder takes a name for the same in capitals, and by that one the box would see it. Create the \
              box with --frozen, which works on a copy",
@@ -160,10 +177,13 @@ pub(super) fn hide(dir: &Path, made: &Made, more: &[PathBuf]) -> Result<Option<P
     if all.is_empty() {
         return Ok(None);
     }
-    can_hide(&folder, &all, Some((dir, made)), made.frozen.is_some())?;
+    let new: BTreeSet<PathBuf> = more.difference(&before).cloned().collect();
+    can_hide(&folder, if made.alone() { &new } else { &all }, Some((dir, made)), made.on_a_copy())?;
     if let Some(of) = &made.of {
-        let new = more.difference(&before).cloned().collect();
         says_of_the_hidden(&record::safe(&dir.file_name().unwrap_or_default().to_string_lossy()), of, &new);
+    }
+    if made.alone() {
+        return remembers(dir, made, &new).map(|_| None);
     }
     let paths = remembers(dir, made, &with_what_they_lead_to(&folder, &all))?;
     let wrong = |at: &Path| {

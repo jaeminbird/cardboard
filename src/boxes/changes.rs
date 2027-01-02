@@ -329,7 +329,9 @@ pub fn changes<T>(
             0 => (made.of.clone(), true),
             n => (Some(marked(n)?.join("work")), false),
         };
-        let work = work_of_a_copy(&record, before.as_deref(), &copy)?;
+        let mut work = work_of_a_copy(&record, before.as_deref(), &copy)?;
+        let hides = hidden_from(&found.dir, made)?;
+        let hidden = without_the_hidden(&mut work, &hides);
         let stood = before.as_ref().filter(|_| from != 0).and_then(|at| crate::changed::stood_at(&at.join(LOG)));
         let record = CopyOf { record, copy, into, whole: from == 0 && to.is_none() };
         let (of, work_at) = (made.of.clone(), made.work().to_path_buf());
@@ -339,8 +341,8 @@ pub fn changes<T>(
             work_at,
             system: vec![],
             work,
-            hidden: vec![],
-            hides: BTreeSet::new(),
+            hidden,
+            hides,
             dir,
             frozen: None,
             stood,

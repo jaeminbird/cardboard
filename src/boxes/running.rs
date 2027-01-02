@@ -539,7 +539,7 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
     }
     if !room.hides.is_empty() {
         let folder = folder(&made)?.ok_or_else(nothing_to_hide)?;
-        can_hide(&folder, &room.hides.iter().cloned().collect(), Some((&dir, &made)), made.frozen.is_some())?;
+        can_hide(&folder, &room.hides.iter().cloned().collect(), Some((&dir, &made)), made.on_a_copy())?;
     }
     let work = made.work();
     if let Some(tool) = room.tools.iter().find(|tool| tool.starts_with(work) || work.starts_with(tool)) {

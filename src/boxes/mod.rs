@@ -75,8 +75,7 @@ fn not_alone(name: &str, what: &str) -> String {
 
 /// What takes a network of the box's own, a gate, or a system of its own, none of which a box that is held by
 /// Landlock has yet.
-const NOT_ALONE: [&str; 9] =
-    ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask", "--policy", "--hide"];
+const NOT_ALONE: [&str; 8] = ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask", "--policy"];
 
 /// Refuses options that a box held by Landlock can't be entered with, where a box is to keep them.
 fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {
@@ -115,7 +114,7 @@ pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) 
     let hidden_before = hidden_from(&found.dir, &before)?;
     match folder(&made)? {
         Some(folder) => {
-            can_hide(&folder, &to_hide, Some((&found.dir, &before)), made.frozen.is_some())?;
+            can_hide(&folder, &to_hide, Some((&found.dir, &before)), made.on_a_copy())?;
             remembers(&found.dir, &before, &with_what_they_lead_to(&folder, &to_hide))?;
             says_of_the_hidden(name, &folder, &to_hide.difference(&hidden_before).cloned().collect());
             let still: Vec<String> = hidden_before.difference(&to_hide).map(|path| path.display().to_string()).collect();
@@ -224,6 +223,11 @@ impl Made {
     /// Whether the box is held by Landlock and the filter alone, in no namespace of its own.
     pub fn alone(&self) -> bool {
         self.boundary.as_deref() == Some(LANDLOCK)
+    }
+
+    /// Whether it works on a copy of its folder, and not on the folder itself.
+    fn on_a_copy(&self) -> bool {
+        self.frozen.is_some() || self.alone()
     }
 
     /// Whether the box has a kernel of its own, in a virtual machine.

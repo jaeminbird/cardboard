@@ -1359,7 +1359,6 @@ fn what_is_hidden_of_a_folder_is_not_in_the_box_and_stays_as_it_is_outside() {
     refused(&["create", "x", "--dir", repo, "--hide", "../other"], "in the folder");
     refused(&["create", "x", "--dir", repo, "--hide", "/etc/passwd"], "in the folder");
     refused(&["create", "x", "--dir", repo, "--hide", "."], "in the folder");
-    refused(&["create", "x", "--dir", repo, "--hide", ".env", "--boundary", "landlock"], "--hide");
 }
 
 /// What the other test does not come to: hidden for one command alone, too late, by another name, and in the way.
