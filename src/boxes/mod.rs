@@ -106,6 +106,28 @@ pub fn configure(name: &str, enters: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `cardboard config BOX --boundary KIND`: what holds a box from its next command on, which is a virtual machine when this says
+/// yes. Both kinds stand on the same layers, so the box keeps all it has.
+pub fn set_boundary(name: &str, kind: &str, enters: Option<&[String]>) -> Result<bool, String> {
+    let (found, _held) = idle(name, "change what holds it")?;
+    let mut made = found.made;
+    if made.alone() || ![STRONGEST, VM, NAMESPACES].contains(&kind) {
+        return Err(format!(
+            "--boundary {kind}: a box goes from `namespaces` to a `vm` and back. One that is held by Landlock works on a copy of its \
+             folder, and is that from when it is created on: create another box"
+        ));
+    }
+    let enters = enters.unwrap_or(&made.enters);
+    let kind = strongest(name, Some(kind), enters);
+    if kind == Some(VM) {
+        can_have_a_machine(name, enters)?;
+    }
+    made.boundary = kind.filter(|kind| *kind == VM).map(String::from);
+    save(&found.dir, &made)?;
+    keep(&found.dir, name, "held", json!({"boundary": made.boundary}));
+    Ok(made.vm())
+}
+
 /// What a box stands on.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Made {

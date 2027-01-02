@@ -69,10 +69,11 @@ BOXES
                       that describes another. It says what to write to start the agent. What was installed is
                       kept as an image, and the next box for the same agent has it at once
     --fresh           install the agent anew, for a later version of it, and keep that for the next box
-  cardboard config BOX [OPTIONS]
+  cardboard config BOX [--boundary strongest|vm|namespaces] [OPTIONS]
       show the options that every command in the box runs with, or with OPTIONS, set them to those. What a
       command is given besides comes on top: a list grows, and of a limit the command's own holds. A fork
-      starts with the options of its box
+      starts with the options of its box. --boundary gives a box that is there a kernel of its own, or takes
+      it back: the box keeps its work, its marks, its home folder and its other options
   cardboard list [--json]
       the boxes, what each stands on, and whether it runs a command
   cardboard usage [BOX...] [--json]
@@ -494,7 +495,10 @@ mod tests {
     #[test]
     fn a_word_that_is_not_taken_is_answered_with_the_one_that_was_meant() {
         assert!(does_not_know("--memroy", "create").starts_with("don't know `--memroy`; did you mean `--memory`? "));
-        assert!(does_not_know("--colour", "config").ends_with("`--colour`: cardboard config BOX [OPTIONS]"));
+        assert!(
+            does_not_know("--colour", "config")
+                .ends_with("`--colour`: cardboard config BOX [--boundary strongest|vm|namespaces] [OPTIONS]")
+        );
         let words = ["fix", "--memory", "512", "sh", "-c", "ls | wc"].map(str::to_string);
         assert_eq!(
             put_dashes("exec", &words, 3),

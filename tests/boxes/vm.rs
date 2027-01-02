@@ -362,3 +362,44 @@ fn what_an_agent_creates_by_the_tools_has_a_kernel_of_its_own_where_one_can_be_h
     assert_eq!((ran["code"].as_i64(), ran["err"].as_str()), (Some(0), Some("")), "{ran}");
     assert_eq!(ran["out"].as_str().unwrap() != kernel, there, "{ran}");
 }
+
+#[test]
+fn a_box_that_is_there_can_be_given_a_kernel_of_its_own_and_keeps_all_it_has() {
+    let dir = base("vm-given");
+    let there = there(&dir);
+    let config = |words: &[&str]| {
+        let o = cardboard(&dir, &[&["config", "v"][..], words].concat());
+        (format!("{}{}", out(&o), err(&o)), o.status.code())
+    };
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "namespaces", "--env", "A=1"]).status.success());
+    assert_eq!(sh(&dir, &[], "echo kept > ~/login; echo work > made"), (String::new(), Some(0)));
+    assert_eq!(out(&cardboard(&dir, &["tape", "v"])), "v@1\n");
+    let (said, code) = config(&["--boundary", "vm"]);
+    if !there {
+        assert!(code == Some(3) && said.contains("--boundary vm: "), "{code:?} {said}");
+        let (said, code) = config(&["--boundary", "strongest"]);
+        assert!(code == Some(0) && said.contains("v shares this machine's kernel: "), "{code:?} {said}");
+        return;
+    }
+    assert_eq!((said.as_str(), code), ("v has a kernel of its own from its next command on\n", Some(0)));
+    let (said, code) = sh(&dir, &[], "cat ~/login made; echo $A; uname -r");
+    assert!(said.starts_with("kept\nwork\n1\n") && !said.contains(kernel.trim()) && code == Some(0), "{said}");
+    assert!(out(&cardboard(&dir, &["audit", "v"])).contains("a kernel of its own"));
+    // Its other options are set as ever, and what such a box can't have is refused.
+    let (said, code) = config(&["--network"]);
+    assert!(code == Some(4) && said.contains("--allow '*'"), "{said}");
+    assert_eq!(config(&["--env", "A=2"]).1, Some(0));
+    assert_eq!(sh(&dir, &[], "echo $A"), ("2".into(), Some(0)));
+    // It is not changed under a command, and goes back where that is asked for.
+    let mut runs = started(&dir, "v", &[], &["sleep", "60"]);
+    until("the command to run", || dir.join("data/cardboard/boxes/v/cgroup").exists());
+    assert_eq!(config(&["--boundary", "namespaces"]).1, Some(4));
+    assert!(cardboard(&dir, &["stop", "v"]).status.success());
+    runs.wait().unwrap();
+    let (said, code) = config(&["--boundary", "namespaces", "--network"]);
+    assert!(said.starts_with("v shares this machine's kernel from its next command on\n") && code == Some(0), "{said}");
+    assert_eq!(sh(&dir, &[], "uname -r; cat made"), (format!("{}\nwork", kernel.trim()), Some(0)));
+    let (said, code) = config(&["--boundary", "landlock"]);
+    assert!(code == Some(4) && said.contains("a copy of its folder"), "{said}");
+}

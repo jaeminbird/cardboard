@@ -198,7 +198,21 @@ pub fn config(words: &[String]) -> Result<i32, String> {
         }
         return Ok(0);
     }
-    boxes::configure(name, &kept(options, "config")?)?;
+    let (boundary, options) = match options.iter().position(|word| word == "--boundary") {
+        Some(at) => {
+            let kind = options.get(at + 1).ok_or_else(|| format!("--boundary wants a value: {}", how("config")))?;
+            (Some(kind), [&options[..at], &options[at + 2..]].concat())
+        }
+        None => (None, options.to_vec()),
+    };
+    let set = if options.is_empty() && boundary.is_some() { None } else { Some(kept(&options, "config")?) };
+    if let Some(kind) = boundary {
+        let its_own = boxes::set_boundary(name, kind, set.as_deref())?;
+        let has = if its_own { "has a kernel of its own" } else { "shares this machine's kernel" };
+        say(&format!("{name} {has} from its next command on"));
+    }
+    let Some(set) = set else { return Ok(0) };
+    boxes::configure(name, &set)?;
     say(&format!("{name} runs every command with: {}", cardboard::record::as_typed(&boxes::enters(name)?)));
     Ok(0)
 }

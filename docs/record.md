@@ -66,6 +66,7 @@ will come.
 | `what` | When | What it holds |
 |---|---|---|
 | `made` | The box was created | `image`, `of` (the folder), `shown` (its path in the box when that is not `/work`), `frozen`, `boundary` (`landlock`), `enters` (the options it keeps), `caches`, the names of those it shows, and for a fork `from` with `box` and `mark` |
+| `held` | What holds the box was changed, by `cardboard config BOX --boundary` | `boundary`, which is `vm` for a kernel of its own |
 | `with` | The options that every command runs with were set, by `cardboard config` or by a yes with `--always` | `enters`, the options as they were given, without the values of variables |
 | `command` | A command is about to start | `id`, `called`, the name it was started under where it has one, `words`, `env` (the names of the variables it was handed), and what it was given: `as` (`user` or `root`), `network` (`none`, `hosts` or `all`), `allow`, `values`, `requests`, `tools`, `limits`, `ask` when the box took askings, and `offers`, the values that were offered and not given. Where the box ran with no cgroup, `watched` is there: its memory and its processes were looked at four times a second, and not held by the kernel. A command that joined a running one has `joined` in place of those, which are the running one's |
 | `ended` | That command has ended | `id`, `code`, `seconds`, `over`, and for a command that did not join: `cpu_seconds`, `memory_mb`, `hosts`, `values`, `kept_back`, `kept_back_named`, `closed`, `not_taken`. A command that could not be started has `problem` in place of `code` |

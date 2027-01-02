@@ -146,6 +146,8 @@ this machine
         the box's commands, under the same filter on calls
 ```
 
+- **A box that is there can be given one:** `cardboard config BOX --boundary vm`, between two commands. It keeps its work, its marks, its home
+  folder with the sign-ins in it, and its options, and `--boundary namespaces` takes the kernel back.
 - **What it has.** `cardboard vm pull` fetches Cloud Hypervisor and its Linux from the project that publishes both, once, and holds each
   against a checksum that is written in cardboard. The released cardboard carries virtiofsd. `CARDBOARD_VM` names a folder with
   parts of your own, called `cloud-hypervisor`, `virtiofsd` and `kernel`. It takes `/dev/kvm`, which the group `kvm` may open.

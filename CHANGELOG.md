@@ -12,6 +12,8 @@
   creates through `cardboard mcp`. An agent may write or install bad code without meaning to. What it takes is fetched with the first box
   for an agent, and for `cardboard mcp` by `cardboard vm pull`. Where it can't be had the box is created as before, and cardboard says that it shares your kernel, and why.
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
+- **A box that is there can be given a kernel of its own,** or have it taken back: `cardboard config BOX --boundary vm`, and `namespaces`. It
+  keeps its work, its marks, its home folder and its options.
 - **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
   git runs. They leave out and name the settings of editors and agents too, `.vscode`, `.idea`, `.claude`, `.mcp.json` and others, dev
   containers, the settings of a bare repository, and hooks that lie in the work, such as `.husky` and wherever `core.hooksPath` leads.

@@ -25,7 +25,8 @@ which is Claude Code.
 - **It has a kernel of its own** where this machine can give it one, since an agent may write or install bad code without
   meaning to: it runs in a small virtual machine, [inside a box like any other](boundary.md#a-box-with-a-kernel-of-its-own). What
   that takes is fetched with the first such box. Where it can't be had, as where there is no `/dev/kvm`, or with `--network`, cardboard
-  says so, and the box shares your kernel. `--boundary namespaces` asks for that.
+  says so, and the box shares your kernel. `--boundary namespaces` asks for that. An agent's box from before is given a kernel by `cardboard
+  config BOX --boundary vm`, and keeps the sign-in.
 - **The image** is the one the agent needs, unless you name another with `--image`.
 - **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
   Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
