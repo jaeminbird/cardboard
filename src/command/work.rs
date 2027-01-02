@@ -72,6 +72,12 @@ pub fn diff(words: &[String]) -> Result<i32, String> {
         if plain && !out.is_empty() {
             eprintln!("your folder is not the top of its repository: apply this in it with `git apply -p1`");
         }
+        let others =
+            changes.of.as_deref().map(|of| cardboard::changed::run_by_others(&changes.work, of)).unwrap_or_default();
+        if !others.is_empty() {
+            let named = named(&cardboard::changed::told_by_their_folder(&others));
+            eprintln!("look at this before you apply the patch, since it may be run by another program unasked: {named}");
+        }
         if of_git > 0 {
             eprintln!(
                 "{} of git's own changed too, in .git, which no patch carries: `cardboard unpack` brings what was \
@@ -91,21 +97,40 @@ pub fn diff(words: &[String]) -> Result<i32, String> {
 
 /// `cardboard unpack BOX`: the box's work, written into a folder.
 pub fn unpack(words: &[String]) -> Result<i32, String> {
-    let (mut plain, mut to, mut git_settings) = (vec![], None, false);
+    let (mut plain, mut to, mut also) = (vec![], None, Also::default());
     let mut words = words.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
             "--to" => to = Some(PathBuf::from(value(&mut words, w)?)),
-            "--git-settings" => git_settings = true,
+            "--git-settings" => also.git = true,
+            "--settings" => also.others = true,
             _ if !w.starts_with('-') => plain.push(w),
             _ => return Err(does_not_know(w, "unpack")),
         }
     }
     let (name, from, till) = between(&plain, "unpack")?;
-    let (into, written, deleted) = unpacked(name, from, till, to.as_deref(), git_settings)?;
+    let (into, written, deleted) = unpacked(name, from, till, to.as_deref(), also)?;
     let files = cardboard::count::of(written, "file");
     say(&format!("unpacked {name} into {}: {files} written, {deleted} deleted", into.display()));
     Ok(0)
+}
+
+/// What is written into a folder only where it was asked for.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub struct Also {
+    /// What git may run or be set by.
+    pub git: bool,
+    /// What other programs run by themselves.
+    pub others: bool,
+}
+
+/// Names a few files of a box as they are written in a shell, and how many more there are.
+fn named(paths: &[PathBuf]) -> String {
+    const SHOWN: usize = 5;
+    let shown: Vec<String> =
+        paths.iter().take(SHOWN).map(|path| cardboard::record::as_typed(&[path.display().to_string()])).collect();
+    let more = paths.len().saturating_sub(SHOWN);
+    format!("{}{}", shown.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
 /// Writes the work of a box into its folder, or into `to`: which that was, and how many files were written and deleted.
@@ -114,7 +139,7 @@ pub fn unpacked(
     from: u32,
     till: Option<u32>,
     to: Option<&Path>,
-    git_settings: bool,
+    also: Also,
 ) -> Result<(PathBuf, usize, usize), String> {
     boxes::changes(name, from, till, Some("unpack its work"), |changes| {
         let into = to.map(Path::to_path_buf).or(changes.of.clone()).ok_or(format!(
@@ -126,9 +151,11 @@ pub fn unpacked(
         let sorted = || -> Result<_, String> {
             let going = changes.as_they_go(&into)?;
             let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
-            for (change, of) in cardboard::changed::of_git(going.as_ref().unwrap_or(&changes.work), &changes.goes(&into)) {
+            let all = going.as_ref().unwrap_or(&changes.work);
+            let others = if also.others { Default::default() } else { cardboard::changed::run_by_others(all, &into) };
+            for (change, of) in cardboard::changed::of_git(all, &changes.goes(&into)) {
                 match of {
-                    OfGit::Torn(why) if !git_settings => {
+                    OfGit::Torn(why) if !also.git => {
                         let path = cardboard::record::as_typed(&[change.path.display().to_string()]);
                         return Err(format!(
                             "nothing was written, since your repository would lose something or be left in pieces: {path} \
@@ -138,17 +165,18 @@ pub fn unpacked(
                         ));
                     }
                     OfGit::Kept => kept.push(change.path.clone()),
-                    OfGit::Left if !git_settings => left.push(change.path.clone()),
+                    OfGit::Left if !also.git => left.push(change.path.clone()),
+                    _ if others.contains(&change.path) => {}
                     _ => work.push(change.clone()),
                 }
             }
-            Ok((left, kept, work))
+            Ok((left, kept, work, others))
         };
-        let (left, kept, work) = sorted()?;
+        let (left, kept, work, others) = sorted()?;
         let still = || {
-            let (left_now, kept_now, work_now) = sorted()?;
+            let (left_now, kept_now, work_now, others_now) = sorted()?;
             let paths = |work: &[Change]| -> Vec<_> { work.iter().map(|one| one.path.clone()).collect() };
-            match left_now == left && kept_now == kept && paths(&work_now) == paths(&work) {
+            match left_now == left && kept_now == kept && others_now == others && paths(&work_now) == paths(&work) {
                 true => Ok(()),
                 false => Err("nothing was written, since the folder was changed meanwhile: unpack again".to_string()),
             }
@@ -157,12 +185,14 @@ pub fn unpacked(
         let told = left.iter().filter(|path| path.extension().is_none_or(|kind| kind != "sample"));
         let told: std::collections::BTreeSet<_> = told.map(|path| cardboard::changed::left_as(path, &into)).collect();
         if !told.is_empty() {
-            let shown: Vec<String> =
-                told.iter().take(5).map(|path| cardboard::record::as_typed(&[path.display().to_string()])).collect();
-            let more = if told.len() > 5 { format!(" and {} more", told.len() - 5) } else { String::new() };
+            let told = named(&told.into_iter().collect::<Vec<_>>());
+            eprintln!("left out, since git may run it or be set by it: {told}. --git-settings unpacks it too");
+        }
+        if !others.is_empty() {
             eprintln!(
-                "left out, since git may run it or be set by it: {}{more}. --git-settings unpacks it too",
-                shown.join(", ")
+                "left out, since an editor, an agent or a hook may run it as soon as the folder is opened: {}. Look at it in the \
+                 box, and --settings unpacks it too. Where it was committed there, git shows it as changed here",
+                named(&cardboard::changed::told_by_their_folder(&others))
             );
         }
         for change in &work {
@@ -172,7 +202,7 @@ pub fn unpacked(
                 eprintln!("{path} is neither a file nor a link, and was left in the box");
             }
         }
-        changes.taken(&into, &work, &left.into_iter().chain(kept).collect())?;
+        changes.taken(&into, &work, &left.into_iter().chain(kept).chain(others).collect())?;
         Ok((into, written, deleted))
     })
 }

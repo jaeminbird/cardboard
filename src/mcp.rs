@@ -335,7 +335,8 @@ static TOOLS: [Tool; 25] = [
         says: "Writes the box's work into its folder, or into another: what was added or changed is written there and \
                what was deleted is deleted there. Commits come along. What git may run or be set by, such as hooks and \
                .git/config, is left out and named, and nothing is written in the middle of a rebase and the like: \
-               finish it in the box first. A person can have all of it with `cardboard unpack BOX --git-settings`.",
+               finish it in the box first. What an editor, an agent or a hook would run by itself, such as .vscode, .claude and .husky, is \
+               left out and named too. A person can have all of it with `cardboard unpack BOX --git-settings --settings`.",
         takes: &[NAME, FROM, TO, Takes("into", "string", "A folder to write into, in place of the box's own.")],
         needs: &["name"],
     },

@@ -94,6 +94,7 @@ COMMANDS IN A BOX
     --unpack          when the command ends with 0, write what it changed of DIR into DIR, as `cardboard unpack`
                       does. When it ends otherwise, was stopped or went over a limit, nothing of it reaches DIR
     --git-settings    with --unpack, also what git may run or be set by, as with `cardboard unpack`
+    --settings        with --unpack, also what editors, agents and hooks run by themselves, as there
   cardboard open BOX [OPTIONS]
       open a shell in the box: bash where the box has it, and sh otherwise. The options are those of `exec`
   cardboard exec BOX [OPTIONS] [-- COMMAND [ARG]...]
@@ -199,13 +200,15 @@ A BOX'S WORK
       the same for the box's work, as a patch: in your folder, `cardboard diff BOX | git apply -p1`
       or `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
       error: files that are not text, and folders that hold nothing. Needs diff
-  cardboard unpack BOX [FROM [TO]] [--to DIR] [--git-settings]
+  cardboard unpack BOX [FROM [TO]] [--to DIR] [--git-settings] [--settings]
       write the box's work into your folder: what `status` lists of the work is written or deleted
       there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
       Nothing is written through a link, and what the box's system gained stays in the box. What git may run
       or be set by, such as hooks and .git/config, is left out and said, and nothing is written where the
       repository would be in pieces without the rest, as in a rebase. --git-settings brings all of it, and
-      still deletes no commits and no worktree
+      still deletes no commits and no worktree. What another program runs by itself once the folder is open
+      is left out and said too: the settings of editors and agents, such as .vscode and .claude, dev
+      containers, and hooks that lie in the work, such as .husky. --settings brings it, once you have looked
 
 WHAT A BOX ASKS FOR, AND WHAT IT DID
 
@@ -470,6 +473,7 @@ mod tests {
                 "--frozen",
                 "--git-author",
                 "--git-settings",
+                "--settings",
                 "--help",
                 "--json",
                 "--network",

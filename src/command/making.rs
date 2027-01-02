@@ -26,7 +26,7 @@ pub fn once(words: &[String]) -> Result<i32, String> {
     }
     boxes::clear_passing();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-    let Created { name, take, git_settings, .. } = create_as(before, Some(format!("run-{now}-{}", std::process::id())))?;
+    let Created { name, take, also, .. } = create_as(before, Some(format!("run-{now}-{}", std::process::id())))?;
     let mut entering = vec![name.clone()];
     if !command.is_empty() {
         entering.push("--".to_string());
@@ -50,7 +50,7 @@ pub fn once(words: &[String]) -> Result<i32, String> {
                 format!("what the command changed was not written: {why}. It is in the box {name} until the next `cardboard run`: `cardboard fork {name} NEW` keeps it")
             });
             let taken = renamed.and_then(|()| {
-                unpacked(kept, 0, None, None, git_settings).map_err(|why| {
+                unpacked(kept, 0, None, None, also).map_err(|why| {
                     format!("{why}. What the command changed is kept in the box {kept}: `cardboard unpack {kept}`")
                 })
             });
@@ -87,15 +87,15 @@ struct Created {
     then: String,
     /// What is done in it is to be taken out of it once it is done.
     take: bool,
-    /// Also what git runs or is set by.
-    git_settings: bool,
+    /// Also what is run outside unasked.
+    also: Also,
 }
 
 /// Creates a box as the words say: under the name among them, or for one command, under the name it is given.
 fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> {
     let verb = if once.is_some() { "run" } else { "create" };
     let (mut name, mut image, mut of, mut same_path, mut frozen, mut boundary) = (None, None, None, false, false, None);
-    let (mut take, mut git_settings, mut signed_by) = (false, false, None);
+    let (mut take, mut also, mut signed_by) = (false, Also::default(), None);
     let (mut agent, mut git_author, mut fresh) = (None, false, false);
     let (mut with, mut caches): (Vec<String>, Vec<boxes::Shows>) = (vec![], vec![]);
     let all = words;
@@ -115,7 +115,8 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
             "--git-author" => git_author = true,
             "--fresh" => fresh = true,
             "--unpack" if once.is_some() => take = true,
-            "--git-settings" if once.is_some() => git_settings = true,
+            "--git-settings" if once.is_some() => also.git = true,
+            "--settings" if once.is_some() => also.others = true,
             _ if !w.starts_with('-') && once.is_some() => {
                 return Err(put_dashes(verb, all, all.len() - words.len() - 1));
             }
@@ -130,8 +131,9 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
     if take && of.is_none() {
         return Err("--unpack writes what the command changed into the folder it worked on: name that with --dir".into());
     }
-    if git_settings && !take {
-        return Err("--git-settings says what --unpack brings: write both, or neither".into());
+    if also != Also::default() && !take {
+        let option = if also.git { "--git-settings" } else { "--settings" };
+        return Err(format!("{option} says what --unpack brings: write both, or neither"));
     }
     if signed_by.is_some() && (image.is_none() || agent.is_some()) {
         return Err("--signed-by is the key of the image that is named with --image. For a box with an agent in it, fetch \
@@ -158,7 +160,7 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
         let with = kept(&with, verb)?;
         let on = image.map(|image| boxes::On { image, signed_by: signed_by.as_ref() });
         boxes::create(name, on, folder, flags, boundary, (&with, &caches))?;
-        return Ok(Created { name: name.clone(), then: String::new(), take, git_settings });
+        return Ok(Created { name: name.clone(), then: String::new(), take, also });
     };
     let with = kept(&[agent.with.clone(), with].concat(), verb)?;
     let mut lots = vec![];
@@ -195,7 +197,7 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
     for agent in installed.iter().rev() {
         image::supersedes(agent)?;
     }
-    Ok(Created { name: name.clone(), then: agent.then, take, git_settings })
+    Ok(Created { name: name.clone(), then: agent.then, take, also })
 }
 
 /// The image an agent is installed in, held so that it stays: the one that is here from the last time it was

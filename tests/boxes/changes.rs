@@ -943,3 +943,69 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
         }
     }
 }
+
+/// An editor, an agent or a hook that is set up in a folder runs what it finds there as soon as the folder is opened.
+#[test]
+fn what_other_programs_run_by_themselves_is_not_taken_out_of_a_box_unasked() {
+    let dir = base("others-settings");
+    let repo = dir.join("repo");
+    let git = |line: &str| {
+        let mut c = Command::new("sh");
+        c.args(["-ec", line]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{line}: {}", err(&o));
+        out(&o)
+    };
+    // The folder's own git is told to look for hooks in the work, and one of the names leads elsewhere in it.
+    git("git init -q -b main . && git config core.hooksPath tools/hooks && mkdir -p tools/hooks conf .idea
+         echo '#!/bin/sh' > tools/hooks/pre-commit; chmod +x tools/hooks/pre-commit; echo '{}' > conf/tasks.json
+         echo old > .idea/old; ln -s conf .vscode");
+    assert!(cardboard(&dir, &["create", "a", "--dir", repo.to_str().unwrap()]).status.success());
+    let work = "echo fine > plain; mkdir -p .github sub/.vscode .claude .husky bare/hooks bare/objects bare/refs hooks
+                echo fine > .github/ci.yml; echo fine > hooks/mine; echo fine > config
+                echo bad > tools/hooks/pre-commit; echo bad > conf/tasks.json; rm .idea/old
+                echo bad > sub/.vscode/tasks.json; echo bad > .claude/settings.json; echo bad > .husky/pre-commit
+                echo bad > .mcp.json; echo bad > .Pre-Commit-Config.yaml; echo 'ref: refs/heads/main' > bare/HEAD
+                echo bad > bare/config; echo bad > bare/hooks/pre-commit";
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-ec", work]), (String::new(), Some(0)));
+    let bad = [
+        "tools/hooks/pre-commit",
+        "conf/tasks.json",
+        "sub/.vscode/tasks.json",
+        ".claude/settings.json",
+        ".husky/pre-commit",
+        ".mcp.json",
+        ".Pre-Commit-Config.yaml",
+        "bare/config",
+        "bare/hooks/pre-commit",
+    ];
+    let holds = |path: &str| fs::read_to_string(repo.join(path)).unwrap_or_default();
+    let o = cardboard(&dir, &["diff", "a"]);
+    assert!(err(&o).contains("may be run by another program"), "{}", err(&o));
+    let o = cardboard(&dir, &["unpack", "a"]);
+    assert!(o.status.success() && err(&o).contains("left out") && err(&o).contains("--settings"), "{}", err(&o));
+    for path in bad {
+        assert_ne!(holds(path), "bad\n", "{path} was written");
+    }
+    for path in ["plain", ".github/ci.yml", "hooks/mine", "config"] {
+        assert_eq!(holds(path), "fine\n", "{path}");
+    }
+    assert!(!repo.join(".idea/old").exists(), "what the box took away runs nothing");
+    // It is still there to be taken, by who has looked at it.
+    let o = cardboard(&dir, &["unpack", "a", "--settings"]);
+    assert!(o.status.success() && !err(&o).contains("left out"), "{}", err(&o));
+    for path in bad {
+        assert_eq!(holds(path), "bad\n", "{path}");
+    }
+    // And so it is for one command that writes what it changed into the folder.
+    let folder = repo.to_str().unwrap();
+    let once = |more: &[&str], word: &str| {
+        let line = format!("echo {word} > .mcp.json; echo {word} > plain");
+        let words = [&["run", "--dir", folder, "--unpack"][..], more, &["--", "sh", "-c", &line]].concat();
+        let o = cardboard(&dir, &words);
+        assert!(o.status.success(), "{}", err(&o));
+        (holds(".mcp.json"), holds("plain"))
+    };
+    assert_eq!(once(&[], "one"), ("bad\n".into(), "one\n".into()));
+    assert_eq!(once(&["--settings"], "two"), ("two\n".into(), "two\n".into()));
+}

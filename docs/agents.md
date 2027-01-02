@@ -354,6 +354,10 @@ unpacked fix into /home/me/code/app: 2 files written, 0 deleted
   configuration, `.git/info/exclude`, and any file in a `.git` that cardboard does not know. The next `git` you type runs
   outside the box, as you, and what a box wrote there would run with it. So a branch that was pushed in the box has no
   upstream outside.
+- **What another program would run by itself is left out and named as well,** whether it was committed or not: the settings of editors and
+  agents, dev containers, and hooks that lie in the work. [`risks.md`](risks.md#what-comes-out-of-a-box) has the list. Where the box committed
+  such a file, git shows it as changed or deleted in your folder, so look at it before you commit there. `cardboard unpack BOX
+  --settings` brings them. `cardboard diff` has them in its patch, and says so on standard error.
 - **Nothing at all is written where half of it would leave the repository in pieces,** and it says which file that is: a
   rebase or a cherry-pick of several that is not over, a submodule or a worktree that was made in the box, a repository
   in another format than yours or one that fetches what it lacks from elsewhere, a repository that the box deleted,
