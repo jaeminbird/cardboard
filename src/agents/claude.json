@@ -2,15 +2,14 @@
   "image": "node:24-slim",
   "with": [
     "--allow", "api.anthropic.com",
-    "--allow", "claude.ai",
-    "--allow", "claude.com",
-    "--allow", "platform.claude.com",
     "--memory", "4096",
     "--processes", "1024",
     "--disk", "20480",
     "--env", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
     "--env", "DISABLE_AUTOUPDATER=1"
   ],
+  "signs_in_at": ["claude.ai", "claude.com", "platform.claude.com"],
+  "keys": ["CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com", "ANTHROPIC_API_KEY@api.anthropic.com"],
   "steps": [
     {
       "what": "git and ripgrep, from Debian",

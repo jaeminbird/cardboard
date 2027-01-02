@@ -76,6 +76,13 @@ pub fn way_out(room: &Room) -> Result<Option<Allow>, String> {
              requests that are named go, so take it off --allow"
         ));
     }
+    let names_of_anybody =
+        room.allow.as_ref().is_some_and(Allow::has_names_of_anybody) || room.answers.give_names_of_anybody();
+    if names_of_anybody && !room.secrets.alone().is_empty() {
+        return Err("--allow or --policy with `*` opens names that anybody may register, and by such a name a host of --secret-only \
+                    would take any key: name the hosts in place of `*`"
+            .into());
+    }
     if let Some(twice) = room.secrets.names().find(|name| room.env.iter().any(|(given, _)| given == name)) {
         return Err(format!(
             "{twice} is handed in as a variable and named as a secret; as a variable the box holds its value, as a \
@@ -134,6 +141,7 @@ pub(super) fn begins(
         });
         line["allow"] = json!(allow.map(Allow::written));
         line["values"] = json!(room.secrets.written());
+        line["alone"] = json!(room.secrets.alone());
         line["offers"] = json!(room.secrets.offers());
         line["requests"] = json!(room.requests.written());
         line["tools"] = json!(tools);
@@ -673,7 +681,7 @@ fn joins(
             return Ok(Joining::Again);
         }
         let why = match option {
-            "--secret" | "--offer" => "first one's, and a value is given to nobody else",
+            "--secret" | "--secret-only" | "--offer" => "first one's, and a value is given to nobody else",
             _ => "first one's, which was not given the same",
         };
         return Err(format!(
@@ -908,7 +916,8 @@ impl Ready {
 
 /// Runs the command with which a box begins, for whoever holds the box.
 fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) -> Result<Ended, String> {
-    let of_no_shell = room.has.iter().filter(|has| !["--secret", "--offer"].contains(&option(has))).collect::<Vec<_>>();
+    let of_no_shell =
+        room.has.iter().filter(|has| !["--secret", "--secret-only", "--offer"].contains(&option(has))).collect::<Vec<_>>();
     let given = serde_json::to_vec(&of_no_shell).map_err(|e| e.to_string())?;
     fs::write(dir.join(GIVEN), given).map_err(|e| format!("{}: {e}", dir.join(GIVEN).display()))?;
     let (allow, ready) = (way_out(room)?, Ready::of(name, dir, room, command)?);
@@ -947,6 +956,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         }
     });
     let ruled = |host: &str| room.requests.names().iter().any(|under| under == host);
+    let alone = |host: &str| room.secrets.only_on(host);
     let reads = room.ask && sandbox::secret::readable();
     let (offer, give) = (|name: &str| secrets.offer(name), |name: &str| secrets.give(name));
     let note = dir.join("cgroup");
@@ -1004,6 +1014,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         command: &id_of_it,
         listed,
         ruled: &ruled,
+        alone: &alone,
         rules: &room.requests,
         reads,
         has: &has,

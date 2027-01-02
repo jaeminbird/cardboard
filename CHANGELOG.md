@@ -20,6 +20,9 @@
   its last build had read, up to all the memory it may have.
 - **The GitHub Action makes a runner ready for boxes with a kernel of their own** where it can run virtual machines, as GitHub's for x86-64 can.
   `kernel: false` leaves that out.
+- **`--secret-only NAME@HOST` opens a host for your account alone.** It is `--secret`, and no request goes to that host without the value or with another
+  key beside it. A package that an agent ran could have sent your code to its own author's account at the host the agent needs. A box for
+  an agent that is given such a value, or one with `--secret`, goes without the hosts that only a sign-in needs.
 - **`--hide PATH` keeps a file or a folder of your project out of a box,** such as `.env`: to the box it is not there, and it stays as it is outside, whatever the
   box has in its place. What was hidden once is hidden from that box for good, and what a link leads to is hidden with it. A box for an agent names the files at the
   top of its folder that look like ones to hide.

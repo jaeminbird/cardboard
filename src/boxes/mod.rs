@@ -75,7 +75,8 @@ fn not_alone(name: &str, what: &str) -> String {
 
 /// What takes a network of the box's own, a gate, or a system of its own, none of which a box that is held by
 /// Landlock has yet.
-const NOT_ALONE: [&str; 8] = ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask", "--policy"];
+const NOT_ALONE: [&str; 9] =
+    ["--as-root", "--network", "--allow", "--secret", "--secret-only", "--request", "--offer", "--ask", "--policy"];
 
 /// Refuses options that a box held by Landlock can't be entered with, where a box is to keep them.
 fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {

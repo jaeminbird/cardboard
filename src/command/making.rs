@@ -131,6 +131,11 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
             _ => return Err(does_not_know(w, verb)),
         }
     }
+    if let Some(agent) = &mut agent {
+        let to_sign_in: Vec<String> =
+            agent.signs_in(&with).iter().flat_map(|host| ["--allow".to_string(), host.clone()]).collect();
+        agent.with.extend(to_sign_in);
+    }
     if let (None, Some(name)) = (&once, name) {
         boxes::stays(name)?;
     }
@@ -202,6 +207,12 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
     }
     boxes::create(name, Some(boxes::On { image: &on, signed_by: None }), folder, flags, boundary, (&with, &caches))?;
     says_what_it_can_read(name, folder, &with);
+    if let Some(key) = agent.could_have(&with, |name| std::env::var_os(name).is_some_and(|value| !value.is_empty())) {
+        eprintln!(
+            "{name}: your shell has a key for this agent, which is not in the box. Create the box with --secret-only {key} to have the \
+             agent use it and never hold it, in place of a sign-in"
+        );
+    }
     drop(standing);
     for agent in installed.iter().rev() {
         image::supersedes(agent)?;

@@ -113,6 +113,9 @@ COMMANDS IN A BOX
     --secret NAME@HOST  a value the command is to use and never to hold: this shell's variable NAME, for this
                       host. In the box NAME holds a stand-in, which is changed for the value on the way to
                       the host and nowhere else
+    --secret-only NAME@HOST  the same, and no request goes to that host without the value, or with another key
+                      beside it: what runs in the box can't use an account of somebody else's there. For a
+                      host that takes its key in a line such as Authorization, or as `key=` in the address
     --request 'METHODS HOST/PATH'  the requests it may make to a host, in place of everything on it:
                       'GET api.example.com/v1/*'. Any other request to that host is answered with 403
     --memory MB       what it may hold before it is stopped. 1024 unless given

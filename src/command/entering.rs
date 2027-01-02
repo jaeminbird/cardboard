@@ -3,9 +3,10 @@
 use super::*;
 
 /// The options of `cardboard exec` that take a value, and those that take none.
-pub const WITH_A_VALUE: [&str; 13] = [
+pub const WITH_A_VALUE: [&str; 14] = [
     "--timeout",
     "--secret",
+    "--secret-only",
     "--offer",
     "--request",
     "--disk",
@@ -31,6 +32,7 @@ pub struct Entered {
     pub room: boxes::Room,
     allow: Vec<String>,
     secrets: Vec<String>,
+    alone: Vec<String>,
     requests: Vec<String>,
     offers: Vec<String>,
     pub answers: Vec<String>,
@@ -50,6 +52,7 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
         }
         match w.as_str() {
             "--secret" => read.secrets.push(value(&mut before, w)?.clone()),
+            "--secret-only" => read.alone.push(value(&mut before, w)?.clone()),
             "--offer" => read.offers.push(value(&mut before, w)?.clone()),
             "--policy" => read.answers.push(value(&mut before, w)?.clone()),
             "--request" => read.requests.push(value(&mut before, w)?.clone()),
@@ -105,7 +108,7 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
 
 /// What all that was read comes to: the hosts as a list, and the values and the rules read from where they are.
 pub fn room(read: Entered) -> Result<boxes::Room, String> {
-    let Entered { mut room, allow, secrets, requests, offers, answers, .. } = read;
+    let Entered { mut room, allow, secrets, alone, requests, offers, answers, .. } = read;
     if room.network && !allow.is_empty() {
         return Err("the network is open to every host, or to the hosts that are named: give one of the two".into());
     }
@@ -120,7 +123,8 @@ pub fn room(read: Entered) -> Result<boxes::Room, String> {
         return Err("--policy answers a command that asks, or tries a host: give --ask as well".into());
     }
     let here = |variable: &str| std::env::var(variable).ok();
-    room.secrets = Secrets::read(&secrets, here)?.and(Secrets::offered(&offers, here)?)?;
+    room.secrets =
+        Secrets::read(&secrets, here)?.and(Secrets::only(&alone, here)?)?.and(Secrets::offered(&offers, here)?)?;
     room.requests = Rules::read(&requests)?;
     Ok(room)
 }

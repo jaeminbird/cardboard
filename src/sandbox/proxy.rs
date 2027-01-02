@@ -165,6 +165,13 @@ impl Allow {
         }
     }
 
+    /// Whether the list has names on it that anybody may register: by a `*` for every name, or for every one below a single word.
+    pub fn has_names_of_anybody(&self) -> bool {
+        self.0
+            .iter()
+            .any(|(rule, _)| rule.strip_prefix('*').is_some_and(|below| !below.trim_start_matches('.').contains('.')))
+    }
+
     /// Whether the list has a host by its own name, or by one that it lies below, and not by a `*` for every name.
     pub fn has_by_name(&self, host: &str) -> bool {
         self.0.iter().any(|(rule, _)| rule != "*" && named(rule, host))
@@ -790,8 +797,9 @@ fn answer(mut client: TcpStream, allow: &Listed, log: &Path, asked: &Asked, secu
     if !tunnel && secure.is_some_and(|secure| secure.ruled(&host)) {
         note(log, asked, &address(&host, port), true);
         secure.expect("there is one").closes(format!("a request to {host}:{port} that was not encrypted"));
-        let why =
-            format!("requests to {host} are held against --request, and only encrypted ones can be: ask for https://{host}");
+        let why = format!(
+            "requests to {host} are held against what may be sent there, and only encrypted ones can be: ask for https://{host}"
+        );
         return reply(&mut client, "403 Forbidden", &why);
     }
     let there = allow.reach(&host, port);

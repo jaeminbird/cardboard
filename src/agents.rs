@@ -11,6 +11,10 @@ pub struct Agent {
     pub image: String,
     /// What the box is entered with by every command: options of `cardboard exec`, as they are written.
     pub with: Vec<String>,
+    /// The hosts it talks to for a sign-in alone, which a box whose agent has a key that stays outside goes without.
+    pub signs_in_at: Vec<String>,
+    /// The variables that it takes a key from, each with the host the key is for: `NAME@HOST`.
+    pub keys: Vec<String>,
     /// What is installed, one lot on top of the other: each is kept as an image, for whoever installs the same again.
     pub lots: Vec<Lot>,
     /// What to write to start the agent, said once the box is up.
@@ -34,6 +38,10 @@ struct Described {
     image: Option<String>,
     #[serde(default, deserialize_with = "crate::renamed::kept")]
     with: Vec<String>,
+    #[serde(default)]
+    signs_in_at: Vec<String>,
+    #[serde(default)]
+    keys: Vec<String>,
     #[serde(default)]
     steps: Vec<Step>,
     #[serde(default)]
@@ -87,17 +95,44 @@ fn going_on(named: &str, deep: usize) -> Result<Agent, String> {
         }
         Some(on) => Some(going_on(on, deep + 1)?),
     };
-    let Described { image, with, steps, then, .. } = described;
+    let Described { image, with, signs_in_at, keys, steps, then, .. } = described;
     let lot = Lot { called, steps };
     match (below, image) {
         (None, None) => Err(format!("--agent {named}: it names no `image`, and no agent that it goes on from with `on`")),
-        (None, Some(image)) => Ok(Agent { image, with, lots: vec![lot], then }),
+        (None, Some(image)) => Ok(Agent { image, with, signs_in_at, keys, lots: vec![lot], then }),
         (Some(below), image) => Ok(Agent {
             image: image.unwrap_or(below.image),
             with: [below.with, with].concat(),
+            signs_in_at: [below.signs_in_at, signs_in_at].concat(),
+            keys: [below.keys, keys].concat(),
             lots: below.lots.into_iter().chain([lot]).collect(),
             then: if then.is_empty() { below.then } else { then },
         }),
+    }
+}
+
+impl Agent {
+    /// The hosts at which it signs in, where it has to: a value among these options that is for a host it talks to is what it
+    /// signs in with.
+    pub fn signs_in(&self, options: &[String]) -> &[String] {
+        if self.has_a_key(options) { &[] } else { &self.signs_in_at }
+    }
+
+    /// The first of its keys that is at hand and not among these options, as `NAME@HOST`.
+    pub fn could_have(&self, options: &[String], at_hand: impl Fn(&str) -> bool) -> Option<&str> {
+        let here = |key: &&String| key.split_once('@').is_some_and(|(name, _)| at_hand(name));
+        self.keys.iter().find(here).filter(|_| !self.has_a_key(options)).map(String::as_str)
+    }
+
+    fn has_a_key(&self, options: &[String]) -> bool {
+        let for_it = |two: &[String]| {
+            let hosts: Vec<String> =
+                two[1].split_once('@').map_or("", |(_, hosts)| hosts).split(',').map(String::from).collect();
+            let hosts = crate::sandbox::proxy::Allow::read(&hosts).unwrap_or_default();
+            let talks_to = |two: &[String]| two[0] == "--allow" && hosts.names(&crate::sandbox::proxy::host_of(&two[1]));
+            ["--secret", "--secret-only"].contains(&two[0].as_str()) && self.with.windows(2).any(talks_to)
+        };
+        options.windows(2).any(for_it)
     }
 }
 
@@ -105,7 +140,7 @@ fn going_on(named: &str, deep: usize) -> Result<Agent, String> {
 fn described(named: &str) -> Result<(String, Described), String> {
     let read = |what: &str, text: &str| -> Result<Described, String> {
         let agent: Described = serde_json::from_str(text).map_err(|e| format!("--agent {what}: {e}"))?;
-        let yours = ["--tool", "--secret", "--offer"];
+        let yours = ["--tool", "--secret", "--secret-only", "--offer"];
         if let Some(option) = agent.with.iter().find(|word| yours.contains(&word.as_str())) {
             return Err(format!(
                 "--agent {what}: it has {option}, which gives a box something of yours. A file does not say \
@@ -113,6 +148,7 @@ fn described(named: &str) -> Result<(String, Described), String> {
             ));
         }
         let mut hosts: Vec<&str> = agent.steps.iter().flat_map(|step| step.from.iter().map(String::as_str)).collect();
+        hosts.extend(agent.signs_in_at.iter().map(String::as_str));
         for two in agent.with.windows(2) {
             match two[0].as_str() {
                 "--allow" => hosts.push(&two[1]),
@@ -168,6 +204,22 @@ mod tests {
             }
             assert!(agent.then.contains("{name}"), "{name}");
         }
+    }
+
+    /// What only a sign-in needs is another place that a program in the box could send something to.
+    #[test]
+    fn a_box_whose_agent_has_a_key_outside_goes_without_the_hosts_of_a_sign_in() {
+        let agent = read("claude").unwrap();
+        let options = |words: &str| words.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(agent.signs_in(&[]).contains(&"claude.ai".to_string()));
+        assert!(!agent.signs_in(&options("--secret GH_TOKEN@api.github.com --ask")).is_empty());
+        for given in ["--secret KEY@api.anthropic.com", "--ask --secret-only KEY@other.example,API.Anthropic.com:443"] {
+            assert!(agent.signs_in(&options(given)).is_empty(), "{given}");
+            assert_eq!(agent.could_have(&options(given), |_| true), None, "{given}");
+        }
+        let key = agent.could_have(&options("--memory 4"), |name| name == "ANTHROPIC_API_KEY");
+        assert_eq!(key, Some("ANTHROPIC_API_KEY@api.anthropic.com"));
+        assert_eq!(agent.could_have(&[], |_| false), None);
     }
 
     #[test]
