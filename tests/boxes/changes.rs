@@ -515,6 +515,28 @@ fn what_was_done_with_git_in_the_folder_meanwhile_is_not_lost() {
                 whole(&repo);
                 assert_eq!(sh(&repo, "git cat-file -t $0 || true".replace("$0", &own).as_str()), "commit");
 
+                // What the box packed away is its own all the same, also where a file of the folder's would lie over it.
+                for (case, own, boxs) in [
+                    ("packed-branch", commit("own"), commit("box")),
+                    ("packed-stash", "echo 1 > a; git stash -q; echo 2 > a; git stash -q".into(), "echo 3 > a; git stash -q".into()),
+                ] {
+                    let (name, repo) = put_up(case);
+                    inside(&name, "git gc -q --prune=now; git pack-refs --all");
+                    take(&[&name], None);
+                    sh(&repo, &own);
+                    let stands = || sh(&repo, "git rev-parse main; git stash list; git reflog");
+                    let before = stands();
+                    inside(&name, &format!("{boxs}; git gc -q --prune=now; git pack-refs --all"));
+                    // A box over the folder itself has the folder's stashes under its own.
+                    let sees_it = kind == "plain" && case == "packed-stash";
+                    take(&[&name], (!sees_it).then_some("that the box does not know"));
+                    match sees_it {
+                        true => assert_eq!(sh(&repo, "git stash list | wc -l"), "3"),
+                        false => assert_eq!(stands(), before, "{kind}: {case}"),
+                    }
+                    whole(&repo);
+                }
+
                 let (name, repo) = put_up("turns");
                 inside(&name, &commit("one"));
                 take(&[&name], None);
@@ -1312,4 +1334,71 @@ fn what_is_hidden_of_a_folder_is_not_in_the_box_and_stays_as_it_is_outside() {
     refused(&["create", "x", "--dir", repo, "--hide", "/etc/passwd"], "in the folder");
     refused(&["create", "x", "--dir", repo, "--hide", "."], "in the folder");
     refused(&["create", "x", "--dir", repo, "--hide", ".env", "--boundary", "landlock"], "--hide");
+}
+
+/// What the other test does not come to: hidden for one command alone, too late, by another name, and in the way.
+#[test]
+fn what_was_hidden_once_is_hidden_for_good_and_what_can_not_be_is_refused() {
+    let dir = base("hidden-ways");
+    let folder = dir.join("repo");
+    let secret = "KEY=topsecret\n";
+    let puts = |path: &str| {
+        fs::create_dir_all(folder.join(path).parent().unwrap()).unwrap();
+        fs::write(folder.join(path), secret).unwrap();
+    };
+    ["env", "sub/env", "config/dev", "kept", "touched"].into_iter().for_each(puts);
+    std::os::unix::fs::symlink("config/dev", folder.join("link")).unwrap();
+    let git = "git init -q . && git add kept && git -c user.name=a -c user.email=a@a commit -qm one";
+    assert!(Command::new("sh").args(["-c", git]).current_dir(&folder).status().unwrap().success());
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)), o.status.code())
+    };
+    let of = folder.to_str().unwrap();
+    assert_eq!(said(&["create", "a", "--dir", of]).1, Some(0));
+    // For one command, and with that for every one, in a fork too.
+    let (told, code) =
+        inside(&dir, "a", &["--hide", "env", "--hide", "sub/env"], &["sh", "-c", "cat env; echo mine > env; rm -r sub"]);
+    assert!(code == Some(0) && !told.contains("topsecret"), "{told}");
+    assert_eq!(said(&["fork", "a", "b"]).1, Some(0));
+    for name in ["a", "b"] {
+        assert_eq!(inside(&dir, name, &[], &["cat", "env"]), ("mine".into(), Some(0)), "{name}");
+        let (told, _) = said(&["diff", name]);
+        assert!(!told.contains("topsecret") && told.contains("hidden from the box: env, sub/env"), "{name}: {told}");
+        let (told, _) = said(&["status", name, "--json"]);
+        assert!(told.contains(r#"{"how":"hidden","path":"/work/env"}"#), "{name}: {told}");
+        assert_eq!(said(&["unpack", name, "--settings"]).1, Some(0), "{name}");
+        let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+        assert_eq!((holds("env").as_str(), holds("sub/env").as_str()), (secret, secret), "{name}");
+    }
+    assert_eq!(said(&["config", "a", "--memory", "512"]).1, Some(0));
+    assert_eq!(
+        inside(&dir, "a", &[], &["sh", "-c", "rm env; cat env"]),
+        ("cat: env: No such file or directory".into(), Some(1))
+    );
+    // What the box has a copy of can't be hidden from it any more, in its top or in a mark.
+    assert_eq!(inside(&dir, "b", &[], &["sh", "-c", "chmod 600 touched"]).1, Some(0));
+    for _ in 0..2 {
+        let (told, code) = said(&["config", "b", "--hide", "touched"]);
+        assert!(code == Some(4) && told.contains("one of its own there from before"), "{told}");
+        let (told, code) = inside(&dir, "b", &["--hide", "touched"], &["cat", "touched"]);
+        assert!(code == Some(4) && !told.contains("topsecret"), "{told}");
+        assert_eq!(said(&["tape", "b"]).1, Some(0));
+    }
+    // A link hides nothing of what it leads to, and is refused alone.
+    let (told, code) = said(&["create", "c", "--dir", of, "--hide", "link"]);
+    assert!(code == Some(4) && told.contains("give --hide config/dev as well"), "{told}");
+    let hides =
+        ["create", "c", "--dir", of, "--hide", "link", "--hide", "config/dev", "--hide", "kept", "--hide", "not/there"];
+    let (told, code) = said(&hides);
+    assert!(code == Some(0) && told.contains("git keeps kept") && told.contains("there is no not/there"), "{told}");
+    let (told, _) = inside(&dir, "c", &[], &["sh", "-c", "cat link config/dev kept; ls; grep -r topsecret ."]);
+    let seen = ["link", "kept", "not", "./link:KEY", "./kept:KEY", "./config/dev:KEY"];
+    assert!(!told.lines().any(|line| seen.contains(&line.split('=').next().unwrap())), "{told}");
+    assert!(told.contains("cat: link: No such file") && told.contains("cat: config/dev: No such file"), "{told}");
+    // Something else in the place of a folder that holds a hidden one is said, and nothing is written.
+    assert_eq!(inside(&dir, "c", &[], &["sh", "-c", "rm -r config; echo x > config; echo x > new"]).1, Some(0));
+    let (told, code) = said(&["unpack", "c"]);
+    assert!(code == Some(4) && told.contains("in which config/dev lies, which was hidden from it"), "{told}");
+    assert!(!folder.join("new").exists() && folder.join("config/dev").exists());
 }

@@ -3,6 +3,7 @@
 
 mod caches;
 mod changes;
+mod hidden;
 mod making;
 mod marks;
 mod race;
@@ -13,6 +14,8 @@ mod uses;
 
 pub use self::caches::*;
 pub use self::changes::*;
+pub use self::hidden::hidden;
+use self::hidden::*;
 pub use self::making::*;
 pub use self::marks::*;
 pub use self::race::*;
@@ -86,27 +89,6 @@ fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {
     }
 }
 
-/// A path in the folder of a box, as `--hide` takes it: from the top of the folder, and not out of it.
-pub fn hidden(path: &str) -> Result<PathBuf, String> {
-    use std::path::Component::{CurDir, Normal};
-    let parts: Vec<_> = Path::new(path).components().filter(|part| *part != CurDir).collect();
-    match !parts.is_empty() && parts.iter().all(|part| matches!(part, Normal(_))) {
-        true => Ok(parts.iter().collect()),
-        false => {
-            Err(format!("--hide {path}: name a file or a folder that is in the folder of the box, by its path from there"))
-        }
-    }
-}
-
-/// What the options that a box is entered with hide of its folder.
-fn hides(enters: &[String]) -> Vec<PathBuf> {
-    enters.windows(2).filter(|two| two[0] == "--hide").filter_map(|two| hidden(&two[1]).ok()).collect()
-}
-
-fn nothing_to_hide() -> String {
-    "--hide names what is in the folder of a box and not to be seen in it: name the folder with --dir".to_string()
-}
-
 /// `cardboard config BOX`: the options a box is entered with by every command.
 pub fn enters(name: &str) -> Result<Vec<String>, String> {
     Ok(found(name)?.made.enters)
@@ -116,7 +98,7 @@ pub fn enters(name: &str) -> Result<Vec<String>, String> {
 /// the two. A virtual machine and namespaces stand on the same layers, so the box keeps all it has.
 pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) -> Result<(), String> {
     let (found, _held) = idle(name, "set its options")?;
-    let mut made = found.made;
+    let (before, mut made) = (found.made.clone(), found.made);
     if let Some(kind) = boundary.filter(|kind| made.alone() || ![STRONGEST, VM, NAMESPACES].contains(kind)) {
         return Err(format!(
             "--boundary {kind}: a box goes from `namespaces` to a `vm` and back. One that is held by Landlock works on a copy of its \
@@ -129,8 +111,14 @@ pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) 
     if made.alone() {
         not_for_a_box_alone(name, &made.enters)?;
     }
-    if made.of.is_none() && !hides(&made.enters).is_empty() {
-        return Err(nothing_to_hide());
+    let to_hide = hides(&made.enters);
+    match folder(&made)?.filter(|_| !to_hide.is_empty()) {
+        Some(folder) => {
+            can_hide(&folder, &to_hide, Some((&found.dir, &before)), made.frozen.is_some())?;
+            says_of_the_hidden(name, &folder, &to_hide);
+        }
+        None if !to_hide.is_empty() => return Err(nothing_to_hide()),
+        None => {}
     }
     let now = if made.vm() { VM } else { NAMESPACES };
     let kind = strongest(name, Some(boundary.unwrap_or(now)), &made.enters);
@@ -158,7 +146,7 @@ pub fn has_a_kernel(name: &str) -> Result<bool, String> {
 }
 
 /// What a box stands on.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Made {
     /// The image its system is from.
     pub image: Option<String>,

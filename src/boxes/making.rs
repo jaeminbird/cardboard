@@ -269,8 +269,11 @@ pub fn askable(
         }
     };
     beside_each_other(caches, shown.as_deref())?;
-    if of.is_none() && !hides(enters).is_empty() {
-        return Err(nothing_to_hide());
+    let to_hide = hides(enters);
+    match of.as_ref().filter(|_| !to_hide.is_empty()) {
+        Some(folder) => can_hide(folder, &to_hide, None, frozen)?,
+        None if !to_hide.is_empty() => return Err(nothing_to_hide()),
+        None => {}
     }
     let store = store::home()?;
     let store = fs::canonicalize(&store).unwrap_or(store);
@@ -405,6 +408,9 @@ pub fn create(
     changes::Agreed { first: begun, since: begun, gave, left: Default::default() }.keep(&dir)?;
     save(&dir, &made)?;
     keep(&dir, name, "made", as_created(&made));
+    if let Some(folder) = &made.of {
+        says_of_the_hidden(name, folder, &hides(&made.enters));
+    }
     Ok(())
 }
 

@@ -34,6 +34,9 @@
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
   installed could take as long.
 - A folder in `/tmp` that a command had closed to reading was still there for the next one, which is to find nothing in `/tmp`.
+- **`unpack` could drop a stash of yours from the list of stashes,** in a box held by Landlock or on a `--frozen` copy: where you stashed something and the box,
+  which did not know of it, had stashed something too and then ran `git gc`. And where the box had moved a branch and `git gc` had packed it away, a commit of yours on
+  that branch hid the box's from you without a word. Both are refused now, as any other branch that went two ways.
 - In a box held by Landlock, what `unpack BOX MARK` had written into the folder stayed there when the box removed it afterwards and was
   unpacked again. After a commit was amended, that left a branch in the folder at the older commit.
 - A command that went over its `--timeout` while others ran beside it in the box ended with 124 and did not say why. It says so.

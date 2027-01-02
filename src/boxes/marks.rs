@@ -280,6 +280,7 @@ pub fn fork(name: &str, new: &str) -> Result<(), String> {
     if let Some(agreed) = changes::Agreed::of(&found.dir) {
         agreed.keep(&dir)?;
     }
+    goes_with_a_fork(&found.dir, &dir)?;
     let marks = found.made.under().into_iter().cloned().collect();
     let Made { image, of, shown, frozen, boundary, enters, caches, at, .. } = &found.made;
     let (image, of, frozen, enters) = (image.clone(), of.clone(), frozen.clone(), enters.clone());

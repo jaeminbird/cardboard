@@ -38,7 +38,13 @@ pub fn status(words: &[String]) -> Result<i32, String> {
                 false => cardboard::record::safe(&format!("{how:<7}  {path}")),
             });
         };
-        says_what_is_hidden(if json { &[] } else { &changes.hidden });
+        match json {
+            true => changes.hidden.iter().for_each(|path| {
+                let path = changes.work_at.join(path).display().to_string();
+                say(&told(serde_json::json!({"how": "hidden", "path": path})));
+            }),
+            false => says_what_is_hidden(&changes.hidden),
+        }
         if changes.system.is_empty() && changes.work.is_empty() && changes.hidden.is_empty() && !json {
             eprintln!("nothing was changed");
         }
@@ -215,6 +221,9 @@ pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, als
                 false => Err("nothing was written, since the folder was changed meanwhile: unpack again".to_string()),
             }
         };
+        if let Some(why) = changes.in_the_place_of_a_hidden_one(&work, &into) {
+            return Err(why);
+        }
         let (written, deleted) = cardboard::changed::unpack(&work, &into, &still)?;
         let told = left.iter().filter(|path| path.extension().is_none_or(|kind| kind != "sample"));
         let mut of_git = false;

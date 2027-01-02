@@ -95,6 +95,11 @@ impl Changes {
         own.is_some() && own == fs::canonicalize(folder).ok()
     }
 
+    /// Why this work can't be written into a folder, where that is since something in there was hidden from the box.
+    pub fn in_the_place_of_a_hidden_one(&self, work: &[crate::changed::Change], into: &Path) -> Option<String> {
+        in_the_place_of_one(work, &self.hides, into)
+    }
+
     /// What was left out of the folder before, since another program would run it by itself.
     pub fn left_before(&self, into: &Path) -> std::collections::BTreeMap<PathBuf, PathBuf> {
         let left = match self.is_own(into) {
@@ -254,7 +259,7 @@ impl Agreed {
 }
 
 /// Writes something down whole or not at all.
-fn written_down(at: &Path, what: &impl Serialize) -> Result<(), String> {
+pub(super) fn written_down(at: &Path, what: &impl Serialize) -> Result<(), String> {
     let new = at.with_extension("new");
     let written = serde_json::to_vec(what).map_err(std::io::Error::other).and_then(|text| fs::write(&new, text));
     written.and_then(|()| fs::rename(&new, at)).map_err(|e| format!("{}: {e}", at.display()))
@@ -382,7 +387,7 @@ pub fn changes<T>(
     });
     let mut work = crate::changed::between(&work_upper, &work_lower);
     work.extend(crate::changed::folders(&work_upper, &work_lower));
-    let hides = hidden_from(&found.dir, made);
+    let hides = hidden_from(&found.dir, made)?;
     let hidden = without_the_hidden(&mut work, &hides);
     let log = crate::changed::Stack::of(&work_lower).find(Path::new(LOG));
     let own = made.of.as_ref().map(|of| of.join(LOG));
