@@ -54,7 +54,7 @@ pub fn once(words: &[String]) -> Result<i32, String> {
                     format!("{why}. What the command changed is kept in the box {kept}: `cardboard unpack {kept}`")
                 })
             });
-            let (into, written, deleted) = match taken {
+            let Unpacked { into, written, deleted, left } = match taken {
                 Ok(taken) => taken,
                 Err(why) => {
                     wrong(&why);
@@ -63,7 +63,16 @@ pub fn once(words: &[String]) -> Result<i32, String> {
             };
             let files = cardboard::count::of(written, "file");
             eprintln!("written into {}: {files}, and {deleted} deleted", into.display());
-            apart(kept);
+            if left == Also::default() {
+                apart(kept);
+                return Ok(0);
+            }
+            let options = [(left.git, " --git-settings"), (left.others, " --settings")];
+            let options: String = options.iter().filter(|(left, _)| *left).map(|(_, option)| *option).collect();
+            eprintln!(
+                "what was left out is kept in the box {kept}: `cardboard unpack {kept}{options}` writes it into the folder, and \
+                 `cardboard rm {kept}` throws it away"
+            );
             return Ok(0);
         }
     };

@@ -1007,7 +1007,69 @@ fn what_other_programs_run_by_themselves_is_not_taken_out_of_a_box_unasked() {
         (holds(".mcp.json"), holds("plain"))
     };
     assert_eq!(once(&[], "one"), ("bad\n".into(), "one\n".into()));
+    // What was left out is not gone with the box: it is kept, and named.
+    let list = out(&cardboard(&dir, &["list"]));
+    let kept = list.lines().filter_map(|line| line.split_whitespace().next()).find(|name| name.starts_with("kept-"));
+    assert!(cardboard(&dir, &["unpack", kept.expect("the box is kept"), "--settings"]).status.success());
+    assert_eq!(holds(".mcp.json"), "one\n");
     assert_eq!(once(&["--settings"], "two"), ("two\n".into(), "two\n".into()));
+    assert_eq!(out(&cardboard(&dir, &["list"])).matches("kept-").count(), 1, "nothing was left out, so nothing is kept");
+}
+
+/// The ways to such a file that its own path does not show, in every kind of box.
+#[test]
+fn what_other_programs_run_is_left_out_however_it_comes_to_lie_there() {
+    let dir = base("others-ways");
+    for (name, kind) in [("lies", &[][..]), ("frozen", &["--frozen"]), ("alone", &["--boundary", "landlock"])] {
+        let folder = dir.join(name);
+        fs::create_dir(&folder).unwrap();
+        let git = |line: &str| {
+            let mut c = Command::new("sh");
+            let o = c.args(["-ec", line]).current_dir(&folder).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+            assert!(o.status.success(), "{line}: {}", err(&o));
+            out(&o)
+        };
+        // Hooks of a repository below the top, a link whose place is not there yet, and both by way of a folder.
+        git("git init -q . && git config core.hooksPath tools/hooks; mkdir -p tools/hooks; echo fine > tools/hooks/pre-commit
+             mkdir below; git init -q below; git -C below config core.hooksPath githooks; ln -s later/conf .vscode
+             mkdir half; echo fine > half/config");
+        assert!(
+            cardboard(&dir, &[&["create", name, "--dir", folder.to_str().unwrap()][..], kind].concat()).status.success()
+        );
+        let does =
+            |line: &str| assert_eq!(inside(&dir, name, &[], &["sh", "-ec", line]), (String::new(), Some(0)), "{name}");
+        does(
+            "rm -r tools; mkdir -p other/hooks; echo bad > other/hooks/pre-commit; ln -s other tools
+              mkdir below/githooks later later/conf; echo bad > below/githooks/pre-commit; echo bad > later/conf/tasks.json
+              mkdir -p half/objects half/refs/heads; echo x > half/objects/x; echo x > half/refs/heads/x
+              echo 'ref: refs/heads/main' > half/HEAD; mkdir .cursor; echo bad > .cursor/index; echo fine > plain",
+        );
+        let o = cardboard(&dir, &["unpack", name]);
+        assert!(o.status.success() && err(&o).contains("left out"), "{name}: {}", err(&o));
+        let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+        assert_eq!(holds("plain"), "fine\n", "{name}");
+        for path in ["tools/hooks/pre-commit", "below/githooks/pre-commit", ".vscode/tasks.json", ".cursor/index"] {
+            assert_ne!(holds(path), "bad\n", "{name}: {path} was written");
+        }
+        let taken_for_one = git("git -C half -c safe.bareRepository=all rev-parse --git-dir");
+        assert_ne!(taken_for_one.trim(), ".", "{name}: a repository was finished around settings that are there");
+        for path in ["tools", ".cursor", "below/githooks/pre-commit", "later/conf/tasks.json"] {
+            assert!(err(&o).contains(path), "{name}: {path} is not named: {}", err(&o));
+        }
+        // What is left out stays a change of the box, and is none any more once the folder has it.
+        let status = out(&cardboard(&dir, &["status", name]));
+        assert!(status.contains(".cursor/index"), "{name}: {status}");
+        let o = cardboard(&dir, &["unpack", name, "--settings"]);
+        assert!(o.status.success() && !err(&o).contains("left out"), "{name}: {}", err(&o));
+        assert_eq!((holds("tools/hooks/pre-commit"), holds(".cursor/index")), ("bad\n".into(), "bad\n".into()), "{name}");
+        let o = cardboard(&dir, &["unpack", name]);
+        assert!(o.status.success() && !err(&o).contains("left out"), "{name}: {}", err(&o));
+    }
+    // A box on no folder has a patch too, and the same is said of it.
+    assert!(cardboard(&dir, &["create", "none"]).status.success());
+    assert_eq!(inside(&dir, "none", &[], &["sh", "-c", "echo bad > .mcp.json"]), (String::new(), Some(0)));
+    let o = cardboard(&dir, &["diff", "none"]);
+    assert!(err(&o).contains("may be run by another program unasked: .mcp.json"), "{}", err(&o));
 }
 
 /// What a take from a mark wrote into the folder is the box's to take back, in every kind of box.

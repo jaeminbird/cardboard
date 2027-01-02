@@ -165,7 +165,8 @@ every option of `cardboard create`, and what the command writes to its output is
 - **`--unpack` is all or nothing.** What the command changed is written into the folder when it ended with 0. When it
   failed, was stopped or went over a limit, the folder is as it was. Every file is laid ready beside the others first
   and then renamed into place, so a disk that is full, a folder that can't be written to, or a folder in the place of
-  a file leave yours as it was too, and the work is kept in a box and you are told which. Where nothing was written
+  a file leave yours as it was too, and the work is kept in a box and you are told which. So it is where something was left out, since
+  [git or another program would run it](risks.md#what-comes-out-of-a-box) by itself: the rest is written, and what is left is in that box. Where nothing was written
   though the command ended with 0, `cardboard` ends with 125. What can still leave it
   half done is cardboard itself being killed between two renames: the box is there then, and `cardboard unpack` ends it.
 - **`--timeout N`** ends a command that takes longer: it is told to end, has ten seconds to, and `cardboard` ends

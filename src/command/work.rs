@@ -72,8 +72,7 @@ pub fn diff(words: &[String]) -> Result<i32, String> {
         if plain && !out.is_empty() {
             eprintln!("your folder is not the top of its repository: apply this in it with `git apply -p1`");
         }
-        let others =
-            changes.of.as_deref().map(|of| cardboard::changed::run_by_others(&changes.work, of)).unwrap_or_default();
+        let others = cardboard::changed::run_by_others(&changes.work, changes.of.as_deref());
         if !others.is_empty() {
             let named = named(&cardboard::changed::told_by_their_folder(&others));
             eprintln!("look at this before you apply the patch, since it may be run by another program unasked: {named}");
@@ -109,7 +108,7 @@ pub fn unpack(words: &[String]) -> Result<i32, String> {
         }
     }
     let (name, from, till) = between(&plain, "unpack")?;
-    let (into, written, deleted) = unpacked(name, from, till, to.as_deref(), also)?;
+    let Unpacked { into, written, deleted, .. } = unpacked(name, from, till, to.as_deref(), also)?;
     let files = cardboard::count::of(written, "file");
     say(&format!("unpacked {name} into {}: {files} written, {deleted} deleted", into.display()));
     Ok(0)
@@ -124,23 +123,27 @@ pub struct Also {
     pub others: bool,
 }
 
+/// What came of writing a box's work into a folder.
+pub struct Unpacked {
+    pub into: PathBuf,
+    /// How many files were written and deleted.
+    pub written: usize,
+    pub deleted: usize,
+    /// What was left out and named, by the option that brings it.
+    pub left: Also,
+}
+
 /// Names a few files of a box as they are written in a shell, and how many more there are.
 fn named(paths: &[PathBuf]) -> String {
-    const SHOWN: usize = 5;
+    const SHOWN: usize = 12;
     let shown: Vec<String> =
         paths.iter().take(SHOWN).map(|path| cardboard::record::as_typed(&[path.display().to_string()])).collect();
     let more = paths.len().saturating_sub(SHOWN);
     format!("{}{}", shown.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
-/// Writes the work of a box into its folder, or into `to`: which that was, and how many files were written and deleted.
-pub fn unpacked(
-    name: &str,
-    from: u32,
-    till: Option<u32>,
-    to: Option<&Path>,
-    also: Also,
-) -> Result<(PathBuf, usize, usize), String> {
+/// Writes the work of a box into its folder, or into `to`.
+pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, also: Also) -> Result<Unpacked, String> {
     boxes::changes(name, from, till, Some("unpack its work"), |changes| {
         let into = to.map(Path::to_path_buf).or(changes.of.clone()).ok_or(format!(
             "{name} works on no folder of yours, so say where its work is to go: `cardboard unpack {name} --to DIR`"
@@ -152,7 +155,7 @@ pub fn unpacked(
             let going = changes.as_they_go(&into)?;
             let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
             let all = going.as_ref().unwrap_or(&changes.work);
-            let others = if also.others { Default::default() } else { cardboard::changed::run_by_others(all, &into) };
+            let others = if also.others { Default::default() } else { cardboard::changed::run_by_others(all, Some(&into)) };
             for (change, of) in cardboard::changed::of_git(all, &changes.goes(&into)) {
                 match of {
                     OfGit::Torn(why) if !also.git => {
@@ -183,8 +186,10 @@ pub fn unpacked(
         };
         let (written, deleted) = cardboard::changed::unpack(&work, &into, &still)?;
         let told = left.iter().filter(|path| path.extension().is_none_or(|kind| kind != "sample"));
+        let mut of_git = false;
         let told: std::collections::BTreeSet<_> = told.map(|path| cardboard::changed::left_as(path, &into)).collect();
         if !told.is_empty() {
+            of_git = true;
             let told = named(&told.into_iter().collect::<Vec<_>>());
             eprintln!("left out, since git may run it or be set by it: {told}. --git-settings unpacks it too");
         }
@@ -202,7 +207,8 @@ pub fn unpacked(
                 eprintln!("{path} is neither a file nor a link, and was left in the box");
             }
         }
+        let also_left = Also { git: of_git, others: !others.is_empty() };
         changes.taken(&into, &work, &left.into_iter().chain(kept).chain(others).collect())?;
-        Ok((into, written, deleted))
+        Ok(Unpacked { into, written, deleted, left: also_left })
     })
 }

@@ -99,7 +99,9 @@ impl Changes {
         let sees_the_folder = self.live && self.till_now && self.record.is_none();
         {
             let mut agreed = Agreed::of(&self.dir).unwrap_or_default();
-            if let Some(begun) = self.begun.filter(|_| sees_the_folder && !left.iter().any(|path| path.ends_with("index"))) {
+            if let Some(begun) = self.begun.filter(|_| {
+                sees_the_folder && !left.iter().any(|path| crate::changed::is_gits(path) && path.ends_with("index"))
+            }) {
                 agreed.since = begun;
             }
             for (path, is) in crate::changed::given(work, self.frozen.is_some()) {

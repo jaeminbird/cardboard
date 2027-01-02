@@ -330,7 +330,7 @@ pub fn of_git<'c>(changes: &'c [Change], goes: &Goes) -> Vec<(&'c Change, OfGit)
 }
 
 /// Whether the folder holds already what a change would write there.
-fn is_there_already(change: &Change, into: &Path) -> bool {
+pub(super) fn is_there_already(change: &Change, into: &Path) -> bool {
     let at = |path: PathBuf| path.symlink_metadata().ok().map(|is| (path, is));
     let (here, new) = (at(into.join(&change.path)), change.after.clone().and_then(at));
     here.zip(new).is_some_and(|(here, new)| same(&here, &new))
