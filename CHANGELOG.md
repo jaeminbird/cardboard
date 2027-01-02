@@ -15,7 +15,14 @@
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
 - **A box that is there can be given a kernel of its own,** or have it taken back: `cardboard config BOX --boundary vm`, and `namespaces`. It
   keeps its work, its marks, its home folder and its options.
+- **A copy of a folder could lack a file that was moved in it meanwhile,** as `git gc` moves what it packs: `--frozen`, a box held by Landlock and its marks and forks.
+  It was found in neither place, and nothing was said. The folder is gone over again now where any of it was changed.
+- `cardboard stop` took three seconds now and then where the command ended as soon as it was told to, most often with many boxes stopped at once.
+- Where a program opened a connection and had no use for it, as npm does, cardboard said that it did not take the certificate and that its requests were not sent, though
+  others had gone. It says so only where none came.
+- The documents say how a box reads packages from a registry and can publish none there, with what was tried for npm, pnpm, pip, cargo, go and gem.
 - The documents say how Claude Code works with a key or a token that is not in its box, and that a sign-in made in the box can be read by whatever runs there.
+- Boxes with a kernel of their own take next to nothing of the processors while their commands wait, also many of them.
 - A box with a kernel of its own gives back what it read of files once its commands have only waited for half a minute. An agent that waited for you held all that
   its last build had read, up to all the memory it may have.
 - **The GitHub Action makes a runner ready for boxes with a kernel of their own** where it can run virtual machines, as GitHub's for x86-64 can.
@@ -26,8 +33,9 @@
 - **`--hide PATH` keeps a file or a folder of your project out of a box,** such as `.env`: to the box it is not there, and it stays as it is outside, whatever the
   box has in its place. What was hidden once is hidden from that box for good, and what a link leads to is hidden with it. A box for an agent names the files at the
   top of its folder that look like ones to hide.
-- A box for Claude Code may hold 20,480 MB on disk, unless you say otherwise. What watches that looks when the limit could first be reached, and
-  four times a second only near it.
+- A box for Claude Code may hold 20,480 MB on disk, unless you say otherwise. What watches that looks when the limit could first be reached,
+  four times a second only near it, and goes over the files of a box that is far from it every ten seconds, unless the disk has less free by what is left: an idle box with
+  many files cost a processor something all the time.
 - **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
   git runs. They leave out and name the settings of editors and agents too, `.vscode`, `.idea`, `.claude`, `.mcp.json` and others, dev
   containers, the settings of a bare repository, and hooks that lie in the work, such as `.husky` and wherever `core.hooksPath` leads.

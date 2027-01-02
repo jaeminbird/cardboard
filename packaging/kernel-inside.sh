@@ -7,7 +7,7 @@ apt-get install -y -q --no-install-recommends bc bison ca-certificates curl flex
     { tail -5 /tmp/apt.log; exit 1; }
 whole=/tmp/linux-source
 mkdir -p "$whole" /src
-curl -fsSL --retry 3 -o "$whole/linux.tar.gz" "https://codeload.github.com/cloud-hypervisor/linux/tar.gz/refs/tags/$tag"
+curl -fsSL --retry 8 --retry-delay 30 -o "$whole/linux.tar.gz" "https://codeload.github.com/cloud-hypervisor/linux/tar.gz/refs/tags/$tag"
 echo "$sum  $whole/linux.tar.gz" | sha256sum -c - > /dev/null || { echo "the source of $tag is no longer what it was: $(sha256sum "$whole/linux.tar.gz")"; exit 1; }
 tar -xzf "$whole/linux.tar.gz" -C /src --strip-components 1
 cd /src

@@ -495,3 +495,36 @@ fn a_machine_that_rests_gives_back_what_it_read() {
     assert!(cardboard(&dir, &["stop", "v"]).status.success());
     waits.wait().unwrap();
 }
+
+/// A machine whose command waits lets this one's processors rest too: what looks again and again in there wakes them each time.
+#[test]
+fn an_idle_machine_wakes_up_seldom() {
+    let dir = base("vm-idle");
+    if !there(&dir) {
+        return;
+    }
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    let mut waits = started(&dir, "v", &[], &["sh", "-c", "echo up; exec sleep 300"]);
+    let note = dir.join("data/cardboard/boxes/v/cgroup");
+    until("the box to run", || note.exists());
+    let group = PathBuf::from(fs::read_to_string(&note).unwrap().trim());
+    let wakes = || -> u64 {
+        let all = fs::read_to_string(group.join("cgroup.procs")).unwrap();
+        let of = |process: &str| fs::read_dir(format!("/proc/{process}/task")).into_iter().flatten().flatten();
+        let count = |thread: fs::DirEntry| {
+            let status = fs::read_to_string(thread.path().join("status")).unwrap_or_default();
+            status.lines().find_map(|line| line.strip_prefix("voluntary_ctxt_switches:")?.trim().parse::<u64>().ok())
+        };
+        all.lines().flat_map(of).filter_map(count).sum()
+    };
+    std::thread::sleep(Duration::from_secs(4));
+    let soonest = (0..3).map(|_| {
+        let before = wakes();
+        std::thread::sleep(Duration::from_secs(4));
+        wakes().saturating_sub(before) / 4
+    });
+    let soonest = soonest.min().unwrap();
+    assert!(soonest < 50, "an idle machine woke up {soonest} times a second");
+    assert!(cardboard(&dir, &["stop", "v"]).status.success());
+    waits.wait().unwrap();
+}

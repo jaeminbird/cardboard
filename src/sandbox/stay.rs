@@ -179,9 +179,9 @@ fn answers_one(asker: &UnixStream, asked: &Asked, over: &calls::Over) {
 /// The address at which a sandbox with a network finds a resolver: pasta passes questions on to this machine's.
 const RESOLVER: &str = "169.254.1.1";
 
-/// Sends a signal to the command of a sandbox, by its number where that is known already, and else once it is there, unless
-/// it is `over` by then. Whether it was sent.
-fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signal: libc::c_int, over: &dyn Fn() -> bool) -> bool {
+/// Sends signals to the command of a sandbox, by its number where that is known already, and else once it is there, unless
+/// it is `over` by then. Whether the first was sent.
+fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signals: &[libc::c_int], over: &dyn Fn() -> bool) -> bool {
     let began = Instant::now();
     let command = loop {
         match started.load(Ordering::Relaxed) {
@@ -194,7 +194,8 @@ fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signal: libc::c_
         }
     };
     // SAFETY: a signal to a process of this user's own, by its number.
-    !over() && unsafe { libc::kill(command as libc::pid_t, signal) } == 0
+    let sent = |signal: &libc::c_int| !over() && unsafe { libc::kill(command as libc::pid_t, *signal) } == 0;
+    signals.iter().map(sent).fold(None, |first, sent| first.or(Some(sent))).unwrap_or(false)
 }
 
 /// What a stop is passed on by, for one sandbox that stays.
@@ -207,6 +208,8 @@ struct Stops<'a> {
     started: &'a std::sync::atomic::AtomicU32,
     /// The command has ended, and others go on.
     parted: &'a AtomicBool,
+    /// The sandbox is over.
+    ended: &'a AtomicBool,
 }
 
 impl Stops<'_> {
@@ -230,7 +233,7 @@ impl Stops<'_> {
 
     fn to_the_command(&self) -> Option<u8> {
         let first = STOPPED_BY.load(Ordering::Relaxed);
-        let over = || self.parted.load(Ordering::Relaxed);
+        let over = || self.parted.load(Ordering::Relaxed) || self.ended.load(Ordering::Relaxed);
         for signal in [first, libc::SIGKILL] {
             if over() {
                 return self.next(-1);
@@ -239,7 +242,7 @@ impl Stops<'_> {
                 continue;
             }
             let has =
-                if tell(self.group, self.started, signal, &over) && signal != libc::SIGKILL { TO_END } else { TO_KILL };
+                if tell(self.group, self.started, &[signal], &over) && signal != libc::SIGKILL { TO_END } else { TO_KILL };
             let told = Instant::now();
             while !over() && told.elapsed() < has {
                 match self.next(50) {
@@ -257,7 +260,8 @@ impl Stops<'_> {
     }
 
     fn to_all(&self) -> Option<u8> {
-        let (joined, over) = (parting::joined(self.keep), || self.parted.load(Ordering::Relaxed));
+        let over = || self.parted.load(Ordering::Relaxed) || self.ended.load(Ordering::Relaxed);
+        let joined = parting::joined(self.keep);
         let mut holds_up = if joined.is_empty() { None } else { parting::holds_up(self.keep) };
         for one in joined {
             // SAFETY: two signals to a program that was written down as having joined, and was just seen to be that one. The
@@ -267,9 +271,7 @@ impl Stops<'_> {
                 libc::kill(one as libc::pid_t, libc::SIGCONT);
             }
         }
-        if tell(self.group, self.started, STOPPED_BY.load(Ordering::Relaxed), &over) {
-            tell(self.group, self.started, libc::SIGCONT, &over);
-        }
+        tell(self.group, self.started, &[STOPPED_BY.load(Ordering::Relaxed), libc::SIGCONT], &over);
         let told = Instant::now();
         while told.elapsed() < TO_END {
             match self.next(if holds_up.is_some() { 20 } else { 500 }) {
@@ -726,7 +728,7 @@ impl Time<'_> {
         self.over_time.store(true, Ordering::Relaxed);
         let over = || self.parted.load(Ordering::Relaxed) || self.ended.load(Ordering::Relaxed);
         for (signal, has) in [(libc::SIGTERM, TO_END), (libc::SIGKILL, TO_KILL)] {
-            let has = if tell(self.group, self.started, signal, &over) { has } else { TO_KILL };
+            let has = if tell(self.group, self.started, &[signal], &over) { has } else { TO_KILL };
             if over() || !runs_on(has) {
                 return;
             }
@@ -746,6 +748,41 @@ const WRITTEN_IN_A_SECOND: u64 = 8 << 30;
 fn until_the_next_look(left: u64, took: Duration) -> Duration {
     let soonest = Duration::from_secs_f64(left as f64 / WRITTEN_IN_A_SECOND as f64).min(LOOKS_IN_ANY_CASE);
     soonest.max(took * 20).max(LOOKS_AT_LEAST)
+}
+
+/// With more than this left, all of it is gone over only so often, unless the disk has less free by all that is left.
+const FAR_FROM_IT: u64 = 1 << 30;
+const GOES_OVER_ALL: Duration = Duration::from_secs(10);
+
+/// What a sandbox was found to hold on disk, when all of it was gone over last.
+struct Found {
+    at: Instant,
+    took: Duration,
+    left: u64,
+    /// What the disk had free just before.
+    free: Option<u64>,
+}
+
+impl Found {
+    /// How long after this all of it is to be gone over again, where the disk has so much free by now. A sandbox can't have
+    /// added more than the disk has less, unless somebody else made room meanwhile, for which all of it is gone over all the same.
+    fn holds_for(&self, free: Option<u64>) -> Duration {
+        let less = self.free.zip(free).map(|(then, now)| then.saturating_sub(now));
+        match self.left > FAR_FROM_IT && less.is_some_and(|less| less < self.left - FAR_FROM_IT) {
+            true => GOES_OVER_ALL,
+            false => until_the_next_look(self.left, self.took),
+        }
+    }
+}
+
+/// How much the disk under a folder has free, whoever it is for.
+fn free_under(folder: &Path) -> Option<u64> {
+    let folder = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()).ok()?;
+    // SAFETY: a string that ends in a zero, and room for the answer, which is read only when it was given.
+    unsafe {
+        let mut is = std::mem::zeroed::<libc::statvfs>();
+        (libc::statvfs(folder.as_ptr(), &raw mut is) == 0).then(|| is.f_bfree as u64 * is.f_frsize as u64)
+    }
 }
 
 /// Holds a sandbox to what it may keep on disk, by looking.
@@ -784,8 +821,12 @@ impl<'a> Disk<'a> {
 
     /// Looks until the sandbox is over, and ends it where it has too much or hides what it has.
     fn holds(mut self, over: &std::sync::mpsc::Receiver<()>) {
-        let (mut pause, mut unread) = (LOOKS_AT_LEAST, 0);
+        let (mut pause, mut unread, mut found) = (LOOKS_AT_LEAST, 0, None::<Found>);
         while over.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let free = free_under(&self.folders[0]);
+            if found.as_ref().is_some_and(|found| found.at.elapsed() < found.holds_for(free)) {
+                continue;
+            }
             let began = Instant::now();
             let said = takes(&self.called).0;
             self.before = self.before.min(said);
@@ -799,8 +840,9 @@ impl<'a> Disk<'a> {
                 let _ = self.group.put("cgroup.kill", "1");
                 return;
             }
-            let left = (most << 20).saturating_sub(bytes + said.saturating_sub(self.before));
-            pause = if whole { until_the_next_look(left, began.elapsed()) } else { LOOKS_AT_LEAST };
+            let (left, took) = ((most << 20).saturating_sub(bytes + said.saturating_sub(self.before)), began.elapsed());
+            pause = if whole { until_the_next_look(left, Duration::ZERO) } else { LOOKS_AT_LEAST };
+            found = whole.then(|| Found { at: Instant::now(), took, left, free });
         }
     }
 }
@@ -947,7 +989,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             });
         }
         if let Some((hears, _)) = &told {
-            let stops = Stops { hears, group: &group, keep, started: &started, parted: &parted };
+            let stops = Stops { hears, group: &group, keep, started: &started, parted: &parted, ended: &ended };
             scope.spawn(move || stops.pass_on());
         }
         if let Some(seconds) = means.seconds {
@@ -1145,6 +1187,22 @@ mod tests {
         assert_eq!(until_the_next_look(8 * gb, quick), Duration::from_secs(1));
         assert_eq!(until_the_next_look(4000 * gb, quick), LOOKS_IN_ANY_CASE);
         assert_eq!(until_the_next_look(10 << 20, Duration::from_secs(1)), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn all_of_a_box_is_gone_over_seldom_while_the_disk_says_that_it_can_not_have_added_much() {
+        let gb = 1u64 << 30;
+        let found =
+            |left: u64, free: Option<u64>| Found { at: Instant::now(), took: Duration::from_millis(200), left, free };
+        let soon = Duration::from_secs(4);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(Some(100 * gb)), GOES_OVER_ALL);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(Some(120 * gb)), GOES_OVER_ALL);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(Some(92 * gb)), GOES_OVER_ALL);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(Some(91 * gb)), soon);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(None), soon);
+        assert_eq!(found(10 * gb, None).holds_for(Some(100 * gb)), soon);
+        assert_eq!(found(gb, Some(100 * gb)).holds_for(Some(100 * gb)), soon);
+        assert!(free_under(Path::new("/")).is_some_and(|free| free > 0) && free_under(Path::new("/no/such")).is_none());
     }
 
     /// The command's end waits for this thread, so every command of a box that may ask would take that much longer.

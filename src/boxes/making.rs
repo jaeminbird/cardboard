@@ -10,22 +10,57 @@ pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
     copied_but(from, to, &BTreeSet::new())
 }
 
-/// The same without what lies at these paths.
+/// The same without what lies at these paths. What moved from a folder that was not read yet into one that was is seen in
+/// neither, and nothing vanished: so the folder is gone over again as well where one of its folders was changed since it was read.
 fn copied_but(from: &Path, to: &Path, but: &BTreeSet<PathBuf>) -> Result<(), String> {
     const TIMES: usize = 20;
+    let mut was_whole = false;
     for _ in 0..TIMES {
-        if copied_of(from, from, to, but)? {
+        let mut read = vec![];
+        let all_there = copied_of(from, from, to, but, &mut read)?;
+        if all_there && read.iter().all(|(folder, was)| was.is_some() && *was == last_changed(folder)) {
             return Ok(());
         }
+        was_whole |= all_there;
+        std::thread::sleep(TICK);
     }
-    Err(format!("{} keeps changing while it is copied; ask again once whatever changes it is done", from.display()))
+    let from = crate::record::safe(&from.display().to_string());
+    match was_whole {
+        true => {
+            eprintln!("{from} changed all the while it was copied, so what moved in it meanwhile may be missing in the copy")
+        }
+        false => {
+            return Err(format!("{from} keeps changing while it is copied; ask again once whatever changes it is done"));
+        }
+    }
+    Ok(())
+}
+
+/// Changes of a folder that are less than this apart may have one time.
+const TICK: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// When a folder was last changed, by the time that no program sets, where that is so long ago that another change now would have
+/// another time.
+fn last_changed(folder: &Path) -> Option<std::time::SystemTime> {
+    use std::os::unix::fs::MetadataExt;
+    let is = folder.symlink_metadata().ok()?;
+    let since = std::time::Duration::new(is.ctime().try_into().ok()?, is.ctime_nsec().try_into().ok()?);
+    let changed = std::time::UNIX_EPOCH + since;
+    changed.elapsed().map_or(true, |ago| ago > TICK).then_some(changed)
 }
 
 /// Goes over a folder at or below `top`, which is the one that is named where something in it can't be read, and copies
 /// what is not copied yet. Says whether everything that it saw was still there when its turn came.
-fn copied_of(top: &Path, from: &Path, to: &Path, but: &BTreeSet<PathBuf>) -> Result<bool, String> {
+fn copied_of(
+    top: &Path,
+    from: &Path,
+    to: &Path,
+    but: &BTreeSet<PathBuf>,
+    read: &mut Vec<(PathBuf, Option<std::time::SystemTime>)>,
+) -> Result<bool, String> {
     use std::io::ErrorKind::{AlreadyExists, NotFound, PermissionDenied};
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
+    read.push((from.to_path_buf(), last_changed(from)));
     let entries = match fs::read_dir(from) {
         Err(e) if e.kind() == NotFound && from != top => return Ok(false),
         entries => entries.map_err(|e| match e.kind() {
@@ -64,7 +99,7 @@ fn copied_of(top: &Path, from: &Path, to: &Path, but: &BTreeSet<PathBuf>) -> Res
                     }
                     made => made.map_err(said)?,
                 }
-                all_there &= copied_of(top, &was, &at, but)?;
+                all_there &= copied_of(top, &was, &at, but, read)?;
                 fs::set_permissions(&at, mode).map_err(said)?;
                 fs::File::open(&at).and_then(|folder| folder.set_times(written)).map_err(said)?;
             }

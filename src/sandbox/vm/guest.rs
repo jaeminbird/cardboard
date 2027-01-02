@@ -313,10 +313,11 @@ fn serves(mut line: File) {
     let tells = |kind: Kind, bytes: &[u8]| say(&mut *out.lock().unwrap_or_else(|e| e.into_inner()), kind, bytes);
     let ends = |end: &End| _ = tells(Kind::End, &serde_json::to_vec(end).unwrap_or_default());
     let begun = Group::new().map_err(|e| (format!("a group for the command: {e}"), 125)).and_then(|group| {
+        let (is_over, over) = std::io::pipe().map_err(|e| (format!("a pipe for the command's end: {e}"), 125))?;
         let (pid, held, waits) = starts(&plan, &group)?;
-        Ok((group, pid, held, waits))
+        Ok((group, pid, held, waits, Arc::new(is_over), over))
     });
-    let (group, pid, held, waits) = match begun {
+    let (group, pid, held, waits, is_over, over) = match begun {
         Ok(begun) => begun,
         Err((why, code)) => {
             let _ = tells(Kind::Errors, format!("{why}\n").as_bytes());
@@ -325,13 +326,12 @@ fn serves(mut line: File) {
     };
     let refused = || Group(PathBuf::from(COMMANDS)).count("pids.events", "max ");
     let refused_before = refused();
-    let over = Arc::new(AtomicBool::new(false));
     let passes: Vec<_> = held
         .outputs
         .into_iter()
         .map(|(kind, from)| {
-            let (out, over) = (out.clone(), over.clone());
-            std::thread::spawn(move || passes_output(&from, kind, &out, &over))
+            let (out, is_over) = (out.clone(), is_over.clone());
+            std::thread::spawn(move || passes_output(&from, kind, &out, &is_over))
         })
         .collect();
     let (input, takes) = channel::<Vec<u8>>();
@@ -370,7 +370,7 @@ fn serves(mut line: File) {
         group.ends();
         group.is_left();
     }
-    over.store(true, Ordering::Relaxed);
+    drop(over);
     passes.into_iter().for_each(|one| _ = one.join());
     let end =
         End { code, over_memory: group.count("memory.events", "oom_kill ") > 0, over_processes: refused() > refused_before };
@@ -411,34 +411,32 @@ fn resizes(terminal: RawFd, (rows, columns): (u16, u16)) {
     unsafe { libc::ioctl(terminal, libc::TIOCSWINSZ, &raw const size) };
 }
 
-/// Hands on what a command writes until it has closed that, or is over: then what was there at that moment, and nothing of
-/// what something that it left behind goes on to write.
-fn passes_output(from: &OwnedFd, kind: Kind, out: &Mutex<File>, over: &AtomicBool) {
+/// Hands on what a command writes until it has closed that, or is over, which `over` tells by its other end being gone: then what
+/// was there at that moment, and nothing of what something that it left behind goes on to write.
+fn passes_output(from: &OwnedFd, kind: Kind, out: &Mutex<File>, over: &std::io::PipeReader) {
     let mut buffer = vec![0u8; 64 << 10];
     let mut left: Option<usize> = None;
+    let asks = |fd: RawFd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
     loop {
-        let last = over.load(Ordering::Relaxed);
-        if last && left.is_none() {
+        let mut either = [asks(from.as_raw_fd()), asks(over.as_raw_fd())];
+        // SAFETY: two entries of this function's own.
+        unsafe { libc::poll(either.as_mut_ptr(), 2, if left.is_some() { 0 } else { -1 }) };
+        if left.is_none() && either[1].revents != 0 {
             let mut there: libc::c_int = 0;
             // SAFETY: asks how much there is to read, with room for the answer.
             unsafe { libc::ioctl(from.as_raw_fd(), libc::FIONREAD, &raw mut there) };
             left = Some(there.max(0) as usize);
+            continue;
         }
-        if left == Some(0) {
+        if left == Some(0) || left.is_some() && either[0].revents == 0 {
             return;
         }
+        if either[0].revents == 0 {
+            continue;
+        }
         let most = left.unwrap_or(buffer.len()).min(buffer.len());
-        let mut asked = libc::pollfd { fd: from.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        // SAFETY: one entry, as said. Then a buffer that is alive, and no more than it holds.
-        let read = unsafe {
-            if libc::poll(&raw mut asked, 1, if last { 0 } else { 20 }) <= 0 {
-                if last {
-                    return;
-                }
-                continue;
-            }
-            libc::read(from.as_raw_fd(), buffer.as_mut_ptr().cast(), most)
-        };
+        // SAFETY: a buffer that is alive, and no more than it holds.
+        let read = unsafe { libc::read(from.as_raw_fd(), buffer.as_mut_ptr().cast(), most) };
         match read {
             n if n > 0 => {
                 left = left.map(|left| left.saturating_sub(n as usize));

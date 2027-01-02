@@ -226,6 +226,27 @@ program for that processor among the files of its release.
   started 8,355 and 8,359 when it was refused one. What its limit on processes counts was not looked into.
 - Two hundred at once were not taken with Sandlock or Firejail.
 
+## Many boxes at once, with a kernel of their own and without
+
+Taken on 2027-01-02, two rounds on one hosted runner, which is a virtual machine itself: 4 processors, 15,982 MB, Ubuntu 26.04 with kernel
+7.0.0-1024-azure. Each box stood on Alpine and ran `sh -c 'echo up; exec sleep 300'` with 1,024 MB. All were started at one moment, looked at 5 s after
+the last had said that it was up, and stopped at one moment. Both figures are given. The processors' time is that of the whole machine.
+
+| | At once | All up after | The machine had less memory by | Processor time in 10 s of doing nothing | All stopped after |
+|---|--:|--:|--:|--:|--:|
+| A kernel of its own | 1 | 0.52, 0.46 s | 47, 100 MB | 0.10, 0.20 s | 0.07, 0.05 s |
+| | 10 | 2.64, 2.61 s | 961, 963 MB | 0.15, 0.18 s | 0.18, 0.17 s |
+| | 20 | 5.42, 5.41 s | 1,901, 1,886 MB | 0.36, 0.27 s | 0.32, 0.30 s |
+| | 40 | 11.7, 11.3 s | 3,789, 3,769 MB | 0.45, 0.39 s | 0.63, 0.67 s |
+| This machine's | 1 | 0.08, 0.08 s | none | 0.15, 0.11 s | 0.03, 0.03 s |
+| | 10 | 0.14, 0.14 s | none | 0.10, 0.09 s | 0.03, 0.03 s |
+| | 20 | 0.22, 0.22 s | 3 MB, none | 0.11, 0.18 s | 0.04, 0.04 s |
+| | 40 | 0.46, 0.43 s | 16, 19 MB | 0.12, 0.14 s | 0.06, 0.06 s |
+
+- "None" is where more memory was free than before, which is what else the runner does.
+- A kernel has to start, and four processors start four at a time. So it is the starting of many at one moment that costs, and little once they are up.
+- This was not held against other tools that give a kernel of its own, and not measured on a machine that is not a virtual one.
+
 ## A box held by Landlock, beside a box in namespaces, Firejail, Docker, Podman and no sandbox
 
 Taken on 2026-12-28 on the development machine, three rounds, all three given: 20 processors, 15.9 GB, kernel

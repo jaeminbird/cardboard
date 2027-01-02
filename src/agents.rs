@@ -121,7 +121,12 @@ impl Agent {
     /// The first of its keys that is at hand and not among these options, as `NAME@HOST`.
     pub fn could_have(&self, options: &[String], at_hand: impl Fn(&str) -> bool) -> Option<&str> {
         let here = |key: &&String| key.split_once('@').is_some_and(|(name, _)| at_hand(name));
-        self.keys.iter().find(here).filter(|_| !self.has_a_key(options)).map(String::as_str)
+        let given = |key: &&String| {
+            let (name, _) = key.split_once('@').unwrap_or_default();
+            let of_it = |word: &String| word.strip_prefix(name).is_some_and(|rest| rest.starts_with(['=', '@']));
+            options.iter().any(of_it)
+        };
+        self.keys.iter().find(here).filter(|key| !self.has_a_key(options) && !given(key)).map(String::as_str)
     }
 
     fn has_a_key(&self, options: &[String]) -> bool {
@@ -145,6 +150,12 @@ fn described(named: &str) -> Result<(String, Described), String> {
             return Err(format!(
                 "--agent {what}: it has {option}, which gives a box something of yours. A file does not say \
                  that: leave it out there, and give {option} to `cardboard create` yourself"
+            ));
+        }
+        if !agent.keys.is_empty() && !KNOWN.iter().any(|(_, known)| *known == text) {
+            return Err(format!(
+                "--agent {what}: it has `keys`, which says where a key of yours may go. A file does not say that: leave it out there, and \
+                 give --secret-only to `cardboard create` yourself"
             ));
         }
         let mut hosts: Vec<&str> = agent.steps.iter().flat_map(|step| step.from.iter().map(String::as_str)).collect();
@@ -220,6 +231,9 @@ mod tests {
         let key = agent.could_have(&options("--memory 4"), |name| name == "ANTHROPIC_API_KEY");
         assert_eq!(key, Some("ANTHROPIC_API_KEY@api.anthropic.com"));
         assert_eq!(agent.could_have(&[], |_| false), None);
+        for given in ["--env ANTHROPIC_API_KEY=4", "--ask --offer ANTHROPIC_API_KEY@api.anthropic.com"] {
+            assert_eq!(agent.could_have(&options(given), |name| name == "ANTHROPIC_API_KEY"), None, "{given}");
+        }
     }
 
     #[test]

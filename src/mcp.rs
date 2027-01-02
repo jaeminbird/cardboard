@@ -33,7 +33,9 @@ fn of_their_kernel() -> (String, Option<&'static str>) {
         Ok(_) => {
             let says = "A box has a kernel of its own, in a virtual machine, unless box_create is given another boundary or \
                         box_run the whole network. Such a box takes no `network`: `allow` with `*` opens every host by its \
-                        name, and a box that needs more is created with the boundary `namespaces`.";
+                        name, and a box that needs more is created with the boundary `namespaces`. Each box_exec starts the \
+                        machine anew, in about a third of a second: for many in turn, keep it up with box_start of `sleep \
+                        infinity`, and end that with box_stop before you tape, fork, diff or unpack the box.";
             (says.into(), Some(crate::boxes::STRONGEST))
         }
         Err(why) => (
