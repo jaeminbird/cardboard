@@ -69,10 +69,11 @@ BOXES
                       that describes another. It says what to write to start the agent. What was installed is
                       kept as an image, and the next box for the same agent has it at once
     --fresh           install the agent anew, for a later version of it, and keep that for the next box
-  cardboard config BOX [OPTIONS]
+  cardboard config BOX [--boundary strongest|vm|namespaces] [OPTIONS]
       show the options that every command in the box runs with, or with OPTIONS, set them to those. What a
       command is given besides comes on top: a list grows, and of a limit the command's own holds. A fork
-      starts with the options of its box
+      starts with the options of its box. --boundary gives a box that is there a kernel of its own, or takes
+      it back: the box keeps its work, its marks, its home folder and its other options
   cardboard list [--json]
       the boxes, what each stands on, and whether it runs a command
   cardboard usage [BOX...] [--json]
@@ -92,8 +93,10 @@ COMMANDS IN A BOX
       create a box for one command, run it, and remove the box. It ends with the command's exit code. Every
       option of `cardboard create` may be given, such as --image, --dir, --agent and --allow
     --unpack          when the command ends with 0, write what it changed of DIR into DIR, as `cardboard unpack`
-                      does. When it ends otherwise, was stopped or went over a limit, nothing of it reaches DIR
+                      does. When it ends otherwise, was stopped or went over a limit, nothing of it reaches DIR.
+                      Where something was left out, the box is kept and named
     --git-settings    with --unpack, also what git may run or be set by, as with `cardboard unpack`
+    --settings        with --unpack, also what editors, agents and hooks run by themselves, as there
   cardboard open BOX [OPTIONS]
       open a shell in the box: bash where the box has it, and sh otherwise. The options are those of `exec`
   cardboard exec BOX [OPTIONS] [-- COMMAND [ARG]...]
@@ -199,13 +202,17 @@ A BOX'S WORK
       the same for the box's work, as a patch: in your folder, `cardboard diff BOX | git apply -p1`
       or `| patch -p1` brings the work out of the box. What a patch does not carry is said on standard
       error: files that are not text, and folders that hold nothing. Needs diff
-  cardboard unpack BOX [FROM [TO]] [--to DIR] [--git-settings]
+  cardboard unpack BOX [FROM [TO]] [--to DIR] [--git-settings] [--settings] [--left-out]
       write the box's work into your folder: what `status` lists of the work is written or deleted
       there, also what a patch does not carry. With --to, into DIR in place of the box's folder.
       Nothing is written through a link, and what the box's system gained stays in the box. What git may run
       or be set by, such as hooks and .git/config, is left out and said, and nothing is written where the
       repository would be in pieces without the rest, as in a rebase. --git-settings brings all of it, and
-      still deletes no commits and no worktree
+      still deletes no commits and no worktree. What another program runs by itself once the folder is open
+      is left out and said too: the settings of editors and agents, such as .vscode and .claude, dev
+      containers, the settings of a bare repository, and hooks that lie in the work, such as .husky.
+      --settings brings it too. --left-out writes what was left out, once you have looked at it, and
+      nothing else
 
 WHAT A BOX ASKS FOR, AND WHAT IT DID
 
@@ -472,8 +479,10 @@ mod tests {
                 "--git-settings",
                 "--help",
                 "--json",
+                "--left-out",
                 "--network",
                 "--same-path",
+                "--settings",
                 "--stay",
                 "--stop",
                 "--unpack",
@@ -487,7 +496,10 @@ mod tests {
     #[test]
     fn a_word_that_is_not_taken_is_answered_with_the_one_that_was_meant() {
         assert!(does_not_know("--memroy", "create").starts_with("don't know `--memroy`; did you mean `--memory`? "));
-        assert!(does_not_know("--colour", "config").ends_with("`--colour`: cardboard config BOX [OPTIONS]"));
+        assert!(
+            does_not_know("--colour", "config")
+                .ends_with("`--colour`: cardboard config BOX [--boundary strongest|vm|namespaces] [OPTIONS]")
+        );
         let words = ["fix", "--memory", "512", "sh", "-c", "ls | wc"].map(str::to_string);
         assert_eq!(
             put_dashes("exec", &words, 3),

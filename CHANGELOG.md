@@ -12,11 +12,22 @@
   creates through `cardboard mcp`. An agent may write or install bad code without meaning to. What it takes is fetched with the first box
   for an agent, and for `cardboard mcp` by `cardboard vm pull`. Where it can't be had the box is created as before, and cardboard says that it shares your kernel, and why.
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
+- **A box that is there can be given a kernel of its own,** or have it taken back: `cardboard config BOX --boundary vm`, and `namespaces`. It
+  keeps its work, its marks, its home folder and its options.
+- **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
+  git runs. They leave out and name the settings of editors and agents too, `.vscode`, `.idea`, `.claude`, `.mcp.json` and others, dev
+  containers, the settings of a bare repository, and hooks that lie in the work, such as `.husky` and wherever `core.hooksPath` leads.
+  Once you have looked at them, `cardboard unpack BOX --left-out` writes what was left out and nothing else; `--settings` brings them at
+  once, and `cardboard diff` names them. `run --unpack` keeps the box where something was left out.
+- **A file can't hide what is in it from whoever reads `cardboard diff` on a terminal.** Control characters, and those that turn the direction of a
+  line round, are written out as text, in `diff` and in `logs`, which keeps its colours. In a pipe or a file both are as they were.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
   installed could take as long.
 - A folder in `/tmp` that a command had closed to reading was still there for the next one, which is to find nothing in `/tmp`.
+- In a box held by Landlock, what `unpack BOX MARK` had written into the folder stayed there when the box removed it afterwards and was
+  unpacked again. After a commit was amended, that left a branch in the folder at the older commit.
 - A command that went over its `--timeout` while others ran beside it in the box ended with 124 and did not say why. It says so.
 
 ## 0.1.2, 2026-12-30

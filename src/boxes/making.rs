@@ -198,6 +198,13 @@ pub fn strongest<'a>(name: &str, boundary: Option<&'a str>, enters: &[String]) -
     Some(NAMESPACES)
 }
 
+/// Whether a box that is entered with these options can have a kernel of its own here, and why not.
+pub(super) fn can_have_a_machine(name: &str, enters: &[String]) -> Result<(), String> {
+    not_for_a_vm(name, enters.iter().map(String::as_str))?;
+    sandbox::starts_anywhere()?;
+    sandbox::vm::there().map_err(|why| lacking(format!("--boundary vm: {why}"))).map(|_| ())
+}
+
 /// Holds what is asked of a box against what can be done, before anything is fetched, installed or made for it.
 pub fn askable(
     name: &str,
@@ -237,9 +244,7 @@ pub fn askable(
         sandbox::check().map_err(by_landlock)?;
         starts_here(image.is_some() || of.is_some() || !caches.is_empty())?;
         if boundary == Some(VM) {
-            not_for_a_vm(name, enters.iter().map(String::as_str))?;
-            sandbox::starts_anywhere()?;
-            sandbox::vm::there().map_err(|why| lacking(format!("--boundary vm: {why}")))?;
+            can_have_a_machine(name, enters)?;
         }
     }
     let of = match of {
@@ -393,7 +398,7 @@ pub fn create(
         store::remove(&dir);
         return Err(why);
     }
-    changes::Agreed { first: begun, since: begun, gave }.keep(&dir)?;
+    changes::Agreed { first: begun, since: begun, gave, left: Default::default() }.keep(&dir)?;
     save(&dir, &made)?;
     keep(&dir, name, "made", as_created(&made));
     Ok(())

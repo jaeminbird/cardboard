@@ -90,16 +90,65 @@ impl Changes {
         own.is_some() && own == fs::canonicalize(folder).ok()
     }
 
-    /// Called once `work` was written into `into`: when that is the box's own folder, the copy as it is now is what
-    /// the folder was given, so it is written down anew, but for the paths in `left`, which were not written.
-    pub fn taken(&self, into: &Path, work: &[crate::changed::Change], left: &BTreeSet<PathBuf>) -> Result<(), String> {
-        if !self.is_own(into) {
-            return Ok(());
+    /// What was left out of the folder before, since another program would run it by itself.
+    pub fn left_before(&self, into: &Path) -> std::collections::BTreeMap<PathBuf, PathBuf> {
+        let left = match self.is_own(into) {
+            true => Agreed::of(&self.dir).unwrap_or_default().left,
+            false => LeftOut::of(&self.left_out_of(into)).0,
+        };
+        left.into_iter().map(|(path, told)| (path, told.into())).collect()
+    }
+
+    /// Where it is written down for another folder than the box's own.
+    fn left_out_of(&self, into: &Path) -> PathBuf {
+        let folder = fs::canonicalize(into).unwrap_or_else(|_| into.to_path_buf());
+        self.dir.join(format!("left-{}", crate::kept::hash(folder)))
+    }
+
+    /// Adds what was left out now to what was before and is none of it any more: of all the box's work, nothing else is.
+    fn still_left(
+        &self,
+        left: &mut std::collections::BTreeMap<PathBuf, String>,
+        work: &[crate::changed::Change],
+        others: &std::collections::BTreeMap<PathBuf, PathBuf>,
+        all: bool,
+    ) {
+        if all && self.from_first && self.till_now {
+            left.clear();
         }
-        let sees_the_folder = self.live && self.till_now && self.record.is_none();
+        work.iter().for_each(|change| _ = left.remove(&change.path));
+        left.extend(others.iter().map(|(path, told)| (path.clone(), told.display().to_string())));
+    }
+
+    /// Whether a box on a copy of its folder gave the folder just this, so that what lies there now is somebody else's doing.
+    pub fn gave_this(&self, into: &Path, change: &crate::changed::Change) -> bool {
+        let gave = || Agreed::of(&self.dir).and_then(|agreed| agreed.gave.get(&change.path).cloned());
+        self.frozen.is_some() && self.is_own(into) && gave().is_some_and(|gave| gave == crate::changed::puts(change))
+    }
+
+    /// Called once `work` was written into `into`: when that is the box's own folder, the copy as it is now is what
+    /// the folder was given, so it is written down anew, but for the paths in `left`, which were not written, and for all but
+    /// `work` where that was not `all` there was to write. `others` are those of them that another program would run.
+    pub fn taken(
+        &self,
+        into: &Path,
+        work: &[crate::changed::Change],
+        left: &BTreeSet<PathBuf>,
+        others: &std::collections::BTreeMap<PathBuf, PathBuf>,
+        all: bool,
+    ) -> Result<(), String> {
+        if !self.is_own(into) {
+            let at = self.left_out_of(into);
+            let mut left = LeftOut::of(&at);
+            self.still_left(&mut left.0, work, others, all);
+            return if left.0.is_empty() && !at.exists() { Ok(()) } else { written_down(&at, &left) };
+        }
+        let sees_the_folder = all && self.live && self.till_now && self.record.is_none();
         {
             let mut agreed = Agreed::of(&self.dir).unwrap_or_default();
-            if let Some(begun) = self.begun.filter(|_| sees_the_folder && !left.iter().any(|path| path.ends_with("index"))) {
+            if let Some(begun) = self.begun.filter(|_| {
+                sees_the_folder && !left.iter().any(|path| crate::changed::is_gits(path) && path.ends_with("index"))
+            }) {
                 agreed.since = begun;
             }
             for (path, is) in crate::changed::given(work, self.frozen.is_some()) {
@@ -108,14 +157,21 @@ impl Changes {
                     false => agreed.gave.remove(&path),
                 };
             }
+            self.still_left(&mut agreed.left, work, others, all);
             agreed.keep(&self.dir)?;
         }
-        let Some(told) = self.record.as_ref().filter(|told| told.whole) else { return Ok(()) };
-        let stays = |was: &crate::changed::Was| left.contains(&was.path());
+        let Some(told) = &self.record else { return Ok(()) };
+        let given: BTreeSet<&Path> = work.iter().flat_map(|change| change.path.ancestors()).collect();
+        let gone: BTreeSet<&Path> =
+            work.iter().filter(|change| change.after.is_none()).map(|change| &*change.path).collect();
+        let is_gone = |path: &Path| path.ancestors().any(|above| gone.contains(above)) && !into.join(path).exists();
+        let was_given = |path: &Path| given.contains(path) || is_gone(path);
+        let stays = |path: &Path| left.contains(path) || !(all && told.whole) && !was_given(path);
+        let record = self.dir.join(BEGAN);
         let mut now = crate::changed::began(&told.copy)?;
-        now.retain(|was| !stays(was));
-        now.extend(crate::changed::kept(&told.record)?.into_iter().filter(stays));
-        crate::changed::keep(&now, &told.record)
+        now.retain(|was| !stays(&was.path()));
+        now.extend(crate::changed::kept(&record)?.into_iter().filter(|was| stays(&was.path())));
+        crate::changed::keep(&now, &record)
     }
 }
 
@@ -141,6 +197,9 @@ pub(super) struct Agreed {
     /// What the box gave the folder, each file with its checksum: where git stood, and all of it for a box on a copy.
     #[serde(with = "by_bytes")]
     pub(super) gave: std::collections::BTreeMap<PathBuf, String>,
+    /// What was left out since another program would run it by itself, each with what it is told as.
+    #[serde(default, with = "by_bytes", skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) left: std::collections::BTreeMap<PathBuf, String>,
 }
 
 /// Paths that need not be text, written down as text: as they are after a `=`, or their bytes in hex.
@@ -177,18 +236,32 @@ impl Agreed {
     pub(super) fn at_a_mark(self) -> Agreed {
         let gits = self.gave.keys().filter(|path| crate::changed::is_gits(path)).count();
         let gave = if gits > 0 { Default::default() } else { self.gave };
-        Agreed { first: self.first, since: self.first, gave }
+        Agreed { first: self.first, since: self.first, gave, left: self.left }
     }
 
     pub(super) fn of(dir: &Path) -> Option<Agreed> {
         serde_json::from_slice(&fs::read(dir.join(AGREED)).ok()?).ok()
     }
 
-    /// Writes it down whole or not at all.
     pub(super) fn keep(&self, dir: &Path) -> Result<(), String> {
-        let (new, at) = (dir.join(format!("{AGREED}.new")), dir.join(AGREED));
-        let written = serde_json::to_vec(self).map_err(std::io::Error::other).and_then(|text| fs::write(&new, text));
-        written.and_then(|()| fs::rename(&new, &at)).map_err(|e| format!("{}: {e}", at.display()))
+        written_down(&dir.join(AGREED), self)
+    }
+}
+
+/// Writes something down whole or not at all.
+fn written_down(at: &Path, what: &impl Serialize) -> Result<(), String> {
+    let new = at.with_extension("new");
+    let written = serde_json::to_vec(what).map_err(std::io::Error::other).and_then(|text| fs::write(&new, text));
+    written.and_then(|()| fs::rename(&new, at)).map_err(|e| format!("{}: {e}", at.display()))
+}
+
+/// What was left out of a folder that is not the box's own, as `Agreed` has it for that one.
+#[derive(Default, Serialize, Deserialize)]
+struct LeftOut(#[serde(with = "by_bytes")] std::collections::BTreeMap<PathBuf, String>);
+
+impl LeftOut {
+    fn of(at: &Path) -> LeftOut {
+        fs::read(at).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
     }
 }
 

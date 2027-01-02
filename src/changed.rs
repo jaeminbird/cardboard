@@ -10,9 +10,11 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 mod git;
+mod others;
 
 pub use git::*;
 use git::{holds_commits, in_a_repository};
+pub use others::{run_by_others, told_as};
 
 /// What one layer says of a path.
 enum Says {

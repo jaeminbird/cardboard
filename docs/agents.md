@@ -25,7 +25,8 @@ which is Claude Code.
 - **It has a kernel of its own** where this machine can give it one, since an agent may write or install bad code without
   meaning to: it runs in a small virtual machine, [inside a box like any other](boundary.md#a-box-with-a-kernel-of-its-own). What
   that takes is fetched with the first such box. Where it can't be had, as where there is no `/dev/kvm`, or with `--network`, cardboard
-  says so, and the box shares your kernel. `--boundary namespaces` asks for that.
+  says so, and the box shares your kernel. `--boundary namespaces` asks for that. An agent's box from before is given a kernel by `cardboard
+  config BOX --boundary vm`, and keeps the sign-in.
 - **The image** is the one the agent needs, unless you name another with `--image`.
 - **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
   Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
@@ -165,7 +166,8 @@ every option of `cardboard create`, and what the command writes to its output is
 - **`--unpack` is all or nothing.** What the command changed is written into the folder when it ended with 0. When it
   failed, was stopped or went over a limit, the folder is as it was. Every file is laid ready beside the others first
   and then renamed into place, so a disk that is full, a folder that can't be written to, or a folder in the place of
-  a file leave yours as it was too, and the work is kept in a box and you are told which. Where nothing was written
+  a file leave yours as it was too, and the work is kept in a box and you are told which. So it is where something was left out, since
+  [git or another program would run it](risks.md#what-comes-out-of-a-box) by itself: the rest is written, and what is left is in that box. Where nothing was written
   though the command ended with 0, `cardboard` ends with 125. What can still leave it
   half done is cardboard itself being killed between two renames: the box is there then, and `cardboard unpack` ends it.
 - **`--timeout N`** ends a command that takes longer: it is told to end, has ten seconds to, and `cardboard` ends
@@ -354,6 +356,11 @@ unpacked fix into /home/me/code/app: 2 files written, 0 deleted
   configuration, `.git/info/exclude`, and any file in a `.git` that cardboard does not know. The next `git` you type runs
   outside the box, as you, and what a box wrote there would run with it. So a branch that was pushed in the box has no
   upstream outside.
+- **What another program would run by itself is left out and named as well,** whether it was committed or not: the settings of editors and
+  agents, dev containers, and hooks that lie in the work. [`risks.md`](risks.md#what-comes-out-of-a-box) has the list. Where the box committed
+  such a file, git shows it as changed or deleted in your folder, so look at it before you commit there. `cardboard unpack BOX
+  --left-out` then writes what was left out and nothing else, so that what you did meanwhile stays; `--settings` brings it with the rest. A file of
+  yours that such a one would have replaced stays too. `cardboard diff` has them in its patch, and says so on standard error.
 - **Nothing at all is written where half of it would leave the repository in pieces,** and it says which file that is: a
   rebase or a cherry-pick of several that is not over, a submodule or a worktree that was made in the box, a repository
   in another format than yours or one that fetches what it lacks from elsewhere, a repository that the box deleted,

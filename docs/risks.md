@@ -47,11 +47,20 @@ The work of a box is written by programs you do not trust, and taking it out is 
 - **What you run of it runs as you.** A test, a build file, a script in `package.json`, an editor's tasks: read what
   `cardboard diff` shows before you run it outside a box, or run it in one.
 - **What git would run by itself is left out** of `cardboard unpack`, unless you ask with `--git-settings`: hooks, the
-  configuration and the like in any `.git`, and [links there](agents.md) stop it. Other programs have such files too, `.envrc` and `.vscode` among them.
-  Those are taken, since they are part of a project, and `cardboard status` lists them.
-- **A repository without a `.git`,** which git calls bare, can lie in any folder, and git takes its settings when it is
-  started in that folder. cardboard does not look for one.
-- **What a box prints** goes to your terminal as it is when its command runs there. What cardboard itself says of a
+  configuration and the like in any `.git`, and [links there](agents.md) stop it.
+- **What other programs run by themselves is left out too,** until you ask for it with `--left-out` or `--settings`: the settings of editors
+  (`.vscode`, `*.code-workspace`, `.idea`, `.fleet`, `.zed`, `.helix`, and a Vim's own), of agents (`.claude`, `.mcp.json`, `.codex`, `.cursor`,
+  `.gemini`, `.windsurf`, `.continue`, `.opencode`), dev containers, the settings and hooks of a repository without a `.git`, which
+  git calls bare and takes its settings from when it is started in that folder, and hooks that lie in the work: `.husky`, `.pre-commit-config.yaml`,
+  `lefthook.yml` and the like, and wherever the git of a repository in the folder is told by `core.hooksPath` to look for them. They are known by
+  their names, in any folder of the work, and a link of such a name that you have is followed. Repositories and links are looked for
+  beside what the box changed and in the three highest levels of the folder. A program that
+  is not on this list is not held, nor what such a setting of your own leads to, as a script that your `.vscode` starts.
+  `.envrc` comes along: direnv runs one that was changed only after you allow it again.
+- **What a box prints** goes to your terminal as it is when its command runs there. Read later, by `cardboard logs`, it has its colours
+  and nothing else that a terminal acts on, and `cardboard diff` shows what is in a file as text, so that a file can't hide a line from who
+  reads it: a control character, and one that turns the direction of a line round, is written out, as `\u{1b}`. In a file or a pipe both are
+  what they are. What cardboard itself says of a
   box's names and words has nothing in it that a terminal acts on.
 - **The use of a value is still use.** A program that may make a request with your credential can make as many as it
   likes, and what the host answers is the program's to read.

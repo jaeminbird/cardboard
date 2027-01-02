@@ -18,7 +18,7 @@ mod work;
 use self::entering::*;
 use self::making::NOT_UNPACKED;
 use self::usage::{does_not_know, how, odd_word, put_dashes, write_it_as};
-use self::work::{mark_number, unpacked};
+use self::work::{Also, Unpacked, mark_number, unpacked};
 use cardboard::sandbox::secret::{Rules, Secrets};
 use cardboard::sandbox::{self, Allow, Limits};
 use cardboard::{agents, boxes, image, near, renamed};

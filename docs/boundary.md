@@ -146,6 +146,8 @@ this machine
         the box's commands, under the same filter on calls
 ```
 
+- **A box that is there can be given one:** `cardboard config BOX --boundary vm`, between two commands. It keeps its work, its marks, its home
+  folder with the sign-ins in it, and its options, and `--boundary namespaces` takes the kernel back.
 - **What it has.** `cardboard vm pull` fetches Cloud Hypervisor and its Linux from the project that publishes both, once, and holds each
   against a checksum that is written in cardboard. The released cardboard carries virtiofsd. `CARDBOARD_VM` names a folder with
   parts of your own, called `cloud-hypervisor`, `virtiofsd` and `kernel`. It takes `/dev/kvm`, which the group `kvm` may open.
@@ -165,6 +167,12 @@ this machine
 - **It is slower to start, and larger.** On the development machine, itself a virtual one, a command in such a box took 0.27 to 0.34 s
   where it takes 0.01 s in a box that shares the kernel (ten and three rounds, 20 processors, 15.9 GB), and an idle one held about
   100 MB. A second command beside a running one took 0.11 s, once. Nothing was measured yet on a machine that is not a virtual one.
+- **Work on many small files takes longer in it, and work that computes hardly does.** Each file that is opened goes through the server of
+  files and back: about 0.15 ms to open, read and close one, in five questions of 30 thousandths of a millisecond. On the development
+  machine, three rounds: 10,000 small files were read in 1.8 to 1.9 s where a box that shares the kernel took 0.13 to 0.14 s, 5,000 were
+  written in 1.7 to 1.9 s and 0.16 to 0.24 s, `git status` on 5,000 files took 0.3 s and 0.01 s, compiling 5,000 files of Python
+  3.8 to 4.0 s and 0.9 to 1.1 s, and a loop that only counts 0.37 to 0.41 s and 0.30 to 0.34 s. An agent mostly waits for its
+  model. For a build or an install of very many files that you trust, `--boundary namespaces` is the quicker box.
 
 What this holds and what not is in [`risks.md`](risks.md).
 

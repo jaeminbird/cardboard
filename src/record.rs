@@ -488,6 +488,10 @@ pub fn told(kept: &str) -> String {
             )
         }
         Some("back") => format!("back to {}", mark(number("to"))),
+        Some("held") => match text("boundary") {
+            Some("vm") => "given a kernel of its own, from its next command on".to_string(),
+            _ => "set to share this machine's kernel, from its next command on".to_string(),
+        },
         Some("with") => {
             let words = line.get("enters").and_then(Value::as_array).map(|words| words.iter().filter_map(Value::as_str));
             let words: Vec<&str> = words.into_iter().flatten().collect();

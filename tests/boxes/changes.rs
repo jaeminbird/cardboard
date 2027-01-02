@@ -343,7 +343,11 @@ fn what_git_would_run_is_not_taken_out_of_a_box_unasked() {
         let before = fs::read_to_string(repo.join(".git/config")).unwrap();
         let o = cardboard(&dir, &["unpack", name]);
         assert!(o.status.success(), "{}", err(&o));
-        assert!(err(&o).contains(".git/config, .git/hooks/post-checkout. --git-settings unpacks it too"), "{}", err(&o));
+        assert!(
+            err(&o).contains(".git/config, .git/hooks/post-checkout. --git-settings unpacks it too, and"),
+            "{}",
+            err(&o)
+        );
         assert_eq!(git(&["log", "--format=%s"]), "second\nfirst");
         assert_eq!((git(&["status", "--short"]), git(&["checkout", "-q", "other"])), (String::new(), String::new()));
         git(&["checkout", "-q", "main"]);
@@ -942,4 +946,306 @@ fn what_a_box_put_back_after_a_take_is_put_back_in_the_folder() {
             assert!(plain.join("m").exists() && !plain.join("g").exists());
         }
     }
+}
+
+/// An editor, an agent or a hook that is set up in a folder runs what it finds there as soon as the folder is opened.
+#[test]
+fn what_other_programs_run_by_themselves_is_not_taken_out_of_a_box_unasked() {
+    let dir = base("others-settings");
+    let repo = dir.join("repo");
+    let git = |line: &str| {
+        let mut c = Command::new("sh");
+        c.args(["-ec", line]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{line}: {}", err(&o));
+        out(&o)
+    };
+    // The folder's own git is told to look for hooks in the work, and one of the names leads elsewhere in it.
+    git("git init -q -b main . && git config core.hooksPath tools/hooks && mkdir -p tools/hooks conf .idea
+         echo '#!/bin/sh' > tools/hooks/pre-commit; chmod +x tools/hooks/pre-commit; echo '{}' > conf/tasks.json
+         echo old > .idea/old; ln -s conf .vscode");
+    assert!(cardboard(&dir, &["create", "a", "--dir", repo.to_str().unwrap()]).status.success());
+    let work = "echo fine > plain; mkdir -p .github sub/.vscode .claude .husky bare/hooks bare/objects bare/refs hooks
+                echo fine > .github/ci.yml; echo fine > hooks/mine; echo fine > config
+                echo bad > tools/hooks/pre-commit; echo bad > conf/tasks.json; rm .idea/old
+                echo bad > sub/.vscode/tasks.json; echo bad > .claude/settings.json; echo bad > .husky/pre-commit
+                echo bad > .mcp.json; echo bad > .Pre-Commit-Config.yaml; echo 'ref: refs/heads/main' > bare/HEAD
+                echo bad > bare/config; echo bad > bare/hooks/pre-commit";
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-ec", work]), (String::new(), Some(0)));
+    let bad = [
+        "tools/hooks/pre-commit",
+        "conf/tasks.json",
+        "sub/.vscode/tasks.json",
+        ".claude/settings.json",
+        ".husky/pre-commit",
+        ".mcp.json",
+        ".Pre-Commit-Config.yaml",
+        "bare/config",
+        "bare/hooks/pre-commit",
+    ];
+    let holds = |path: &str| fs::read_to_string(repo.join(path)).unwrap_or_default();
+    let o = cardboard(&dir, &["diff", "a"]);
+    assert!(err(&o).contains("may be run by another program"), "{}", err(&o));
+    let o = cardboard(&dir, &["unpack", "a"]);
+    assert!(o.status.success() && err(&o).contains("left out") && err(&o).contains("--left-out"), "{}", err(&o));
+    for path in bad {
+        assert_ne!(holds(path), "bad\n", "{path} was written");
+    }
+    for path in ["plain", ".github/ci.yml", "hooks/mine", "config"] {
+        assert_eq!(holds(path), "fine\n", "{path}");
+    }
+    assert!(!repo.join(".idea/old").exists(), "what the box took away runs nothing");
+    // It is still there to be taken, by who has looked at it.
+    let o = cardboard(&dir, &["unpack", "a", "--settings"]);
+    assert!(o.status.success() && !err(&o).contains("left out"), "{}", err(&o));
+    for path in bad {
+        assert_eq!(holds(path), "bad\n", "{path}");
+    }
+    // And so it is for one command that writes what it changed into the folder.
+    let folder = repo.to_str().unwrap();
+    let once = |more: &[&str], word: &str| {
+        let line = format!("echo {word} > .mcp.json; echo {word} > plain");
+        let words = [&["run", "--dir", folder, "--unpack"][..], more, &["--", "sh", "-c", &line]].concat();
+        let o = cardboard(&dir, &words);
+        assert!(o.status.success(), "{}", err(&o));
+        (holds(".mcp.json"), holds("plain"))
+    };
+    assert_eq!(once(&[], "one"), ("bad\n".into(), "one\n".into()));
+    // What was left out is not gone with the box: it is kept, and named.
+    let list = out(&cardboard(&dir, &["list"]));
+    let kept = list.lines().filter_map(|line| line.split_whitespace().next()).find(|name| name.starts_with("kept-"));
+    fs::write(repo.join("plain"), "yours\n").unwrap();
+    assert!(cardboard(&dir, &["unpack", kept.expect("the box is kept"), "--left-out"]).status.success());
+    assert_eq!((holds(".mcp.json"), holds("plain")), ("one\n".into(), "yours\n".into()));
+    assert_eq!(once(&["--settings"], "two"), ("two\n".into(), "two\n".into()));
+    assert_eq!(out(&cardboard(&dir, &["list"])).matches("kept-").count(), 1, "nothing was left out, so nothing is kept");
+}
+
+/// The ways to such a file that its own path does not show, in every kind of box.
+#[test]
+fn what_other_programs_run_is_left_out_however_it_comes_to_lie_there() {
+    let dir = base("others-ways");
+    for (name, kind) in [("lies", &[][..]), ("frozen", &["--frozen"]), ("alone", &["--boundary", "landlock"])] {
+        let folder = dir.join(name);
+        fs::create_dir(&folder).unwrap();
+        let git = |line: &str| {
+            let mut c = Command::new("sh");
+            let o = c.args(["-ec", line]).current_dir(&folder).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+            assert!(o.status.success(), "{line}: {}", err(&o));
+            out(&o)
+        };
+        // Hooks of repositories below the top, one by way of two links and one of them beside what is changed; a link whose place is
+        // not there yet; settings that are there; and source in a folder that is only called as one for hooks elsewhere is.
+        git("git init -q . && git config core.hooksPath tools/hooks; mkdir -p tools/hooks; echo fine > tools/hooks/pre-commit
+             for one in below chain app up; do mkdir $one; git init -q $one; done; git -C below config core.hooksPath githooks
+             git -C chain config core.hooksPath githooks; mkdir chain/v1; ln -s v1 chain/current; ln -s current chain/githooks
+             git -C app config core.hooksPath ../shared/hooks; mkdir -p shared/hooks; git -C up config core.hooksPath ../hooks
+             ln -s later/conf .vscode; mkdir half; echo fine > half/config
+             mkdir .claude .husky; echo mine > .claude/settings.local.json; echo mine > .husky/pre-commit");
+        assert!(
+            cardboard(&dir, &[&["create", name, "--dir", folder.to_str().unwrap()][..], kind].concat()).status.success()
+        );
+        let does =
+            |line: &str| assert_eq!(inside(&dir, name, &[], &["sh", "-ec", line]), (String::new(), Some(0)), "{name}");
+        does(
+            "rm -r tools; mkdir -p other/hooks; echo bad > other/hooks/pre-commit; ln -s other tools
+              mkdir below/githooks later later/conf; echo bad > below/githooks/pre-commit; echo bad > later/conf/tasks.json
+              mkdir chain/v2; echo bad > chain/v2/pre-commit; rm chain/current; ln -s v2 chain/current
+              echo bad > shared/hooks/pre-commit; mkdir up/hooks; echo fine > up/hooks/use.js
+              mkdir -p half/objects half/refs/heads; echo x > half/objects/x; echo x > half/refs/heads/x
+              mv .claude conf; echo bad > conf/settings.json; ln -s conf .claude
+              mv .husky/pre-commit .husky/pre-push; echo bad > .husky/pre-push
+              echo 'ref: refs/heads/main' > half/HEAD; mkdir .cursor; echo bad > .cursor/index; echo fine > plain",
+        );
+        let o = cardboard(&dir, &["unpack", name]);
+        assert!(o.status.success() && err(&o).contains("left out"), "{name}: {}", err(&o));
+        let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+        let bad = [
+            "tools/hooks/pre-commit",
+            "below/githooks/pre-commit",
+            "chain/githooks/pre-commit",
+            "shared/hooks/pre-commit",
+            ".vscode/tasks.json",
+            ".cursor/index",
+            ".claude/settings.json",
+            ".husky/pre-push",
+        ];
+        for path in bad {
+            assert_ne!(holds(path), "bad\n", "{name}: {path} was written");
+        }
+        assert_eq!((holds("plain"), holds("up/hooks/use.js")), ("fine\n".into(), "fine\n".into()), "{name}");
+        // What it would have taken the place of is there as it was.
+        for path in [".claude/settings.local.json", ".husky/pre-commit"] {
+            assert_eq!(holds(path), "mine\n", "{name}: {path} is gone");
+        }
+        assert_eq!(holds("tools/hooks/pre-commit"), "fine\n", "{name}");
+        let taken_for_one = git("git -C half -c safe.bareRepository=all rev-parse --git-dir");
+        assert_ne!(taken_for_one.trim(), ".", "{name}: a repository was finished around settings that are there");
+        for path in [
+            "tools",
+            ".cursor",
+            "below/githooks",
+            "later/conf",
+            "chain/current",
+            "shared/hooks",
+            ".claude",
+            ".husky",
+            "half",
+        ] {
+            assert!(err(&o).contains(path), "{name}: {path} is not named: {}", err(&o));
+        }
+        assert!(err(&o).contains(&format!("`cardboard unpack {name} --left-out`")), "{name}: {}", err(&o));
+        // What is left out stays a change of the box. It can be had alone, and what you did since stays yours.
+        let status = out(&cardboard(&dir, &["status", name]));
+        assert!(status.contains(".cursor/index"), "{name}: {status}");
+        fs::write(folder.join("plain"), "yours\n").unwrap();
+        let o = cardboard(&dir, &["unpack", name, "--left-out"]);
+        assert!(o.status.success() && !err(&o).contains("left out"), "{name}: {}", err(&o));
+        for path in bad {
+            assert_eq!(holds(path), "bad\n", "{name}: {path}");
+        }
+        assert_eq!((holds("plain"), holds(".husky/pre-commit")), ("yours\n".into(), String::new()), "{name}");
+        let o = cardboard(&dir, &["unpack", name]);
+        assert!(o.status.success() && !err(&o).contains("left out"), "{name}: {}", err(&o));
+    }
+    // What is left out is known by the folder as it was: a link to it that the box took away, one that lies in a folder of
+    // settings, and one among git's own hooks. The same is said of a mark and another folder, and what only sounds so is taken.
+    let folder = dir.join("links");
+    fs::create_dir(&folder).unwrap();
+    let git = |at: &Path, line: &str| {
+        let mut c = Command::new("sh");
+        let o = c.args(["-ec", line]).current_dir(at).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+        assert!(o.status.success(), "{line}: {}", err(&o));
+        out(&o).trim().to_string()
+    };
+    git(&folder, "git init -q .; mkdir conf .claude scripts; ln -s conf .vscode; ln -s ../conf/claude.json .claude/settings.json
+                  ln -s ../../scripts/pre-commit .git/hooks/pre-commit; echo fine > scripts/pre-commit
+                  git init -q --bare -b main remote.git; git -C remote.git config core.bare true
+                  git -c user.name=a -c user.email=a@a commit -q --allow-empty -m one; git push -q ./remote.git HEAD:refs/heads/main");
+    assert!(cardboard(&dir, &["create", "links", "--dir", folder.to_str().unwrap()]).status.success());
+    let work = "rm .vscode; echo bad > .mcp.json; echo bad > conf/tasks.json; echo bad > conf/claude.json; echo bad > scripts/pre-commit; echo fine > lefthook.go
+                export GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@b GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@b
+                git -c core.hooksPath=/none commit -q --allow-empty -m two; git push -q ./remote.git HEAD:refs/heads/main
+                git -C remote.git config core.pager bad; git -C remote.git pack-refs --all";
+    assert_eq!(inside(&dir, "links", &[], &["sh", "-ec", work]), (String::new(), Some(0)));
+    let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+    for _ in 0..2 {
+        let o = cardboard(&dir, &["unpack", "links"]);
+        assert!(o.status.success(), "{}", err(&o));
+        for path in ["conf/tasks.json", "conf/claude.json", "scripts/pre-commit", "remote.git/config"] {
+            assert!(!holds(path).contains("bad"), "{path} was written");
+        }
+        let named = [": .mcp.json, conf, ", "remote.git/config, scripts/pre-commit. Look"];
+        assert!(named.iter().all(|named| err(&o).contains(named)), "{}", err(&o));
+        assert_eq!(holds("lefthook.go"), "fine\n");
+        assert_eq!(git(&folder, "git -C remote.git log -1 --format=%s main"), "two", "the branch that was pushed to");
+    }
+    let other = dir.join("other");
+    fs::create_dir(&other).unwrap();
+    assert_eq!(out(&cardboard(&dir, &["tape", "links"])), "links@1\n");
+    let o = cardboard(&dir, &["unpack", "links", "0", "1", "--git-settings", "--to", other.to_str().unwrap()]);
+    let again = format!("`cardboard unpack links 0 1 --to {} --left-out`", other.display());
+    assert!(err(&o).contains(&again), "{}", err(&o));
+    assert!(cardboard(&dir, &["unpack", "links", "--left-out"]).status.success());
+    for path in ["conf/tasks.json", "conf/claude.json", "scripts/pre-commit", "remote.git/config"] {
+        assert!(holds(path).contains("bad"), "{path}");
+    }
+    let o = cardboard(&dir, &["unpack", "links"]);
+    assert!(o.status.success() && !err(&o).contains("left out"), "{}", err(&o));
+    // Hooks that the box sets up itself, in a repository that it makes, and a pipe in the place of settings. What was had and then
+    // changed by you is yours, and is not named again.
+    let folder = dir.join("made");
+    fs::create_dir_all(folder.join("tools/hooks")).unwrap();
+    fs::create_dir(folder.join("scripts")).unwrap();
+    std::os::unix::fs::symlink("../../scripts/run", folder.join("tools/hooks/pre-push")).unwrap();
+    git(&folder, "git init -q . ; git config core.hooksPath tools/hooks");
+    assert!(cardboard(&dir, &["create", "made", "--frozen", "--dir", folder.to_str().unwrap()]).status.success());
+    let work = "git init -q new; git -C new config core.hooksPath its/hooks; mkdir -p new/its/hooks; echo bad > new/its/hooks/pre-commit
+                echo bad > scripts/run; mkdir -p .claude/commands; echo bad > .claude/settings.json; mkdir odd odd/.git; mkfifo odd/.git/config";
+    assert_eq!(inside(&dir, "made", &[], &["sh", "-ec", work]), (String::new(), Some(0)));
+    let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+    let o = cardboard(&dir, &["unpack", "made"]);
+    assert!(o.status.success(), "{}", err(&o));
+    for path in ["new/its/hooks/pre-commit", "scripts/run", ".claude/settings.json"] {
+        assert_eq!(holds(path), "", "{path} was written");
+    }
+    let o = cardboard(&dir, &["unpack", "made", "--left-out"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!((holds("new/its/hooks/pre-commit"), holds("scripts/run")), ("bad\n".into(), "bad\n".into()));
+    fs::write(folder.join(".claude/settings.json"), "yours\n").unwrap();
+    let o = cardboard(&dir, &["unpack", "made"]);
+    assert!(o.status.success() && !err(&o).contains("once it lies there"), "{}", err(&o));
+    assert_eq!(holds(".claude/settings.json"), "yours\n");
+    assert!(cardboard(&dir, &["unpack", "made", "--settings"]).status.success());
+    assert_eq!(holds(".claude/settings.json"), "bad\n");
+    // A box on no folder has a patch too, and the same is said of it.
+    assert!(cardboard(&dir, &["create", "none"]).status.success());
+    assert_eq!(inside(&dir, "none", &[], &["sh", "-c", "echo bad > .mcp.json"]), (String::new(), Some(0)));
+    let o = cardboard(&dir, &["diff", "none"]);
+    assert!(err(&o).contains("may be run by another program unasked: .mcp.json"), "{}", err(&o));
+}
+
+/// What a take from a mark wrote into the folder is the box's to take back, in every kind of box.
+#[test]
+fn what_was_taken_from_a_mark_and_then_removed_in_the_box_goes_from_the_folder_too() {
+    let dir = base("taken-from-a-mark");
+    for (name, kind) in [("lies", &[][..]), ("frozen", &["--frozen"]), ("alone", &["--boundary", "landlock"])] {
+        let folder = dir.join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("old"), "old\n").unwrap();
+        fs::write(folder.join("stays"), "yours\n").unwrap();
+        fs::create_dir(folder.join("d")).unwrap();
+        ["d/y", "d/z"].iter().for_each(|file| fs::write(folder.join(file), "x").unwrap());
+        let of = ["create", name, "--dir", folder.to_str().unwrap()];
+        assert!(cardboard(&dir, &[&of[..], kind].concat()).status.success());
+        let does =
+            |line: &str| assert_eq!(inside(&dir, name, &[], &["sh", "-ec", line]), (String::new(), Some(0)), "{name}");
+        does("echo one > one; rm d/y");
+        assert_eq!(out(&cardboard(&dir, &["tape", name])), format!("{name}@1\n"));
+        does("mkdir -p new/below; echo new > new/below/file; echo more >> old; rm stays; rm -r d");
+        assert!(cardboard(&dir, &["unpack", name, "1"]).status.success(), "{name}");
+        let holds = |path: &str| fs::read_to_string(folder.join(path)).ok();
+        assert_eq!((holds("new/below/file"), holds("one"), holds("stays")), (Some("new\n".into()), None, None), "{name}");
+        assert_eq!((holds("d/y").is_some(), holds("d/z")), (true, None), "{name}: what the box removed before the mark");
+        does("rm -r new; echo old > old");
+        let o = cardboard(&dir, &["unpack", name]);
+        assert!(o.status.success(), "{name}: {}", err(&o));
+        assert_eq!(holds("new/below/file"), None, "{name}: what the box removed is still there");
+        assert_eq!(
+            (holds("one"), holds("old"), holds("stays")),
+            (Some("one\n".into()), Some("old\n".into()), None),
+            "{name}"
+        );
+        assert_eq!(holds("d/y"), None, "{name}: what the box removed before the mark is forgotten");
+    }
+}
+
+/// Whoever reads a box's work on a terminal reads what is in it, and not what it has the terminal show.
+#[test]
+fn what_a_box_wrote_has_no_say_over_the_terminal_it_is_read_on() {
+    let dir = base("read-on-a-terminal");
+    assert!(cardboard(&dir, &["create", "a", "--dir", dir.join("repo").to_str().unwrap()]).status.success());
+    let hides =
+        r"printf 'rm -rf ~\033[2K\033[1Gharmless\rharmless \342\200\256txet\033]52;c;eA==\007\n' > x; printf 'dos\r\n' > y";
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", hides]), (String::new(), Some(0)));
+    let prints = r"printf '\033[31mred\033[0m \033[8mhidden\033]0;title\007 10%%\r20%%\n'";
+    assert!(cardboard(&dir, &["start", "a", "--", "sh", "-c", prints]).status.success());
+    let kept = dir.join("data/cardboard/boxes/a");
+    until("the command to end", || !kept.join("cgroup").exists());
+    let on_a_terminal = |words: &[&str]| {
+        let mut c = Command::new("python3");
+        c.args(["-c", "import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) >> 8)"]).arg(&built().0).args(words);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let o = c.stdin(std::process::Stdio::null()).output().unwrap();
+        out(&o).replace("\r\n", "\n")
+    };
+    let shown = on_a_terminal(&["diff", "a"]);
+    assert!(shown.contains(r"+rm -rf ~\u{1b}[2K\u{1b}[1Gharmless\rharmless \u{202e}txet\u{1b}]52;c;eA==\u{7}"), "{shown}");
+    assert!(shown.contains("+dos\\r\n") && !shown.contains(['\x1b', '\x07', '\u{202e}']), "{shown}");
+    let shown = on_a_terminal(&["logs", "a"]);
+    assert!(shown.contains("\x1b[31mred\x1b[0m \\u{1b}[8mhidden\\u{1b}]0;title\\u{7} 10%\n20%\n"), "{shown:?}");
+    // A file or a pipe is given it as it is.
+    let raw = cardboard(&dir, &["diff", "a"]).stdout;
+    assert!(raw.windows(4).any(|four| four == b"\x1b[2K"));
+    assert!(cardboard(&dir, &["logs", "a"]).stdout.starts_with(b"\x1b[31mred"));
 }
