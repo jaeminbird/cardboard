@@ -163,6 +163,8 @@ this machine
   that and what the machine itself takes: 320 MB, a fiftieth of the box's memory and 640 threads more. A command with `--ask` may ask for more memory and
   processes while it runs, and the machine grows by what it is given. It can't be given more processors. A machine has four processors, or as many as `--cpus` says. `cardboard usage` counts what the machine
   takes too, so a box can be shown to use more than it may have. `--timeout` counts from when the machine is up.
+- **Many at once:** forty of them, started at one moment on a hosted runner with 4 processors, were up after 11.7 and 11.3 s, took some 95 MB each, and next to
+  nothing of the processors while they waited; [`measured.md`](measured.md#many-boxes-at-once-with-a-kernel-of-their-own-and-without) has all of it.
 - **It gives memory back.** What programs in it let go is this machine's again within some seconds. What they read of files stays in the
   machine's memory to be read again, until its commands have only waited for half a minute: then that is given back too, so that an agent
   that waits for you does not hold what its last build read. On the development machine (Windows with WSL 2, kernel 6.18, 2027-01-02, one machine with

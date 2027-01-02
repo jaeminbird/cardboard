@@ -22,6 +22,7 @@
   others had gone. It says so only where none came.
 - The documents say how a box reads packages from a registry and can publish none there, with what was tried for npm, pnpm, pip, cargo, go and gem.
 - The documents say how Claude Code works with a key or a token that is not in its box, and that a sign-in made in the box can be read by whatever runs there.
+- Boxes with a kernel of their own take next to nothing of the processors while their commands wait, also many of them.
 - A box with a kernel of its own gives back what it read of files once its commands have only waited for half a minute. An agent that waited for you held all that
   its last build had read, up to all the memory it may have.
 - **The GitHub Action makes a runner ready for boxes with a kernel of their own** where it can run virtual machines, as GitHub's for x86-64 can.
