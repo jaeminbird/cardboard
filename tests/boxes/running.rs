@@ -1612,8 +1612,11 @@ fn a_folder_that_can_not_be_read_for_an_instant_does_not_end_a_command() {
     assert_eq!(run(&[], "chmod 700 x").1, Some(0));
     let (text, code) = run(&["--disk", "30"], "mkdir /tmp/x; chmod 000 /tmp/x; sleep 20");
     assert!(code == Some(137) && text.contains("has a folder that can't be read"), "{code:?}: {text}");
-    // What can be read is counted all the same.
-    let (text, code) = run(&["--disk", "3"], "mkdir /tmp/x; chmod 000 /tmp/x; head -c 9000000 /dev/zero > big; sleep 20");
+    // The next command has a /tmp with nothing in it all the same.
+    assert_eq!(run(&[], "test -z \"$(ls -A /tmp)\""), (String::new(), Some(0)));
+    // What can be read is counted all the same. Most of it is there before, so that the rest is written in no time.
+    assert_eq!(run(&[], "head -c 2900000 /dev/zero > big").1, Some(0));
+    let (text, code) = run(&["--disk", "3"], "mkdir /tmp/x; chmod 000 /tmp/x; head -c 900000 /dev/zero >> big; sleep 20");
     assert!(code == Some(137) && text.contains("went over its 3 MB of disk"), "{code:?}: {text}");
     assert_eq!(run(&[], "rm big").1, Some(0));
     let (text, code) = run(&["--disk", "3"], "head -c 9000000 /dev/zero > big; sleep 20");

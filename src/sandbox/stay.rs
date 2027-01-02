@@ -791,7 +791,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     parting::on_a_stop(end);
     let outside = parting::Outside::ready(keep, &ask, which)?;
     let (home, tmp) = (keep.join("home"), keep.join("tmp"));
-    let _ = fs::remove_dir_all(&tmp);
+    crate::store::remove(&tmp);
     for d in [&home, &tmp] {
         fs::create_dir_all(d).map_err(during(d.display()))?;
     }
