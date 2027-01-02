@@ -409,7 +409,9 @@ pub fn create(
     save(&dir, &made)?;
     keep(&dir, name, "made", as_created(&made));
     if let Some(folder) = &made.of {
-        says_of_the_hidden(name, folder, &hides(&made.enters));
+        let to_hide = hides(&made.enters);
+        remembers(&dir, &made, &with_what_they_lead_to(folder, &to_hide))?;
+        says_of_the_hidden(name, folder, &to_hide);
     }
     Ok(())
 }

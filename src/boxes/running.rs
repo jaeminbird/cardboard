@@ -521,7 +521,7 @@ pub struct Ended {
 
 /// Whether a box of this kind can be entered with what a command is given.
 pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
-    let Found { made, .. } = found(name)?;
+    let Found { made, dir, .. } = found(name)?;
     if room.as_root && made.image.is_none() {
         return Err(format!(
             "{name} has no system of its own, and root in a box is root over the box's own system: create it with --image"
@@ -537,8 +537,9 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
     if made.vm() {
         not_for_a_vm(name, room.asks.iter().map(|asks| option(asks)))?;
     }
-    if !room.hides.is_empty() && made.of.is_none() {
-        return Err(nothing_to_hide());
+    if !room.hides.is_empty() {
+        let folder = folder(&made)?.ok_or_else(nothing_to_hide)?;
+        can_hide(&folder, &room.hides.iter().cloned().collect(), Some((&dir, &made)), made.frozen.is_some())?;
     }
     let work = made.work();
     if let Some(tool) = room.tools.iter().find(|tool| tool.starts_with(work) || work.starts_with(tool)) {
@@ -957,7 +958,9 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let has = |of: sandbox::Bound| match of {
         sandbox::Bound::Disk => Some(disk_now().unwrap_or(sandbox::NO_LIMIT)),
         sandbox::Bound::Cpus if room.cpus.is_none() => Some(sandbox::NO_LIMIT),
-        _ => sandbox::bound(&note, of).map(|has| if in_vm { sandbox::vm::less_the_machine(of, has) } else { has }),
+        sandbox::Bound::Memory if in_vm => Some(raised.lock().unwrap_or_else(|e| e.into_inner()).0),
+        sandbox::Bound::Processes if in_vm => Some(raised.lock().unwrap_or_else(|e| e.into_inner()).1),
+        _ => sandbox::bound(&note, of),
     };
     let raise = |of: sandbox::Bound, to: u64| {
         if of == sandbox::Bound::Disk {

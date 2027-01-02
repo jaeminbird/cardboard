@@ -327,7 +327,8 @@ static TOOLS: [Tool; 25] = [
     Tool {
         name: "box_status",
         title: "What a box changed",
-        says: "The files the box added, changed and deleted, by the paths the box knows, one JSON object in a line.",
+        says: "The files the box added, changed and deleted, by the paths the box knows, one JSON object in a line. `hidden` is a path that \
+               was hidden from the box and is left as it is outside, whatever the box has there.",
         takes: &[NAME, FROM, TO],
         needs: &["name"],
     },

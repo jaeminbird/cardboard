@@ -112,10 +112,16 @@ pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) 
         not_for_a_box_alone(name, &made.enters)?;
     }
     let to_hide = hides(&made.enters);
-    match folder(&made)?.filter(|_| !to_hide.is_empty()) {
+    let hidden_before = hidden_from(&found.dir, &before)?;
+    match folder(&made)? {
         Some(folder) => {
             can_hide(&folder, &to_hide, Some((&found.dir, &before)), made.frozen.is_some())?;
-            says_of_the_hidden(name, &folder, &to_hide);
+            remembers(&found.dir, &before, &with_what_they_lead_to(&folder, &to_hide))?;
+            says_of_the_hidden(name, &folder, &to_hide.difference(&hidden_before).cloned().collect());
+            let still: Vec<String> = hidden_before.difference(&to_hide).map(|path| path.display().to_string()).collect();
+            if enters.is_some() && !still.is_empty() {
+                eprintln!("{name}: hidden from it for good, whatever its options say: {}", record::as_typed(&still));
+            }
         }
         None if !to_hide.is_empty() => return Err(nothing_to_hide()),
         None => {}

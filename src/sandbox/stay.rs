@@ -738,7 +738,7 @@ impl Time<'_> {
 /// How often what a sandbox holds on disk is looked at, at least where it may soon be too much, and at least in any case; and
 /// more in a second than any program writes.
 const LOOKS_AT_LEAST: Duration = Duration::from_millis(250);
-const LOOKS_IN_ANY_CASE: Duration = Duration::from_secs(10);
+const LOOKS_IN_ANY_CASE: Duration = Duration::from_secs(2);
 const WRITTEN_IN_A_SECOND: u64 = 8 << 30;
 
 /// When to look again, with so much left and after a look that took so long: no sooner than all of it could be written, and looking
@@ -1142,7 +1142,7 @@ mod tests {
         let (gb, quick) = (1u64 << 30, Duration::from_millis(2));
         assert_eq!(until_the_next_look(10 << 20, quick), LOOKS_AT_LEAST);
         assert_eq!(until_the_next_look(0, quick), LOOKS_AT_LEAST);
-        assert_eq!(until_the_next_look(16 * gb, quick), Duration::from_secs(2));
+        assert_eq!(until_the_next_look(8 * gb, quick), Duration::from_secs(1));
         assert_eq!(until_the_next_look(4000 * gb, quick), LOOKS_IN_ANY_CASE);
         assert_eq!(until_the_next_look(10 << 20, Duration::from_secs(1)), Duration::from_secs(20));
     }

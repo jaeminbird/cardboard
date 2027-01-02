@@ -240,10 +240,6 @@ pub fn raise(note: &Path, of: Bound, to: u64) -> Result<(), String> {
     if bound(note, of).is_some_and(|has| has >= to) {
         return Ok(());
     }
-    put(note, of, to)
-}
-
-fn put(note: &Path, of: Bound, to: u64) -> Result<(), String> {
     let group = noted(note)?;
     let put = |file: &str, value: String| fs::write(group.join(file), value).map_err(|e| format!("{file}: {e}"));
     match of {
@@ -263,22 +259,15 @@ fn put(note: &Path, of: Bound, to: u64) -> Result<(), String> {
 }
 
 /// Raises the same of the sandbox around a machine, which is for a box that may have so much, and then has the machine give that to
-/// its box. Where the machine does not grow, the sandbox has no more than before; once it has grown it may use that, whatever its
-/// box is given of it.
+/// its box. Where that fails, the sandbox may use more than it has to, and its box has what it had.
 pub fn raise_a_machine(note: &Path, of: Bound, (began_mb, memory_mb, processes): (u64, u64, u64)) -> Result<(), String> {
     let around = super::vm::around(&Limits { memory_mb, processes, seconds: 0 });
-    let before = bound(note, of);
     raise(note, of, if of == Bound::Memory { around.memory_mb } else { around.processes })?;
-    let sandbox = super::join::ready_process(&noted(note)?);
-    let grown = match of {
-        Bound::Memory => sandbox.as_ref().map_err(String::clone).and_then(|at| super::vm::grows(*at, began_mb, memory_mb)),
-        _ => Ok(()),
-    };
-    if let Err(why) = grown {
-        before.into_iter().for_each(|before| _ = put(note, of, before));
-        return Err(why);
+    let sandbox = super::join::ready_process(&noted(note)?)?;
+    if of == Bound::Memory {
+        super::vm::grows(sandbox, began_mb, memory_mb)?;
     }
-    super::vm::gives(sandbox?, memory_mb, processes)
+    super::vm::gives(sandbox, memory_mb, processes)
 }
 
 pub(super) struct Cgroup(pub(super) PathBuf);

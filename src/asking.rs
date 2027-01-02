@@ -760,14 +760,22 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         Answer::Yes | Answer::Always => {
             let done = match wanted {
                 Wanted::Host(host, list) => {
-                    match said.is_none() || held.answers.named(wanted) {
-                        true => held.listed.add(list),
-                        false => held.listed.add_unnamed(list),
+                    let _giving = held.desk.giving.lock().unwrap_or_else(|e| e.into_inner());
+                    if (held.ruled)(&crate::sandbox::proxy::host_of(host)) {
+                        Err(format!("{host} is under rules by now, and is reached for the requests that those name"))
+                    } else {
+                        match said.is_none() || held.answers.named(wanted) {
+                            true => held.listed.add(list),
+                            false => held.listed.add_unnamed(list),
+                        }
+                        Ok(format!("given: {host} can be reached from this box for as long as its command runs"))
                     }
-                    Ok(format!("given: {host} can be reached from this box for as long as its command runs"))
                 }
-                Wanted::More(of, amount) => (held.raise)(*of, *amount)
-                    .map(|()| format!("given: this box has {} for as long as its command runs", so_much(*of, *amount))),
+                Wanted::More(of, amount) => (held.raise)(*of, *amount).map(|()| {
+                    let has =
+                        (held.has)(*of).filter(|has| *has != crate::sandbox::NO_LIMIT).unwrap_or_default().max(*amount);
+                    format!("given: this box has {} for as long as its command runs", so_much(*of, has))
+                }),
                 Wanted::Value(name) => match (held.give)(name) {
                     Some(hosts) => {
                         held.listed.add(&hosts);

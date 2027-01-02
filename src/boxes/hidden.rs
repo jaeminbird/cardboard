@@ -57,55 +57,68 @@ pub(super) fn goes_with_a_fork(of: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
-/// Holds against the folder of a box, and against what the box has, that these can be hidden from it. `dir` is the box's own folder,
-/// where there is one yet, and `copied` says that the box works on a copy of the folder.
+/// Writes down that these are hidden from a box for good, besides what was before.
+pub(super) fn remembers(dir: &Path, made: &Made, more: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>, String> {
+    let all: BTreeSet<PathBuf> = hidden_from(dir, made)?.union(more).cloned().collect();
+    if !all.is_empty() {
+        let list: Vec<String> = all.iter().map(|path| path.display().to_string()).collect();
+        changes::written_down(&dir.join(LIST), &list)?;
+    }
+    Ok(all)
+}
+
+/// The same paths with what each of them leads to in the folder, where one is a link or lies under one: what is there would be seen
+/// by its other name.
+pub(super) fn with_what_they_lead_to(folder: &Path, paths: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+    let Ok(top) = fs::canonicalize(folder) else { return paths.clone() };
+    let leads = |path: &PathBuf| fs::canonicalize(top.join(path)).ok()?.strip_prefix(&top).ok().map(Path::to_path_buf);
+    let all = paths.iter().filter_map(leads).filter(|to| !to.as_os_str().is_empty());
+    paths.iter().cloned().chain(all).collect()
+}
+
+/// Whether the disk of a folder takes a name for the same whether it is written in capitals or not, by what is in the folder.
+fn takes_capitals_for_the_same(top: &Path) -> bool {
+    fs::read_dir(top).into_iter().flatten().flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let turned = |c: char| if c.is_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() };
+        let other: String = name.chars().map(turned).collect();
+        let which = |name: &str| top.join(name).symlink_metadata().ok().map(|is| (is.dev(), is.ino()));
+        name != other && which(&name).is_some() && which(&name) == which(&other)
+    })
+}
+
+/// Holds against the folder of a box, and against what the box has, that these can be hidden from it. `of` is the box, where there
+/// is one yet, and `copied` says that it works on a copy of the folder.
 pub(super) fn can_hide(
     folder: &Path,
     paths: &BTreeSet<PathBuf>,
     of: Option<(&Path, &Made)>,
     copied: bool,
 ) -> Result<(), String> {
-    let hidden_already = of.map(|(dir, made)| hidden_from(dir, made)).transpose()?.unwrap_or_default();
-    let top = fs::canonicalize(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    for path in paths {
-        let wrong = |why: String| Err(format!("--hide {}: {why}", path.display()));
-        let is = |at: &Path| top.join(at).symlink_metadata().ok();
-        let above = path.ancestors().skip(1).filter(|above| !above.as_os_str().is_empty());
-        if let Some(link) = above.filter(|above| is(above).is_some_and(|is| is.is_symlink())).last() {
-            return wrong(format!("{} is a link, so name what you mean by where it lies", link.display()));
+    let Some(first) = paths.first() else { return Ok(()) };
+    if !copied && takes_capitals_for_the_same(folder) {
+        return Err(format!(
+            "--hide {}: the disk of this folder takes a name for the same in capitals, and by that one the box would see it. Create the \
+             box with --frozen, which works on a copy",
+            first.display()
+        ));
+    }
+    let Some((dir, made)) = of else { return Ok(()) };
+    let hidden_already = hidden_from(dir, made)?;
+    let of_marks = made.marks.iter().map(|mark| layer(&mark.layer)).collect::<Result<Vec<_>, _>>()?;
+    for path in with_what_they_lead_to(folder, paths) {
+        if path.ancestors().any(|above| hidden_already.contains(above)) {
+            continue;
         }
-        if is(path).is_some_and(|is| is.is_symlink())
-            && let Some(leads) =
-                fs::canonicalize(top.join(path)).ok().and_then(|to| to.strip_prefix(&top).ok().map(Path::to_path_buf))
-            && !paths.iter().any(|other| leads.starts_with(other))
-        {
-            return wrong(format!(
-                "that is a link, and what it leads to would still be seen: give --hide {} as well",
-                leads.display()
-            ));
-        }
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let other: String =
-            name.chars().map(|c| if c.is_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }).collect();
-        let same = |one: fs::Metadata, two: fs::Metadata| (one.dev(), one.ino()) == (two.dev(), two.ino());
-        if !copied
-            && name != other
-            && is(path).zip(is(&path.with_file_name(&other))).is_some_and(|(one, two)| same(one, two))
-        {
-            return wrong(format!(
-                "the disk of this folder takes {other} for the same file, and by that name the box would see it. Create the box with \
-                 --frozen, which works on a copy"
-            ));
-        }
-        let Some((dir, made)) = of.filter(|_| !hidden_already.contains(path)) else { continue };
-        let of_marks = made.marks.iter().map(|mark| layer(&mark.layer)).collect::<Result<Vec<_>, _>>()?;
         let has = |work: &Path| {
-            work.join(path).symlink_metadata().is_ok_and(|is| !(is.file_type().is_char_device() && is.rdev() == 0))
+            let is = work.join(&path).symlink_metadata();
+            is.is_ok_and(|is| !(is.file_type().is_char_device() && is.rdev() == 0))
         };
         if has(&dir.join("files")) || of_marks.iter().any(|mark| has(&mark.join("work"))) {
-            return wrong(
-                "the box has one of its own there from before, which may be a copy of yours: hide it from a new box".into(),
-            );
+            return Err(format!(
+                "--hide {}: the box has one of its own there from before, which may be a copy of yours: hide it from a new box",
+                path.display()
+            ));
         }
     }
     Ok(())
@@ -118,6 +131,11 @@ pub(super) fn says_of_the_hidden(name: &str, folder: &Path, paths: &BTreeSet<Pat
         if folder.join(path).symlink_metadata().is_err() {
             eprintln!("{name}: there is no {shown} in the folder now. Where its folder is there, it is hidden once it is");
             continue;
+        }
+        let leads = with_what_they_lead_to(folder, &BTreeSet::from([path.clone()]));
+        if let Some(to) = leads.iter().find(|to| *to != path) {
+            let to = crate::record::as_typed(&[to.display().to_string()]);
+            eprintln!("{name}: {shown} leads to {to}, which is hidden with it");
         }
         let mut git = std::process::Command::new("git");
         let git = git.arg("-C").arg(folder).args(["ls-files", "--error-unmatch", "--"]).arg(path);
@@ -136,11 +154,18 @@ pub(super) fn hide(dir: &Path, made: &Made, more: &[PathBuf]) -> Result<Option<P
     let at = dir.join(LAYER);
     store::remove(&at);
     let more: BTreeSet<PathBuf> = more.iter().cloned().collect();
-    let paths: BTreeSet<PathBuf> = hidden_from(dir, made)?.into_iter().chain(more.clone()).collect();
-    let Some(folder) = folder(made)?.filter(|_| !paths.is_empty()) else { return Ok(None) };
-    can_hide(&folder, &paths, Some((dir, made)), made.frozen.is_some())?;
-    let list: Vec<String> = paths.iter().map(|path| path.display().to_string()).collect();
-    changes::written_down(&dir.join(LIST), &list)?;
+    let Some(folder) = folder(made)? else { return Ok(None) };
+    let before = hidden_from(dir, made)?;
+    let all: BTreeSet<PathBuf> = before.union(&more).cloned().collect();
+    if all.is_empty() {
+        return Ok(None);
+    }
+    can_hide(&folder, &all, Some((dir, made)), made.frozen.is_some())?;
+    if let Some(of) = &made.of {
+        let new = more.difference(&before).cloned().collect();
+        says_of_the_hidden(&record::safe(&dir.file_name().unwrap_or_default().to_string_lossy()), of, &new);
+    }
+    let paths = remembers(dir, made, &with_what_they_lead_to(&folder, &all))?;
     let wrong = |at: &Path| {
         let at = at.display().to_string();
         move |e: std::io::Error| format!("{at}: {e}")
@@ -150,7 +175,7 @@ pub(super) fn hide(dir: &Path, made: &Made, more: &[PathBuf]) -> Result<Option<P
     let outermost = paths.iter().filter(|path| !path.ancestors().skip(1).any(|above| paths.contains(above)));
     for path in outermost {
         let above: Vec<&Path> = path.ancestors().skip(1).collect();
-        if !above.iter().all(|above| folder.join(above).is_dir()) {
+        if !above.iter().all(|above| folder.join(above).symlink_metadata().is_ok_and(|is| is.is_dir())) {
             continue;
         }
         for above in above.iter().rev().filter(|above| !above.as_os_str().is_empty()) {
@@ -187,14 +212,10 @@ pub(super) fn in_the_place_of_one(
     hidden: &BTreeSet<PathBuf>,
     into: &Path,
 ) -> Option<String> {
-    let in_place = |change: &&crate::changed::Change| {
-        !change.folder
-            && change.after.is_some()
-            && into.join(&change.path).is_dir()
-            && hidden.iter().any(|path| path.starts_with(&change.path))
-    };
-    let change = work.iter().find(in_place)?;
-    let one = hidden.iter().find(|path| path.starts_with(&change.path))?;
+    let lies_in = |at: &Path| hidden.iter().find(|path| path.starts_with(at) && into.join(path).symlink_metadata().is_ok());
+    let in_place =
+        |change: &&crate::changed::Change| !change.folder && change.after.is_some() && into.join(&change.path).is_dir();
+    let (change, one) = work.iter().filter(in_place).find_map(|change| Some((change, lies_in(&change.path)?)))?;
     let typed = |path: &Path| crate::record::as_typed(&[path.display().to_string()]);
     Some(format!(
         "nothing was written: the box has a file or a link in the place of your folder {}, in which {} lies, which was hidden from it. Put \

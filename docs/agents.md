@@ -31,7 +31,8 @@ which is Claude Code.
 - **Your folder is there with all that is in it,** a `.env` with your keys too, and a package that the agent installs can read what the agent can.
   `--hide .env` keeps a file or a folder out: to the box it is not there, in every kind of box but one held by Landlock. It stays as it is in your folder,
   also where the box makes one of its own by that name, which `status`, `diff` and `unpack` then leave out and say so.
-  What was hidden from a box once, and be it for one command, is hidden from it and its forks for good; what a box has changed already can't be hidden from it any more. Files at the top of the folder that look
+  What was hidden from a box once, and be it for one command, is hidden from it and its forks for good; what a box has changed already can't be hidden from it any more.
+  What a link in the folder leads to is hidden with it. On a disk that takes a name for the same in capitals, `--hide` wants a `--frozen` box. Files at the top of the folder that look
   like such are named when an agent's box is created. What git keeps of a file is in `.git`, and is not hidden with it, and git in the box takes the file for deleted: you are told where that is so.
 - **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
   Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes, 20,480 MB of disk,
