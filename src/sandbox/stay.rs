@@ -750,6 +750,41 @@ fn until_the_next_look(left: u64, took: Duration) -> Duration {
     soonest.max(took * 20).max(LOOKS_AT_LEAST)
 }
 
+/// With more than this left, all of it is gone over only so often, unless the disk has less free by all that is left.
+const FAR_FROM_IT: u64 = 1 << 30;
+const GOES_OVER_ALL: Duration = Duration::from_secs(30);
+
+/// What a sandbox was found to hold on disk, when all of it was gone over last.
+struct Found {
+    at: Instant,
+    took: Duration,
+    left: u64,
+    /// What the disk had free just before.
+    free: Option<u64>,
+}
+
+impl Found {
+    /// How long after this all of it is to be gone over again, where the disk has so much free by now. A sandbox can't have
+    /// added more than the disk has less.
+    fn holds_for(&self, free: Option<u64>) -> Duration {
+        let less = self.free.zip(free).map(|(then, now)| then.saturating_sub(now));
+        match self.left > FAR_FROM_IT && less.is_some_and(|less| less < self.left - FAR_FROM_IT) {
+            true => GOES_OVER_ALL,
+            false => until_the_next_look(self.left, self.took),
+        }
+    }
+}
+
+/// How much the disk under a folder has free, whoever it is for.
+fn free_under(folder: &Path) -> Option<u64> {
+    let folder = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()).ok()?;
+    // SAFETY: a string that ends in a zero, and room for the answer, which is read only when it was given.
+    unsafe {
+        let mut is = std::mem::zeroed::<libc::statvfs>();
+        (libc::statvfs(folder.as_ptr(), &raw mut is) == 0).then(|| is.f_bfree as u64 * is.f_frsize as u64)
+    }
+}
+
 /// Holds a sandbox to what it may keep on disk, by looking.
 struct Disk<'a> {
     folders: Vec<PathBuf>,
@@ -786,8 +821,12 @@ impl<'a> Disk<'a> {
 
     /// Looks until the sandbox is over, and ends it where it has too much or hides what it has.
     fn holds(mut self, over: &std::sync::mpsc::Receiver<()>) {
-        let (mut pause, mut unread) = (LOOKS_AT_LEAST, 0);
+        let (mut pause, mut unread, mut found) = (LOOKS_AT_LEAST, 0, None::<Found>);
         while over.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let free = free_under(&self.folders[0]);
+            if found.as_ref().is_some_and(|found| found.at.elapsed() < found.holds_for(free)) {
+                continue;
+            }
             let began = Instant::now();
             let said = takes(&self.called).0;
             self.before = self.before.min(said);
@@ -801,8 +840,9 @@ impl<'a> Disk<'a> {
                 let _ = self.group.put("cgroup.kill", "1");
                 return;
             }
-            let left = (most << 20).saturating_sub(bytes + said.saturating_sub(self.before));
-            pause = if whole { until_the_next_look(left, began.elapsed()) } else { LOOKS_AT_LEAST };
+            let (left, took) = ((most << 20).saturating_sub(bytes + said.saturating_sub(self.before)), began.elapsed());
+            pause = if whole { until_the_next_look(left, Duration::ZERO) } else { LOOKS_AT_LEAST };
+            found = whole.then(|| Found { at: Instant::now(), took, left, free });
         }
     }
 }
@@ -1147,6 +1187,22 @@ mod tests {
         assert_eq!(until_the_next_look(8 * gb, quick), Duration::from_secs(1));
         assert_eq!(until_the_next_look(4000 * gb, quick), LOOKS_IN_ANY_CASE);
         assert_eq!(until_the_next_look(10 << 20, Duration::from_secs(1)), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn all_of_a_box_is_gone_over_seldom_while_the_disk_says_that_it_can_not_have_added_much() {
+        let gb = 1u64 << 30;
+        let found =
+            |left: u64, free: Option<u64>| Found { at: Instant::now(), took: Duration::from_millis(200), left, free };
+        let soon = Duration::from_secs(4);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(Some(100 * gb)), GOES_OVER_ALL);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(Some(120 * gb)), GOES_OVER_ALL);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(Some(92 * gb)), GOES_OVER_ALL);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(Some(91 * gb)), soon);
+        assert_eq!(found(10 * gb, Some(100 * gb)).holds_for(None), soon);
+        assert_eq!(found(10 * gb, None).holds_for(Some(100 * gb)), soon);
+        assert_eq!(found(gb, Some(100 * gb)).holds_for(Some(100 * gb)), soon);
+        assert!(free_under(Path::new("/")).is_some_and(|free| free > 0) && free_under(Path::new("/no/such")).is_none());
     }
 
     /// The command's end waits for this thread, so every command of a box that may ask would take that much longer.
