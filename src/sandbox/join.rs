@@ -44,7 +44,7 @@ pub(super) fn first_process_unless(cgroup: &Path, over: &dyn Fn() -> bool) -> Re
 }
 
 /// The same once a command may join it, which it says by its name.
-fn ready_process(cgroup: &Path) -> Result<u32, String> {
+pub(super) fn ready_process(cgroup: &Path) -> Result<u32, String> {
     let began = Instant::now();
     loop {
         let first = now_in(cgroup, "1").and_then(|pid| {

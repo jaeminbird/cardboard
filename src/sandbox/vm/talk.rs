@@ -39,12 +39,14 @@ pub enum Kind {
     Answer,
     /// Asks to be told what listens by now, and says that this was done.
     Now,
+    /// What the box may have from now on, which is more than it had: a `May`. It is said back once it has that.
+    More,
 }
 
 impl Kind {
     fn of(byte: u8) -> Option<Kind> {
         use Kind::*;
-        [Plan, Input, Took, Output, Errors, Signal, Size, End, Listens, Question, Answer, Now]
+        [Plan, Input, Took, Output, Errors, Signal, Size, End, Listens, Question, Answer, Now, More]
             .into_iter()
             .find(|kind| *kind as u8 == byte)
     }

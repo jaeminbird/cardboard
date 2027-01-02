@@ -121,38 +121,59 @@ pub type Tried<'a> = dyn Fn(&str, &dyn Fn() -> bool) + Sync + 'a;
 /// Where a sandbox that stays finds the socket for its questions, and the program that asks them.
 pub const ASK: &str = "/run/ask/s";
 
-/// Waits for questions from the sandbox on a socket in the folder `ask`, and answers each with `asked`, one at a
-/// time, until the sandbox is over.
+/// Waits for questions from the sandbox on a socket in the folder `ask`, and answers each with `asked`, several at a time, until
+/// the sandbox is over.
 fn answer(ask: &Path, asked: &Asked, over: &calls::Over) -> Result<(), String> {
-    use std::io::Write;
     use std::os::unix::net::UnixListener;
+    const AT_ONCE: usize = 32;
     let folder = fs::File::open(ask).map_err(during(ask.display()))?;
     let listener = UnixListener::bind(format!("/proc/self/fd/{}/s", folder.as_raw_fd())).map_err(during("a socket"))?;
     listener.set_nonblocking(true).map_err(during("a socket"))?;
-    loop {
-        match over.waits(Some(listener.as_raw_fd())) {
-            (_, true) => return Ok(()),
-            (false, _) => continue,
-            (true, _) => {}
+    let busy = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        loop {
+            match over.waits(Some(listener.as_raw_fd())) {
+                (_, true) => return Ok(()),
+                (false, _) => continue,
+                (true, _) => {}
+            }
+            if busy.load(Ordering::Relaxed) >= AT_ONCE {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            let Ok((asker, _)) = listener.accept() else { continue };
+            busy.fetch_add(1, Ordering::Relaxed);
+            let busy = &busy;
+            let one = move || {
+                answers_one(&asker, asked, over);
+                busy.fetch_sub(1, Ordering::Relaxed);
+            };
+            if std::thread::Builder::new().spawn_scoped(scope, one).is_err() {
+                busy.fetch_sub(1, Ordering::Relaxed);
+            }
         }
-        let Ok((asker, _)) = listener.accept() else { continue };
-        let _ = asker.set_nonblocking(false);
-        let _ = asker.set_read_timeout(Some(Duration::from_secs(5)));
-        let mut words = vec![];
-        if (&asker).take(64 << 10).read_to_end(&mut words).is_err() {
-            continue;
-        }
-        let words: Vec<String> =
-            words.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
-        let waits = || {
-            let mut end = [libc::pollfd { fd: asker.as_raw_fd(), events: 0, revents: 0 }];
-            // SAFETY: one entry, as said, and no waiting.
-            unsafe { libc::poll(end.as_mut_ptr(), 1, 0) };
-            !over.set.load(Ordering::Relaxed) && end[0].revents & (libc::POLLHUP | libc::POLLERR) == 0
-        };
-        let (code, text) = asked(&words, &waits);
-        let _ = (&asker).write_all(format!("{code}\n{text}").as_bytes());
+    })
+}
+
+/// Reads what one command in the sandbox asks, and writes the answer once there is one.
+fn answers_one(asker: &UnixStream, asked: &Asked, over: &calls::Over) {
+    use std::io::Write;
+    let _ = asker.set_nonblocking(false);
+    let _ = asker.set_read_timeout(Some(Duration::from_secs(5)));
+    let (mut words, mut asker) = (vec![], asker);
+    if asker.take(64 << 10).read_to_end(&mut words).is_err() {
+        return;
     }
+    let words: Vec<String> =
+        words.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
+    let waits = || {
+        let mut end = [libc::pollfd { fd: asker.as_raw_fd(), events: 0, revents: 0 }];
+        // SAFETY: one entry, as said, and no waiting.
+        unsafe { libc::poll(end.as_mut_ptr(), 1, 0) };
+        !over.set.load(Ordering::Relaxed) && end[0].revents & (libc::POLLHUP | libc::POLLERR) == 0
+    };
+    let (code, text) = asked(&words, &waits);
+    let _ = asker.write_all(format!("{code}\n{text}").as_bytes());
 }
 
 /// The address at which a sandbox with a network finds a resolver: pasta passes questions on to this machine's.

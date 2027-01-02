@@ -2,11 +2,13 @@
 
 use super::*;
 
+/// The megabytes that a box is held to from outside where it may have so many: its machine takes some besides.
+fn around(mb: u64) -> u64 {
+    if in_a_vm() { mb + mb / 50 + 320 } else { mb }
+}
+
 #[test]
 fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
-    if in_a_vm() {
-        return;
-    }
     use serde_json::Value;
     let dir = base("asked");
     let linux = dir.join("linux");
@@ -96,7 +98,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         let cgroup = PathBuf::from(fs::read_to_string(&running).unwrap().trim());
         fs::read_to_string(cgroup.join("memory.max")).unwrap().trim().parse::<u64>().unwrap() >> 20
     };
-    assert_eq!(limit(), 1024);
+    assert_eq!(limit(), around(1024));
     std::thread::scope(|both| {
         let asker = both.spawn(|| in_box(&["/run/bin/cardboard", "ask", "memory", "2048", "--why", "the linker"]));
         until("the asking to be listed", || out(&cardboard(&dir, &["requests", "a"])).starts_with("5  "));
@@ -107,7 +109,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
         let given = "given: this box has 2048 MB of memory for as long as its command runs";
         assert_eq!(asker.join().unwrap(), (given.to_string(), Some(0)));
     });
-    assert_eq!(limit(), 2048);
+    assert_eq!(limit(), around(2048));
     let has = ("this box has 2048 MB of memory already".to_string(), Some(0));
     assert_eq!(in_box(&["/run/bin/cardboard", "ask", "memory", "512"]), has);
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "processes", "512", "--wait", "1"]);
@@ -181,7 +183,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
             assert_eq!(asker.join().unwrap().1, Some(0));
         });
     }
-    assert_eq!(limit(), 4096);
+    assert_eq!(limit(), around(4096));
     assert_eq!(
         said(&["config", "a"]).0,
         format!("a runs every command with: --allow {third} --allow {other} --memory 4096")
@@ -197,7 +199,7 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
     assert_eq!(in_box(&["/bin/probe", "connect", &other]).0, "HTTP/1.1 200 Connection established");
     let mut next = started(&dir, "a", &[], &["/bin/probe", "wait", "60"]);
     until("the next command to run", || running.exists());
-    assert_eq!(limit(), 4096);
+    assert_eq!(limit(), around(4096));
     assert!(Command::new("kill").arg(next.id().to_string()).status().unwrap().success());
     let _ = next.wait();
     until("the box to be idle", || !running.exists());
@@ -252,9 +254,6 @@ fn a_command_asks_from_inside_for_a_host_and_is_given_it_or_refused() {
 
 #[test]
 fn what_was_said_beforehand_answers_a_box_and_nobody_is_asked() {
-    if in_a_vm() {
-        return;
-    }
     use serde_json::Value;
     // The host of this test listens at an address of this machine that is not its loopback, where it has one.
     let Some(own) = an_address_of_this_machine() else {
@@ -318,7 +317,7 @@ fn what_was_said_beforehand_answers_a_box_and_nobody_is_asked() {
     };
     let given = ("given: this box has 2048 MB of memory for as long as its command runs".to_string(), Some(0));
     assert_eq!(in_box(&["/run/bin/cardboard", "ask", "memory", "2048"]), given);
-    assert_eq!(limit(), 2048);
+    assert_eq!(limit(), around(2048));
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "memory", "4096", "--wait", "1"]);
     assert!(code == Some(2) && told.starts_with("no answer came, so this box stays at 2048 MB of memory"), "{told}");
     let (told, code) = in_box(&["/run/bin/cardboard", "ask", "processes", "512"]);
@@ -698,14 +697,11 @@ fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
         })
     };
     // More of each is asked for beside what the box has, and is the box's from the yes on.
-    let as_it_began = in_a_vm();
-    if as_it_began {
-        // Nobody is asked for what the machine of a box can't be given.
-        let (said, code) = in_box("cardboard ask cpus 2; cardboard ask memory 4000");
-        assert!(
-            code == Some(1) && said.contains("the processors it began with") && said.contains("the memory it began"),
-            "{said}"
-        );
+    let has_one = in_a_vm();
+    if has_one {
+        // The machine of a box has as many processors as it began with, and nobody is asked for more.
+        let (said, code) = in_box("cardboard ask cpus 2");
+        assert!(code == Some(1) && said.contains("the processors it began with"), "{said}");
         assert_eq!(out(&cardboard(&dir, &["requests", "a"])), "");
     } else {
         let given = answers("1", "cardboard ask cpus 2", "the time of 2 processors, where it has the time of 1 processor");
@@ -714,7 +710,7 @@ fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
         assert_eq!(fs::read_to_string(group.join("cpu.max")).unwrap().trim(), "200000 100000");
     }
     let given =
-        answers(if as_it_began { "1" } else { "2" }, "cardboard ask disk 200", "200 MB of disk, where it has 40 MB of disk");
+        answers(if has_one { "1" } else { "2" }, "cardboard ask disk 200", "200 MB of disk, where it has 40 MB of disk");
     assert_eq!(given, ("given: this box has 200 MB of disk for as long as its command runs".to_string(), Some(0)));
     assert_eq!(in_box("cardboard ask disk 100").0, "this box has 200 MB of disk already");
     // It writes more than it could have held before, and is still running after what watches it has looked again.
@@ -727,7 +723,7 @@ fn a_command_asks_for_more_disk_and_more_processor_time_and_goes_on() {
     until("the box to be idle", || !note.exists());
     let record = out(&cardboard(&dir, &["audit", "a"]));
     assert!(
-        (as_it_began || record.contains("asked for the time of 2 processors: given"))
+        (has_one || record.contains("asked for the time of 2 processors: given"))
             && record.contains("asked for 200 MB of disk: given"),
         "{record}"
     );
@@ -816,4 +812,37 @@ fn askings_and_the_record_are_followed_as_they_come() {
         let o = cardboard(&dir, &words);
         assert!(!o.status.success() && (err(&o).contains(why) || err(&o).contains("no box called a")), "{}", err(&o));
     }
+}
+
+/// Commands that run beside each other ask beside each other too, and a yes to less takes nothing away.
+#[test]
+fn several_commands_of_a_box_ask_at_the_same_time() {
+    let dir = base("asked-at-once");
+    assert!(cardboard(&dir, &["create", "a"]).status.success());
+    let mut runs = started(&dir, "a", &["--ask", "--memory", "600"], &["sleep", "60"]);
+    let note = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the box to run", || note.exists());
+    let list = || out(&cardboard(&dir, &["requests", "a"]));
+    std::thread::scope(|all| {
+        let asks = |what: &'static str| {
+            let dir = &dir;
+            all.spawn(move || inside(dir, "a", &[], &["sh", "-c", &format!("cardboard ask {what}")]))
+        };
+        let more = asks("memory 1500");
+        until("the first to be asked", || list().contains("1  1500 MB"));
+        let (less, host) = (asks("memory 900"), asks("host example.com"));
+        until("the others to be asked", || list().lines().count() == 3);
+        for line in list().lines().map(String::from).collect::<Vec<_>>() {
+            let n = line.split(' ').next().unwrap();
+            let verb = if line.contains("example.com") { "deny" } else { "approve" };
+            assert!(cardboard(&dir, &[verb, "a", n]).status.success(), "{line}");
+        }
+        let ended = [more, less, host].map(|one| one.join().unwrap());
+        assert_eq!(ended.each_ref().map(|one| one.1), [Some(0), Some(0), Some(1)], "{ended:?}");
+    });
+    let group = PathBuf::from(fs::read_to_string(&note).unwrap().trim());
+    let most = fs::read_to_string(group.join("memory.max")).unwrap().trim().parse::<u64>().unwrap();
+    assert_eq!(most >> 20, around(1500));
+    assert!(cardboard(&dir, &["stop", "a"]).status.success());
+    runs.wait().unwrap();
 }

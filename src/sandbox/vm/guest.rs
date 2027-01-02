@@ -256,6 +256,12 @@ fn serves(mut line: File) {
             _ = say(&mut line, Kind::End, &[]);
             return;
         }
+        Some((Kind::More, may)) => {
+            if serde_json::from_slice::<May>(&may).is_ok_and(has_more) {
+                _ = say(&mut line, Kind::More, &[]);
+            }
+            return;
+        }
         _ => return,
     };
     let Ok(plan) = serde_json::from_slice::<Plan>(&plan) else { return };
@@ -336,6 +342,28 @@ fn serves(mut line: File) {
         End { code, over_memory: group.count("memory.events", "oom_kill ") > 0, over_processes: refused() > refused_before };
     ends(&end);
     group.goes_if_empty();
+}
+
+/// How long a machine that was given more memory has to take it in.
+const TAKES_IN: Duration = Duration::from_secs(8);
+
+/// Lets the box have more than it had, once the machine has it.
+fn has_more(May { memory_mb, processes, .. }: May) -> bool {
+    let began = std::time::Instant::now();
+    let there = || {
+        let text = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let all =
+            text.lines().find_map(|line| line.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+        all.is_some_and(|kb| kb >> 10 >= memory_mb)
+    };
+    while !there() {
+        if began.elapsed() > TAKES_IN {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    fs::write(format!("{COMMANDS}/pids.max"), processes.to_string()).is_ok()
+        && fs::write(format!("{COMMANDS}/memory.max"), (memory_mb << 20).to_string()).is_ok()
 }
 
 fn size(bytes: &[u8]) -> Option<(u16, u16)> {

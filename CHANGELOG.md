@@ -5,7 +5,7 @@
 - **A box may have a kernel of its own,** for code that may be hostile: `cardboard create BOX --boundary vm`. Its commands run in a
   small virtual machine, and that machine runs in a box like any other, so what gets out of the one is still in the other.
   Images, root, marks, forks, `unpack`, limits, the list of hosts, values that stay outside, requests, asking and the audit are as in
-  every box; there is no `--network` for it, and `--allow '*'`, or `'*:*'` for every port, takes its place. It takes a processor that runs virtual machines, and
+  every box, and it may be given more memory and processes while it runs; there is no `--network` for it, and `--allow '*'`, or `'*:*'` for every port, takes its place. It takes a processor that runs virtual machines, and
   `cardboard vm pull` once, which fetches what runs the machine and its kernel. `CARDBOARD_BOUNDARY=vm` creates every box so.
   The kernel is Cloud Hypervisor's Linux, built with a release of cardboard: with IPv6, and without what a box has no use for.
   A cardboard up to 0.1.2 does not know such boxes and would run their commands without the machine: use none on a store that has one.
@@ -24,6 +24,7 @@
   once, and `cardboard diff` names them. `run --unpack` keeps the box where something was left out.
 - **A file can't hide what is in it from whoever reads `cardboard diff` on a terminal.** Control characters, and those that turn the direction of a
   line round, are written out as text, in `diff` and in `logs`, which keeps its colours. In a pipe or a file both are as they were.
+- Commands that run beside each other in a box ask beside each other: the second asking was not shown until the first was answered.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being

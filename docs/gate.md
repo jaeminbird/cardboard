@@ -249,7 +249,8 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   disk or its processor time, it is told so and nobody is asked. You are shown it beside what the box has:
   `2  4096 MB of memory, where it has 1024 MB of memory`. On a yes the limit of the running box is raised, and
   what runs in it goes on. A box that has as much already is told so, and nobody is asked. A limit is never
-  lowered this way, and no more than 4,194,304 is asked for of any of them.
+  lowered this way, and no more than 4,194,304 is asked for of any of them. A box with a kernel of its own grows with what it is
+  given; it has the processors it began with, and may come to have the time of those at most.
 - **You are shown what cardboard read, and the box's reason as the box's own.** What is asked for is written as
   this side read it, and that is what a yes gives. The reason is whatever the program wrote, cut at 200
   characters. It decides nothing, and nothing in it can move your terminal.

@@ -160,8 +160,8 @@ this machine
   to it, so the list of hosts, the values that stay outside, the requests and the asking are held out here. The machine itself has no
   network card. `--network` is refused, and `--allow '*'` takes its place.
 - **Its limits.** The box's commands are held to `--memory` and `--processes` by a cgroup in the machine, and the sandbox around it to
-  that and what the machine itself takes, some 330 MB and 640 threads more. A command can't ask for more memory, processes or
-  processors while it runs. A machine has four processors, or as many as `--cpus` says. `cardboard usage` counts what the machine
+  that and what the machine itself takes, some 330 MB and 640 threads more. A command with `--ask` may ask for more memory and
+  processes while it runs, and the machine grows by what it is given. It can't be given more processors. A machine has four processors, or as many as `--cpus` says. `cardboard usage` counts what the machine
   takes too, so a box can be shown to use more than it may have. `--timeout` counts from when the machine is up.
 - **It ends with the box.** The first program of the sandbox is the parent of all of it, and the kernel here ends it whole. Before that
   it has the machine end what still runs there. Where a box is ended at once, for going over `--disk` or after the ten seconds of a
@@ -169,7 +169,8 @@ this machine
 - **A command takes its input before it reads it,** up to 256 kB. In a loop that reads a list, give it none: `< /dev/null`.
 - **It is slower to start, and larger.** On the development machine, itself a virtual one, a command in such a box took 0.27 to 0.34 s
   where it takes 0.01 s in a box that shares the kernel (ten and three rounds, 20 processors, 15.9 GB), and an idle one held about
-  100 MB. A second command beside a running one took 0.11 s, once. Nothing was measured yet on a machine that is not a virtual one.
+  100 MB. A second command beside a running one took 0.11 s, once. With 4 GB, as an agent's box has, it took 0.25 to 0.35 s there (four rounds), and on a hosted
+  runner 0.48 to 0.52 s, as with 1 GB (five rounds by turns). Nothing was measured yet on a machine that is not a virtual one.
 - **Work on many small files takes longer in it, and work that computes hardly does.** Each file that is opened goes through the server of
   files and back: about 0.15 ms to open, read and close one, in five questions of 30 thousandths of a millisecond. On the development
   machine, three rounds: 10,000 small files were read in 1.8 to 1.9 s where a box that shares the kernel took 0.13 to 0.14 s, 5,000 were
