@@ -187,7 +187,10 @@ fn a_command_that_is_written_wrong_is_answered_with_how_it_is_written() {
         (&["run", "--memory", "512", "ls"], "put `--` before the command: `cardboard run --memory 512 -- ls`"),
         (&["start", "fix", "--name", "web", "npm", "run"], "`cardboard start fix --name web -- npm run`"),
         (&["start", "fix", "--memroy", "5", "--", "true"], "`cardboard help start` says all it takes"),
-        (&["config", "fix", "memory", "2048"], "don't know `memory`: cardboard config BOX [OPTIONS]"),
+        (
+            &["config", "fix", "memory", "2048"],
+            "don't know `memory`: cardboard config BOX [--boundary strongest|vm|namespaces] [OPTIONS]",
+        ),
         (&["race", "fix", "--ways", "2", "a", "b", "--", "true"], "don't know `a`: cardboard race BOX"),
         (&["help", "image", "pull"], "cardboard image pull IMAGE"),
         (&["audit", "--check", "--file=/no/such"], "/no/such is not a file"),
@@ -819,7 +822,11 @@ fn a_box_keeps_what_it_is_entered_with_and_a_command_brings_the_rest() {
     let (record, _) = said(&["audit", "a"]);
     assert!(record.contains("every command from here on runs with: --env KEPT\n") && !record.contains("later"), "{record}");
     let (text, code) = said(&["config", "a", "--speed", "9"]);
-    assert!(code == Some(4) && text.contains("don't know `--speed`: cardboard config BOX [OPTIONS]"), "{text}");
+    assert!(
+        code == Some(4)
+            && text.contains("don't know `--speed`: cardboard config BOX [--boundary strongest|vm|namespaces] [OPTIONS]"),
+        "{text}"
+    );
 
     // Who git takes you for in the folder is given to a box that is asked to carry it: the name and the address,
     // for whoever writes a commit and for whoever makes it, and nothing else.

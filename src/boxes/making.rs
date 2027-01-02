@@ -398,7 +398,7 @@ pub fn create(
         store::remove(&dir);
         return Err(why);
     }
-    changes::Agreed { first: begun, since: begun, gave }.keep(&dir)?;
+    changes::Agreed { first: begun, since: begun, gave, left: Default::default() }.keep(&dir)?;
     save(&dir, &made)?;
     keep(&dir, name, "made", as_created(&made));
     Ok(())

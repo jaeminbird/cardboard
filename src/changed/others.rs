@@ -37,8 +37,9 @@ const RUN: [&str; 28] = [
     ".git-hooks",
 ];
 
-/// Names that begin so are of a manager of hooks, which takes its settings in one of many forms.
-const BEGIN: [&str; 4] = ["lefthook.", ".lefthook.", "lefthook-local.", ".lefthook-local."];
+/// The names of a manager of hooks, which takes its settings in one of many forms.
+const HOOKS: [&str; 4] = ["lefthook", ".lefthook", "lefthook-local", ".lefthook-local"];
+const FORMS: [&str; 5] = ["yml", "yaml", "toml", "json", "jsonc"];
 
 /// How many links are followed on the way to one place, and how deep repositories are looked for that no change is near.
 const LINKS_MOST: usize = 32;
@@ -58,23 +59,37 @@ impl Elsewhere {
             let below = next.iter().flat_map(|folder| folders_in(&top, folder)).collect();
             folders.extend(std::mem::replace(&mut next, below));
         }
-        let everywhere = says(Path::new("/"), &["config", "--get", "core.hooksPath"]).is_some();
-        let mut all = BTreeSet::new();
+        let root = Path::new("/");
+        let everywhere = says(root, &["config", "--get", "core.hooksPath"])
+            .or_else(|| says(root, &["config", "--get-regexp", "^includeif\\."]))
+            .is_some();
+        let (mut all, of_git) = (BTreeSet::new(), [".git", "HEAD", "objects", "refs"]);
         for folder in &folders {
-            let here = top.join(folder);
+            let (here, mut has) = (top.join(folder), [false; 4]);
             for entry in fs::read_dir(&here).into_iter().flatten().flatten() {
-                let name = entry.file_name();
-                if is_named(&name) && entry.file_type().is_ok_and(|is| is.is_symlink()) {
-                    all.extend(on_the_way(&top, &here.join(&name)));
+                let (name, is) = (entry.file_name(), entry.file_type());
+                if is_named(&name) {
+                    all.extend(links_in(&entry.path(), DEEP).iter().flat_map(|link| on_the_way(&top, link)));
                 }
-                let settings = fs::read_to_string(entry.path().join("config")).unwrap_or_default().to_ascii_lowercase();
-                let says = || !entry.path().is_dir() || settings.contains("hookspath") || settings.contains("include");
-                if name == ".git" && !folder.as_os_str().is_empty() && (everywhere || says()) {
-                    all.extend(hooks(&here).into_iter().flat_map(|hooks| on_the_way(&top, &hooks)));
+                if let Some(at) = of_git.iter().position(|one| name == *one) {
+                    has[at] = true;
+                    if at == 0 && is.is_ok_and(|is| is.is_dir()) {
+                        let hooks = links_in(&entry.path().join("hooks"), 1);
+                        all.extend(hooks.iter().flat_map(|link| on_the_way(&top, link)));
+                    }
                 }
             }
+            let git = if has[0] { here.join(".git") } else { here.clone() };
+            let of_one = has[0] || has[1..].iter().all(|part| *part);
+            if folder.as_os_str().is_empty() || of_one && (everywhere || sets_hooks(&git)) {
+                all.extend(hooks(&here, None).into_iter().flat_map(|hooks| on_the_way(&top, &hooks)));
+            }
         }
-        all.extend(hooks(&top).into_iter().flat_map(|hooks| on_the_way(&top, &hooks)));
+        for change in changes.iter().filter(|change| change.how != How::Deleted && change.path.ends_with(".git/config")) {
+            let of = change.path.parent().and_then(Path::parent).unwrap_or(root);
+            let hooks = change.after.as_deref().and_then(|after| hooks(&top.join(of), Some(after)));
+            all.extend(hooks.into_iter().flat_map(|hooks| on_the_way(&top, &hooks)));
+        }
         Elsewhere(all.iter().map(|place| plain(place)).collect())
     }
 
@@ -91,6 +106,25 @@ impl Elsewhere {
 /// A path by which two are the same where they differ in how they are capitalized alone, as on a disk of Windows.
 fn plain(path: &Path) -> PathBuf {
     path.as_os_str().to_ascii_lowercase().into()
+}
+
+/// A path itself where it is a link, and the links in it where it is a folder, so many folders deep.
+fn links_in(at: &Path, deep: usize) -> Vec<PathBuf> {
+    let Ok(is) = at.symlink_metadata() else { return vec![] };
+    if is.file_type().is_symlink() {
+        return vec![at.to_path_buf()];
+    }
+    let below = fs::read_dir(at).ok().filter(|_| is.is_dir() && deep > 0).into_iter().flatten().flatten();
+    below.flat_map(|entry| links_in(&entry.path(), deep - 1)).collect()
+}
+
+/// Whether the settings of a repository may say where its hooks are: they name that, or lie somewhere else.
+fn sets_hooks(git: &Path) -> bool {
+    let is_file = |at: &Path| at.symlink_metadata().is_ok_and(|is| is.is_file());
+    let config = git.join("config");
+    let text = if is_file(&config) { fs::read(&config).unwrap_or_default().to_ascii_lowercase() } else { vec![] };
+    let names = |word: &[u8]| text.windows(word.len()).any(|one| one == word);
+    is_file(git) || is_file(&git.join("config.worktree")) || names(b"hookspath") || names(b"include")
 }
 
 /// The folders in a folder in which a repository may be.
@@ -137,10 +171,14 @@ fn parts(path: &Path) -> Vec<std::ffi::OsString> {
 
 fn is_named(name: &std::ffi::OsStr) -> bool {
     let workspace = Path::new(name).extension().is_some_and(|kind| kind.eq_ignore_ascii_case("code-workspace"));
-    let begins = |with: &str| {
-        name.to_str().and_then(|name| name.get(..with.len())).is_some_and(|begins| begins.eq_ignore_ascii_case(with))
+    let of_hooks = || {
+        let (stem, form) = (Path::new(name).file_stem(), Path::new(name).extension());
+        let one_of = |part: Option<&std::ffi::OsStr>, all: &[&str]| {
+            part.is_some_and(|part| all.iter().any(|one| part.eq_ignore_ascii_case(one)))
+        };
+        one_of(stem, &HOOKS) && one_of(form, &FORMS)
     };
-    workspace || RUN.iter().any(|one| name.eq_ignore_ascii_case(one)) || BEGIN.iter().any(|with| begins(with))
+    workspace || RUN.iter().any(|one| name.eq_ignore_ascii_case(one)) || of_hooks()
 }
 
 /// What git says in a folder, where it says anything.
@@ -152,13 +190,17 @@ fn says(folder: &Path, words: &[&str]) -> Option<PathBuf> {
     (!said.is_empty()).then(|| OsString::from_vec(said).into())
 }
 
-/// Where git looks for the hooks of the repository that a folder is in, when it was told to look elsewhere than in `.git`.
-fn hooks(folder: &Path) -> Option<PathBuf> {
-    let at = says(folder, &["config", "--type=path", "--get", "core.hooksPath"])?;
-    match at.is_absolute() {
-        true => Some(at),
-        false => says(folder, &["rev-parse", "--show-toplevel"]).map(|top| top.join(at)),
+/// Where git looks for the hooks of the repository that a folder is in, when it was told to look elsewhere than in `.git`: by
+/// its own settings, or by those in this file.
+fn hooks(folder: &Path, settings: Option<&Path>) -> Option<PathBuf> {
+    let of = settings.and_then(Path::to_str).map(|file| ["--file", file]);
+    let words = [&["config"][..], of.as_ref().map_or(&[], |of| &of[..]), &["--type=path", "--get", "core.hooksPath"]];
+    let at = says(folder, &words.concat())?;
+    if at.is_absolute() {
+        return Some(at);
     }
+    let top = says(folder, &["rev-parse", "--show-toplevel"]);
+    Some(top.or_else(|| says(folder, &["rev-parse", "--absolute-git-dir"]))?.join(at))
 }
 
 /// Whether git takes a folder for a repository without a `.git`, by what `is_there` says of a path.
@@ -168,8 +210,13 @@ fn is_bare(top: &Path, is_there: &dyn Fn(&Path) -> bool) -> bool {
 }
 
 /// Which of these changes put something in a folder that a program outside may run without being told to, and that the folder
-/// does not hold already, and which delete what that would take the place of: each with what it is told as.
-pub fn run_by_others(changes: &[Change], into: Option<&Path>) -> BTreeMap<PathBuf, PathBuf> {
+/// does not hold already, and which delete what that would take the place of: each with what it is told as. `before` is what was
+/// left out before for that reason, which a folder that was changed since may not show any more.
+pub fn run_by_others(
+    changes: &[Change],
+    into: Option<&Path>,
+    before: &BTreeMap<PathBuf, PathBuf>,
+) -> BTreeMap<PathBuf, PathBuf> {
     const SETS: [&str; 3] = ["config", "config.worktree", "commondir"];
     let here = |at: &Path| into.is_some_and(|into| into.join(at).symlink_metadata().is_ok());
     let elsewhere = into.map_or(Elsewhere(BTreeSet::new()), |into| Elsewhere::of(into, changes));
@@ -180,12 +227,12 @@ pub fn run_by_others(changes: &[Change], into: Option<&Path>) -> BTreeMap<PathBu
     let called = |at: &Path, names: &[&str]| {
         at.file_name().is_some_and(|name| names.iter().any(|one| name.eq_ignore_ascii_case(one)))
     };
-    let of_a_bare_one = |path: &Path| {
-        let hooks = path.ancestors().find(|at| called(at, &["hooks"]));
-        let sets = if called(path, &SETS) { Some(path) } else { hooks };
-        if let Some(top) = sets.and_then(Path::parent).filter(|top| is_bare(top, &is_there)) {
-            return Some(top.to_path_buf());
-        }
+    let hooks_of_one = |path: &Path| path.ancestors().find(|at| called(at, &["hooks"])).map(Path::to_path_buf);
+    let sets_a_bare_one = |path: &Path| {
+        let sets = if called(path, &SETS) { Some(path.to_path_buf()) } else { hooks_of_one(path) };
+        sets.filter(|sets| sets.parent().is_some_and(|top| is_bare(top, &is_there)))
+    };
+    let finishes_a_bare_one = |path: &Path| {
         let top = path.ancestors().find(|at| called(at, &["HEAD", "objects", "refs"])).and_then(Path::parent)?;
         let is_set = || SETS.iter().chain(&["hooks"]).any(|name| here(&top.join(name)));
         (is_bare(top, &is_there) && !is_bare(top, &here) && is_set()).then(|| top.to_path_buf())
@@ -195,16 +242,21 @@ pub fn run_by_others(changes: &[Change], into: Option<&Path>) -> BTreeMap<PathBu
         let place = elsewhere.of_path(path)?.components().count();
         Some(path.iter().take(place.max(1)).collect::<PathBuf>())
     };
-    let whose = |path: &Path| named(path).or_else(|| elsewhere(path)).or_else(|| of_a_bare_one(path));
+    let whose = |path: &Path| {
+        let now = named(path).or_else(|| elsewhere(path)).or_else(|| sets_a_bare_one(path));
+        now.or_else(|| finishes_a_bare_one(path)).or_else(|| before.get(path).cloned())
+    };
     let mut held = BTreeMap::new();
     for change in of(false).filter(|change| !is_gits(&change.path)) {
         let whose = whose(&change.path).filter(|_| !into.is_some_and(|into| is_there_already(change, into)));
-        held.extend(whose.map(|whose| (change.path.clone(), whose)));
+        let told = whose.map(|whose| if whose.as_os_str().is_empty() { change.path.clone() } else { whose });
+        held.extend(told.map(|told| (change.path.clone(), told)));
     }
     let tops: BTreeSet<PathBuf> = held.values().chain(held.keys()).cloned().collect();
     for change in of(true).filter(|change| !is_gits(&change.path)) {
-        let whose = change.path.ancestors().find(|at| tops.contains(*at));
-        held.extend(whose.map(|whose| (change.path.clone(), whose.to_path_buf())));
+        let whose = change.path.ancestors().find(|at| tops.contains(*at)).map(Path::to_path_buf);
+        let whose = whose.or_else(|| before.get(&change.path).filter(|_| here(&change.path)).cloned());
+        held.extend(whose.map(|whose| (change.path.clone(), whose)));
     }
     held
 }
@@ -233,6 +285,7 @@ mod tests {
             change(".idea/x", How::Deleted),
             change("my.code-workspace", How::Added),
             change("LeftHook.toml", How::Added),
+            change("lefthook.go", How::Added),
             change("src/vscode/x", How::Added),
             change(".git/hooks/pre-commit", How::Added),
             change(".github/workflows/ci.yml", How::Added),
@@ -240,7 +293,7 @@ mod tests {
             change("bare/objects/ab", How::Added),
             change("bare/config", How::Added),
         ];
-        let held = run_by_others(&changes, nowhere);
+        let held = run_by_others(&changes, nowhere, &BTreeMap::new());
         let named = |path: &str| held.contains_key(Path::new(path));
         assert_eq!(held.len(), 4, "{held:?}");
         assert!(
@@ -250,7 +303,10 @@ mod tests {
                 && named("LeftHook.toml")
         );
         let whole = [&changes[..], &[change("bare/refs/heads/main", How::Added)]].concat();
-        assert!(run_by_others(&whole, nowhere).contains_key(Path::new("bare/config")), "it is a repository now");
+        assert!(
+            run_by_others(&whole, nowhere, &BTreeMap::new()).contains_key(Path::new("bare/config")),
+            "it is a repository now"
+        );
         let told = told_as(&held);
         assert_eq!(told, [".claude", "LeftHook.toml", "my.code-workspace", "a/.VSCode"].map(PathBuf::from));
     }

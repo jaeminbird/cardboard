@@ -96,6 +96,9 @@ fn next(typed: &[String]) -> Vec<String> {
             "--image" => of_images(),
             "--from-box" => of_boxes(),
             "--cache" => boxes::KNOWN_CACHES.iter().map(|(name, _)| name.to_string()).collect(),
+            "--boundary" if rest.iter().any(|word| word == "config") => {
+                these(&[boxes::STRONGEST, boxes::VM, boxes::NAMESPACES])
+            }
             "--boundary" => these(&[boxes::STRONGEST, boxes::VM, boxes::NAMESPACES, boxes::LANDLOCK]),
             "--agent" if !now.contains(['/', '.']) => these(&agents::KNOWN.map(|(name, _)| name)),
             "--agent" | "--dir" | "--to" | "--tool" | "--from" | "--file" | "--records" | "--signed-by" => these(&[FILES]),

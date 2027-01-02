@@ -50,7 +50,7 @@ pub const NAMESPACES: &str = "namespaces";
 fn not_for_a_vm<'a>(name: &str, mut options: impl Iterator<Item = &'a str>) -> Result<(), String> {
     match options.any(|option| option == "--network") {
         true => Err(format!(
-            "{name} has a kernel of its own, and such a box is given no whole network yet: `--allow '*'` in place of --network \
+            "{name}: a box with a kernel of its own is given no whole network yet. `--allow '*'` in place of --network \
              opens every host by its name, on the ports of the web"
         )),
         false => Ok(()),
@@ -90,42 +90,46 @@ pub fn enters(name: &str) -> Result<Vec<String>, String> {
     Ok(found(name)?.made.enters)
 }
 
-/// `cardboard config BOX OPTIONS`: sets what a box is entered with from here on.
-pub fn configure(name: &str, enters: &[String]) -> Result<(), String> {
+/// `cardboard config BOX [--boundary KIND] [OPTIONS]`: sets what a box is entered with from here on, and what holds it, or one of
+/// the two. A virtual machine and namespaces stand on the same layers, so the box keeps all it has.
+pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) -> Result<(), String> {
     let (found, _held) = idle(name, "set its options")?;
-    if found.made.alone() {
-        not_for_a_box_alone(name, enters)?;
-    }
-    if found.made.vm() {
-        not_for_a_vm(name, enters.iter().map(String::as_str))?;
-    }
     let mut made = found.made;
-    made.enters = enters.to_vec();
-    save(&found.dir, &made)?;
-    keep(&found.dir, name, "with", json!({"enters": enters}));
-    Ok(())
-}
-
-/// `cardboard config BOX --boundary KIND`: what holds a box from its next command on, which is a virtual machine when this says
-/// yes. Both kinds stand on the same layers, so the box keeps all it has.
-pub fn set_boundary(name: &str, kind: &str, enters: Option<&[String]>) -> Result<bool, String> {
-    let (found, _held) = idle(name, "change what holds it")?;
-    let mut made = found.made;
-    if made.alone() || ![STRONGEST, VM, NAMESPACES].contains(&kind) {
+    if let Some(kind) = boundary.filter(|kind| made.alone() || ![STRONGEST, VM, NAMESPACES].contains(kind)) {
         return Err(format!(
             "--boundary {kind}: a box goes from `namespaces` to a `vm` and back. One that is held by Landlock works on a copy of its \
              folder, and is that from when it is created on: create another box"
         ));
     }
-    let enters = enters.unwrap_or(&made.enters);
-    let kind = strongest(name, Some(kind), enters);
-    if kind == Some(VM) {
-        can_have_a_machine(name, enters)?;
+    if let Some(enters) = enters {
+        made.enters = enters.to_vec();
     }
-    made.boundary = kind.filter(|kind| *kind == VM).map(String::from);
+    if made.alone() {
+        not_for_a_box_alone(name, &made.enters)?;
+    }
+    let now = if made.vm() { VM } else { NAMESPACES };
+    let kind = strongest(name, Some(boundary.unwrap_or(now)), &made.enters);
+    match (kind == Some(VM), boundary) {
+        (true, Some(_)) => can_have_a_machine(name, &made.enters)?,
+        (true, None) => not_for_a_vm(name, made.enters.iter().map(String::as_str))?,
+        _ => {}
+    }
+    if boundary.is_some() {
+        made.boundary = kind.filter(|kind| *kind == VM).map(String::from);
+    }
     save(&found.dir, &made)?;
-    keep(&found.dir, name, "held", json!({"boundary": made.boundary}));
-    Ok(made.vm())
+    if boundary.is_some() {
+        keep(&found.dir, name, "held", json!({"boundary": made.boundary}));
+    }
+    if enters.is_some() {
+        keep(&found.dir, name, "with", json!({"enters": made.enters}));
+    }
+    Ok(())
+}
+
+/// Whether a box has a kernel of its own.
+pub fn has_a_kernel(name: &str) -> Result<bool, String> {
+    Ok(found(name)?.made.vm())
 }
 
 /// What a box stands on.

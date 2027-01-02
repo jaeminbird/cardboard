@@ -161,6 +161,11 @@ pub fn given(work: &[Change], all: bool) -> Vec<(PathBuf, String)> {
     of.map(|change| (change.path.clone(), change.after.as_deref().map(state).unwrap_or_default())).collect()
 }
 
+/// What a change puts at its path, as `state` tells it: nothing where it deletes.
+pub fn puts(change: &Change) -> String {
+    change.after.as_deref().map(state).unwrap_or_default()
+}
+
 /// What a box on a copy of its folder put back since a take, so that it is no change to the copy any more: each file
 /// that lies in the folder as the box gave it, and in the copy otherwise.
 pub fn put_back(gave: &BTreeMap<PathBuf, String>, work: &[Change], copy: &Path, into: &Path) -> Vec<Change> {
@@ -330,7 +335,7 @@ pub fn of_git<'c>(changes: &'c [Change], goes: &Goes) -> Vec<(&'c Change, OfGit)
 }
 
 /// Whether the folder holds already what a change would write there.
-pub(super) fn is_there_already(change: &Change, into: &Path) -> bool {
+pub fn is_there_already(change: &Change, into: &Path) -> bool {
     let at = |path: PathBuf| path.symlink_metadata().ok().map(|is| (path, is));
     let (here, new) = (at(into.join(&change.path)), change.after.clone().and_then(at));
     here.zip(new).is_some_and(|(here, new)| same(&here, &new))

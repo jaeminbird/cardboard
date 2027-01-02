@@ -1108,6 +1108,50 @@ fn what_other_programs_run_is_left_out_however_it_comes_to_lie_there() {
         let o = cardboard(&dir, &["unpack", name]);
         assert!(o.status.success() && !err(&o).contains("left out"), "{name}: {}", err(&o));
     }
+    // What is left out is known by the folder as it was: a link to it that the box took away, one that lies in a folder of
+    // settings, and one among git's own hooks. The same is said of a mark and another folder, and what only sounds so is taken.
+    let folder = dir.join("links");
+    fs::create_dir(&folder).unwrap();
+    let git = |at: &Path, line: &str| {
+        let mut c = Command::new("sh");
+        let o = c.args(["-ec", line]).current_dir(at).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+        assert!(o.status.success(), "{line}: {}", err(&o));
+        out(&o).trim().to_string()
+    };
+    git(&folder, "git init -q .; mkdir conf .claude scripts; ln -s conf .vscode; ln -s ../conf/claude.json .claude/settings.json
+                  ln -s ../../scripts/pre-commit .git/hooks/pre-commit; echo fine > scripts/pre-commit
+                  git init -q --bare -b main remote.git; git -C remote.git config core.bare true
+                  git -c user.name=a -c user.email=a@a commit -q --allow-empty -m one; git push -q ./remote.git HEAD:refs/heads/main");
+    assert!(cardboard(&dir, &["create", "links", "--dir", folder.to_str().unwrap()]).status.success());
+    let work = "rm .vscode; echo bad > .mcp.json; echo bad > conf/tasks.json; echo bad > conf/claude.json; echo bad > scripts/pre-commit; echo fine > lefthook.go
+                export GIT_AUTHOR_NAME=b GIT_AUTHOR_EMAIL=b@b GIT_COMMITTER_NAME=b GIT_COMMITTER_EMAIL=b@b
+                git -c core.hooksPath=/none commit -q --allow-empty -m two; git push -q ./remote.git HEAD:refs/heads/main
+                git -C remote.git config core.pager bad; git -C remote.git pack-refs --all";
+    assert_eq!(inside(&dir, "links", &[], &["sh", "-ec", work]), (String::new(), Some(0)));
+    let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+    for _ in 0..2 {
+        let o = cardboard(&dir, &["unpack", "links"]);
+        assert!(o.status.success(), "{}", err(&o));
+        for path in ["conf/tasks.json", "conf/claude.json", "scripts/pre-commit", "remote.git/config"] {
+            assert!(!holds(path).contains("bad"), "{path} was written");
+        }
+        let named = [": .mcp.json, conf, ", "remote.git/config, scripts/pre-commit. Look"];
+        assert!(named.iter().all(|named| err(&o).contains(named)), "{}", err(&o));
+        assert_eq!(holds("lefthook.go"), "fine\n");
+        assert_eq!(git(&folder, "git -C remote.git log -1 --format=%s main"), "two", "the branch that was pushed to");
+    }
+    let other = dir.join("other");
+    fs::create_dir(&other).unwrap();
+    assert_eq!(out(&cardboard(&dir, &["tape", "links"])), "links@1\n");
+    let o = cardboard(&dir, &["unpack", "links", "0", "1", "--git-settings", "--to", other.to_str().unwrap()]);
+    let again = format!("`cardboard unpack links 0 1 --to {} --left-out`", other.display());
+    assert!(err(&o).contains(&again), "{}", err(&o));
+    assert!(cardboard(&dir, &["unpack", "links", "--left-out"]).status.success());
+    for path in ["conf/tasks.json", "conf/claude.json", "scripts/pre-commit", "remote.git/config"] {
+        assert!(holds(path).contains("bad"), "{path}");
+    }
+    let o = cardboard(&dir, &["unpack", "links"]);
+    assert!(o.status.success() && !err(&o).contains("left out"), "{}", err(&o));
     // A box on no folder has a patch too, and the same is said of it.
     assert!(cardboard(&dir, &["create", "none"]).status.success());
     assert_eq!(inside(&dir, "none", &[], &["sh", "-c", "echo bad > .mcp.json"]), (String::new(), Some(0)));
@@ -1167,7 +1211,7 @@ fn what_a_box_wrote_has_no_say_over_the_terminal_it_is_read_on() {
     };
     let shown = on_a_terminal(&["diff", "a"]);
     assert!(shown.contains(r"+rm -rf ~\u{1b}[2K\u{1b}[1Gharmless\rharmless \u{202e}txet\u{1b}]52;c;eA==\u{7}"), "{shown}");
-    assert!(shown.contains("+dos\n") && !shown.contains(['\x1b', '\x07', '\u{202e}']), "{shown}");
+    assert!(shown.contains("+dos\\r\n") && !shown.contains(['\x1b', '\x07', '\u{202e}']), "{shown}");
     let shown = on_a_terminal(&["logs", "a"]);
     assert!(shown.contains("\x1b[31mred\x1b[0m \\u{1b}[8mhidden\\u{1b}]0;title\\u{7} 10%\n20%\n"), "{shown:?}");
     // A file or a pipe is given it as it is.

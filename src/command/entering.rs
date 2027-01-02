@@ -206,13 +206,14 @@ pub fn config(words: &[String]) -> Result<i32, String> {
         None => (None, options.to_vec()),
     };
     let set = if options.is_empty() && boundary.is_some() { None } else { Some(kept(&options, "config")?) };
-    if let Some(kind) = boundary {
-        let its_own = boxes::set_boundary(name, kind, set.as_deref())?;
-        let has = if its_own { "has a kernel of its own" } else { "shares this machine's kernel" };
+    boxes::configure(name, boundary.map(String::as_str), set.as_deref())?;
+    if boundary.is_some() {
+        let has = if boxes::has_a_kernel(name)? { "has a kernel of its own" } else { "shares this machine's kernel" };
         say(&format!("{name} {has} from its next command on"));
     }
-    let Some(set) = set else { return Ok(0) };
-    boxes::configure(name, &set)?;
+    if set.is_none() {
+        return Ok(0);
+    }
     say(&format!("{name} runs every command with: {}", cardboard::record::as_typed(&boxes::enters(name)?)));
     Ok(0)
 }

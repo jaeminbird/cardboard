@@ -45,8 +45,15 @@ impl Plainly {
         let have = std::mem::take(&mut self.begun);
         let whole = if all { have.len() } else { have.len() - unfinished(&have) };
         self.begun = have[whole..].to_vec();
-        let text = String::from_utf8_lossy(&have[..whole]);
-        let (mut rest, mut shown) = (&text[..], String::new());
+        let mut shown = String::new();
+        for chunk in have[..whole].utf8_chunks() {
+            self.adds(chunk.valid(), &mut shown);
+            chunk.invalid().iter().for_each(|byte| shown.push_str(&format!("\\x{byte:02x}")));
+        }
+        shown
+    }
+
+    fn adds(&self, mut rest: &str, shown: &mut String) {
         while let Some(c) = rest.chars().next() {
             let colour = if self.printed && c == '\x1b' { colour(rest) } else { None };
             let after = &rest[c.len_utf8()..];
@@ -59,7 +66,7 @@ impl Plainly {
                     shown.push(c);
                     1
                 }
-                '\r' if after.starts_with('\n') => 1,
+                '\r' if self.printed && after.starts_with('\n') => 1,
                 '\r' if self.printed => {
                     shown.push('\n');
                     1
@@ -71,7 +78,6 @@ impl Plainly {
             };
             rest = &rest[took..];
         }
-        shown
     }
 }
 
@@ -79,8 +85,19 @@ impl Plainly {
 fn colour(text: &str) -> Option<&str> {
     let within = text.strip_prefix("\x1b[")?;
     let end = within.find(|c: char| !c.is_ascii_digit() && c != ';').filter(|end| within[*end..].starts_with('m'))?;
-    let hides = within[..end].split(';').any(|number| number.trim_start_matches('0') == "8");
-    (!hides).then(|| &text[..end + 3])
+    let mut numbers = within[..end].split(';').map(|number| number.parse::<u32>().unwrap_or(0));
+    while let Some(number) = numbers.next() {
+        match number {
+            8 => return None,
+            38 | 48 | 58 => match numbers.next() {
+                Some(5) => _ = numbers.next(),
+                Some(2) => _ = numbers.by_ref().take(3).count(),
+                _ => return None,
+            },
+            _ => {}
+        }
+    }
+    Some(&text[..end + 3])
 }
 
 /// How many bytes at the end are the beginning of something of which the rest is still to come.
@@ -125,7 +142,7 @@ mod tests {
         assert_eq!(shown(false, &[b"a\x1b[31mb\n\tc\x07"]), "a\\u{1b}[31mb\n\tc\\u{7}");
         assert_eq!(shown(true, &[b"a\x1b[1;31mb\x1b[0m"]), "a\x1b[1;31mb\x1b[0m");
         assert_eq!(shown(true, &[b"\x1b[8mx\x1b[2Jy\x1b[1;08m"]), "\\u{1b}[8mx\\u{1b}[2Jy\\u{1b}[1;08m");
-        assert_eq!((shown(false, &[b"a\rb\r\n"]), shown(true, &[b"a\rb\r\n"])), ("a\\rb\n".into(), "a\nb\n".into()));
+        assert_eq!((shown(false, &[b"a\rb\r\n"]), shown(true, &[b"a\rb\r\n"])), ("a\\rb\\r\n".into(), "a\nb\n".into()));
         assert_eq!(shown(false, &["\u{9b}2J\u{202e}".as_bytes()]), "\\u{9b}2J\\u{202e}");
     }
 
@@ -136,6 +153,7 @@ mod tests {
         for at in 0..whole.len() {
             assert_eq!(shown(true, &[&whole[..at], &whole[at..]]), expected, "cut at {at}");
         }
-        assert_eq!(shown(true, &[b"\xff\xe2\x82"]), "\u{fffd}\u{fffd}");
+        assert_eq!(shown(true, &[b"\xff\xe2\x82"]), "\\xff\\xe2\\x82");
+        assert_eq!(shown(true, &[b"\x1b[38;5;8mgrey\x1b[38;2;8;8;8;1mx"]), "\x1b[38;5;8mgrey\x1b[38;2;8;8;8;1mx");
     }
 }

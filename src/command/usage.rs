@@ -210,8 +210,9 @@ A BOX'S WORK
       repository would be in pieces without the rest, as in a rebase. --git-settings brings all of it, and
       still deletes no commits and no worktree. What another program runs by itself once the folder is open
       is left out and said too: the settings of editors and agents, such as .vscode and .claude, dev
-      containers, and hooks that lie in the work, such as .husky. --settings brings it too. --left-out writes
-      what was left out, once you have looked at it, and nothing else
+      containers, the settings of a bare repository, and hooks that lie in the work, such as .husky.
+      --settings brings it too. --left-out writes what was left out, once you have looked at it, and
+      nothing else
 
 WHAT A BOX ASKS FOR, AND WHAT IT DID
 

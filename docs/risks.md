@@ -47,11 +47,11 @@ The work of a box is written by programs you do not trust, and taking it out is 
 - **What you run of it runs as you.** A test, a build file, a script in `package.json`, an editor's tasks: read what
   `cardboard diff` shows before you run it outside a box, or run it in one.
 - **What git would run by itself is left out** of `cardboard unpack`, unless you ask with `--git-settings`: hooks, the
-  configuration and the like in any `.git`, and [links there](agents.md) stop it. So are the settings and the hooks of a repository
-  without a `.git`, which git calls bare and takes its settings from when it is started in that folder.
+  configuration and the like in any `.git`, and [links there](agents.md) stop it.
 - **What other programs run by themselves is left out too,** until you ask for it with `--left-out` or `--settings`: the settings of editors
   (`.vscode`, `*.code-workspace`, `.idea`, `.fleet`, `.zed`, `.helix`, and a Vim's own), of agents (`.claude`, `.mcp.json`, `.codex`, `.cursor`,
-  `.gemini`, `.windsurf`, `.continue`, `.opencode`), dev containers, and hooks that lie in the work: `.husky`, `.pre-commit-config.yaml`,
+  `.gemini`, `.windsurf`, `.continue`, `.opencode`), dev containers, the settings and hooks of a repository without a `.git`, which
+  git calls bare and takes its settings from when it is started in that folder, and hooks that lie in the work: `.husky`, `.pre-commit-config.yaml`,
   `lefthook.yml` and the like, and wherever the git of a repository in the folder is told by `core.hooksPath` to look for them. They are known by
   their names, in any folder of the work, and a link of such a name that you have is followed. Repositories and links are looked for
   beside what the box changed and in the three highest levels of the folder. A program that
