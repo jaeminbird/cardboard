@@ -15,6 +15,9 @@
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
 - **A box that is there can be given a kernel of its own,** or have it taken back: `cardboard config BOX --boundary vm`, and `namespaces`. It
   keeps its work, its marks, its home folder and its options.
+- **A copy of a folder could lack a file that was moved in it meanwhile,** as `git gc` moves what it packs: `--frozen`, a box held by Landlock and its marks and forks.
+  It was found in neither place, and nothing was said. The folder is gone over again now where any of it was changed.
+- `cardboard stop` took three seconds now and then where the command ended as soon as it was told to, most often with many boxes stopped at once.
 - Where a program opened a connection and had no use for it, as npm does, cardboard said that it did not take the certificate and that its requests were not sent, though
   others had gone. It says so only where none came.
 - The documents say how a box reads packages from a registry and can publish none there, with what was tried for npm, pnpm, pip, cargo, go and gem.
