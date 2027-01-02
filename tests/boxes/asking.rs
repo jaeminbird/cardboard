@@ -813,3 +813,36 @@ fn askings_and_the_record_are_followed_as_they_come() {
         assert!(!o.status.success() && (err(&o).contains(why) || err(&o).contains("no box called a")), "{}", err(&o));
     }
 }
+
+/// Commands that run beside each other ask beside each other too, and a yes to less takes nothing away.
+#[test]
+fn several_commands_of_a_box_ask_at_the_same_time() {
+    let dir = base("asked-at-once");
+    assert!(cardboard(&dir, &["create", "a"]).status.success());
+    let mut runs = started(&dir, "a", &["--ask", "--memory", "600"], &["sleep", "60"]);
+    let note = dir.join("data/cardboard/boxes/a/cgroup");
+    until("the box to run", || note.exists());
+    let list = || out(&cardboard(&dir, &["requests", "a"]));
+    std::thread::scope(|all| {
+        let asks = |what: &'static str| {
+            let dir = &dir;
+            all.spawn(move || inside(dir, "a", &[], &["sh", "-c", &format!("cardboard ask {what}")]))
+        };
+        let more = asks("memory 1500");
+        until("the first to be asked", || list().contains("1  1500 MB"));
+        let (less, host) = (asks("memory 900"), asks("host example.com"));
+        until("the others to be asked", || list().lines().count() == 3);
+        for line in list().lines().map(String::from).collect::<Vec<_>>() {
+            let n = line.split(' ').next().unwrap();
+            let verb = if line.contains("example.com") { "deny" } else { "approve" };
+            assert!(cardboard(&dir, &[verb, "a", n]).status.success(), "{line}");
+        }
+        let ended = [more, less, host].map(|one| one.join().unwrap());
+        assert_eq!(ended.each_ref().map(|one| one.1), [Some(0), Some(0), Some(1)], "{ended:?}");
+    });
+    let group = PathBuf::from(fs::read_to_string(&note).unwrap().trim());
+    let most = fs::read_to_string(group.join("memory.max")).unwrap().trim().parse::<u64>().unwrap();
+    assert_eq!(most >> 20, around(1500));
+    assert!(cardboard(&dir, &["stop", "a"]).status.success());
+    runs.wait().unwrap();
+}

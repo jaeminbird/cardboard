@@ -66,7 +66,7 @@ fn memory(all_mb: u64, most_mb: u64) -> String {
     let in_blocks = |mb: u64| mb / BLOCK_MB * BLOCK_MB;
     let rest = in_blocks(all_mb.saturating_sub(AT_FIRST_MB));
     let first = all_mb - rest;
-    let room = in_blocks(most_mb.saturating_sub(first)).max(rest);
+    let room = most_mb.saturating_sub(first).next_multiple_of(BLOCK_MB).max(rest);
     let added = if rest > 0 { format!(",hotplugged_size={rest}M") } else { String::new() };
     match room {
         0 => format!("size={first}M,shared=on"),
@@ -74,16 +74,22 @@ fn memory(all_mb: u64, most_mb: u64) -> String {
     }
 }
 
-/// Gives the box of a machine that runs more memory and processes, for a process that is outside of the sandbox whose first
-/// process this is. The machine is to grow for that where it says for how much memory it began.
-pub fn gives(sandbox: u32, began_mb: Option<u64>, memory_mb: u64, processes: u64) -> Result<(), String> {
-    let there = |path: &str| format!("/proc/{sandbox}/root{path}");
-    if let Some(began_mb) = began_mb {
-        let odd = all_of(began_mb) % STEP_MB;
-        resizes(Path::new(&there(API)), (all_of(memory_mb) - odd).next_multiple_of(STEP_MB) + odd)?;
-    }
+/// A path in the sandbox whose first process this is, for a process that is outside of it.
+fn in_there(sandbox: u32, path: &str) -> std::path::PathBuf {
+    format!("/proc/{sandbox}/root{path}").into()
+}
+
+/// Has a machine that runs become large enough for a box that may have so much. It began as one for `began_mb`.
+pub fn grows(sandbox: u32, began_mb: u64, memory_mb: u64) -> Result<(), String> {
+    let odd = all_of(began_mb) % STEP_MB;
+    resizes(&in_there(sandbox, API), (all_of(memory_mb) - odd).next_multiple_of(STEP_MB) + odd)
+}
+
+/// Gives the box of a machine that runs so much memory and so many processes, once the machine has that.
+pub fn gives(sandbox: u32, memory_mb: u64, processes: u64) -> Result<(), String> {
     let may = serde_json::to_vec(&May { memory_mb, processes, low_ports: false }).map_err(during("what it may have"))?;
-    let mut guest = reaches(Path::new(&there(TALK)), talk::COMMANDS, Some(GROWS_WITHIN)).map_err(during("reaching it"))?;
+    let guest = reaches(&in_there(sandbox, TALK), talk::COMMANDS, Some(GROWS_WITHIN));
+    let mut guest = guest.map_err(during("reaching it"))?;
     say(&mut guest, Kind::More, &may).map_err(during("reaching it"))?;
     match hear(&mut guest) {
         Some((Kind::More, _)) => Ok(()),
@@ -810,7 +816,7 @@ mod tests {
         assert_eq!(memory(1172, 1172), "size=1172M,shared=on");
         let more = ",hotplug_method=virtio-mem,hotplug_size=";
         assert_eq!(memory(4306, 4306), format!("size=1234M,shared=on{more}3072M,hotplugged_size=3072M"));
-        assert_eq!(memory(1172, 9000), format!("size=1172M,shared=on{more}7808M"));
+        assert_eq!(memory(1172, 9000), format!("size=1172M,shared=on{more}7936M"));
         for all in [512, 1172, 1280, 1281, 4306, 16000] {
             for most in [all, all + 1, 20000] {
                 let said = memory(all, most);
@@ -820,7 +826,8 @@ mod tests {
                 };
                 assert_eq!(number("size=") + number("hotplugged_size="), all, "{said}");
                 assert_eq!(number("hotplug_size=") % BLOCK_MB, 0);
-                assert!(number("size=") + number("hotplug_size=") <= most, "{said}");
+                let can_have = number("size=") + number("hotplug_size=");
+                assert!((most..most + BLOCK_MB).contains(&can_have), "{said}");
             }
         }
     }

@@ -958,20 +958,17 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
             return Ok(());
         }
         let mut raised = raised.lock().unwrap_or_else(|e| e.into_inner());
-        match of {
-            sandbox::Bound::Memory if in_vm => {
-                sandbox::raise_a_machine(&note, of, (room.limits.memory_mb, to, raised.1))?;
-            }
-            sandbox::Bound::Processes if in_vm => {
-                sandbox::raise_a_machine(&note, of, (room.limits.memory_mb, raised.0, to))?;
-            }
-            _ => sandbox::raise(&note, of, to)?,
+        let now = match of {
+            sandbox::Bound::Memory => (raised.0.max(to), raised.1),
+            sandbox::Bound::Processes => (raised.0, raised.1.max(to)),
+            sandbox::Bound::Disk | sandbox::Bound::Cpus => *raised,
+        };
+        match in_vm && of != sandbox::Bound::Cpus {
+            true if now == *raised => {}
+            true => sandbox::raise_a_machine(&note, of, (room.limits.memory_mb, now.0, now.1))?,
+            false => sandbox::raise(&note, of, to)?,
         }
-        match of {
-            sandbox::Bound::Memory => raised.0 = to,
-            sandbox::Bound::Processes => raised.1 = to,
-            sandbox::Bound::Disk | sandbox::Bound::Cpus => {}
-        }
+        *raised = now;
         Ok(())
     };
     // SAFETY: asks about an open file.

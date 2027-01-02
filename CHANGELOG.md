@@ -24,6 +24,7 @@
   once, and `cardboard diff` names them. `run --unpack` keeps the box where something was left out.
 - **A file can't hide what is in it from whoever reads `cardboard diff` on a terminal.** Control characters, and those that turn the direction of a
   line round, are written out as text, in `diff` and in `logs`, which keeps its colours. In a pipe or a file both are as they were.
+- Commands that run beside each other in a box ask beside each other: the second asking was not shown until the first was answered.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
