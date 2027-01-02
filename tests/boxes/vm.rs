@@ -113,6 +113,9 @@ fn the_machine_ends_with_its_box_however_that_ends_and_holds_it_to_its_limits() 
     assert!(began.elapsed() < Duration::from_secs(10));
     let (said, code) = sh(&dir, &["--memory", "100"], "python3 -c 'x = bytearray(300 << 20)'");
     assert!(code == Some(137) && said.contains("went over its 100 MB of memory"), "{said} {code:?}");
+    // All of it is there from the first moment, though the machine is given most of it while it starts.
+    let all = "python3 -c 'print(len(bytearray(2700 << 20)) >> 20)'; grep -c . /proc/cpuinfo > /dev/null";
+    assert_eq!(sh(&dir, &["--memory", "3000"], all), ("2700".into(), Some(0)));
     let (said, _) = sh(&dir, &["--processes", "20"], "for i in $(seq 40); do sleep 1 & done; wait");
     assert!(said.contains("went over its 20 processes"), "{said}");
 }
@@ -135,6 +138,10 @@ fn a_command_in_a_machine_ends_as_one_in_any_box_does() {
     c.args(["-c", &format!("{line}; echo ${{PIPESTATUS[0]}}")]);
     let o = c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).output().unwrap();
     assert_eq!(out(&o), "y\ny\n6\n", "{}", err(&o));
+    // Its input and its outputs can be opened by their names, as by a program whose log is a link to one.
+    let names = "cat /dev/stdin > /dev/stdout; echo err > /dev/stderr; echo more > /proc/self/fd/1";
+    let o = fed(&dir, "v", &["sh", "-c", names], b"in\n");
+    assert_eq!((out(&o), err(&o), o.status.code()), ("in\nmore\n".into(), "err\n".into(), Some(0)));
     // It knows of more files than a shell may have open.
     let many = "mkdir many; cd many; seq 3000 | xargs touch; ls -l | wc -l; pwd; echo $PWD";
     let o = Command::new("bash")

@@ -8,6 +8,11 @@ inputs:
   network:
     description: Whether boxes are to have a way out with --network, which takes pasta. true unless given
     default: "true"
+  kernel:
+    description: >-
+      Whether boxes may have a kernel of their own, as one for an agent has by itself: lets this user run virtual machines where the
+      runner can, and fetches what runs them. true unless given
+    default: "true"
 runs:
   using: composite
   steps:
@@ -16,6 +21,7 @@ runs:
         CARDBOARD_VERSION: ${{ inputs.version }}
         CARDBOARD_BIN: ${{ runner.temp }}/cardboard-bin
         NETWORK: ${{ inputs.network }}
+        KERNEL: ${{ inputs.kernel }}
         AT: ${{ github.action_path }}
       run: |
         test "$RUNNER_OS" = Linux || { echo "::error::cardboard runs on Linux: use a runner such as ubuntu-latest"; exit 1; }
@@ -27,6 +33,16 @@ runs:
         sudo loginctl enable-linger "$(id -un)" 2> /dev/null || true
         if test "$NETWORK" = true && ! command -v pasta > /dev/null; then
           sudo apt-get install -y -q passt > /dev/null || { sudo apt-get update -q > /dev/null; sudo apt-get install -y -q passt > /dev/null; }
+        fi
+        # For this user alone where that can be said, since a runner may be somebody's own machine. A release up to 0.1.2 has no such boxes.
+        if test "$KERNEL" = true && test -e /dev/kvm && "$CARDBOARD_BIN/cardboard" help vm > /dev/null 2>&1; then
+          if ! test -w /dev/kvm; then
+            # By a rule, since the system sets the rights of a device anew whenever somebody logs in.
+            echo "KERNEL==\"kvm\", OWNER=\"$(id -un)\", GROUP=\"kvm\", MODE=\"0660\"" | sudo tee /etc/udev/rules.d/99-cardboard-kvm.rules > /dev/null
+            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm && sudo udevadm settle || true
+            test -w /dev/kvm || sudo chown "$(id -un)" /dev/kvm || true
+          fi
+          "$CARDBOARD_BIN/cardboard" vm pull || echo "::warning::boxes share this runner's kernel: what runs a virtual machine is not here"
         fi
         # A release up to 0.1.1 calls it `machine`.
         if "$CARDBOARD_BIN/cardboard" help doctor > /dev/null 2>&1; then "$CARDBOARD_BIN/cardboard" doctor; else "$CARDBOARD_BIN/cardboard" machine; fi

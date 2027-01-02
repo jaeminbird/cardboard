@@ -117,8 +117,17 @@ pub fn doctor(words: &[String]) -> Result<i32, String> {
     }
     let vm = sandbox::vm::there();
     match &vm {
-        Ok(_) => line("ok", "a box with a kernel of its own, in a virtual machine: create it with --boundary vm", ""),
-        Err(why) => line("note", &format!("no box with a kernel of its own, by --boundary vm: {why}"), ""),
+        Ok(_) => line(
+            "ok",
+            "a box with a kernel of its own, in a virtual machine: one for an --agent has it by itself, and any other with \
+             --boundary vm",
+            "",
+        ),
+        Err(why) => line(
+            "note",
+            &format!("no box with a kernel of its own: {why}"),
+            "Until then a box for an --agent shares this machine's kernel, as any other does",
+        ),
     }
     let alone = sandbox::landlock::there().is_ok();
     match (json, missing, alone) {

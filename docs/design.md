@@ -62,10 +62,10 @@ layers, and a top that takes the writes and belongs to the box alone.
 |---|---|---|---|
 | Namespaces | bubblewrap, an overlay, a network of its own, a cgroup | Where user namespaces are allowed | Work 1.1 to 1.25 times no sandbox, the first command 0.02 to 0.03 s |
 | Landlock | Landlock, a seccomp filter, and a whole copy of the files | Wherever the kernel is 5.13 or later: also inside most containers, where the first does not start | Work at the speed of no sandbox; putting up 3 s and 1.3 GB for a 1.3 GB repository |
-| A machine of its own | A small virtual machine on KVM, in the sandbox of the first | Where `/dev/kvm` can be opened | About 0.3 s a command and 100 MB, on one machine |
+| A machine of its own | A small virtual machine on KVM, in the sandbox of the first | Where `/dev/kvm` can be opened | About 0.3 s a command and 100 MB, on one machine, and [work on many small files takes longer](boundary.md#a-box-with-a-kernel-of-its-own) |
 
 The same box, the same commands, the same gate. A box says which boundary it wants, or takes the first that this
-machine has. `cardboard doctor` says which those are.
+machine has. A box for an agent takes the strongest: an agent may write or install bad code without meaning to. `cardboard doctor` says which those are.
 
 Inside the namespace boundary a command is either the user it is outside, or root: id 0 in a namespace of one id,
 with the filter that answers "done" to `chown` and to becoming another user. That is enough for apt, apk and dnf
@@ -113,7 +113,7 @@ Each one ships by itself and leaves shaketable working.
 | 4. The gate | Requests from inside, and the timeline | An agent asks for a host from inside, is given it, and the timeline shows it |
 | 5. A machine of its own | The third boundary | A box on KVM runs the twelve tasks, and its cost is in the table |
 
-## Where it stands, 2026-12-29
+## Where it stands, 2027-01-02
 
 | Stage | State |
 |---|---|
@@ -121,7 +121,7 @@ Each one ships by itself and leaves shaketable working.
 | 2. Marks, forks and shaketable on top | Marks, forks, going back and history are Done, and what changed between any two marks as a list and as a patch. Old marks are laid together when a box stands on more layers than one mount takes. Planned: shaketable's copies as boxes |
 | 3. The Landlock boundary | Begun: `cardboard create --boundary landlock` creates a box in no namespace, on this machine's programs and a whole copy of the folder, held by Landlock, a longer filter, and this program answering the calls about a file that Landlock does not hold; see [`boundary.md`](boundary.md#where-namespaces-are-forbidden-a-box-held-by-landlock). It runs inside a Docker container, as root and with no cgroup. Marks, forks and going back are whole copies there. Planned: a network through the gate |
 | 4. The gate | The hosts, the values and the requests are there for boxes, one record of what a box did with what each host answered, which can be followed as it is written, and asking from inside for a host, for a request, for a higher limit and for the use of a value that was offered |
-| 5. A machine of its own | Begun: `create --boundary vm`, a virtual machine in the sandbox of a box, with all that a box has but `--network`; see [`boundary.md`](boundary.md#a-box-with-a-kernel-of-its-own). Planned: the twelve tasks measured in it, a start from a machine that stands ready, and the whole network |
+| 5. A machine of its own | Begun: `create --boundary vm`, a virtual machine in the sandbox of a box, with all that a box has but `--network`, and what a box for an agent is without being asked; a box that is there can be given one; see [`boundary.md`](boundary.md#a-box-with-a-kernel-of-its-own). Planned: the twelve tasks measured in it, and a start from a machine that stands ready. Not planned: the whole network, for which a program outside the box would have to read whatever the machine sends, with nothing between it and the addresses at which a cloud hands out credentials; `--allow '*:*'` goes through the gate |
 
 Measured against the table above, one round each on a hosted runner: from an image's name to a command in it with
 the image not yet fetched, 1.6 s for Python 3.13 where `docker run` took 4.6 s, 7.8 s for Node 24 where it took

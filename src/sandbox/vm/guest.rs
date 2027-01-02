@@ -418,7 +418,7 @@ fn starts(plan: &Plan, group: &Group) -> Result<(libc::pid_t, Ends, Receiver<i32
     let mut waited_for = WAITED_FOR.lock().unwrap_or_else(|e| e.into_inner());
     let held = match plan.terminal {
         Some(size) => on_a_terminal(&mut c, plan.user, size).map_err(failed("a terminal for the command"))?,
-        None => on_pipes(&mut c, plan.one_output).map_err(failed("the command's input and output"))?,
+        None => on_pipes(&mut c, plan.user, plan.one_output).map_err(failed("the command's input and output"))?,
     };
     let joins = File::options().write(true).open(group.0.join("cgroup.procs")).map_err(failed("the command's group"))?;
     let (user, of_users) = (plan.user, plan.group);
@@ -450,7 +450,8 @@ fn starts(plan: &Plan, group: &Group) -> Result<(libc::pid_t, Ends, Receiver<i32
     Ok((pid, held, waits))
 }
 
-fn on_pipes(c: &mut Command, one_output: bool) -> std::io::Result<Ends> {
+/// Pipes that are the command's own, so that it can open each by its name too.
+fn on_pipes(c: &mut Command, user: u32, one_output: bool) -> std::io::Result<Ends> {
     let ((takes, input), (output, out)) = (std::io::pipe()?, std::io::pipe()?);
     let mut outputs = vec![(Kind::Output, OwnedFd::from(output))];
     let err = match one_output {
@@ -461,6 +462,10 @@ fn on_pipes(c: &mut Command, one_output: bool) -> std::io::Result<Ends> {
             err
         }
     };
+    for end in [takes.as_raw_fd(), out.as_raw_fd(), err.as_raw_fd()] {
+        // SAFETY: a call on an open file of this function's own.
+        unsafe { libc::fchown(end, user, libc::gid_t::MAX) };
+    }
     c.stdin(Stdio::from(takes)).stdout(Stdio::from(out)).stderr(Stdio::from(err));
     Ok(Ends { input: input.into(), outputs, terminal: None })
 }

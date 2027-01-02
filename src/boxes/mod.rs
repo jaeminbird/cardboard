@@ -50,8 +50,8 @@ pub const NAMESPACES: &str = "namespaces";
 fn not_for_a_vm<'a>(name: &str, mut options: impl Iterator<Item = &'a str>) -> Result<(), String> {
     match options.any(|option| option == "--network") {
         true => Err(format!(
-            "{name}: a box with a kernel of its own is given no whole network yet. `--allow '*'` in place of --network \
-             opens every host by its name, on the ports of the web"
+            "{name}: a box with a kernel of its own is given no whole network. In place of --network, `--allow '*'` opens every \
+             host by its name on the ports of the web, `--allow '*:22'` on another, and `--allow '*:*'` on all of them"
         )),
         false => Ok(()),
     }

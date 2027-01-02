@@ -5,7 +5,7 @@
 - **A box may have a kernel of its own,** for code that may be hostile: `cardboard create BOX --boundary vm`. Its commands run in a
   small virtual machine, and that machine runs in a box like any other, so what gets out of the one is still in the other.
   Images, root, marks, forks, `unpack`, limits, the list of hosts, values that stay outside, requests, asking and the audit are as in
-  every box; `--network` is not there yet, and `--allow '*'` takes its place. It takes a processor that runs virtual machines, and
+  every box; there is no `--network` for it, and `--allow '*'`, or `'*:*'` for every port, takes its place. It takes a processor that runs virtual machines, and
   `cardboard vm pull` once, which fetches what runs the machine and its kernel. `CARDBOARD_BOUNDARY=vm` creates every box so.
   A cardboard up to 0.1.2 does not know such boxes and would run their commands without the machine: use none on a store that has one.
 - **A box for an agent has a kernel of its own by itself,** where the machine can give it one: `create --agent`, and what an agent
@@ -14,6 +14,8 @@
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
 - **A box that is there can be given a kernel of its own,** or have it taken back: `cardboard config BOX --boundary vm`, and `namespaces`. It
   keeps its work, its marks, its home folder and its options.
+- **The GitHub Action makes a runner ready for boxes with a kernel of their own** where it can run virtual machines, as GitHub's for x86-64 can.
+  `kernel: false` leaves that out.
 - **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
   git runs. They leave out and name the settings of editors and agents too, `.vscode`, `.idea`, `.claude`, `.mcp.json` and others, dev
   containers, the settings of a bare repository, and hooks that lie in the work, such as `.husky` and wherever `core.hooksPath` leads.

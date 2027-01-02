@@ -173,6 +173,9 @@ this machine
   written in 1.7 to 1.9 s and 0.16 to 0.24 s, `git status` on 5,000 files took 0.3 s and 0.01 s, compiling 5,000 files of Python
   3.8 to 4.0 s and 0.9 to 1.1 s, and a loop that only counts 0.37 to 0.41 s and 0.30 to 0.34 s. An agent mostly waits for its
   model. For a build or an install of very many files that you trust, `--boundary namespaces` is the quicker box.
+- **What an install costs,** on a hosted runner on 2027-01-02 (Ubuntu 26.04, 4 processors, 15.7 GB, itself a virtual machine), by turns, three rounds, with
+  typescript, eslint, vite and react, 1,565 files, on the image of Node 24: `npm install` took 9.2, 6.2 and 5.5 s in such a box, 5.3, 1.6 and 1.6 s in
+  one that shares the kernel, both with what they had fetched before, and 3.7 to 3.8 s in Docker, which fetched anew each time; `npm ci` from the cache 3.4 to 3.5 s, 0.8 s and 0.65 s.
 
 What this holds and what not is in [`risks.md`](risks.md).
 
