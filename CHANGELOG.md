@@ -14,6 +14,8 @@
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
+- With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
+  installed could take as long.
 - A folder in `/tmp` that a command had closed to reading was still there for the next one, which is to find nothing in `/tmp`.
 - A command that went over its `--timeout` while others ran beside it in the box ended with 124 and did not say why. It says so.
 

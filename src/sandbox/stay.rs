@@ -46,7 +46,7 @@ const TO_KILL: Duration = Duration::from_secs(2);
 
 /// How many looks in a row may find a folder that can't be read, as one is that is being installed, before what a sandbox
 /// holds on disk is taken to be hidden.
-const UNREAD_MOST: u32 = 4;
+const UNREAD_MOST: u32 = 12;
 
 extern "C" fn end(signal: libc::c_int) {
     STOPPED.store(true, Ordering::Relaxed);
