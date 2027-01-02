@@ -20,7 +20,7 @@ How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.m
 |---|---|---|
 | An agent deletes or breaks files by mistake | Held: your folder is not written to until you say so | Held: it works on a copy |
 | A package's install script reads your keys, your browser's files or your other projects | Held: they are not there | Held: they can't be opened. That they exist, how large they are and when they changed can be asked |
-| An agent was talked into sending your code somewhere | Held to the hosts and requests you name. With `--network` nothing is held | Held: it has no network |
+| An agent was talked into sending your code somewhere | Held to the hosts and requests you name, and with `--secret-only` to your own account there. With `--network` nothing is held | Held: it has no network |
 | An agent was talked into using your credential for something else | Held with `--secret` to the hosts, and with `--request` to the requests. The credential itself is never in the box | It is given none |
 | A package that the agent runs takes the agent's own sign-in | **Not held for a sign-in made in the box:** that is a file in its home folder, which everything in the box can read, and use at the hosts it may reach. Held where the agent's key or token [stays outside](agents.md#an-agents-key-that-stays-outside) | It has no network to sign in by |
 | A program takes all memory or processes | Held to 1,024 MB and 256 processes unless you say otherwise | The same |
@@ -67,8 +67,9 @@ The work of a box is written by programs you do not trust, and taking it out is 
   box's names and words has nothing in it that a terminal acts on.
 - **The use of a value is still use.** A program that may make a request with your credential can make as many as it
   likes, and what the host answers is the program's to read.
-- **A list of hosts does not say what is sent.** A box that may reach a host can send it whatever it holds. Name the
-  requests with `--request` where that matters.
+- **A list of hosts does not say what is sent, nor to whom.** A box that may reach a host can send it whatever it holds, and with a key that a
+  program brought along that may be somebody else's account. Name the requests with `--request` where that matters, and have the host take
+  [your key alone](gate.md#a-host-for-your-account-alone) with `--secret-only`.
 
 ## What a box can learn of this machine
 

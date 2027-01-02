@@ -91,6 +91,11 @@ macro_rules! runs {
                 "Values it may use and never hold: NAME@HOST, where NAME is a variable of this server's own.",
             ),
             Takes(
+                "secrets_only",
+                "strings",
+                "Values as with `secrets`, without which no request goes to their hosts, and none with another key beside it.",
+            ),
+            Takes(
                 "offers",
                 "strings",
                 "Values as with `secrets`, put in only once a command in the box has asked for their use. Needs `ask`.",
@@ -548,6 +553,7 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                 ("allow", "--allow"),
                 ("requests", "--request"),
                 ("secrets", "--secret"),
+                ("secrets_only", "--secret-only"),
                 ("offers", "--offer"),
                 ("policy", "--policy"),
                 ("hide", "--hide"),

@@ -111,6 +111,11 @@ enum Said {
 }
 
 impl Answers {
+    /// Whether a yes among them opens names that anybody may register.
+    pub fn give_names_of_anybody(&self) -> bool {
+        self.0.iter().any(|(yes, said)| *yes && matches!(said, Said::Hosts { named, .. } if named.has_names_of_anybody()))
+    }
+
     /// Each as it is written after `--policy`: `yes host *.example.com`, `no host`, `yes memory 8192`, `yes request GET
     /// api.example.com/v1/*`, `no`.
     pub fn read(words: &[String]) -> Result<Answers, String> {
@@ -469,6 +474,8 @@ pub struct Held<'a> {
     pub listed: &'a Listed,
     /// Whether a host is one whose requests are under rules, which an asking for the host does not change.
     pub ruled: &'a (dyn Fn(&str) -> bool + Sync),
+    /// Whether a host is sent requests with one value alone, on the ports that were named for it, which no asking changes.
+    pub alone: &'a (dyn Fn(&str) -> bool + Sync),
     /// The rules themselves, to which a yes to a request adds one, and whether requests can be read in this box.
     pub rules: &'a Rules,
     pub reads: bool,
@@ -497,7 +504,8 @@ pub fn tried(held: &Held, place: &str, waits: &dyn Fn() -> bool) {
     let Ok(list) = Allow::read(&[place.to_string()]) else { return };
     let host = list.written().join(",");
     let name = crate::sandbox::proxy::host_of(&host);
-    let still = || waits() && !held.listed.now().covers_by_name(&list) && !(held.ruled)(&name);
+    let stays = (held.ruled)(&name) || (held.alone)(&name);
+    let still = || waits() && !stays && !held.listed.now().covers_by_name(&list) && !(held.ruled)(&name);
     if !list.one_place() || crate::sandbox::proxy::this_machine(&host) || !still() {
         return;
     }
@@ -617,6 +625,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
             has => has,
         },
         Wanted::Value(_) => None,
+        Wanted::Request(_, rule) if rule.names().iter().any(|name| (held.alone)(name)) => None,
         Wanted::Request(written, rule) if held.rules.has(rule) => {
             return (0, format!("{written} may be made already"));
         }
@@ -657,6 +666,17 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
             ),
         };
         return (1, why);
+    }
+    let of_rule = |rule: &Rules| rule.names().into_iter().find(|name| (held.alone)(name));
+    let one_alone = match wanted {
+        Wanted::Host(host, _) => Some(crate::sandbox::proxy::host_of(host)).filter(|name| (held.alone)(name)),
+        Wanted::Request(_, rule) => of_rule(rule),
+        _ => None,
+    };
+    if let Some(name) = one_alone {
+        kept(None, "no", "rule", None, None);
+        let why = "takes every request that has this box's own value in it, on the port that was named for it, and no other, and asking does not change that";
+        return (1, format!("refused: {name} {why}"));
     }
     let name_alone = host.map(crate::sandbox::proxy::host_of);
     if let Some(under) = name_alone.filter(|name| (held.ruled)(name)) {
@@ -923,6 +943,7 @@ mod tests {
             command: "c0ffee00",
             listed: &listed,
             ruled: &ruled,
+            alone: &|host| host == "alone.example",
             rules: &rules,
             reads: true,
             has: &|_: Bound| None,
@@ -1138,6 +1159,7 @@ mod tests {
             command: "c0ffee00",
             listed: &listed,
             ruled: &ruled,
+            alone: &|host| host == "alone.example",
             rules: &rules,
             reads: true,
             has: &|_: Bound| Some(*memory.lock().unwrap()),
@@ -1247,6 +1269,7 @@ mod tests {
             command: "c0ffee00",
             listed: &listed,
             ruled: &ruled,
+            alone: &|host| host == "alone.example",
             rules: &rules,
             reads: true,
             has: &has,

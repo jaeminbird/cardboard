@@ -36,7 +36,7 @@ which is Claude Code.
   elsewhere later, which the next command says. On a disk that takes a name for the same in capitals, `--hide` wants a `--frozen` box. Files at the top of the folder that look
   like such are named when an agent's box is created. What git keeps of a file is in `.git`, and is not hidden with it, and git in the box takes the file for deleted: you are told where that is so.
 - **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
-  Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes, 20,480 MB of disk,
+  Claude Code: `api.anthropic.com`, and for the sign-in `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes, 20,480 MB of disk,
   and the two variables that switch off its updates and what it sends that it does not need to. What you give
   besides comes on top, and `cardboard config BOX` shows or sets all of it afterwards.
 - **What is installed** is fetched from the hosts it comes from and no other, each thing by a command of its own.
@@ -61,14 +61,17 @@ their way to that host and no other.
 
 ```console
 $ read -rs CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN   # what `claude setup-token` gave you, or ANTHROPIC_API_KEY
-$ cardboard create fix --agent claude --dir ~/code/app --secret CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com
+$ cardboard create fix --agent claude --dir ~/code/app --secret-only CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com
 $ cardboard exec fix -- claude -p 'fix the failing test'
 ```
 
-The box keeps the option and not the value, so each command takes it from your variables. A program in the box can still make requests with it
+With `--secret-only` the agent's host takes no other key either, so what runs in the box can't use
+[somebody else's account there](gate.md#a-host-for-your-account-alone) by a line of a request or its address, and the hosts that only a sign-in needs, such as `claude.ai`, are not
+opened. Where your shell has such a
+variable and the box is created without it, cardboard says so. The box keeps the option and not the value, so each command takes it from your variables. A program in the box can still make requests with it
 for as long as a command runs, and `cardboard audit fix` has each of them. This was tried on 2027-01-02 with values that are nobody's:
-Claude Code sent the stand-in for either variable, the value was put in, and the host refused it as an invalid one. With a real one, and
-in the agent's own full screen, it was not tried.
+`claude -p` sent the stand-in for either variable in every request it made, the value was put in, none was held back, and the host refused it as an
+invalid one. With a real one, and in the agent's own full screen, it was not tried.
 
 ### An agent of your own
 
@@ -104,12 +107,13 @@ such a file checked in gives everybody who works on it the same box, with one co
 $ cardboard create fix --agent ./cardboard.json --dir .
 ```
 
-The box has what both install and the options of both. The image is the first file's unless the second
+Hosts that the agent talks to for a sign-in alone are named apart, with `"signs_in_at": ["example.com"]`: a box that is given a key for the agent
+goes without them. `"keys": ["EXAMPLE_API_KEY@api.example.com"]` names the variables that it takes a key from. The box has what both install and the options of both. The image is the first file's unless the second
 names one, and so is the line that says how to start the agent. What each installs is kept by itself, so that a
 second project on Claude Code installs its own part alone.
 
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
-of yours: a file that says `--tool`, `--secret` or `--offer`, that opens this machine, by `localhost` or by an address it has, also with `--policy`, or that names an image of yours
+of yours: a file that says `--tool`, `--secret`, `--secret-only` or `--offer`, that opens this machine, by `localhost` or by an address it has, also with `--policy`, or that names an image of yours
 with a box's home folder in it, is refused, and you give those with `cardboard create`. What it goes on from lies beside
 it or below.
 A step that fails leaves no box, and says which step it was. A file whose image or steps have changed is another
@@ -331,7 +335,7 @@ a protocol. In a box that is the same command line with a few words in front:
 - **Commands may be sent all at once,** as agents do with calls that don't depend on each other. Each runs to its own end and
   comes back with its own exit code then, whichever was first and whichever ends first. The box is idle again when the last
   has ended. Who the commands are, the limits and the network stay the first one's until then: a command may ask for the same
-  again, and is refused what the first was not given, and `--secret` and `--offer` in any case. A limit that the box goes over,
+  again, and is refused what the first was not given, and `--secret`, `--secret-only` and `--offer` in any case. A limit that the box goes over,
   on memory, processes or disk, is for all of them.
 
 ## What an agent keeps
@@ -343,7 +347,7 @@ a protocol. In a box that is the same command line with a few words in front:
   folder is in no list of what changed and in no patch: those are about your folder. An
   image that names another home (`HOME=/root`) means its own user's, which is not followed: `HOME` in a box is
   `/home/user` unless you give another with `--env`.
-- **A key for its model** is best named with `--secret NAME@HOST`: the agent then holds a stand-in, and the value
+- **A key for its model** is best named with `--secret-only NAME@HOST`, or `--secret`: the agent then holds a stand-in, and the value
   is put in on the way to that host. That works for a key that is sent in a header or in the address. A sign-in
   that lives in a file in your own home folder is not in the box.
 
@@ -567,7 +571,7 @@ of it as of any such server, and its agent then works in boxes of its own making
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_logs`, `box_stop` | each with `command_name` for one of several; `cardboard start` with what `box_exec` takes but `input` and `timeout`; `cardboard logs` with `last`, 200 lines unless given; `cardboard stop` |
 | `box_run` | `cardboard run`: `command`, `image`, `signed_by`, `folder`, `same_path`, `hide`, `unpack`, and all that `box_exec` takes but `name` |
-| `box_exec` | `cardboard exec`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `policy`, `ask`, `env`, `memory_mb`, `processes`, `timeout`, which is in seconds |
+| `box_exec` | `cardboard exec`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `secrets_only`, `offers`, `policy`, `ask`, `env`, `memory_mb`, `processes`, `timeout`, which is in seconds |
 | `box_race` | `cardboard race`: `name`, `ways`, `check`, `all`, and all that `box_exec` takes but `input`. `timeout` is for the command and for the check, each |
 | `box_tape`, `box_fork`, `box_restore`, `box_prune`, `box_rm` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_rm`, with `stop` to end what they run first |
 | `box_list`, `box_usage`, `box_history`, `box_status`, `box_audit`, `box_requests`, `image_list`, `doctor` | what those commands print with `--json`. `box_requests` takes `wait`, the seconds to wait for an asking, `box_audit` takes `last`, and `box_status` takes `from` and `to` |

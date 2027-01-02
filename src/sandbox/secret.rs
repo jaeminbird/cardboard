@@ -22,6 +22,8 @@ pub struct Secret {
     /// Whether it is put in: from the start, or not until a command in the sandbox has asked for its use and was
     /// given it.
     given: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether its hosts are sent no request without it, and none with another credential beside it.
+    only: bool,
 }
 
 /// The values of one command.
@@ -35,6 +37,14 @@ impl Secrets {
         Secrets::named("--secret", true, words, value)
     }
 
+    /// The same for values without which no request goes to their hosts, and beside which no other credential does: a program
+    /// that brings along a key of somebody else's has no account there to send anything to.
+    pub fn only(words: &[String], value: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
+        let mut all = Secrets::named("--secret-only", true, words, value)?;
+        all.0.iter_mut().for_each(|secret| secret.only = true);
+        Ok(all)
+    }
+
     /// The same for values that are offered and not given yet: a command in the sandbox holds a stand-in for each
     /// from the start, and the value is put in for its hosts only once the command has asked for that and was given
     /// it.
@@ -46,8 +56,8 @@ impl Secrets {
     pub fn and(mut self, others: Secrets) -> Result<Secrets, String> {
         if let Some(twice) = others.0.iter().find(|other| self.0.iter().any(|own| own.name == other.name)) {
             return Err(format!(
-                "{} is named with --secret and with --offer: it is put in from the start, or once it is asked for; give \
-                 one of the two",
+                "{} is named by two of --secret, --secret-only and --offer: it is put in from the start, or once it is asked \
+                 for, and alone or not; give one of them",
                 twice.name
             ));
         }
@@ -90,7 +100,7 @@ impl Secrets {
                 ));
             }
             let given = Arc::new(std::sync::atomic::AtomicBool::new(given));
-            all.push(Secret { name: name.to_string(), stand_in: String::new(), value, hosts, given });
+            all.push(Secret { name: name.to_string(), stand_in: String::new(), value, hosts, given, only: false });
         }
         Ok(Secrets(all))
     }
@@ -147,9 +157,20 @@ impl Secrets {
         given.map(|s| format!("{}@{}", s.name, s.hosts.written().join(","))).collect()
     }
 
+    /// Those among them without which no request goes to their hosts.
+    pub fn alone(&self) -> Vec<String> {
+        let alone = self.0.iter().filter(|secret| secret.only);
+        alone.map(|secret| format!("{}@{}", secret.name, secret.hosts.written().join(","))).collect()
+    }
+
     /// What the copy finds in its variables: each name with its stand-in.
     pub fn variables(&self) -> Vec<(String, String)> {
         self.0.iter().map(|s| (s.name.clone(), s.stand_in.clone())).collect()
+    }
+
+    /// Whether a host is sent no request without a value of its own, on whatever port.
+    pub fn only_on(&self, host: &str) -> bool {
+        self.0.iter().any(|secret| secret.only && secret.hosts.names(host))
     }
 
     /// The values that are for a host and port.
@@ -358,7 +379,7 @@ impl Rules {
         let asked = format!("{method} {}{path}", place(host, port));
         let why =
             format!("{asked} is not among the requests this box may make. Whoever started it can add --request '{asked}'");
-        Err(Refused { status: "403 Forbidden", why, on_no_rule: Some(asked) })
+        Err(Refused { on_no_rule: Some(asked), ..refused("403 Forbidden", why) })
     }
 }
 
@@ -390,10 +411,12 @@ pub(super) struct Refused {
     why: String,
     /// The request, when it was held against the rules of its host and was on none: a method, the host and a path.
     on_no_rule: Option<String>,
+    /// That it had no value, or another credential, where one value alone is for its host.
+    not_its_own: bool,
 }
 
 fn refused(status: &'static str, why: String) -> Refused {
-    Refused { status, why, on_no_rule: None }
+    Refused { status, why, on_no_rule: None, not_its_own: false }
 }
 
 fn bad(why: &str) -> Refused {
@@ -481,6 +504,197 @@ fn may_come_last(line: &[u8]) -> bool {
     a_name(&line[..colon]) && !SAYS_HOW.contains(&name.as_str()) && !MEANS_ANOTHER.contains(&name.as_str())
 }
 
+fn before_the_colon(line: &[u8]) -> String {
+    String::from_utf8_lossy(line.split(|b| *b == b':').next().unwrap_or_default()).into_owned()
+}
+
+/// Whether a line of a request, or a part of its address, is by its name one in which a host looks for who is asking: by the last
+/// word of it that is no number.
+fn names_a_credential(name: &str) -> bool {
+    const WORDS: [&str; 18] = [
+        "auth",
+        "authorization",
+        "authentication",
+        "assertion",
+        "key",
+        "token",
+        "cookie",
+        "secret",
+        "session",
+        "credential",
+        "password",
+        "passwd",
+        "pwd",
+        "bearer",
+        "jwt",
+        "signature",
+        "sessid",
+        "jsessionid",
+    ];
+    const WHOLE: [&str; 4] = ["sig", "sign", "hmac", "pass"];
+    const IDS: [&str; 2] = ["keyid", "accessid"];
+    const NONE: [&str; 12] = [
+        "idempotencykey",
+        "partitionkey",
+        "cachekey",
+        "pagetoken",
+        "nextpagetoken",
+        "continuationtoken",
+        "nexttoken",
+        "synctoken",
+        "skiptoken",
+        "csrftoken",
+        "xsrftoken",
+        "websocketkey",
+    ];
+    let name = known_as(name);
+    let parts = name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|part| !part.is_empty() && *part != "value");
+    let counts = |part: &&str| part.trim_start_matches('v').bytes().any(|b| !b.is_ascii_digit());
+    let parts: Vec<&str> = parts.filter(counts).map(|part| part.trim_end_matches(|c: char| c.is_ascii_digit())).collect();
+    let (last, two) = (parts.last().copied().unwrap_or_default(), parts[parts.len().saturating_sub(2)..].concat());
+    let one = last.strip_suffix('s').unwrap_or(last);
+    let says = WORDS.iter().any(|word| last.ends_with(word) || one.ends_with(word)) || WHOLE.contains(&last);
+    let an_id = IDS.iter().any(|id| last.ends_with(id) || two.ends_with(id));
+    name.contains('%') || an_id || says && !NONE.iter().any(|none| last == *none || two == *none)
+}
+
+/// The names beside which a value may stand as a password, or as a name, where the other says nothing of who is asking.
+const SAYS_NOTHING: [&str; 13] = [
+    "",
+    "x-access-token",
+    "x-oauth-basic",
+    "x-token-auth",
+    "oauth2",
+    "oauth2accesstoken",
+    "gitlab-ci-token",
+    "__token__",
+    "aws",
+    "git",
+    "user",
+    "token",
+    "api",
+];
+
+/// The words that say of what kind the key after them is.
+const KINDS: [&str; 14] = [
+    "bearer",
+    "token",
+    "apikey",
+    "api-key",
+    "api-token",
+    "key",
+    "oauth",
+    "bot",
+    "jwt",
+    "pat",
+    "ssws",
+    "geniekey",
+    "deepl-auth-key",
+    "basic",
+];
+
+/// Whether a line of a request has this stand-in as the whole of what it says of who is asking, where the value is put in for it.
+fn is_all_of(stand_in: &str, name: &str, said: &str) -> bool {
+    if name == "cookie" {
+        let bare = |name: &str| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+        return said.split_once('=').is_some_and(|(name, value)| bare(name) && value == stand_in);
+    }
+    match said.split_once(' ') {
+        Some((kind, both)) if kind.eq_ignore_ascii_case("basic") && from_base64(both.trim()).is_some() => {
+            if name != "authorization" {
+                return false;
+            }
+            let both = from_base64(both.trim()).and_then(|both| String::from_utf8(both).ok()).unwrap_or_default();
+            let (one, other) = both.split_once(':').unwrap_or((&both, ""));
+            one == stand_in && SAYS_NOTHING.contains(&other) || other == stand_in && SAYS_NOTHING.contains(&one)
+        }
+        Some((kind, rest)) => KINDS.contains(&kind.to_ascii_lowercase().as_str()) && rest.trim() == stand_in,
+        None => said == stand_in,
+    }
+}
+
+/// How a request that says nothing of who is asking is answered: as the host would, which is what git and others wait for before
+/// they say it.
+const ASKS_WHO: &str = "401 Unauthorized";
+
+/// What a request to a host that one value alone is for says of who is asking, as it is read.
+struct Asker<'k> {
+    keys: &'k [&'k Secret],
+    host: &'k str,
+    /// Whether the value was there, and whether anything was there that says who is asking.
+    is_own: bool,
+    is_named: bool,
+}
+
+impl Asker<'_> {
+    fn of<'k>(keys: &'k [&'k Secret], host: &'k str) -> Option<Asker<'k>> {
+        keys.iter().any(|key| key.only).then_some(Asker { keys, host, is_own: false, is_named: false })
+    }
+
+    fn no(&self, why: &str) -> Refused {
+        let own: Vec<&str> = self.keys.iter().filter(|key| key.only).map(|key| key.name.as_str()).collect();
+        let why = format!("{} is sent requests with {} alone, and this one {why}", self.host, own.join(" or "));
+        Refused { not_its_own: true, ..refused("403 Forbidden", why) }
+    }
+
+    /// Takes in one place that says who is asking, which one of the values has to fill.
+    fn holds(&mut self, what: &str, is_all: impl Fn(&str) -> bool) -> Result<(), Refused> {
+        self.is_named = true;
+        let Some(key) = self.keys.iter().find(|key| is_all(&key.stand_in)) else {
+            return Err(self.no(&format!("has {what} with something else in it")));
+        };
+        self.is_own |= key.only;
+        Ok(())
+    }
+
+    fn in_the_address(&mut self, target: &str) -> Result<(), Refused> {
+        if !target.starts_with('/') {
+            return Err(self.no("does not begin its address with the path"));
+        }
+        for part in target.split_once('?').map_or("", |(_, query)| query).split(['&', ';']) {
+            let (name, value) = part.split_once('=').unwrap_or((part, ""));
+            if names_a_credential(&as_it_is_read(name)) {
+                self.holds("a part of its address that names a key", |own| value == own)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn in_a_line(&mut self, name: &str, said: &str) -> Result<(), Refused> {
+        let stays = |named: &str| ["keep-alive", "close", "te", ""].contains(&named.trim().to_ascii_lowercase().as_str());
+        match names_a_credential(name) {
+            _ if name == "connection" && !said.split(',').all(stays) => {
+                Err(self.no("names a line that is to be taken out on its way"))
+            }
+            _ if name == "proxy-authorization" => Err(self.no("has a line, proxy-authorization, which is for no host")),
+            true => self.holds(&format!("a line, {name},"), |own| is_all_of(own, &known_as(name), said)),
+            false => Ok(()),
+        }
+    }
+
+    fn at_the_end(&self) -> Result<(), Refused> {
+        let lacks = "does not have it where a key is looked for: in a line such as Authorization, or as `key=`";
+        match (self.is_own, self.is_named) {
+            (true, _) => Ok(()),
+            (false, true) => Err(self.no(lacks)),
+            (false, false) => Err(Refused { status: ASKS_WHO, ..self.no(lacks) }),
+        }
+    }
+}
+
+/// A name in an address with what is written by its number in it read.
+fn as_it_is_read(name: &str) -> String {
+    let (mut out, mut rest) = (vec![], name.as_bytes());
+    while let Some((first, more)) = rest.split_first() {
+        let number = more.get(..2).filter(|_| *first == b'%').and_then(|two| std::str::from_utf8(two).ok());
+        match number.and_then(|two| u8::from_str_radix(two, 16).ok()) {
+            Some(byte) => (out.push(byte), rest = &more[2..]).1,
+            None => (out.push(*first), rest = more).1,
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The lines by which some servers take a request for one with another method, or for another path.
 const MEANS_ANOTHER: [&str; 6] =
     ["x-http-method-override", "x-http-method", "x-method-override", "x-original-url", "x-original-uri", "x-rewrite-url"];
@@ -515,6 +729,10 @@ fn first_lines(
         return Err(bad("a connection through this host to another is not passed on"));
     }
     rules.hold(host, port, &String::from_utf8_lossy(method), &String::from_utf8_lossy(target))?;
+    let mut asker = Asker::of(keys, host);
+    if let Some(asker) = &mut asker {
+        asker.in_the_address(&String::from_utf8_lossy(target))?;
+    }
     let mut out = keys.iter().fold(first.to_vec(), |line, key| {
         match changed(&line, key.stand_in.as_bytes(), in_an_address(&key.value).as_bytes()) {
             Some(with) => {
@@ -526,7 +744,7 @@ fn first_lines(
     });
     out.extend_from_slice(b"\r\n");
     let (mut lengths, mut chunked, mut hosts, mut another) = (vec![], 0, vec![], false);
-    let ruled = rules.cover(host, port);
+    let ruled = rules.cover(host, port) || asker.is_some();
     for line in lines {
         let line = line.ok_or_else(|| bad("a line of the request does not end as lines of a request do"))?;
         let colon = line.iter().position(|b| *b == b':').ok_or_else(|| bad("a line of the request has no name"))?;
@@ -564,6 +782,9 @@ fn first_lines(
             }
             _ => {}
         }
+        if let Some(asker) = &mut asker {
+            asker.in_a_line(&name, &said)?;
+        }
         let mut line = line.to_vec();
         for key in keys {
             let stand_in = key.stand_in.as_bytes();
@@ -597,6 +818,9 @@ fn first_lines(
         let why = "the request asks for another protocol on its connection, after which nothing is read: to a host whose \
                    requests are under rules it is not passed on";
         return Err(refused("403 Forbidden", why.to_string()));
+    }
+    if let Some(asker) = &asker {
+        asker.at_the_end()?;
     }
     if chunked > 0 && version == b"HTTP/1.0" {
         return Err(bad("the request's body is sent in pieces, which the version it names does not have"));
@@ -639,6 +863,8 @@ pub(super) struct Requests {
     held: Vec<u8>,
     /// How much of what is held was looked through already for the end that is waited for.
     looked: usize,
+    /// Whether one value alone is for the host.
+    alone: bool,
 }
 
 /// No longer than this may the first lines of a request be, and half as long a single line between pieces.
@@ -646,7 +872,12 @@ const MOST: usize = 64 << 10;
 
 impl Requests {
     pub(super) fn new() -> Requests {
-        Requests { at: At::FirstLines, held: vec![], looked: 0 }
+        Requests { at: At::FirstLines, held: vec![], looked: 0, alone: false }
+    }
+
+    /// The same, to a host that one value alone is for, or not: no other key may come last either.
+    fn of_one_alone(alone: bool) -> Requests {
+        Requests { alone, ..Requests::new() }
     }
 
     /// Whether the copy has sent a whole number of requests so far, with nothing begun.
@@ -735,7 +966,7 @@ impl Requests {
                     if self.at == At::Last {
                         if text.is_empty() {
                             self.at = At::FirstLines;
-                        } else if !may_come_last(text) {
+                        } else if !may_come_last(text) || self.alone && names_a_credential(&before_the_colon(text)) {
                             return Err(bad("a line after the request's body is one that may not stand there"));
                         }
                         continue;
@@ -1090,6 +1321,8 @@ pub struct Secure {
     closed: Mutex<std::collections::BTreeSet<String>>,
     /// How many requests each value was put into, by its name and the host.
     put_in: Mutex<BTreeMap<(String, String), u64>>,
+    /// The requests that said nothing of who is asking where one value alone is for the host, by the host.
+    unnamed: Mutex<BTreeMap<String, u64>>,
     /// The hosts for which a program in the copy would not take this side's certificate.
     not_taken: Mutex<BTreeMap<String, String>>,
 }
@@ -1103,9 +1336,9 @@ pub fn readable() -> bool {
 impl Secure {
     pub fn new(secrets: &Secrets, rules: &Rules) -> Result<Secure, String> {
         let (secrets, rules, authority) = (secrets.clone(), rules.clone(), Authority::new()?);
-        let (put_in, not_taken, kept_back, closed) =
-            (Mutex::default(), Mutex::default(), Mutex::default(), Mutex::default());
-        Ok(Secure { secrets, rules, authority, each: None, asks: false, put_in, not_taken, kept_back, closed })
+        let (put_in, unnamed, not_taken) = (Mutex::default(), Mutex::default(), Mutex::default());
+        let (kept_back, closed) = (Mutex::default(), Mutex::default());
+        Ok(Secure { secrets, rules, authority, each: None, asks: false, put_in, unnamed, not_taken, kept_back, closed })
     }
 
     /// The same, for a copy whose commands may ask for what they were not given.
@@ -1137,12 +1370,15 @@ impl Secure {
     /// Whether a connection to this host and port is one to read: a value is for it or its requests are under
     /// rules, and the copy's program begins as an encrypted connection does.
     pub(super) fn reads(&self, host: &str, port: u16, client: &TcpStream, early: &[u8]) -> Reads {
-        let ruled = self.rules.cover(host, port);
-        if !ruled && self.ruled(host) {
-            self.closes(format!("a connection to {host}:{port}, which is not a port that its --request names"));
+        let keys = self.secrets.of(host, port);
+        let (only, only_on) = (keys.iter().any(|key| key.only), self.secrets.only_on(host));
+        let ruled = self.rules.cover(host, port) || only;
+        if !ruled && self.ruled(host) || only_on && !only {
+            let by = if only_on { "--secret-only" } else { "--request" };
+            self.closes(format!("a connection to {host}:{port}, which is not a port that its {by} names"));
             return Reads::Refuses;
         }
-        if !ruled && self.secrets.of(host, port).is_empty() {
+        if !ruled && keys.is_empty() {
             return Reads::No;
         }
         let mut one = [0u8; 1];
@@ -1159,15 +1395,15 @@ impl Secure {
             (true, _) => Reads::Yes,
             (false, false) => Reads::No,
             (false, true) => {
-                self.closes(format!("a connection to {host}:{port} that was not encrypted, so that nothing on it could be held against its --request"));
+                self.closes(format!("a connection to {host}:{port} that was not encrypted, so that nothing on it could be held against what may be sent there"));
                 Reads::Refuses
             }
         }
     }
 
-    /// Whether any rule names this host, on whatever port.
+    /// Whether any rule names this host, or one value alone is for it, on whatever port.
     pub(super) fn ruled(&self, host: &str) -> bool {
-        self.rules.names().iter().any(|name| name == host)
+        self.rules.names().iter().any(|name| name == host) || self.secrets.only_on(host)
     }
 
     /// Notes a connection that was closed unread, for the end.
@@ -1203,6 +1439,15 @@ impl Secure {
             .iter()
             .map(|((name, host), n)| format!("{name} was put into {} to {host}", crate::count::of(*n as usize, "request")))
             .collect();
+        let unnamed = self.unnamed.lock().unwrap_or_else(|e| e.into_inner());
+        let never = unnamed.iter().filter(|(host, _)| !put_in.keys().any(|(_, to)| to == *host));
+        told.extend(never.map(|(host, n)| {
+            let requests = crate::count::of(*n as usize, "request");
+            format!(
+                "{requests} to {host} had its value in no place where a key is looked for, such as a line Authorization, and was answered \
+                 with 401: with --secret-only it is sent nothing else"
+            )
+        }));
         let kept = self.kept_back.lock().unwrap_or_else(|e| e.into_inner());
         if kept.1 > 0 {
             let more = if kept.1 as usize > kept.0.len() { ", some of them more than once" } else { "" };
@@ -1326,8 +1571,9 @@ fn refuse(copy: &mut Side, refused: &Refused) {
     }
     let body = format!("cardboard: {}\n", refused.why);
     let head = format!(
-        "HTTP/1.1 {}\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+        "HTTP/1.1 {}\r\n{}Content-Type: text/plain\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         refused.status,
+        if refused.status == ASKS_WHO { "WWW-Authenticate: Basic realm=\"cardboard\"\r\n" } else { "" },
         body.len()
     );
     let _ = copy.tls.writer().write_all(head.as_bytes());
@@ -1362,7 +1608,8 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             return;
         }
     }
-    let (mut requests, mut asked, mut answers) = (Requests::new(), false, Answers::default());
+    let (mut requests, mut asked, mut answers) =
+        (Requests::of_one_alone(secure.secrets.only_on(host)), false, Answers::default());
     let gone = "it ended the connection without a request";
     loop {
         if copy.write().is_err() {
@@ -1422,6 +1669,12 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
                     first_lines(raw, host, port, &keys, &secure.rules, &mut |name| _ = names.insert(name.to_string()));
                 read_now.push((asked_for(raw), names.iter().cloned().collect::<Vec<String>>()));
                 let read = read.map_err(|mut refused| {
+                    if refused.status == ASKS_WHO {
+                        *secure.unnamed.lock().unwrap_or_else(|e| e.into_inner()).entry(host.to_string()).or_default() += 1;
+                    } else if refused.not_its_own {
+                        let place = place(host, port);
+                        secure.closes(format!("a request to {place} with another key than the one value that is for it"));
+                    }
                     if let Some(asked) = &refused.on_no_rule {
                         secure.keeps_back(asked.clone());
                         if secure.asks {
@@ -1778,6 +2031,114 @@ mod tests {
         assert_eq!(sent(plain, &all).unwrap(), (plain.to_string(), Next::Body(12), vec![]));
         assert_eq!(base64(b"a"), "YQ==");
         assert_eq!(from_base64("YWI=").unwrap(), b"ab");
+    }
+
+    /// What a program brings along to have somebody else's account at the host is not passed on, in whatever way it is written.
+    #[test]
+    fn a_host_that_is_for_one_account_alone_is_sent_no_request_without_its_value_or_with_another_beside_it() {
+        let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let value = |name: &str| Some(format!("value-of-{name}"));
+        let mut all = Secrets::only(&words(&["TOKEN@api.example.com"]), value).unwrap();
+        all = all.and(Secrets::read(&words(&["OTHER@api.example.com"]), value).unwrap()).unwrap();
+        all.stand(|name| Ok(format!("stand-in-for-{}", name.to_ascii_lowercase()))).unwrap();
+        assert!(all.only_on("api.example.com") && all.of("api.example.com", 443).iter().any(|secret| secret.only));
+        let (own, other) = ("stand-in-for-token", "stand-in-for-other");
+        let pair = |name: &str, word: &str| format!("Basic {}", base64(format!("{name}:{word}").as_bytes()));
+        let request = |target: &str, lines: &[&str]| {
+            let lines: String = lines.iter().map(|line| format!("{line}\r\n")).collect();
+            sent(&format!("GET {target} HTTP/1.1\r\nHost: api.example.com\r\n{lines}\r\n"), &all)
+        };
+        for (target, lines) in [
+            ("/v1", vec![format!("Authorization: Bearer {own}")]),
+            ("/v1?x=1", vec![format!("X-Api-Key: {own}"), "Idempotency-Key: 17".into(), "X-Session-Id: 4".into()]),
+            ("/v1", vec![format!("Authorization:  token   {own} "), format!("X-App-Token: {other}")]),
+            ("/v1", vec![format!("authorization: {}", pair("x-access-token", own))]),
+            ("/v1", vec![format!("Authorization: {}", pair(own, ""))]),
+            ("/v1", vec![format!("Cookie: session={own}")]),
+            ("/v1?nextPageToken=4", vec![format!("Authorization: SSWS {own}"), "X-Claude-Code-Session-Id: 4".into()]),
+            ("/v1", vec![format!("Authorization: Basic {own}")]),
+            ("/v1?a=1&key=stand-in-for-token&b", vec![]),
+            (
+                "/v1?pageToken=4&continuation-token=a&author=me",
+                vec![format!("npm-auth-type: web\r\nAuthorization: Bearer {own}")],
+            ),
+            (
+                "/v1",
+                vec![
+                    format!("Authorization: {}", pair("aws", own)),
+                    "Connection: keep-alive, TE".into(),
+                    "X-Csrf-Token: 1".into(),
+                ],
+            ),
+        ] {
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let (passed, _, used) = request(target, &lines).unwrap_or_else(|e| panic!("{target} {lines:?}: {e}"));
+            let basic = passed.split_once("Basic ").and_then(|(_, word)| from_base64(word.lines().next()?));
+            let passed = passed + &String::from_utf8(basic.unwrap_or_default()).unwrap();
+            assert!(passed.contains("value-of-TOKEN") && !passed.contains(own), "{passed}");
+            assert!(used.contains(&"TOKEN".to_string()), "{target} {lines:?}");
+        }
+        let with_own = format!("Authorization: Bearer {own}");
+        for (target, lines) in [
+            ("/v1", vec!["Authorization: Bearer theirs".to_string()]),
+            ("/v1?AWSAccessKeyId=theirs&Signature=s&Expires=1", vec![format!("X-Foo-Token: {own}")]),
+            ("/v1?GoogleAccessId=theirs&Expires=1", vec![format!("X-Foo-Token: {own}")]),
+            ("/v1?sv=1&sig=theirs", vec![format!("X-Foo-Token: {own}")]),
+            ("/v1?X-Amz-Credential=theirs", vec![with_own.clone()]),
+            ("/v1?%u006bey=theirs", vec![with_own.clone()]),
+            ("/v1", vec![format!("Proxy-Authorization: Bearer {own}")]),
+            ("/v1", vec![format!("X-Api-Key: {own}"), "Connection: X-Api-Key".into()]),
+            ("/v1", vec![format!("Authorization: Basic\t{}", base64(format!(":{own}").as_bytes()))]),
+            ("/v1", vec![format!("X-Authorization: {}", pair("", own))]),
+            ("/v1", vec![format!("Authorization: theirs {own}")]),
+            ("/v1", vec![with_own.clone(), "X-Auth-Key-2: theirs".into()]),
+            ("/v1", vec![with_own.clone(), "Cf-Access-Jwt-Assertion: theirs".into()]),
+            ("/v1", vec![with_own.clone(), "X-Auth-Token-Value: theirs".into()]),
+            ("/v1", vec![with_own.clone(), "X-Api-Keys: theirs".into()]),
+            ("/v1", vec![with_own.clone(), "X-Homepage-Token: theirs".into()]),
+            ("/v1?PHPSESSID=theirs", vec![with_own.clone()]),
+            ("/v1", vec![format!("X-Api-Key: {other}")]),
+            ("/v1", vec![format!("X-Note: {own}"), "X-Api-Key: theirs".into()]),
+            ("/v1", vec![with_own.clone(), "X-Api-Key: theirs".into()]),
+            ("/v1", vec![with_own.clone(), "x_api_key: theirs".into()]),
+            ("/v1", vec![with_own.clone(), "Authorization: Bearer theirs".into()]),
+            ("/v1", vec![with_own.clone(), "Cookie: session=theirs".into()]),
+            ("/v1", vec![with_own.clone(), "Private-Token: theirs".into()]),
+            ("/v1", vec![with_own.clone(), "X-Api-Key:".into()]),
+            ("/v1", vec![format!("Authorization: Bearer theirs, Bearer {own}")]),
+            ("/v1", vec![format!("Authorization: Bearer {own}, Bearer theirs")]),
+            ("/v1", vec![format!("Cookie: session=theirs; x={own}")]),
+            ("/v1", vec![format!("Authorization: {}", pair("theirs", own))]),
+            ("/v1", vec![format!("Authorization: {}", pair(own, "theirs"))]),
+            ("/v1", vec![format!("Authorization: {}", pair("theirs", "x"))]),
+            ("/v1?key=theirs", vec![with_own.clone()]),
+            ("/v1?a=1;access_token=theirs", vec![with_own.clone()]),
+            ("/v1?%6bey=theirs", vec![with_own.clone()]),
+            ("/v1?key[]=theirs", vec![with_own.clone()]),
+            ("/v1?key=theirs&key=stand-in-for-token", vec![]),
+            ("https://theirs:x@api.example.com/v1", vec![with_own.clone()]),
+            ("/v1", vec![with_own.clone(), "Upgrade: websocket".into()]),
+            ("/v1", vec![with_own.clone(), "X-Original-URL: /v1?key=theirs".into()]),
+        ] {
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            assert_eq!(request(target, &lines).err(), Some("403 Forbidden"), "{target} {lines:?}");
+        }
+        for (target, line) in
+            [("/v1", "X-Any: 1"), ("/v1", "X-Note: stand-in-for-token"), ("/v1?note=stand-in-for-token", "X-Any: 1")]
+        {
+            assert_eq!(request(target, &[line]).err(), Some(ASKS_WHO), "{target} {line}");
+        }
+        let last = |line: &str, alone: bool| {
+            let text = format!("POST /v1 HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n{line}\r\n\r\n");
+            let mut first = |raw: &[u8]| first_lines(raw, "h", 443, &[], &Rules::default(), &mut |_| {});
+            Requests::of_one_alone(alone).take(text.as_bytes(), &mut vec![], &mut first).is_ok()
+        };
+        for line in ["Authorization: theirs", "x_api_key: theirs"] {
+            assert!(last(line, false) && !last(line, true), "{line}");
+        }
+        assert!(last("x-amz-checksum-crc32: AAAA", true));
+        let twice = Secrets::only(&words(&["TOKEN@a.example"]), value).unwrap();
+        assert!(twice.and(Secrets::read(&words(&["TOKEN@a.example"]), value).unwrap()).is_err());
     }
 
     #[test]

@@ -10,8 +10,9 @@ nothing that runs in the box can change it. There are four ways to give one, fro
 | `--allow HOST` | reach the hosts you name, and be told that no other exists |
 | `--request 'METHODS HOST/PATH'` | make the requests you name to a host, and no other request to it |
 | `--secret NAME@HOST` | use a value on a host without ever holding it |
+| `--secret-only NAME@HOST` | the same, and use that host with no other key |
 
-The last three go together. None of them goes together with `--network`. And with `--ask`, a command in the box
+The last four go together. None of them goes together with `--network`. And with `--ask`, a command in the box
 can [ask for a host, a higher limit or the use of a value](#asking-from-inside) that it was not given, and go on
 when you say yes.
 
@@ -181,6 +182,33 @@ the memory of anything that runs there.
 - **What it does not stop.** A host that says back what it is sent hands the value to whoever asks it: name a secret
   for the hosts that are its own. And the agent can still do with the token whatever the token allows on those
   hosts. The value cannot leave; what it can do there is the token's own scope.
+
+### A host for your account alone
+
+A value that is not in the box can't be stolen from it, and a host that the box may reach is still a place to send things to. A program
+that brings along a key of its author's can put your code into **their** account there, and the list of hosts has nothing against it: it
+is the host you opened. `--secret-only` has:
+
+```console
+$ cardboard exec a1 --secret-only ANTHROPIC_API_KEY@api.anthropic.com -- agent "Fix the build"
+```
+
+- **No request goes to that host without the value, and none with another key beside it.** One with another key is answered with 403 and the
+  reason, and you are told when the command ends. One that says nothing of who is asking is answered with 401, as the host would, which is what
+  git waits for before it says who it is. More than one value may be for a host, each in its own line.
+- **What is taken for a key** is any line of a request, and any part of the address after the `?`, whose name ends in a word that says so:
+  `authorization`, `auth`, `key`, `token`, `secret`, `session`, `cookie`, `password`, `credential`, `signature`, `bearer` or `jwt`, such as `X-Api-Key` or
+  `access_token`, and `sig` or an access key's `id`, as an address that was signed beforehand has them. What is known to be none is let through: a
+  page's token, one against forged requests, an `Idempotency-Key`. Each has to hold the value and nothing else, but for the word before it
+  (`Bearer`, `token`, `ApiKey` and others that are known), and a name beside it that says nothing, as `x-access-token` does. So a host's cookies are
+  refused too, and so is your own name beside a password: write `x-access-token` where the host takes that, and use `--secret` where it wants your
+  name. The number of a session, as in `X-Session-Id`, is let through.
+- **Nothing else of the host is open:** no other port of it, no connection that is not encrypted, no other protocol on a connection, and no
+  asking opens more. A `*` for names that anybody may register, with `--allow` or `--policy`, does not go together with it.
+- **What it does not hold.** A host that takes a key in the path or in the body of a request, or in a line whose name does not say so, can
+  be given another there. Nor is it seen whether the host takes notice of the line that the value is in. Another host on your list that
+  serves this one too, as a large front end may for all who are behind it, is another way there. What your own account does with what it is
+  sent, such as sharing it, is the host's. So name few hosts.
 
 ## Asking from inside
 

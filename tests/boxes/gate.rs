@@ -164,3 +164,94 @@ fn a_star_opens_every_host_by_its_name_and_neither_this_machine_nor_an_address()
         assert!(code != Some(0) && said.contains(why), "{options:?}: {said}");
     }
 }
+
+/// Somebody else's key gets a program nowhere at a host that is for one value alone, by whatever way it goes there.
+#[test]
+fn a_host_that_is_for_one_value_alone_takes_no_request_with_another_key() {
+    let dir = base("own-account");
+    let (trusted, port, got) = a_host_that_is_read(&dir);
+    let host = format!("127.0.0.1:{port}");
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = format!("127.0.0.1:{}", other.local_addr().unwrap().port());
+    assert!(cardboard(&dir, &["create", "a", "--allow", &other, "--allow", &host]).status.success());
+    let line = format!(
+        r#"asks() {{ curl -sS -m 10 -o /dev/null -w '%{{http_code}}\n' "$@" 2> /dev/null; }}
+           asks -H "X-Api-Key: $TOKEN" https://{host}/own
+           asks https://{host}/none
+           asks -H 'X-Api-Key: theirs' https://{host}/theirs
+           asks -H "X-Api-Key: $TOKEN" -H 'Authorization: Bearer theirs' https://{host}/both
+           asks -H "Authorization: Bearer $TOKEN" "https://{host}/both?api_key=theirs"
+           asks -H "Authorization: Bearer $TOKEN" http://{host}/clear
+           asks -H 'X-Api-Key: theirs' http://{other}/elsewhere
+           curl -sS -m 10 -H 'X-Api-Key: theirs' https://{host}/theirs"#
+    );
+    let run = |secret: &str| {
+        let mut c = Command::new(&built().0);
+        c.args(["exec", "a", secret, &format!("TOKEN@{host}"), "--", "sh", "-c", &line]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let o = c.env("TOKEN", "the real value").env("SSL_CERT_FILE", &trusted).output().unwrap();
+        (out(&o), err(&o))
+    };
+    let (said, told) = run("--secret-only");
+    let codes: Vec<&str> = said.lines().take(5).collect();
+    assert_eq!(codes, ["200", "401", "403", "403", "403"], "{said}\n{told}");
+    assert!(said.contains("is sent requests with TOKEN alone, and this one has a line, x-api-key,"), "{said}");
+    let heard = std::mem::take(&mut *got.lock().unwrap());
+    assert!(heard.len() == 1 && heard[0].starts_with("GET /own ") && heard[0].contains("the real value"), "{heard:?}");
+    assert!(
+        told.contains(&format!("closed: a request to {host} with another key than the one value that is for it")),
+        "{told}"
+    );
+    assert!(told.contains(&format!("closed: a connection to {host} that was not encrypted")), "{told}");
+    assert!(
+        told.contains(&format!("closed: a connection to {other}, which is not a port that its --secret-only names")),
+        "{told}"
+    );
+    // Git asks with no key first, and says who it is once it is asked that, as the host itself would.
+    let git = format!("git ls-remote https://x-access-token:$TOKEN@{host}/repo 2>&1");
+    let mut c = Command::new(&built().0);
+    c.args(["exec", "a", "--secret-only", &format!("TOKEN@{host}"), "--", "sh", "-c", &git]);
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let o = c.env("TOKEN", "the real value").env("SSL_CERT_FILE", &trusted).output().unwrap();
+    let heard = std::mem::take(&mut *got.lock().unwrap());
+    assert!(
+        heard.len() == 1 && heard[0].contains("authorization: basic ") || heard[0].contains("Authorization: Basic "),
+        "{heard:?}"
+    );
+    assert!(!err(&o).contains("another key") && err(&o).contains("TOKEN was put into 1 request"), "{}", err(&o));
+    // Every name is not opened beside it, and no asking opens another port of the host.
+    for opens in [&["--allow", "*"][..], &["--allow", "*.com"], &["--ask", "--policy", "yes host *"]] {
+        let only = ["--secret-only", &format!("HOME@{host}"), "--", "true"];
+        let o = cardboard(&dir, &[&["exec", "a"][..], opens, &only].concat());
+        assert!(o.status.code() == Some(4) && err(&o).contains("name the hosts in place of `*`"), "{opens:?}: {}", err(&o));
+    }
+    // With the value and nothing said of others, they go.
+    let (said, _) = run("--secret");
+    assert!(said.starts_with("200\n200\n200\n200\n200\n"), "{said}");
+}
+
+/// Who has a key for an agent in the shell is told how the agent uses it without holding it.
+#[test]
+fn a_key_that_an_agent_could_have_is_named_when_its_box_is_created() {
+    let dir = base("agents-key");
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    let file = dir.join("agent.json");
+    let agent = r#"{"image": "small", "with": ["--allow", "api.example.com"], "signs_in_at": ["sign.example.com"],
+                    "keys": ["THEIR_KEY@api.example.com"]}"#;
+    fs::write(&file, agent).unwrap();
+    let creates = |name: &str, more: &[&str], key: &str| {
+        let mut c = Command::new(&built().0);
+        c.args(["create", name, "--boundary", "namespaces", "--agent", file.to_str().unwrap()]).args(more);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("THEIR_KEY", key);
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", err(&o));
+        (err(&o), out(&cardboard(&dir, &["config", name])))
+    };
+    let (told, with) = creates("a", &[], "the real value");
+    assert!(told.contains("--secret-only THEIR_KEY@api.example.com") && !told.contains("the real value"), "{told}");
+    assert!(with.contains("--allow sign.example.com"), "{with}");
+    let (told, with) = creates("b", &["--secret-only", "THEIR_KEY@api.example.com"], "the real value");
+    assert!(!told.contains("your shell has a key") && !with.contains("sign.example.com"), "{told} {with}");
+    assert!(!creates("c", &[], "").0.contains("your shell has a key"));
+}
