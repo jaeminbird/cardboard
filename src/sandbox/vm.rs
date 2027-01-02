@@ -46,6 +46,23 @@ fn for_memory(memory_mb: u64) -> u64 {
     memory_mb / 50
 }
 
+/// How much of a machine's memory is there when its kernel begins: that much at least, and a share of more, since what a
+/// kernel keeps for itself can't lie in the rest. The rest comes in blocks of this size.
+const AT_FIRST_MB: u64 = 1152;
+const AT_FIRST_SHARE: u64 = 4;
+const BLOCK_MB: u64 = 128;
+
+/// What Cloud Hypervisor is told of a machine's memory. Its kernel writes down every page that it begins with, one after the
+/// other, and is much quicker with those that are added while it starts.
+fn memory(all_mb: u64) -> String {
+    let in_blocks = |mb: u64| mb.div_ceil(BLOCK_MB) * BLOCK_MB;
+    let first = in_blocks((all_mb / AT_FIRST_SHARE).max(AT_FIRST_MB)).min(in_blocks(all_mb));
+    match in_blocks(all_mb - first.min(all_mb)) {
+        0 => format!("size={first}M,shared=on"),
+        rest => format!("size={first}M,shared=on,hotplug_method=virtio-mem,hotplug_size={rest}M,hotplugged_size={rest}M"),
+    }
+}
+
 /// How many thousandths of a second a guest has to come up, on however slow a machine.
 const UP_WITHIN: u64 = 60_000;
 
@@ -308,15 +325,14 @@ impl Machine {
         let mut c = Command::new(format!("{HERE}/{RUNS}"));
         c.arg("--kernel").arg(format!("{HERE}/{KERNEL}"));
         c.arg("--cpus").arg(format!("boot={}", self.shape.processors));
-        c.arg("--memory")
-            .arg(format!("size={}M,shared=on", self.shape.memory_mb + for_memory(self.shape.memory_mb) + KERNELS_MB));
+        c.arg("--memory").arg(memory(self.shape.memory_mb + for_memory(self.shape.memory_mb) + KERNELS_MB));
         c.arg("--fs").arg(format!("tag=box,socket={FILES},num_queues=1,queue_size=1024"));
         c.arg("--vsock").arg(format!("cid=3,socket={TALK}"));
         c.args(["--balloon", "size=0,free_page_reporting=on", "--console", "off", "--serial", "off"]);
         c.args(["--guest-reset-action", "exit-vmm"]);
         c.args([
             "--cmdline",
-            "root=box rootfstype=virtiofs rw quiet loglevel=0 panic=-1 reboot=t init=/run/inside -- inside --guest",
+            "root=box rootfstype=virtiofs rw quiet loglevel=0 panic=-1 reboot=t memhp_default_state=online_movable init=/run/inside -- inside --guest",
         ]);
         c.env_clear().stdin(Stdio::null()).stdout(log()).stderr(log());
         // SAFETY: as above.
@@ -708,5 +724,19 @@ impl Drop for Raw {
     fn drop(&mut self) {
         // SAFETY: the settings are the ones read from this terminal.
         unsafe { libc::tcsetattr(0, libc::TCSADRAIN, &raw const self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_has_all_its_memory_and_begins_with_enough_of_it() {
+        assert_eq!(memory(300), "size=384M,shared=on");
+        assert_eq!(memory(1152), "size=1152M,shared=on");
+        let more = ",hotplug_method=virtio-mem,hotplug_size=";
+        assert_eq!(memory(4306), format!("size=1152M,shared=on{more}3200M,hotplugged_size=3200M"));
+        assert_eq!(memory(16000), format!("size=4096M,shared=on{more}11904M,hotplugged_size=11904M"));
     }
 }
