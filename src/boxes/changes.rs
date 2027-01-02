@@ -92,8 +92,32 @@ impl Changes {
 
     /// What was left out of the folder before, since another program would run it by itself.
     pub fn left_before(&self, into: &Path) -> std::collections::BTreeMap<PathBuf, PathBuf> {
-        let agreed = Agreed::of(&self.dir).filter(|_| self.is_own(into)).unwrap_or_default();
-        agreed.left.into_iter().map(|(path, told)| (path, told.into())).collect()
+        let left = match self.is_own(into) {
+            true => Agreed::of(&self.dir).unwrap_or_default().left,
+            false => LeftOut::of(&self.left_out_of(into)).0,
+        };
+        left.into_iter().map(|(path, told)| (path, told.into())).collect()
+    }
+
+    /// Where it is written down for another folder than the box's own.
+    fn left_out_of(&self, into: &Path) -> PathBuf {
+        let folder = fs::canonicalize(into).unwrap_or_else(|_| into.to_path_buf());
+        self.dir.join(format!("left-{}", crate::kept::hash(folder)))
+    }
+
+    /// Adds what was left out now to what was before and is none of it any more: of all the box's work, nothing else is.
+    fn still_left(
+        &self,
+        left: &mut std::collections::BTreeMap<PathBuf, String>,
+        work: &[crate::changed::Change],
+        others: &std::collections::BTreeMap<PathBuf, PathBuf>,
+        all: bool,
+    ) {
+        if all && self.from_first && self.till_now {
+            left.clear();
+        }
+        work.iter().for_each(|change| _ = left.remove(&change.path));
+        left.extend(others.iter().map(|(path, told)| (path.clone(), told.display().to_string())));
     }
 
     /// Whether a box on a copy of its folder gave the folder just this, so that what lies there now is somebody else's doing.
@@ -114,7 +138,10 @@ impl Changes {
         all: bool,
     ) -> Result<(), String> {
         if !self.is_own(into) {
-            return Ok(());
+            let at = self.left_out_of(into);
+            let mut left = LeftOut::of(&at);
+            self.still_left(&mut left.0, work, others, all);
+            return if left.0.is_empty() && !at.exists() { Ok(()) } else { written_down(&at, &left) };
         }
         let sees_the_folder = all && self.live && self.till_now && self.record.is_none();
         {
@@ -130,15 +157,15 @@ impl Changes {
                     false => agreed.gave.remove(&path),
                 };
             }
-            work.iter().for_each(|change| _ = agreed.left.remove(&change.path));
-            agreed.left.extend(others.iter().map(|(path, told)| (path.clone(), told.display().to_string())));
+            self.still_left(&mut agreed.left, work, others, all);
             agreed.keep(&self.dir)?;
         }
         let Some(told) = &self.record else { return Ok(()) };
         let given: BTreeSet<&Path> = work.iter().flat_map(|change| change.path.ancestors()).collect();
         let gone: BTreeSet<&Path> =
             work.iter().filter(|change| change.after.is_none()).map(|change| &*change.path).collect();
-        let was_given = |path: &Path| given.contains(path) || path.ancestors().any(|above| gone.contains(above));
+        let is_gone = |path: &Path| path.ancestors().any(|above| gone.contains(above)) && !into.join(path).exists();
+        let was_given = |path: &Path| given.contains(path) || is_gone(path);
         let stays = |path: &Path| left.contains(path) || !(all && told.whole) && !was_given(path);
         let record = self.dir.join(BEGAN);
         let mut now = crate::changed::began(&told.copy)?;
@@ -216,11 +243,25 @@ impl Agreed {
         serde_json::from_slice(&fs::read(dir.join(AGREED)).ok()?).ok()
     }
 
-    /// Writes it down whole or not at all.
     pub(super) fn keep(&self, dir: &Path) -> Result<(), String> {
-        let (new, at) = (dir.join(format!("{AGREED}.new")), dir.join(AGREED));
-        let written = serde_json::to_vec(self).map_err(std::io::Error::other).and_then(|text| fs::write(&new, text));
-        written.and_then(|()| fs::rename(&new, &at)).map_err(|e| format!("{}: {e}", at.display()))
+        written_down(&dir.join(AGREED), self)
+    }
+}
+
+/// Writes something down whole or not at all.
+fn written_down(at: &Path, what: &impl Serialize) -> Result<(), String> {
+    let new = at.with_extension("new");
+    let written = serde_json::to_vec(what).map_err(std::io::Error::other).and_then(|text| fs::write(&new, text));
+    written.and_then(|()| fs::rename(&new, at)).map_err(|e| format!("{}: {e}", at.display()))
+}
+
+/// What was left out of a folder that is not the box's own, as `Agreed` has it for that one.
+#[derive(Default, Serialize, Deserialize)]
+struct LeftOut(#[serde(with = "by_bytes")] std::collections::BTreeMap<PathBuf, String>);
+
+impl LeftOut {
+    fn of(at: &Path) -> LeftOut {
+        fs::read(at).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
     }
 }
 

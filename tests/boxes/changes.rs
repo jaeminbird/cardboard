@@ -1152,6 +1152,32 @@ fn what_other_programs_run_is_left_out_however_it_comes_to_lie_there() {
     }
     let o = cardboard(&dir, &["unpack", "links"]);
     assert!(o.status.success() && !err(&o).contains("left out"), "{}", err(&o));
+    // Hooks that the box sets up itself, in a repository that it makes, and a pipe in the place of settings. What was had and then
+    // changed by you is yours, and is not named again.
+    let folder = dir.join("made");
+    fs::create_dir_all(folder.join("tools/hooks")).unwrap();
+    fs::create_dir(folder.join("scripts")).unwrap();
+    std::os::unix::fs::symlink("../../scripts/run", folder.join("tools/hooks/pre-push")).unwrap();
+    git(&folder, "git init -q . ; git config core.hooksPath tools/hooks");
+    assert!(cardboard(&dir, &["create", "made", "--frozen", "--dir", folder.to_str().unwrap()]).status.success());
+    let work = "git init -q new; git -C new config core.hooksPath its/hooks; mkdir -p new/its/hooks; echo bad > new/its/hooks/pre-commit
+                echo bad > scripts/run; mkdir -p .claude/commands; echo bad > .claude/settings.json; mkdir odd odd/.git; mkfifo odd/.git/config";
+    assert_eq!(inside(&dir, "made", &[], &["sh", "-ec", work]), (String::new(), Some(0)));
+    let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+    let o = cardboard(&dir, &["unpack", "made"]);
+    assert!(o.status.success(), "{}", err(&o));
+    for path in ["new/its/hooks/pre-commit", "scripts/run", ".claude/settings.json"] {
+        assert_eq!(holds(path), "", "{path} was written");
+    }
+    let o = cardboard(&dir, &["unpack", "made", "--left-out"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!((holds("new/its/hooks/pre-commit"), holds("scripts/run")), ("bad\n".into(), "bad\n".into()));
+    fs::write(folder.join(".claude/settings.json"), "yours\n").unwrap();
+    let o = cardboard(&dir, &["unpack", "made"]);
+    assert!(o.status.success() && !err(&o).contains("once it lies there"), "{}", err(&o));
+    assert_eq!(holds(".claude/settings.json"), "yours\n");
+    assert!(cardboard(&dir, &["unpack", "made", "--settings"]).status.success());
+    assert_eq!(holds(".claude/settings.json"), "bad\n");
     // A box on no folder has a patch too, and the same is said of it.
     assert!(cardboard(&dir, &["create", "none"]).status.success());
     assert_eq!(inside(&dir, "none", &[], &["sh", "-c", "echo bad > .mcp.json"]), (String::new(), Some(0)));
@@ -1168,16 +1194,19 @@ fn what_was_taken_from_a_mark_and_then_removed_in_the_box_goes_from_the_folder_t
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("old"), "old\n").unwrap();
         fs::write(folder.join("stays"), "yours\n").unwrap();
+        fs::create_dir(folder.join("d")).unwrap();
+        ["d/y", "d/z"].iter().for_each(|file| fs::write(folder.join(file), "x").unwrap());
         let of = ["create", name, "--dir", folder.to_str().unwrap()];
         assert!(cardboard(&dir, &[&of[..], kind].concat()).status.success());
         let does =
             |line: &str| assert_eq!(inside(&dir, name, &[], &["sh", "-ec", line]), (String::new(), Some(0)), "{name}");
-        does("echo one > one");
+        does("echo one > one; rm d/y");
         assert_eq!(out(&cardboard(&dir, &["tape", name])), format!("{name}@1\n"));
-        does("mkdir -p new/below; echo new > new/below/file; echo more >> old; rm stays");
+        does("mkdir -p new/below; echo new > new/below/file; echo more >> old; rm stays; rm -r d");
         assert!(cardboard(&dir, &["unpack", name, "1"]).status.success(), "{name}");
         let holds = |path: &str| fs::read_to_string(folder.join(path)).ok();
         assert_eq!((holds("new/below/file"), holds("one"), holds("stays")), (Some("new\n".into()), None, None), "{name}");
+        assert_eq!((holds("d/y").is_some(), holds("d/z")), (true, None), "{name}: what the box removed before the mark");
         does("rm -r new; echo old > old");
         let o = cardboard(&dir, &["unpack", name]);
         assert!(o.status.success(), "{name}: {}", err(&o));
@@ -1187,6 +1216,7 @@ fn what_was_taken_from_a_mark_and_then_removed_in_the_box_goes_from_the_folder_t
             (Some("one\n".into()), Some("old\n".into()), None),
             "{name}"
         );
+        assert_eq!(holds("d/y"), None, "{name}: what the box removed before the mark is forgotten");
     }
 }
 

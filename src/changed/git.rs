@@ -338,7 +338,7 @@ pub fn of_git<'c>(changes: &'c [Change], goes: &Goes) -> Vec<(&'c Change, OfGit)
 pub fn is_there_already(change: &Change, into: &Path) -> bool {
     let at = |path: PathBuf| path.symlink_metadata().ok().map(|is| (path, is));
     let (here, new) = (at(into.join(&change.path)), change.after.clone().and_then(at));
-    here.zip(new).is_some_and(|(here, new)| same(&here, &new))
+    here.zip(new).is_some_and(|(here, new)| here.1.is_dir() && new.1.is_dir() || same(&here, &new))
 }
 
 /// How a path that was left out is named: the whole `.git` where the folder has none of it.

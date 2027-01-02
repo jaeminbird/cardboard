@@ -165,13 +165,16 @@ pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, als
             let going = changes.as_they_go(&into)?;
             let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
             let all = going.as_ref().unwrap_or(&changes.work);
-            let others = match also.others && !also.alone {
+            let mut others = match also.others && !also.alone {
                 true => Default::default(),
                 false => cardboard::changed::run_by_others(all, Some(&into), &changes.left_before(&into)),
             };
             for (change, of) in cardboard::changed::of_git(all, &changes.goes(&into)) {
                 let held = of == OfGit::Left || of == OfGit::Taken && others.contains_key(&change.path);
-                if held && (cardboard::changed::is_there_already(change, &into) || changes.gave_this(&into, change)) {
+                let asked_for = !also.alone && if of == OfGit::Left { also.git } else { also.others };
+                let yours_since = || !asked_for && changes.gave_this(&into, change);
+                if held && (cardboard::changed::is_there_already(change, &into) || yours_since()) {
+                    others.remove(&change.path);
                     continue;
                 }
                 match of {
@@ -182,7 +185,7 @@ pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, als
                         return Err(format!(
                             "nothing was written, since your repository would lose something or be left in pieces: {path} \
                              {why}. Finish or undo that in the box, or bring the work over without its commits: `cardboard \
-                             diff {name}` writes it as a patch. `cardboard unpack {name} --git-settings` unpacks all of it as \
+                             diff {name}` writes it as a patch. `{again} --git-settings` unpacks all of it as \
                              it is, so look at it first"
                         ));
                     }

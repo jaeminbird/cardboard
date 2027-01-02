@@ -74,21 +74,26 @@ impl Elsewhere {
                 if let Some(at) = of_git.iter().position(|one| name == *one) {
                     has[at] = true;
                     if at == 0 && is.is_ok_and(|is| is.is_dir()) {
-                        let hooks = links_in(&entry.path().join("hooks"), 1);
-                        all.extend(hooks.iter().flat_map(|link| on_the_way(&top, link)));
+                        all.extend(hooks_in(&top, &entry.path().join("hooks"), false));
                     }
                 }
             }
             let git = if has[0] { here.join(".git") } else { here.clone() };
             let of_one = has[0] || has[1..].iter().all(|part| *part);
+            if of_one && !has[0] {
+                all.extend(hooks_in(&top, &here.join("hooks"), false));
+            }
             if folder.as_os_str().is_empty() || of_one && (everywhere || sets_hooks(&git)) {
-                all.extend(hooks(&here, None).into_iter().flat_map(|hooks| on_the_way(&top, &hooks)));
+                all.extend(hooks(&here).into_iter().flat_map(|hooks| hooks_in(&top, &hooks, true)));
             }
         }
-        for change in changes.iter().filter(|change| change.how != How::Deleted && change.path.ends_with(".git/config")) {
-            let of = change.path.parent().and_then(Path::parent).unwrap_or(root);
-            let hooks = change.after.as_deref().and_then(|after| hooks(&top.join(of), Some(after)));
-            all.extend(hooks.into_iter().flat_map(|hooks| on_the_way(&top, &hooks)));
+        for change in changes.iter().filter(|change| change.how != How::Deleted && change.path.ends_with("config")) {
+            let of = change.path.parent().map(|git| if git.ends_with(".git") { git.parent().unwrap_or(git) } else { git });
+            let (of, settings) = (top.join(of.unwrap_or(root)), change.after.as_deref().filter(|after| names_hooks(after)));
+            let at = settings
+                .and_then(Path::to_str)
+                .and_then(|file| says(&top, &["config", "--file", file, "--type=path", "--get", "core.hooksPath"]));
+            all.extend(at.into_iter().flat_map(|at| hooks_in(&top, &of.join(at), true)));
         }
         Elsewhere(all.iter().map(|place| plain(place)).collect())
     }
@@ -118,13 +123,28 @@ fn links_in(at: &Path, deep: usize) -> Vec<PathBuf> {
     below.flat_map(|entry| links_in(&entry.path(), deep - 1)).collect()
 }
 
+/// The places by which hooks come to be run that lie in this folder: where links in it lead, and where it lies itself if that
+/// `is_told` and not where git looks by itself.
+fn hooks_in(top: &Path, hooks: &Path, is_told: bool) -> Vec<PathBuf> {
+    let real = fs::canonicalize(hooks).unwrap_or_else(|_| hooks.to_path_buf());
+    let itself = is_told.then(|| hooks.to_path_buf());
+    itself.into_iter().chain(links_in(&real, 1)).flat_map(|at| on_the_way(top, &at)).collect()
+}
+
+fn is_file(at: &Path) -> bool {
+    at.symlink_metadata().is_ok_and(|is| is.is_file())
+}
+
 /// Whether the settings of a repository may say where its hooks are: they name that, or lie somewhere else.
 fn sets_hooks(git: &Path) -> bool {
-    let is_file = |at: &Path| at.symlink_metadata().is_ok_and(|is| is.is_file());
-    let config = git.join("config");
-    let text = if is_file(&config) { fs::read(&config).unwrap_or_default().to_ascii_lowercase() } else { vec![] };
+    is_file(git) || is_file(&git.join("config.worktree")) || names_hooks(&git.join("config"))
+}
+
+/// Whether a file of settings names where hooks are, or another file that may.
+fn names_hooks(config: &Path) -> bool {
+    let text = if is_file(config) { fs::read(config).unwrap_or_default().to_ascii_lowercase() } else { vec![] };
     let names = |word: &[u8]| text.windows(word.len()).any(|one| one == word);
-    is_file(git) || is_file(&git.join("config.worktree")) || names(b"hookspath") || names(b"include")
+    names(b"hookspath") || names(b"include")
 }
 
 /// The folders in a folder in which a repository may be.
@@ -190,12 +210,9 @@ fn says(folder: &Path, words: &[&str]) -> Option<PathBuf> {
     (!said.is_empty()).then(|| OsString::from_vec(said).into())
 }
 
-/// Where git looks for the hooks of the repository that a folder is in, when it was told to look elsewhere than in `.git`: by
-/// its own settings, or by those in this file.
-fn hooks(folder: &Path, settings: Option<&Path>) -> Option<PathBuf> {
-    let of = settings.and_then(Path::to_str).map(|file| ["--file", file]);
-    let words = [&["config"][..], of.as_ref().map_or(&[], |of| &of[..]), &["--type=path", "--get", "core.hooksPath"]];
-    let at = says(folder, &words.concat())?;
+/// Where git looks for the hooks of the repository that a folder is in, when it was told to look elsewhere than in `.git`.
+fn hooks(folder: &Path) -> Option<PathBuf> {
+    let at = says(folder, &["config", "--type=path", "--get", "core.hooksPath"])?;
     if at.is_absolute() {
         return Some(at);
     }
