@@ -68,7 +68,8 @@ The work of a box is written by programs you do not trust, and taking it out is 
 - **The use of a value is still use.** A program that may make a request with your credential can make as many as it
   likes, and what the host answers is the program's to read.
 - **A list of hosts does not say what is sent, nor to whom.** A box that may reach a host can send it whatever it holds, and with a key that a
-  program brought along that may be somebody else's account. Name the requests with `--request` where that matters, and have the host take
+  program brought along that may be somebody else's account. Name the requests with `--request` where that matters, as for a registry of packages, where
+  [reading is enough](gate.md#packages-to-read-and-none-to-publish), and have the host take
   [your key alone](gate.md#a-host-for-your-account-alone) with `--secret-only`.
 
 ## What a box can learn of this machine

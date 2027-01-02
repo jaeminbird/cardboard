@@ -255,3 +255,32 @@ fn a_key_that_an_agent_could_have_is_named_when_its_box_is_created() {
     assert!(!told.contains("your shell has a key") && !with.contains("sign.example.com"), "{told} {with}");
     assert!(!creates("c", &[], "").0.contains("your shell has a key"));
 }
+
+/// A program that opens a connection it then has no use for, as npm does, took the certificate where requests came on others.
+#[test]
+fn a_connection_without_a_request_is_told_of_only_where_no_request_came_at_all() {
+    let dir = base("spare");
+    let (trusted, port, _) = a_host_that_is_read(&dir);
+    let host = format!("127.0.0.1:{port}");
+    assert!(cardboard(&dir, &["create", "a"]).status.success());
+    let opens = format!(
+        r#"import os, socket, ssl
+at = os.environ["https_proxy"].split("//")[1].strip("/").split(":")
+s = socket.create_connection((at[0], int(at[1])))
+s.sendall(b"CONNECT {host} HTTP/1.1\r\nHost: {host}\r\n\r\n")
+s.recv(4096)
+ssl.create_default_context(cafile="/run/authorities.pem").wrap_socket(s, server_hostname="127.0.0.1").close()"#
+    );
+    fs::write(dir.join("data/cardboard/boxes/a/files/opens.py"), opens).unwrap();
+    let run = |line: &str| {
+        let mut c = Command::new(&built().0);
+        c.args(["exec", "a", "--request", &format!("GET {host}/*"), "--", "sh", "-c", line]);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("SSL_CERT_FILE", &trusted);
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", err(&o));
+        err(&o)
+    };
+    assert!(run("python3 opens.py").contains("did not take the certificate"));
+    let told = run(&format!("python3 opens.py; curl -sS -o /dev/null https://{host}/a; python3 opens.py"));
+    assert!(!told.contains("did not take the certificate"), "{told}");
+}

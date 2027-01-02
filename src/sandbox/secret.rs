@@ -1325,7 +1325,12 @@ pub struct Secure {
     unnamed: Mutex<BTreeMap<String, u64>>,
     /// The hosts for which a program in the copy would not take this side's certificate.
     not_taken: Mutex<BTreeMap<String, String>>,
+    /// The hosts to which a request was read, for which some program took it.
+    taken: Mutex<std::collections::BTreeSet<String>>,
 }
+
+/// Why a program is thought not to take a certificate where it says nothing of it: as likely it had no use for the connection.
+const NO_REQUEST: &str = "it ended the connection without a request";
 
 /// Whether requests can be read on this machine at all: whether it has a list of the authorities it trusts, to tell
 /// a host from a stranger by.
@@ -1337,8 +1342,20 @@ impl Secure {
     pub fn new(secrets: &Secrets, rules: &Rules) -> Result<Secure, String> {
         let (secrets, rules, authority) = (secrets.clone(), rules.clone(), Authority::new()?);
         let (put_in, unnamed, not_taken) = (Mutex::default(), Mutex::default(), Mutex::default());
-        let (kept_back, closed) = (Mutex::default(), Mutex::default());
-        Ok(Secure { secrets, rules, authority, each: None, asks: false, put_in, unnamed, not_taken, kept_back, closed })
+        let (kept_back, closed, taken) = (Mutex::default(), Mutex::default(), Mutex::default());
+        Ok(Secure {
+            secrets,
+            rules,
+            authority,
+            each: None,
+            asks: false,
+            put_in,
+            unnamed,
+            not_taken,
+            taken,
+            kept_back,
+            closed,
+        })
     }
 
     /// The same, for a copy whose commands may ask for what they were not given.
@@ -1414,12 +1431,20 @@ impl Secure {
         }
     }
 
+    /// The hosts for which a certificate was not taken, each with why, but for those where that is a guess and others took it.
+    fn not_taken(&self) -> BTreeMap<String, String> {
+        let mut all = self.not_taken.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let taken = self.taken.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|host, why| why != NO_REQUEST || !taken.contains(host));
+        all
+    }
+
     /// The same as `told`, as numbers and names.
     pub fn counted(&self) -> Counted {
         let put_in = self.put_in.lock().unwrap_or_else(|e| e.into_inner());
         let kept = self.kept_back.lock().unwrap_or_else(|e| e.into_inner());
         let closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
-        let not_taken = self.not_taken.lock().unwrap_or_else(|e| e.into_inner());
+        let not_taken = self.not_taken();
         let put =
             |((name, host), n): (&(String, String), &u64)| Put { name: name.clone(), host: host.clone(), requests: *n };
         Counted {
@@ -1459,7 +1484,7 @@ impl Secure {
         }
         let closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
         told.extend(closed.iter().map(|what| format!("closed: {what}")));
-        let not_taken = self.not_taken.lock().unwrap_or_else(|e| e.into_inner());
+        let not_taken = self.not_taken();
         told.extend(not_taken.iter().map(|(host, why)| {
             format!(
                 "a program did not take the certificate shown for {host} ({why}), so its requests were not sent: it \
@@ -1600,7 +1625,10 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
     };
     let not_taken = |why: String| {
         let mut all = secure.not_taken.lock().unwrap_or_else(|e| e.into_inner());
-        all.entry(host.to_string()).or_insert(why);
+        let known = all.entry(host.to_string()).or_insert_with(|| why.clone());
+        if known == NO_REQUEST {
+            *known = why;
+        }
     };
     let mut early = early;
     while !early.is_empty() {
@@ -1610,11 +1638,10 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
     }
     let (mut requests, mut asked, mut answers) =
         (Requests::of_one_alone(secure.secrets.only_on(host)), false, Answers::default());
-    let gone = "it ended the connection without a request";
     loop {
         if copy.write().is_err() {
             if !asked {
-                not_taken(gone.into());
+                not_taken(NO_REQUEST.into());
             }
             return;
         }
@@ -1622,7 +1649,7 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
             return;
         }
         if copy.ended && !asked {
-            return not_taken(gone.into());
+            return not_taken(NO_REQUEST.into());
         }
         if copy.ended && !there.told {
             there.tls.send_close_notify();
@@ -1655,12 +1682,15 @@ pub(super) fn between(copy: TcpStream, there: TcpStream, early: &[u8], host: &st
                 Err(Trouble::Tls(e)) => return not_taken(e.to_string()),
                 Err(Trouble::Line) => {
                     if !asked {
-                        not_taken(gone.into());
+                        not_taken(NO_REQUEST.into());
                     }
                     return;
                 }
             }
-            asked |= !got.is_empty();
+            if !asked && !got.is_empty() {
+                asked = true;
+                secure.taken.lock().unwrap_or_else(|e| e.into_inner()).insert(host.to_string());
+            }
             let (mut out, mut read_now) = (vec![], vec![]);
             let mut first = |raw: &[u8]| {
                 let mut names = std::collections::BTreeSet::new();

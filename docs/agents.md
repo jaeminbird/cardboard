@@ -95,7 +95,7 @@ such a file checked in gives everybody who works on it the same box, with one co
 ```json
 {
   "on": "claude",
-  "with": ["--allow", "registry.npmjs.org", "--memory", "8192"],
+  "with": ["--request", "GET,HEAD registry.npmjs.org/*", "--memory", "8192"],
   "steps": [
     {"what": "a compiler", "from": ["deb.debian.org"], "as_root": true,
      "run": ["sh", "-c", "apt-get update -qq && apt-get install -y -qq gcc make"]}
@@ -111,6 +111,8 @@ Hosts that the agent talks to for a sign-in alone are named apart, with `"signs_
 goes without them. `"keys": ["EXAMPLE_API_KEY@api.example.com"]` names the variables that it takes a key from. The box has what both install and the options of both. The image is the first file's unless the second
 names one, and so is the line that says how to start the agent. What each installs is kept by itself, so that a
 second project on Claude Code installs its own part alone.
+
+With such a `--request` the box [reads packages and publishes none](gate.md#packages-to-read-and-none-to-publish).
 
 Everything in such a file is done in a box and to a box. It runs nothing on your machine, and gives the box nothing
 of yours: a file that says `--tool`, `--secret`, `--secret-only` or `--offer`, that opens this machine, by `localhost` or by an address it has, also with `--policy`, or that names an image of yours
@@ -160,7 +162,7 @@ A package manager keeps what it fetched in the home folder, and a new box has a 
 everything again. Show them one cache instead:
 
 ```console
-$ cardboard create fix --image node:24 --dir ~/code/app --cache npm --allow registry.npmjs.org
+$ cardboard create fix --image node:24 --dir ~/code/app --cache npm --request 'GET,HEAD registry.npmjs.org/*'
 $ cardboard exec fix -- npm ci
 $ cardboard cache add npm --from-box fix  # from now on every box that shows the cache has it
 $ cardboard run --image node:24 --dir ~/code/app --cache npm -- npm ci --offline

@@ -15,6 +15,9 @@
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
 - **A box that is there can be given a kernel of its own,** or have it taken back: `cardboard config BOX --boundary vm`, and `namespaces`. It
   keeps its work, its marks, its home folder and its options.
+- Where a program opened a connection and had no use for it, as npm does, cardboard said that it did not take the certificate and that its requests were not sent, though
+  others had gone. It says so only where none came.
+- The documents say how a box reads packages from a registry and can publish none there, with what was tried for npm, pnpm, pip, cargo, go and gem.
 - The documents say how Claude Code works with a key or a token that is not in its box, and that a sign-in made in the box can be read by whatever runs there.
 - A box with a kernel of its own gives back what it read of files once its commands have only waited for half a minute. An agent that waited for you held all that
   its last build had read, up to all the memory it may have.

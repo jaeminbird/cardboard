@@ -132,6 +132,32 @@ you are told which requests were asked for and not passed on.
   only where it has to change something. A server that finds the method in the address or in the body, as some do
   under the name `_method`, is asked there for what no rule sees.
 
+### Packages to read, and none to publish
+
+A registry of packages is a host that an agent needs and that anybody may publish on: a package with your code in it, under the account of
+whoever wrote the program that sends it. Let the box read there and do nothing else:
+
+```console
+$ cardboard create fix --image node:24 --dir ~/code/app --request 'GET,HEAD registry.npmjs.org/*'
+$ cardboard exec fix -- npm install
+fix: 1 request was not passed on, being on no --request: POST registry.npmjs.org/-/npm/v1/security/advisories/bulk
+```
+
+That one is npm asking which packages have known faults. It goes on without the answer, and `--request 'POST registry.npmjs.org/-/npm/v1/security/*'`
+lets it ask. These installed packages so, on a hosted runner on 2027-01-02, one round each:
+
+| | Hosts, each with `GET,HEAD HOST/*` |
+|---|---|
+| npm, pnpm | `registry.npmjs.org` |
+| pip | `pypi.org`, `files.pythonhosted.org` |
+| cargo | `index.crates.io`, `static.crates.io` |
+| go | `proxy.golang.org`, `sum.golang.org` |
+| gem | `rubygems.org`, `index.rubygems.org` |
+
+`npm publish` with a token of somebody else's was answered with 403 by cardboard and never reached the registry. Debian's and Ubuntu's `apt` asks
+without encryption, which can't be held against a rule: it takes `--allow deb.debian.org`, where nobody publishes. What a program asks for is still
+told to the registry by its name, and a name can carry a few words.
+
 ## A value the box uses and never holds
 
 A token handed in with `--env` is in the box. Everything the box runs can read it: the agent, what the agent
