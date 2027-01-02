@@ -54,6 +54,12 @@ pub fn answer(name: &str, n: u32, yes: bool, always: bool) -> Result<(String, Op
     Ok((asked, kept))
 }
 
+/// Whether the first of two limits is the higher one.
+fn more(one: &str, other: &str) -> bool {
+    let number = |text: &str| text.parse::<f64>().unwrap_or(0.0);
+    number(one) > number(other)
+}
+
 /// Adds an option and its value to what a box is entered with, by whoever runs the box's command and so holds the
 /// box: nobody else writes it down meanwhile.
 pub(super) fn entered_with_more(dir: &Path, name: &str, words: &[String], fits: Option<Fits>) -> Result<(), String> {
@@ -63,7 +69,9 @@ pub(super) fn entered_with_more(dir: &Path, name: &str, words: &[String], fits: 
         return Ok(());
     }
     let limit = matches!(option.as_str(), "--memory" | "--processes" | "--disk" | "--cpus");
-    match made.enters.len().checked_sub(2).filter(|at| limit && made.enters[*at] == *option) {
+    let stands = made.enters.windows(2).rposition(|pair| limit && &pair[0] == option);
+    match stands {
+        Some(at) if more(&made.enters[at + 1], value) => return Ok(()),
         Some(at) => made.enters[at + 1] = value.clone(),
         None => made.enters.extend(words.iter().cloned()),
     }

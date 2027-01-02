@@ -123,6 +123,10 @@ COMMANDS IN A BOX
     --timeout SECONDS  how long the command may take. It is told to end then and has ten seconds to, and
                       cardboard ends with 124 whatever the command ended with
     --env KEY=VALUE   a variable for the command. It sees no other of this shell's
+    --hide PATH       what is in the box's folder and not to be seen in the box, such as .env: a file or a
+                      folder by its path from there. To the box it is not there, and it stays as it is in
+                      your folder, whatever the box has in its place. What was hidden from a box once is
+                      hidden from it for good
     --tool DIR        a folder of this machine, shown at the same path and read-only, with its bin on the PATH
     --ask             a command in the box may ask for what it was not given, and waits for your answer:
                       in the box, `cardboard ask host HOST[:PORT] --why WORDS`, `cardboard ask request
@@ -281,7 +285,9 @@ THE REST
       that runs it and its kernel, from those who publish them, each held against its checksum
   cardboard completions bash|zsh|fish
       what that shell reads to finish commands, options, and the names of boxes, images and marks at the Tab
-      key. For bash, a line in ~/.bashrc: `eval \"$(cardboard completions bash)\"`
+      key. For bash, a line in ~/.bashrc: `eval \"$(cardboard completions bash)\"`. For zsh, in ~/.zshrc
+      after compinit: `source <(cardboard completions zsh)`. For fish, in ~/.config/fish/config.fish:
+      `cardboard completions fish | source`
   cardboard mcp
       serve these commands as tools to a program that speaks the Model Context Protocol, over standard
       input and output, until its input ends: an editor or a harness starts it as it starts any such server

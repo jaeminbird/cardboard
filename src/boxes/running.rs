@@ -22,6 +22,8 @@ pub struct Room {
     pub env: Vec<(String, String)>,
     /// Folders of this machine that the command sees at the same path, read-only.
     pub tools: Vec<PathBuf>,
+    /// What is in the box's folder and not to be seen in the box, by its path from there.
+    pub hides: Vec<PathBuf>,
     /// The options that were given and that shape the sandbox, each with its value.
     pub asks: Vec<String>,
     /// All of them that hold for the command, with what the box is entered with by itself.
@@ -519,7 +521,7 @@ pub struct Ended {
 
 /// Whether a box of this kind can be entered with what a command is given.
 pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
-    let Found { made, .. } = found(name)?;
+    let Found { made, dir, .. } = found(name)?;
     if room.as_root && made.image.is_none() {
         return Err(format!(
             "{name} has no system of its own, and root in a box is root over the box's own system: create it with --image"
@@ -534,6 +536,10 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
     }
     if made.vm() {
         not_for_a_vm(name, room.asks.iter().map(|asks| option(asks)))?;
+    }
+    if !room.hides.is_empty() {
+        let folder = folder(&made)?.ok_or_else(nothing_to_hide)?;
+        can_hide(&folder, &room.hides.iter().cloned().collect(), Some((&dir, &made)), made.on_a_copy())?;
     }
     let work = made.work();
     if let Some(tool) = room.tools.iter().find(|tool| tool.starts_with(work) || work.starts_with(tool)) {
@@ -906,8 +912,10 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let given = serde_json::to_vec(&of_no_shell).map_err(|e| e.to_string())?;
     fs::write(dir.join(GIVEN), given).map_err(|e| format!("{}: {e}", dir.join(GIVEN).display()))?;
     let (allow, ready) = (way_out(room)?, Ready::of(name, dir, room, command)?);
-    let (system, layers, command) =
-        (ready.system(dir, room)?, ready.stands.work.iter().collect::<Vec<_>>(), &ready.command[..]);
+    let (system, command) = (ready.system(dir, room)?, &ready.command[..]);
+    let hides = hide(dir, &ready.made, &room.hides)?;
+    let mut layers: Vec<&PathBuf> = ready.stands.work.iter().collect();
+    hides.iter().for_each(|over_the_folder| layers.insert(1, over_the_folder));
     let vm = ready.made.vm().then(sandbox::vm::there).transpose().map_err(|why| lacking(format!("{name}: {why}")))?;
     let place = Place {
         layers: &layers,
@@ -950,7 +958,9 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let has = |of: sandbox::Bound| match of {
         sandbox::Bound::Disk => Some(disk_now().unwrap_or(sandbox::NO_LIMIT)),
         sandbox::Bound::Cpus if room.cpus.is_none() => Some(sandbox::NO_LIMIT),
-        _ => sandbox::bound(&note, of).map(|has| if in_vm { sandbox::vm::less_the_machine(of, has) } else { has }),
+        sandbox::Bound::Memory if in_vm => Some(raised.lock().unwrap_or_else(|e| e.into_inner()).0),
+        sandbox::Bound::Processes if in_vm => Some(raised.lock().unwrap_or_else(|e| e.into_inner()).1),
+        _ => sandbox::bound(&note, of),
     };
     let raise = |of: sandbox::Bound, to: u64| {
         if of == sandbox::Bound::Disk {

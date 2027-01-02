@@ -71,6 +71,8 @@ pub(super) fn fits(found: &Found, more: usize) -> Result<bool, String> {
             }
         }
     }
+    let over_the_folder = found.made.of.as_ref().map(|_| found.dir.join(LAYER));
+    let work: Vec<PathBuf> = work.into_iter().chain(over_the_folder).collect();
     Ok(fit(&system, "system/top", "system/work") && fit(&work, "files", "work") && fit(&home, "home", "home-work"))
 }
 

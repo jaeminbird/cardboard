@@ -198,6 +198,11 @@ pub fn was_tried() -> Result<(), String> {
     }
 }
 
+/// Whether the first box for an agent fetches what is missing here and has a kernel of its own then.
+pub fn is_fetched_for_an_agent() -> bool {
+    was_tried().and_then(|()| runs_machines()).is_ok() && parts::lacks_what_is_published()
+}
+
 /// The same, with what is missing fetched where this machine may run one and all else is here.
 pub fn there_or_fetched(says: &dyn Fn(&str)) -> Result<Parts, String> {
     runs_machines()?;

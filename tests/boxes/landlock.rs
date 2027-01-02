@@ -569,3 +569,60 @@ fn a_named_command_in_a_box_held_by_landlock_is_told_before_it_is_ended() {
         assert!(over.elapsed().as_secs() < 6, "it went on after its box: {group:?} {warden:?}");
     }
 }
+
+/// The copy that such a box works on is made without what is hidden from it, and none of that is told or taken out.
+#[test]
+fn what_is_hidden_is_not_in_the_copy_of_a_box_held_by_landlock() {
+    let dir = base("landlock-hides");
+    let folder = dir.join("repo");
+    fs::create_dir_all(folder.join("config")).unwrap();
+    for path in [".env", "config/dev", "config/plain", "late"] {
+        fs::write(folder.join(path), "KEY=topsecret\n").unwrap();
+    }
+    std::os::unix::fs::symlink("config/dev", folder.join("link")).unwrap();
+    let said = |words: &[&str]| {
+        let o = cardboard(&dir, words);
+        (format!("{}{}", out(&o), err(&o)), o.status.code())
+    };
+    let of = folder.to_str().unwrap();
+    let created = said(&["create", "a", "--dir", of, "--boundary", "landlock", "--hide", ".env", "--hide", "link"]);
+    assert!(created.1 == Some(0) && created.0.contains("link leads to config/dev"), "{}", created.0);
+    let copy = dir.join("data/cardboard/boxes/a/files");
+    for path in [".env", "config/dev", "link"] {
+        assert!(copy.join(path).symlink_metadata().is_err(), "{path}");
+    }
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "cat config/plain; test ! -e .env"]), ("KEY=topsecret".into(), Some(0)));
+    assert_eq!(said(&["status", "a"]).0, "nothing was changed\n");
+    // What it has in the place of a hidden one stays its own, and what it took away with one in it stays too.
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", "echo mine > .env; rm -r config; echo new > new"]).1, Some(0));
+    assert_eq!(said(&["fork", "a", "b"]).1, Some(0));
+    for name in ["a", "b"] {
+        let (told, _) = said(&["diff", name]);
+        assert!(!told.contains("mine") && told.contains("hidden from the box: .env, config/dev"), "{name}: {told}");
+    }
+    let (told, code) = said(&["unpack", "a"]);
+    assert!(code == Some(0), "{told}");
+    let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+    let now = [".env", "config/dev", "config/plain", "new"].map(holds);
+    assert_eq!(now, ["KEY=topsecret\n", "KEY=topsecret\n", "", "new\n"]);
+    // What the copy has can't be hidden any more, and what is hidden already is no news.
+    let (told, code) = said(&["config", "a", "--hide", "late"]);
+    assert!(code == Some(4) && told.contains("one of its own there from before"), "{told}");
+    let (told, code) = inside(&dir, "a", &["--hide", "late"], &["cat", "late"]);
+    assert!(code == Some(4) && !told.contains("topsecret"), "{told}");
+    assert_eq!(inside(&dir, "a", &["--hide", ".env"], &["cat", ".env"]), ("mine".into(), Some(0)));
+    assert_eq!(said(&["unpack", "a"]).1, Some(0));
+    assert_eq!(holds(".env"), "KEY=topsecret\n");
+    // Another folder is not written over either, and a link that is hidden for one command takes along what it leads to.
+    let other = dir.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join(".env"), "other\n").unwrap();
+    let (told, code) = said(&["unpack", "b", "--to", other.to_str().unwrap()]);
+    assert!(code == Some(0) && fs::read_to_string(other.join("new")).unwrap() == "new\n", "{told}");
+    assert_eq!(fs::read_to_string(other.join(".env")).unwrap(), "other\n");
+    fs::write(folder.join("target"), "KEY=topsecret\n").unwrap();
+    std::os::unix::fs::symlink("target", folder.join("second")).unwrap();
+    assert_eq!(inside(&dir, "a", &["--hide", "second"], &["sh", "-c", "echo mine > target"]).1, Some(0));
+    let (told, _) = said(&["diff", "a"]);
+    assert!(!told.contains("topsecret") && !told.contains("mine"), "{told}");
+}

@@ -830,16 +830,37 @@ fn several_commands_of_a_box_ask_at_the_same_time() {
         };
         let more = asks("memory 1500");
         until("the first to be asked", || list().contains("1  1500 MB"));
-        let (less, host) = (asks("memory 900"), asks("host example.com"));
-        until("the others to be asked", || list().lines().count() == 3);
+        let others =
+            ["processes 512", "memory 900", "request 'GET rules.example/v1/*'", "host rules.example", "host example.com"];
+        let others: Vec<_> = others
+            .into_iter()
+            .enumerate()
+            .map(|(n, what)| {
+                let one = asks(what);
+                until("the next to be asked", || list().lines().count() == n + 2);
+                one
+            })
+            .collect();
         for line in list().lines().map(String::from).collect::<Vec<_>>() {
             let n = line.split(' ').next().unwrap();
             let verb = if line.contains("example.com") { "deny" } else { "approve" };
-            assert!(cardboard(&dir, &[verb, "a", n]).status.success(), "{line}");
+            let always = line.contains("memory") || line.contains("processes");
+            let words = [&[verb, "a", n][..], if always { &["--always"] } else { &[] }].concat();
+            assert!(cardboard(&dir, &words).status.success(), "{line}");
+            // An answer is there before it is acted on, and the next one is to come after that.
+            if line.contains("GET rules.example") {
+                let acted_on = "asked for the request GET rules.example/v1/*: given";
+                until("the request to be given", || out(&cardboard(&dir, &["audit", "a"])).contains(acted_on));
+            }
         }
-        let ended = [more, less, host].map(|one| one.join().unwrap());
-        assert_eq!(ended.each_ref().map(|one| one.1), [Some(0), Some(0), Some(1)], "{ended:?}");
+        let ended: Vec<_> = [more].into_iter().chain(others).map(|one| one.join().unwrap()).collect();
+        let codes: Vec<_> = ended.iter().map(|one| one.1).collect();
+        assert_eq!(codes, [Some(0), Some(0), Some(0), Some(0), Some(2), Some(1)], "{ended:?}");
+        assert!(ended[2].0.starts_with("given: this box has 1500 MB"), "{ended:?}");
+        assert!(ended[4].0.contains("rules.example is under rules by now"), "{ended:?}");
     });
+    let kept = out(&cardboard(&dir, &["config", "a"]));
+    assert_eq!(kept.trim(), "a runs every command with: --memory 1500 --processes 512");
     let group = PathBuf::from(fs::read_to_string(&note).unwrap().trim());
     let most = fs::read_to_string(group.join("memory.max")).unwrap().trim().parse::<u64>().unwrap();
     assert_eq!(most >> 20, around(1500));

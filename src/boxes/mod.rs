@@ -3,6 +3,7 @@
 
 mod caches;
 mod changes;
+mod hidden;
 mod making;
 mod marks;
 mod race;
@@ -13,6 +14,8 @@ mod uses;
 
 pub use self::caches::*;
 pub use self::changes::*;
+pub use self::hidden::hidden;
+use self::hidden::*;
 pub use self::making::*;
 pub use self::marks::*;
 pub use self::race::*;
@@ -94,7 +97,7 @@ pub fn enters(name: &str) -> Result<Vec<String>, String> {
 /// the two. A virtual machine and namespaces stand on the same layers, so the box keeps all it has.
 pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) -> Result<(), String> {
     let (found, _held) = idle(name, "set its options")?;
-    let mut made = found.made;
+    let (before, mut made) = (found.made.clone(), found.made);
     if let Some(kind) = boundary.filter(|kind| made.alone() || ![STRONGEST, VM, NAMESPACES].contains(kind)) {
         return Err(format!(
             "--boundary {kind}: a box goes from `namespaces` to a `vm` and back. One that is held by Landlock works on a copy of its \
@@ -107,6 +110,20 @@ pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) 
     if made.alone() {
         not_for_a_box_alone(name, &made.enters)?;
     }
+    let to_hide = hides(&made.enters);
+    let hidden_before = hidden_from(&found.dir, &before)?;
+    match folder(&made)? {
+        Some(folder) => {
+            can_hide(&folder, &to_hide, Some((&found.dir, &before)), made.on_a_copy())?;
+            says_of_the_hidden(name, &folder, &to_hide.difference(&hidden_before).cloned().collect());
+            let still: Vec<String> = hidden_before.difference(&to_hide).map(|path| path.display().to_string()).collect();
+            if enters.is_some() && !still.is_empty() {
+                eprintln!("{name}: hidden from it for good, whatever its options say: {}", record::as_typed(&still));
+            }
+        }
+        None if !to_hide.is_empty() => return Err(nothing_to_hide()),
+        None => {}
+    }
     let now = if made.vm() { VM } else { NAMESPACES };
     let kind = strongest(name, Some(boundary.unwrap_or(now)), &made.enters);
     match (kind == Some(VM), boundary) {
@@ -116,6 +133,9 @@ pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) 
     }
     if boundary.is_some() {
         made.boundary = kind.filter(|kind| *kind == VM).map(String::from);
+    }
+    if let Some(folder) = folder(&made)? {
+        remembers(&found.dir, &before, &with_what_they_lead_to(&folder, &to_hide))?;
     }
     save(&found.dir, &made)?;
     if boundary.is_some() {
@@ -133,7 +153,7 @@ pub fn has_a_kernel(name: &str) -> Result<bool, String> {
 }
 
 /// What a box stands on.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Made {
     /// The image its system is from.
     pub image: Option<String>,
@@ -205,6 +225,11 @@ impl Made {
     /// Whether the box is held by Landlock and the filter alone, in no namespace of its own.
     pub fn alone(&self) -> bool {
         self.boundary.as_deref() == Some(LANDLOCK)
+    }
+
+    /// Whether it works on a copy of its folder, and not on the folder itself.
+    fn on_a_copy(&self) -> bool {
+        self.frozen.is_some() || self.alone()
     }
 
     /// Whether the box has a kernel of its own, in a virtual machine.

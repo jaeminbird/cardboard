@@ -11,8 +11,8 @@ A container system for coding agents: one static program for Linux, with no daem
 
 A coding agent that may run any command needs a place where any command is safe to run. cardboard gives it a
 box: an isolated system from any container image, with your project under a layer of its own and no network
-but the one you allow. A box is up in hundredths of a second, so every task, and every attempt at a task, gets
-a fresh one.
+but the one you allow. A box is up in hundredths of a second, and in about a third of one where it has a kernel of its
+own, so every task, and every attempt at a task, gets a fresh one.
 
 ## Performance
 
@@ -158,8 +158,8 @@ flowchart TB
 
 **A box is an ordinary process on your machine that runs in isolation.** It is what other tools call a
 container: its own files, processes, users and host name, its own network with nothing in it, and limits on
-what it may use. There is no second kernel and nothing to boot, which is why a command in a box starts as fast
-as a command outside one.
+what it may use. There is no second kernel and nothing to boot, unless you ask for that or the box is for an agent, and
+without one a command in a box starts as fast as a command outside it.
 
 **Its files come from an image.** An image is a package of everything a system needs to run: its programs, its
 libraries and its settings. It is made of layers, each a set of files added, changed or removed over the one
@@ -189,6 +189,8 @@ says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for an
   Where namespaces are forbidden, such as inside another container, a box is held by Landlock instead.
 - **No network by default.** A box is given all of the network, the hosts you name with `--allow`, or the single
   requests you name with `--request`, and nothing else leaves it.
+- **What is not the box's to see is not there.** `--hide .env` keeps a file of your folder out of the box, and a box for an agent says which
+  files at the top of it look like ones to hide.
 - **Credentials stay outside.** With `--secret NAME@HOST` the box holds a stand-in, and the real value is put
   into its requests on their way to that host alone.
 - **Limits.** Memory, processes and processor time, kept by a cgroup where there is one, and disk, which cardboard counts.

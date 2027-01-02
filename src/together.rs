@@ -18,6 +18,16 @@ fn named(at: &Path) -> io::Result<std::ffi::CString> {
     std::ffi::CString::new(at.as_os_str().as_bytes()).map_err(io::Error::other)
 }
 
+/// Makes the note by which a layer says that what lies at this path below it is not there.
+pub fn deletes(at: &Path) -> io::Result<()> {
+    let path = named(at)?;
+    // SAFETY: a string that ends in a zero.
+    match unsafe { libc::mknod(path.as_ptr(), libc::S_IFCHR, 0) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 /// Takes away whatever is at a path, a folder with all it holds.
 fn clear(at: &Path, is: &fs::Metadata) -> io::Result<()> {
     if is.is_dir() {

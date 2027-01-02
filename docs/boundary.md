@@ -103,7 +103,7 @@ taken only if a signature by that key names it, as `cosign sign --key` writes on
 
 ## What it can not ask the kernel for
 
-A box shares this machine's kernel, so the kernel is what stands between a box and the machine. A box's programs
+A box shares this machine's kernel unless it has [one of its own](#a-box-with-a-kernel-of-its-own), so the kernel is what stands between a box and the machine. A box's programs
 have no rights in it: no capabilities, and no way to make a namespace in which they would have some. On top of that
 there is a filter on the calls themselves. A call on its list is answered with an error before the kernel does
 anything for it. The filter is put on before the command starts, covers everything the command starts and a command
@@ -134,8 +134,8 @@ that joins, and can't be taken off from inside.
 
 `cardboard create BOX --boundary vm` is for code that may be hostile. An agent may write or install such code without meaning to,
 so a box with an `--agent` is created with `--boundary strongest` unless you say otherwise: this boundary where the machine can have it, and
-namespaces where not, which cardboard says. On ARM64 that is namespaces, since nobody has run such a box there yet. So is one that an agent creates by `cardboard mcp`, which fetches nothing for that: run
-`cardboard vm pull` once. An agent that runs outside and calls `cardboard run` or `create` from a shell gets what anybody gets there:
+namespaces where not, which cardboard says. On ARM64 that is namespaces, since nobody has run such a box there yet. So is one that an agent creates by `cardboard mcp`, which fetches nothing for that unless the
+box is to have an `agent` in it: run `cardboard vm pull` once. An agent that runs outside and calls `cardboard run` or `create` from a shell gets what anybody gets there:
 `export CARDBOARD_BOUNDARY=strongest` in the shell's profile makes that the strongest too. The box's commands run in a small virtual machine, and the
 machine runs in the sandbox of a box as this page has described it so far:
 
@@ -147,10 +147,10 @@ this machine
         the box's commands, under the same filter on calls
 ```
 
-- **A box that is there can be given one:** `cardboard config BOX --boundary vm`, between two commands. It keeps its work, its marks, its home
+- **A box that is there can be given one:** `cardboard config BOX --boundary vm`, between two commands, once `cardboard vm pull` has fetched what it takes. It keeps its work, its marks, its home
   folder with the sign-ins in it, and its options, and `--boundary namespaces` takes the kernel back.
 - **What it has.** `cardboard vm pull` fetches Cloud Hypervisor from the project that publishes it and the kernel from cardboard's own release, once, and
-  holds each against a checksum that is written in cardboard. The kernel is Cloud Hypervisor's Linux with IPv6 switched on and with what
+  holds each against a checksum that is written in cardboard. That takes `curl` and `gzip`. The kernel is Cloud Hypervisor's Linux with IPv6 switched on and with what
   drives other devices, or what no box may ask for, switched off; [`packaging/kernel-settings`](../packaging/kernel-settings) says what and why, and its source lies
   beside it. A cardboard that you build yourself takes the kernel that Cloud Hypervisor publishes, which has no IPv6: a program that listens on `[::]` stops there. The released cardboard carries virtiofsd. `CARDBOARD_VM` names a folder with
   parts of your own, called `cloud-hypervisor`, `virtiofsd` and `kernel`. It takes `/dev/kvm`, which the group `kvm` may open.
@@ -160,7 +160,7 @@ this machine
   to it, so the list of hosts, the values that stay outside, the requests and the asking are held out here. The machine itself has no
   network card. `--network` is refused, and `--allow '*'` takes its place.
 - **Its limits.** The box's commands are held to `--memory` and `--processes` by a cgroup in the machine, and the sandbox around it to
-  that and what the machine itself takes, some 330 MB and 640 threads more. A command with `--ask` may ask for more memory and
+  that and what the machine itself takes: 320 MB, a fiftieth of the box's memory and 640 threads more. A command with `--ask` may ask for more memory and
   processes while it runs, and the machine grows by what it is given. It can't be given more processors. A machine has four processors, or as many as `--cpus` says. `cardboard usage` counts what the machine
   takes too, so a box can be shown to use more than it may have. `--timeout` counts from when the machine is up.
 - **It ends with the box.** The first program of the sandbox is the parent of all of it, and the kernel here ends it whole. Before that
@@ -394,9 +394,9 @@ a filter and not as a box.
 
 ## What a box is not
 
-- **It shares this machine's kernel.** It limits the damage of mistakes and of an agent that was talked into
+- **It shares this machine's kernel,** unless it has [one of its own](#a-box-with-a-kernel-of-its-own). A box that shares it limits the damage of mistakes and of an agent that was talked into
   something. It is not the place for code you believe was written to break out: a fault in the kernel that the
-  filter does not cover is a way out. [`risks.md`](risks.md) says which box is for which risk. A boundary with a kernel of its own is stage 5 of [the design](design.md).
+  filter does not cover is a way out. [`risks.md`](risks.md) says which box is for which risk.
 - **A box in namespaces does not start where user namespaces are forbidden,** such as inside most containers. A
   box held by Landlock needs none, see above, and holds less apart.
 - **`/work` stands on your folder as it is.** Change the folder while a box stands on it and the box sees a mix.

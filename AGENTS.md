@@ -29,6 +29,7 @@ src/boxes/running.rs   a command in a box: what it is given, starting, joining, 
 src/boxes/marks.rs     tape, fork, restore, prune, history: a layer sealed by a rename, or a whole copy under Landlock
 src/boxes/race.rs      one command tried several ways at once, each in a fork, and the first that passes kept
 src/boxes/stands.rs    the layers a box stands on: how many one mount takes, and a mark stopped midway
+src/boxes/hidden.rs    what of a box's folder is not to be seen in the box: the layer that says so, and all that leaves it alone
 src/boxes/changes.rs   what a box changed between any two of its moments
 src/boxes/caches.rs    caches of packages that boxes read together, and what one box added kept for all
 src/boxes/uses.rs      what the boxes use: memory, processes and time while they run, and the disk

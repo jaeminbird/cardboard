@@ -14,6 +14,10 @@ pub struct Changes {
     pub work_at: PathBuf,
     pub system: Vec<crate::changed::Change>,
     pub work: Vec<crate::changed::Change>,
+    /// What is hidden from the box of the folder it works on, and the box has one of its own of or took away: no change of its.
+    pub hidden: Vec<PathBuf>,
+    /// All that is hidden from it, or was.
+    pub(super) hides: BTreeSet<PathBuf>,
     /// The box's own folder of what is kept of it.
     pub(super) dir: PathBuf,
     /// The copy of the folder that the box stands on, where it stands on one.
@@ -61,11 +65,14 @@ impl Changes {
             let gave = Agreed::of(&self.dir).map(|agreed| agreed.gave).unwrap_or_default();
             let mut work = self.work.clone();
             work.extend(crate::changed::put_back(&gave, &self.work, copy, folder));
+            without_the_hidden(&mut work, &self.hides);
             return Ok(Some(work));
         }
         match &self.record {
             Some(told) if told.into && !self.is_own(folder) => {
-                work_of_a_copy(&told.record, Some(folder), &told.copy).map(Some)
+                let mut work = work_of_a_copy(&told.record, Some(folder), &told.copy)?;
+                without_the_hidden(&mut work, &self.hides);
+                Ok(Some(work))
             }
             _ => Ok(None),
         }
@@ -88,6 +95,11 @@ impl Changes {
     fn is_own(&self, folder: &Path) -> bool {
         let own = self.of.as_ref().and_then(|of| fs::canonicalize(of).ok());
         own.is_some() && own == fs::canonicalize(folder).ok()
+    }
+
+    /// Why this work can't be written into a folder, where that is since something in there was hidden from the box.
+    pub fn in_the_place_of_a_hidden_one(&self, work: &[crate::changed::Change], into: &Path) -> Option<String> {
+        in_the_place_of_one(work, &self.hides, into)
     }
 
     /// What was left out of the folder before, since another program would run it by itself.
@@ -249,7 +261,7 @@ impl Agreed {
 }
 
 /// Writes something down whole or not at all.
-fn written_down(at: &Path, what: &impl Serialize) -> Result<(), String> {
+pub(super) fn written_down(at: &Path, what: &impl Serialize) -> Result<(), String> {
     let new = at.with_extension("new");
     let written = serde_json::to_vec(what).map_err(std::io::Error::other).and_then(|text| fs::write(&new, text));
     written.and_then(|()| fs::rename(&new, at)).map_err(|e| format!("{}: {e}", at.display()))
@@ -319,7 +331,9 @@ pub fn changes<T>(
             0 => (made.of.clone(), true),
             n => (Some(marked(n)?.join("work")), false),
         };
-        let work = work_of_a_copy(&record, before.as_deref(), &copy)?;
+        let mut work = work_of_a_copy(&record, before.as_deref(), &copy)?;
+        let hides = hidden_from(&found.dir, made)?;
+        let hidden = without_the_hidden(&mut work, &hides);
         let stood = before.as_ref().filter(|_| from != 0).and_then(|at| crate::changed::stood_at(&at.join(LOG)));
         let record = CopyOf { record, copy, into, whole: from == 0 && to.is_none() };
         let (of, work_at) = (made.of.clone(), made.work().to_path_buf());
@@ -329,6 +343,8 @@ pub fn changes<T>(
             work_at,
             system: vec![],
             work,
+            hidden,
+            hides,
             dir,
             frozen: None,
             stood,
@@ -375,6 +391,8 @@ pub fn changes<T>(
     });
     let mut work = crate::changed::between(&work_upper, &work_lower);
     work.extend(crate::changed::folders(&work_upper, &work_lower));
+    let hides = hidden_from(&found.dir, made)?;
+    let hidden = without_the_hidden(&mut work, &hides);
     let log = crate::changed::Stack::of(&work_lower).find(Path::new(LOG));
     let own = made.of.as_ref().map(|of| of.join(LOG));
     let stood = log.filter(|(at, _)| Some(at) != own.as_ref()).and_then(|(at, _)| crate::changed::stood_at(&at));
@@ -389,6 +407,8 @@ pub fn changes<T>(
         work_at,
         system,
         work,
+        hidden,
+        hides,
         dir,
         frozen,
         stood,

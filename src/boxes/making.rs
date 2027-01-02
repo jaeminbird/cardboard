@@ -1,14 +1,20 @@
 //! Putting a box up: on an image, on a folder, on a copy of one, and with an agent in it.
 
 use super::*;
+use std::collections::BTreeSet;
 
 /// Copies what a folder holds into another that is there: files with their modes and the times they were written,
 /// links as the links they are, folders, and pipes. Where something vanished meanwhile, the folder is gone over again for what
 /// came in its place, as git writes a pack before it removes what is in it.
 pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
+    copied_but(from, to, &BTreeSet::new())
+}
+
+/// The same without what lies at these paths.
+fn copied_but(from: &Path, to: &Path, but: &BTreeSet<PathBuf>) -> Result<(), String> {
     const TIMES: usize = 20;
     for _ in 0..TIMES {
-        if copied_of(from, from, to)? {
+        if copied_of(from, from, to, but)? {
             return Ok(());
         }
     }
@@ -17,7 +23,7 @@ pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Goes over a folder at or below `top`, which is the one that is named where something in it can't be read, and copies
 /// what is not copied yet. Says whether everything that it saw was still there when its turn came.
-fn copied_of(top: &Path, from: &Path, to: &Path) -> Result<bool, String> {
+fn copied_of(top: &Path, from: &Path, to: &Path, but: &BTreeSet<PathBuf>) -> Result<bool, String> {
     use std::io::ErrorKind::{AlreadyExists, NotFound, PermissionDenied};
     use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
     let entries = match fs::read_dir(from) {
@@ -31,6 +37,9 @@ fn copied_of(top: &Path, from: &Path, to: &Path) -> Result<bool, String> {
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
         let (was, at) = (entry.path(), to.join(entry.file_name()));
+        if was.strip_prefix(top).is_ok_and(|path| but.contains(path)) {
+            continue;
+        }
         let said = |e: std::io::Error| match e.kind() {
             PermissionDenied => crate::changed::open_it(top, &was),
             _ => format!("{}: {e}", was.display()),
@@ -55,7 +64,7 @@ fn copied_of(top: &Path, from: &Path, to: &Path) -> Result<bool, String> {
                     }
                     made => made.map_err(said)?,
                 }
-                all_there &= copied_of(top, &was, &at)?;
+                all_there &= copied_of(top, &was, &at, but)?;
                 fs::set_permissions(&at, mode).map_err(said)?;
                 fs::File::open(&at).and_then(|folder| folder.set_times(written)).map_err(said)?;
             }
@@ -269,6 +278,12 @@ pub fn askable(
         }
     };
     beside_each_other(caches, shown.as_deref())?;
+    let to_hide = hides(enters);
+    match of.as_ref().filter(|_| !to_hide.is_empty()) {
+        Some(folder) => can_hide(folder, &to_hide, None, frozen || alone)?,
+        None if !to_hide.is_empty() => return Err(nothing_to_hide()),
+        None => {}
+    }
     let store = store::home()?;
     let store = fs::canonicalize(&store).unwrap_or(store);
     match &of {
@@ -379,7 +394,7 @@ pub fn create(
                         folder.display()
                     ));
                 }
-                if let Err(why) = copied(folder, &work) {
+                if let Err(why) = copied_but(folder, &work, &with_what_they_lead_to(folder, &hides(enters))) {
                     store::remove(&dir);
                     return Err(format!("--boundary landlock: {} could not be copied: {why}", folder.display()));
                 }
@@ -402,6 +417,11 @@ pub fn create(
     changes::Agreed { first: begun, since: begun, gave, left: Default::default() }.keep(&dir)?;
     save(&dir, &made)?;
     keep(&dir, name, "made", as_created(&made));
+    if let Some(folder) = &made.of {
+        let to_hide = hides(&made.enters);
+        remembers(&dir, &made, &with_what_they_lead_to(folder, &to_hide))?;
+        says_of_the_hidden(name, folder, &to_hide);
+    }
     Ok(())
 }
 

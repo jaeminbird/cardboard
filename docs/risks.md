@@ -23,7 +23,7 @@ How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.m
 | An agent was talked into sending your code somewhere | Held to the hosts and requests you name. With `--network` nothing is held | Held: it has no network |
 | An agent was talked into using your credential for something else | Held with `--secret` to the hosts, and with `--request` to the requests. The credential itself is never in the box | It is given none |
 | A program takes all memory or processes | Held to 1,024 MB and 256 processes unless you say otherwise | The same |
-| A program fills the disk | Held only with `--disk` | Held only with `--disk` |
+| A program fills the disk | Held only with `--disk`, which a box for Claude Code has: 20,480 MB | Held only with `--disk` |
 | Somebody wrote code to break out of just such a box | **Not what it is for.** It shares this machine's kernel, and one fault in it that the filter does not cover is a way out. `--boundary vm` is, see below | **Not what it is for,** and it holds less apart |
 
 Where a machine has no cgroup to give, as without systemd and in most containers, memory and processes are [looked at four
@@ -38,7 +38,8 @@ program that runs the machine or the one that serves it files, or of the part of
 (KVM). The first two of those lead into a box in namespaces, with all that the table says of one. KVM is the kernel itself, and a
 fault in it is a way past both. So this is the kind of wall that clouds put between their customers, and not a proof: it is new
 here, nobody outside this project has looked at it, and what it takes from others, KVM, Cloud Hypervisor and virtiofsd, has had
-faults before. Everything else on this page holds for it as for a box in namespaces.
+faults before. Everything else on this page holds for it as for a box in namespaces, though what such a box learns of a kernel,
+of processors and of memory is of its own machine.
 
 ## What comes out of a box
 
@@ -46,7 +47,8 @@ The work of a box is written by programs you do not trust, and taking it out is 
 
 - **What you run of it runs as you.** A test, a build file, a script in `package.json`, an editor's tasks: read what
   `cardboard diff` shows before you run it outside a box, or run it in one.
-- **What git would run by itself is left out** of `cardboard unpack`, unless you ask with `--git-settings`: hooks, the
+- **What git would run by itself is left out** of `cardboard unpack`, unless you ask with `--git-settings`, or with `--left-out`,
+  which writes all that was left out, so look at all that was named before: hooks, the
   configuration and the like in any `.git`, and [links there](agents.md) stop it.
 - **What other programs run by themselves is left out too,** until you ask for it with `--left-out` or `--settings`: the settings of editors
   (`.vscode`, `*.code-workspace`, `.idea`, `.fleet`, `.zed`, `.helix`, and a Vim's own), of agents (`.claude`, `.mcp.json`, `.codex`, `.cursor`,
@@ -54,7 +56,7 @@ The work of a box is written by programs you do not trust, and taking it out is 
   git calls bare and takes its settings from when it is started in that folder, and hooks that lie in the work: `.husky`, `.pre-commit-config.yaml`,
   `lefthook.yml` and the like, and wherever the git of a repository in the folder is told by `core.hooksPath` to look for them. They are known by
   their names, in any folder of the work, and a link of such a name that you have is followed. Repositories and links are looked for
-  beside what the box changed and in the three highest levels of the folder. A program that
+  beside what the box changed and in the three highest levels of the folder, but for those in `node_modules`. A program that
   is not on this list is not held, nor what such a setting of your own leads to, as a script that your `.vscode` starts.
   `.envrc` comes along: direnv runs one that was changed only after you allow it again.
 - **What a box prints** goes to your terminal as it is when its command runs there. Read later, by `cardboard logs`, it has its colours
@@ -74,6 +76,9 @@ The work of a box is written by programs you do not trust, and taking it out is 
   often have your user name in them. Without an image, the programs in `/usr`.
 - **Held by Landlock:** more, see
   [`boundary.md`](boundary.md#what-such-a-box-sees-that-a-box-in-namespaces-does-not).
+
+- **All of the folder it works on,** and what it may reach it can tell of that: a `.env`, a key, the history of the repository. `--hide PATH` keeps a file or
+  a folder of it out of the box.
 
 ## What was looked at, and what was not
 

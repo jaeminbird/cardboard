@@ -17,6 +17,11 @@
   keeps its work, its marks, its home folder and its options.
 - **The GitHub Action makes a runner ready for boxes with a kernel of their own** where it can run virtual machines, as GitHub's for x86-64 can.
   `kernel: false` leaves that out.
+- **`--hide PATH` keeps a file or a folder of your project out of a box,** such as `.env`: to the box it is not there, and it stays as it is outside, whatever the
+  box has in its place. What was hidden once is hidden from that box for good, and what a link leads to is hidden with it. A box for an agent names the files at the
+  top of its folder that look like ones to hide.
+- A box for Claude Code may hold 20,480 MB on disk, unless you say otherwise. What watches that looks when the limit could first be reached, and
+  four times a second only near it.
 - **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
   git runs. They leave out and name the settings of editors and agents too, `.vscode`, `.idea`, `.claude`, `.mcp.json` and others, dev
   containers, the settings of a bare repository, and hooks that lie in the work, such as `.husky` and wherever `core.hooksPath` leads.
@@ -24,12 +29,15 @@
   once, and `cardboard diff` names them. `run --unpack` keeps the box where something was left out.
 - **A file can't hide what is in it from whoever reads `cardboard diff` on a terminal.** Control characters, and those that turn the direction of a
   line round, are written out as text, in `diff` and in `logs`, which keeps its colours. In a pipe or a file both are as they were.
-- Commands that run beside each other in a box ask beside each other: the second asking was not shown until the first was answered.
+- Commands that run beside each other in a box ask beside each other: the second asking was not shown until the first was answered. Of two limits that are answered for good, the higher is kept.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
   installed could take as long.
 - A folder in `/tmp` that a command had closed to reading was still there for the next one, which is to find nothing in `/tmp`.
+- **`unpack` could drop a stash of yours from the list of stashes,** in a box held by Landlock or on a `--frozen` copy: where you stashed something and the box,
+  which did not know of it, had stashed something too and then ran `git gc`. And where the box had moved a branch and `git gc` had packed it away, a commit of yours on
+  that branch hid the box's from you without a word. Both are refused now, as any other branch that went two ways.
 - In a box held by Landlock, what `unpack BOX MARK` had written into the folder stayed there when the box removed it afterwards and was
   unpacked again. After a commit was amended, that left a branch in the folder at the older commit.
 - A command that went over its `--timeout` while others ran beside it in the box ended with 124 and did not say why. It says so.

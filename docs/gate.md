@@ -325,15 +325,16 @@ given: registry.npmjs.org can be reached from this box for as long as its comman
   own `--request` names, a box may ask for one more request.
 - **An asking has a number of its own for as long as the box stands,** so an answer that was meant for one is
   never taken for another's, also not after the next command has begun.
-- **One at a time, of what programs ask.** A second program that asks waits until the first has its answer. The
-  hosts that were tried lie beside that, each by itself.
+- **Several programs ask beside each other,** up to 32 at once, and each waits for its own answer alone. The hosts that were
+  tried lie beside those. A yes to less than the box has by then takes nothing away.
 - **A program answers as a person does.** `cardboard requests BOX --json` prints each asking as one JSON object
   with `n`, `at`, `command`, `for`, `why`, and `host`, or `request`, or `amount` and `has`, or `value` and
   `hosts`, and `tried` where a host was tried and not asked for, and `cardboard approve BOX N [--always]` or `cardboard deny BOX N` answers it. With `--wait SECONDS` the same command comes back
   as soon as something is asked, or after that long, or when the box's command is over. With `--follow` it goes on, with
   each asking once and as it comes, until the box's command is over, so a program that started a box is told of an asking
   without looking again and again.
-- **Every asking that was understood is in [the record](record.md),** with how it ended and who decided. A host
+- **Every asking that was understood is in [the record](record.md),** with how it ended and who decided, but for what the
+  box had already, which is told so and nothing else. A host
   that was tried is there as an asking when it was answered, and among the hosts the command was refused
   either way.
 

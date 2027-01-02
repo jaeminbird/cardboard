@@ -26,10 +26,17 @@ which is Claude Code.
   meaning to: it runs in a small virtual machine, [inside a box like any other](boundary.md#a-box-with-a-kernel-of-its-own). What
   that takes is fetched with the first such box. Where it can't be had, as where there is no `/dev/kvm`, or with `--network`, cardboard
   says so, and the box shares your kernel. `--boundary namespaces` asks for that. An agent's box from before is given a kernel by `cardboard
-  config BOX --boundary vm`, and keeps the sign-in.
+  config BOX --boundary vm`, after `cardboard vm pull` once, and keeps the sign-in.
 - **The image** is the one the agent needs, unless you name another with `--image`.
+- **Your folder is there with all that is in it,** a `.env` with your keys too, and a package that the agent installs can read what the agent can.
+  `--hide .env` keeps a file or a folder out: to the box it is not there, in every kind of box. It stays as it is in your folder,
+  also where the box makes one of its own by that name, which `status`, `diff` and `unpack` then leave out and say so.
+  What was hidden from a box once, and be it for one command, is hidden from it and its forks for good; what a box has changed already can't be hidden from it any more, and a
+  box held by Landlock has a copy of all that was not hidden when it was created. What a link in the folder leads to is hidden with it, also where you lead it
+  elsewhere later, which the next command says. On a disk that takes a name for the same in capitals, `--hide` wants a `--frozen` box. Files at the top of the folder that look
+  like such are named when an agent's box is created. What git keeps of a file is in `.git`, and is not hidden with it, and git in the box takes the file for deleted: you are told where that is so.
 - **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
-  Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
+  Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes, 20,480 MB of disk,
   and the two variables that switch off its updates and what it sends that it does not need to. What you give
   besides comes on top, and `cardboard config BOX` shows or sets all of it afterwards.
 - **What is installed** is fetched from the hosts it comes from and no other, each thing by a command of its own.
@@ -359,7 +366,7 @@ unpacked fix into /home/me/code/app: 2 files written, 0 deleted
 - **What another program would run by itself is left out and named as well,** whether it was committed or not: the settings of editors and
   agents, dev containers, and hooks that lie in the work. [`risks.md`](risks.md#what-comes-out-of-a-box) has the list. Where the box committed
   such a file, git shows it as changed or deleted in your folder, so look at it before you commit there. `cardboard unpack BOX
-  --left-out` then writes what was left out and nothing else, so that what you did meanwhile stays; `--settings` brings it with the rest. A file of
+  --left-out` then writes what was left out and nothing else, what git may run among it, so that what you did meanwhile stays; `--settings` brings it with the rest. A file of
   yours that such a one would have replaced stays too. `cardboard diff` has them in its patch, and says so on standard error.
 - **Nothing at all is written where half of it would leave the repository in pieces,** and it says which file that is: a
   rebase or a cherry-pick of several that is not over, a submodule or a worktree that was made in the box, a repository
@@ -511,14 +518,14 @@ line, with what has nothing in it left out:
 |---|---|
 | `cardboard list --json` | box: `name`, `made`, `image`, `of`, `shown`, `frozen`, `boundary`, `enters` (the options it keeps), `caches`, `at` (the mark its tops lie over), `marks`, `running` while a command runs in it, and `called`, the names of the started ones that have one |
 | `cardboard history BOX --json` | mark: `n`, `over`, `when`, `label`, `layer`, and `here` or `under` for where the box is |
-| `cardboard status BOX [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`) and `path`; and `folder`, true for a folder that is named for itself |
+| `cardboard status BOX [FROM [TO]] --json` | file: `how` (`added`, `changed` or `deleted`; `hidden` for a path that was hidden from the box, where the box has something of its own there or removed the folder it lies in) and `path`; and `folder`, true for a folder that is named for itself |
 | `cardboard usage [BOX...] --json` | box that runs a command: `name`, `memory_mb` and `processes` with `of_memory_mb` and `of_processes`, what it may have, `cpu_seconds` since its command began, and `disk_mb`, what it holds that no mark has saved, which for a box held by Landlock is its whole copy. Memory is without what the kernel keeps of files. [Without a cgroup](boundary.md#where-no-cgroup-is-to-be-had) `cpu_seconds` leaves out commands that joined and are over |
 | `cardboard cache list --json` | cache: `name`, `when` it was last added to, and `mb` |
 | `cardboard disk --json` | box, image and cache: `box`, `image` or `cache` with its name, `own_mb`, what goes with it when it is removed, `shared_mb`, what others are made of too, and `closed` where a folder in it can't be read. The last line has `all_mb` and the folder they are `in` |
 | `cardboard audit BOX --json [--follow]` | thing the box did, see [`record.md`](record.md); with `--follow`, each as it happens, until the box is removed or nobody reads any more |
 | `cardboard requests BOX --json [--wait SECONDS \| --follow]` | asking that waits, see [`gate.md`](gate.md#asking-from-inside); with `--wait`, as soon as there is one; with `--follow`, each once as it comes, until the box's command ends |
 | `cardboard image list --json` | image: `name`, `made`, `from`, `checksum`, `signed_by`, the checksum of the key it was held against, `over`, the image it stands on, and `home` where a box's home folder is in it |
-| `cardboard doctor --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `boxes` and `by_landlock`, each true or false |
+| `cardboard doctor --json` | thing this machine has or lacks: `state`, `what`, `how`; and last `boxes`, `by_landlock` and `by_vm`, each true or false |
 
 A command in a box is `cardboard exec`: its output is the command's, its exit code the command's, and what else there
 is to know of it is in the record under the command's `id`. What a command lists is no interface to build on
@@ -536,10 +543,10 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 | Tool | What it is |
 |---|---|
-| `box_create` | `cardboard create`: `name`, `image`, `signed_by`, `folder`, `same_path`, `frozen`, `boundary`, `agent`, `fresh`, `caches`, and `options` for those that every command in the box runs with |
+| `box_create` | `cardboard create`: `name`, `image`, `signed_by`, `folder`, `same_path`, `frozen`, `boundary`, `hide`, `agent`, `fresh`, `caches`, and `options` for those that every command in the box runs with |
 | `box_port` | `cardboard port --stay`: `name`, `port`, and `at` for a port of this machine of your choosing |
 | `box_start`, `box_logs`, `box_stop` | each with `command_name` for one of several; `cardboard start` with what `box_exec` takes but `input` and `timeout`; `cardboard logs` with `last`, 200 lines unless given; `cardboard stop` |
-| `box_run` | `cardboard run`: `command`, `image`, `signed_by`, `folder`, `same_path`, `unpack`, and all that `box_exec` takes but `name` |
+| `box_run` | `cardboard run`: `command`, `image`, `signed_by`, `folder`, `same_path`, `hide`, `unpack`, and all that `box_exec` takes but `name` |
 | `box_exec` | `cardboard exec`: `name`, `command` as a list of words, and `input`, `as_root`, `network`, `allow`, `requests`, `secrets`, `offers`, `policy`, `ask`, `env`, `memory_mb`, `processes`, `timeout`, which is in seconds |
 | `box_race` | `cardboard race`: `name`, `ways`, `check`, `all`, and all that `box_exec` takes but `input`. `timeout` is for the command and for the check, each |
 | `box_tape`, `box_fork`, `box_restore`, `box_prune`, `box_rm` | the commands of those names, with `name`, and `label` for a mark, `new` for a fork, `mark` for the two that name one, and `names` for `box_rm`, with `stop` to end what they run first |
@@ -549,7 +556,8 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 - **A tool is the command.** Each call starts cardboard again with the words you would type, so a tool does what
   the command does and nothing more, and the record of a box has it as it has any command.
-- **What a client creates has a kernel of its own** where this machine can give it one and `cardboard vm pull` was run, and the
+- **What a client creates has a kernel of its own** where this machine can give it one and `cardboard vm pull` was run, which a box
+  with an `agent` does by itself, and the
   instructions that the client is given when it connects say whether that is so. `boundary` names another, and `CARDBOARD_BOUNDARY` in
   the server's surroundings another for all.
 - **`box_run` is for one command and `box_exec` for several.** The first creates a box, runs the command and removes the

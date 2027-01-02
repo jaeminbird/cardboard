@@ -460,6 +460,26 @@ fn held_against(top: &Path, files: &BTreeMap<&Path, &Change>, goes: &Goes) -> Ve
             return vec![(at.clone(), OfGit::Torn("would take a branch off a commit that the box does not know"))];
         }
     }
+    let had = if kept(&packed).is_some() { &first } else { &ours };
+    let lies_under = |name: &&String| {
+        let path = top.join(name);
+        let here = if files.contains_key(path.as_path()) { None } else { here(&path) };
+        let moved = theirs.get(*name) != had.get(*name) && theirs.get(*name) != ours.get(*name);
+        moved && here.is_some_and(|is| theirs.get(*name) != Some(&is))
+    };
+    if files.contains_key(packed.as_path()) && theirs.keys().any(|name| lies_under(&name)) {
+        return vec![(packed, OfGit::Torn("would take a branch off a commit that the box does not know"))];
+    }
+    let stashes = top.join("logs/refs/stash");
+    let of_stashes = |text: Option<String>| -> BTreeSet<String> {
+        text.unwrap_or_default().lines().filter_map(|line| line.split(' ').nth(1).map(String::from)).collect()
+    };
+    let knows: BTreeSet<String> = of_stashes(after(&stashes)).union(&of_stashes(kept(&stashes))).cloned().collect();
+    let lost = of_stashes(here(&stashes)).into_iter().any(|stash| !knows.contains(&stash) && !seen.contains(&stash));
+    let as_it_was = goes.known(&stashes) || goes.untouched(&stashes);
+    if files.contains_key(stashes.as_path()) && !as_it_was && lost {
+        return vec![(stashes, OfGit::Torn("would lose a stash that the box does not know"))];
+    }
     if !goes.whole {
         let packed_too = files.contains_key(packed.as_path()).then(|| theirs.keys().map(|name| top.join(name)));
         for path in below("refs").map(Path::to_path_buf).chain(packed_too.into_iter().flatten()) {

@@ -36,9 +36,13 @@ fn of_their_kernel() -> (String, Option<&'static str>) {
                         name, and a box that needs more is created with the boundary `namespaces`.";
             (says.into(), Some(crate::boxes::STRONGEST))
         }
-        Err(why) => {
-            (format!("Boxes share this machine's kernel: {why}. So run no code in them that is known to be hostile."), None)
-        }
+        Err(why) => (
+            format!(
+                "Boxes share this machine's kernel: {why}. So run no code in them that is known to be hostile. \
+                      A box with an `agent` in it is created with the boundary `strongest` all the same, and box_create says what it has."
+            ),
+            None,
+        ),
     }
 }
 
@@ -111,6 +115,12 @@ macro_rules! runs {
 
 const REQUEST: Takes = Takes("request", "integer", "The number of the request, as box_requests gives it.");
 
+const HIDE: Takes = Takes(
+    "hide",
+    "strings",
+    "Files or folders in the folder that the box is not to see, by their paths from there, such as .env. They stay as they are outside.",
+);
+
 static TOOLS: [Tool; 25] = [
     Tool {
         name: "box_create",
@@ -132,6 +142,7 @@ static TOOLS: [Tool; 25] = [
                 "boolean",
                 "Stand on a copy of the folder as it is now: what changes in the folder later is not seen.",
             ),
+            HIDE,
             Takes(
                 "options",
                 "strings",
@@ -186,6 +197,7 @@ static TOOLS: [Tool; 25] = [
             SIGNED_BY,
             Takes("folder", "string", "A folder of this machine to work on, where the command starts."),
             Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
+            HIDE,
             Takes("unpack", "boolean", "Write what the command changed into the folder, if it ended with 0. Needs `folder`.");
             Takes("input", "string", "What the command reads on its standard input."),
             Takes("timeout", "integer", "How long it may take before it is told to end. 600 unless given.")
@@ -319,7 +331,8 @@ static TOOLS: [Tool; 25] = [
     Tool {
         name: "box_status",
         title: "What a box changed",
-        says: "The files the box added, changed and deleted, by the paths the box knows, one JSON object in a line.",
+        says: "The files the box added, changed and deleted, by the paths the box knows, one JSON object in a line. `hidden` is a path that \
+               was hidden from the box and is left as it is outside, whatever the box has there.",
         takes: &[NAME, FROM, TO],
         needs: &["name"],
     },
@@ -485,6 +498,9 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             for cache in list("caches")? {
                 words.extend(["--cache".to_string(), cache]);
             }
+            for path in list("hide")? {
+                words.extend(["--hide".to_string(), path]);
+            }
             words.extend(list("options")?);
         }
         "box_exec" | "box_start" | "box_run" | "box_race" => {
@@ -534,6 +550,7 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                 ("secrets", "--secret"),
                 ("offers", "--offer"),
                 ("policy", "--policy"),
+                ("hide", "--hide"),
             ];
             for (name, option) in lists {
                 for value in list(name)? {
