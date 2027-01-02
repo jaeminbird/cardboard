@@ -190,7 +190,7 @@ jobs:
           - { on: ubuntu-24.04, target: x86_64-unknown-linux-musl }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 10
-    permissions: { contents: write } # a draft is shown only to those who may write
+    permissions: { contents: write, actions: read } # a draft is shown only to those who may write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -217,6 +217,21 @@ jobs:
           cardboard create first --dir "$RUNNER_TEMP/boxed"
           test "$(cardboard exec first -- cat /work/said)" = here
           cardboard rm first
+      # The kernel is put where `cardboard vm pull` puts it, since nobody can fetch it before the release is there for all.
+      - name: The installed program has a box with the kernel of this release
+        if: matrix.on == 'ubuntu-26.04'
+        run: |
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          if test "$GITHUB_REF_TYPE" = tag; then gh release download "$GITHUB_REF_NAME" --dir kernel --pattern '*-x86_64-kernel.gz'
+          else gh run download "$GITHUB_RUN_ID" --dir kernel --name kernel-x86_64; fi
+          sudo chmod 666 /dev/kvm
+          cardboard vm pull || true
+          parts=$(echo ~/.local/share/cardboard/vm/*); test -x "$parts/cloud-hypervisor"
+          gunzip -c kernel/*-x86_64-kernel.gz > "$parts/kernel"
+          cardboard create machine --boundary vm
+          test "$(cardboard exec machine -- uname -r)" != "$(uname -r)"
+          cardboard exec machine -- test -e /proc/net/if_inet6
+          cardboard rm machine
       # Another Linux than the runner's Ubuntu: Alpine, whose libc is musl and not glibc, by its name from a
       # registry: Google's copy of Docker's library, or Amazon's when Google's does not answer. Root installs
       # in it, a mark seals that, and a fork stands on the mark.

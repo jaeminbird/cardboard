@@ -5,8 +5,10 @@ Programs listen on [::] and look for ::1, and the settings have no such network 
 +IPV6
 -IPV6_SIT
 
-Code that gets the better of this kernel is one wall further. These make that harder, and cost little.
+Code that gets the better of this kernel is one wall further. These make that harder, and cost little. Landlock is there for a program in the
+box that locks itself in.
 +SECURITY
++SECURITY_LANDLOCK
 +SLAB_FREELIST_RANDOM
 +SLAB_FREELIST_HARDENED
 +INIT_ON_ALLOC_DEFAULT_ON
@@ -14,7 +16,6 @@ Code that gets the better of this kernel is one wall further. These make that ha
 +HARDENED_USERCOPY
 +STRICT_KERNEL_RWX
 +VMAP_STACK
-+RANDOMIZE_BASE
 
 A box has its files from one server, its network through one line, and no device besides. What drives others, and what a program could ask
 a kernel for and a box may not have, is not there to be attacked, and takes no time when the machine starts.

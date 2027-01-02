@@ -46,20 +46,20 @@ fn for_memory(memory_mb: u64) -> u64 {
     memory_mb / 50
 }
 
-/// How much of a machine's memory is there when its kernel begins: that much at least, and a share of more, since what a
-/// kernel keeps for itself can't lie in the rest. The rest comes in blocks of this size.
+/// How much of a machine's memory is there when its kernel begins, at least. The rest comes in blocks of this size.
 const AT_FIRST_MB: u64 = 1152;
-const AT_FIRST_SHARE: u64 = 4;
 const BLOCK_MB: u64 = 128;
 
-/// What Cloud Hypervisor is told of a machine's memory. Its kernel writes down every page that it begins with, one after the
-/// other, and is much quicker with those that are added while it starts.
+/// What Cloud Hypervisor is told of a machine's memory, which is so much and no more: what is around the machine is held to
+/// that. Its kernel writes down every page that it begins with, one after the other, and is much quicker with those that
+/// are added while it starts.
 fn memory(all_mb: u64) -> String {
-    let in_blocks = |mb: u64| mb.div_ceil(BLOCK_MB) * BLOCK_MB;
-    let first = in_blocks((all_mb / AT_FIRST_SHARE).max(AT_FIRST_MB)).min(in_blocks(all_mb));
-    match in_blocks(all_mb - first.min(all_mb)) {
-        0 => format!("size={first}M,shared=on"),
-        rest => format!("size={first}M,shared=on,hotplug_method=virtio-mem,hotplug_size={rest}M,hotplugged_size={rest}M"),
+    let rest = all_mb.saturating_sub(AT_FIRST_MB) / BLOCK_MB * BLOCK_MB;
+    match (all_mb - rest, rest) {
+        (first, 0) => format!("size={first}M,shared=on"),
+        (first, _) => {
+            format!("size={first}M,shared=on,hotplug_method=virtio-mem,hotplug_size={rest}M,hotplugged_size={rest}M")
+        }
     }
 }
 
@@ -118,6 +118,17 @@ impl Shape {
 pub fn there() -> Result<Parts, String> {
     runs_machines()?;
     parts::here()
+}
+
+/// Whether anybody has run such a machine on a processor of this kind, without which none is chosen for a box by itself.
+pub fn was_tried() -> Result<(), String> {
+    match cfg!(target_arch = "x86_64") {
+        true => Ok(()),
+        false => {
+            Err("a virtual machine was not tried yet on a processor like this one's: `--boundary vm` asks for it"
+                .to_string())
+        }
+    }
 }
 
 /// The same, with what is missing fetched where this machine may run one and all else is here.
@@ -332,7 +343,7 @@ impl Machine {
         c.args(["--guest-reset-action", "exit-vmm"]);
         c.args([
             "--cmdline",
-            "root=box rootfstype=virtiofs rw quiet loglevel=0 panic=-1 reboot=t memhp_default_state=online_movable init=/run/inside -- inside --guest",
+            "root=box rootfstype=virtiofs rw quiet loglevel=0 panic=-1 reboot=t memhp_default_state=online_kernel init=/run/inside -- inside --guest",
         ]);
         c.env_clear().stdin(Stdio::null()).stdout(log()).stderr(log());
         // SAFETY: as above.
@@ -733,10 +744,17 @@ mod tests {
 
     #[test]
     fn a_machine_has_all_its_memory_and_begins_with_enough_of_it() {
-        assert_eq!(memory(300), "size=384M,shared=on");
-        assert_eq!(memory(1152), "size=1152M,shared=on");
+        assert_eq!(memory(300), "size=300M,shared=on");
+        assert_eq!(memory(1172), "size=1172M,shared=on");
         let more = ",hotplug_method=virtio-mem,hotplug_size=";
-        assert_eq!(memory(4306), format!("size=1152M,shared=on{more}3200M,hotplugged_size=3200M"));
-        assert_eq!(memory(16000), format!("size=4096M,shared=on{more}11904M,hotplugged_size=11904M"));
+        assert_eq!(memory(4306), format!("size=1234M,shared=on{more}3072M,hotplugged_size=3072M"));
+        for all in [512, 1172, 1280, 1281, 4306, 16000] {
+            let said = memory(all);
+            let number = |key: &str| {
+                said.split(',').find_map(|part| part.strip_prefix(key)?.strip_suffix('M')?.parse::<u64>().ok()).unwrap_or(0)
+            };
+            assert_eq!(number("size=") + number("hotplugged_size="), all, "{said}");
+            assert_eq!(number("hotplug_size=") % BLOCK_MB, 0);
+        }
     }
 }

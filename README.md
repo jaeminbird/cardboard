@@ -214,7 +214,7 @@ not open an issue for one.
 | Platform | Status |
 |---|---|
 | Linux on x86-64 | Tested with every change, on Ubuntu 26.04 |
-| Linux on ARM64 | Built and tested by the release workflow |
+| Linux on ARM64 | Built and tested by the release workflow, but for a box with a kernel of its own, which nobody has run there yet: an agent's box shares your kernel unless you ask for one |
 | Ubuntu 24.04, whose bubblewrap is too old | A release carries a bubblewrap of its own; tested by the release workflow |
 | Inside a container, or wherever user namespaces are forbidden | `--boundary landlock`: files and processes are held, and there is no network yet |
 | GitHub Actions | `- uses: JaeMinBird/cardboard@main` installs the latest release on a Linux runner and makes the runner ready, for boxes with a kernel of their own too |

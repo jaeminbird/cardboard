@@ -134,7 +134,7 @@ that joins, and can't be taken off from inside.
 
 `cardboard create BOX --boundary vm` is for code that may be hostile. An agent may write or install such code without meaning to,
 so a box with an `--agent` is created with `--boundary strongest` unless you say otherwise: this boundary where the machine can have it, and
-namespaces where not, which cardboard says. So is one that an agent creates by `cardboard mcp`, which fetches nothing for that: run
+namespaces where not, which cardboard says. On ARM64 that is namespaces, since nobody has run such a box there yet. So is one that an agent creates by `cardboard mcp`, which fetches nothing for that: run
 `cardboard vm pull` once. An agent that runs outside and calls `cardboard run` or `create` from a shell gets what anybody gets there:
 `export CARDBOARD_BOUNDARY=strongest` in the shell's profile makes that the strongest too. The box's commands run in a small virtual machine, and the
 machine runs in the sandbox of a box as this page has described it so far:

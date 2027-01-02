@@ -111,8 +111,10 @@ fn the_machine_ends_with_its_box_however_that_ends_and_holds_it_to_its_limits() 
     let began = Instant::now();
     assert_eq!(sh(&dir, &["--timeout", "1"], "sleep 30").1, Some(124));
     assert!(began.elapsed() < Duration::from_secs(10));
-    let (said, code) = sh(&dir, &["--memory", "100"], "python3 -c 'x = bytearray(300 << 20)'");
-    assert!(code == Some(137) && said.contains("went over its 100 MB of memory"), "{said} {code:?}");
+    for (mb, more) in [("100", 300), ("1131", 1300)] {
+        let (said, code) = sh(&dir, &["--memory", mb], &format!("python3 -c 'x = bytearray({more} << 20)'"));
+        assert!(code == Some(137) && said.contains(&format!("went over its {mb} MB of memory")), "{said} {code:?}");
+    }
     // All of it is there from the first moment, though the machine is given most of it while it starts.
     let all = "python3 -c 'print(len(bytearray(2700 << 20)) >> 20)'; grep -c . /proc/cpuinfo > /dev/null";
     assert_eq!(sh(&dir, &["--memory", "3000"], all), ("2700".into(), Some(0)));

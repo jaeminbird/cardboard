@@ -42,10 +42,11 @@ cp .config "$whole/kernel.config"
 cp /packaging/kernel.sh /packaging/kernel-inside.sh /packaging/kernel-settings "$whole/"
 cat > "$whole/README" <<END
 The source of the kernel that a box of cardboard's has with \`--boundary vm\`: Cloud Hypervisor's Linux at the tag $tag, unchanged, and
-the settings it was built with. kernel.sh, with the two files beside it, built the kernel from these.
+what makes its settings. kernel.sh, with the two files beside it, built the kernel from these, on x86-64 and on ARM64 alike; kernel.config
+is what it made of the settings on $(uname -m).
 
-To use a kernel that you changed, put it into a folder as \`kernel\`, beside the two other parts of a machine, and name the folder
-in CARDBOARD_VM.
+To use a kernel that you changed, unpack what kernel.sh writes, \`gunzip -c kernel.gz > DIR/kernel\`, put the two other parts of a machine
+beside it, and name the folder in CARDBOARD_VM.
 END
 tar -czf /out/linux-source.tar.gz -C /tmp linux-source
 chmod -R a+rX /out/kernel.gz /out/kernel.config /out/linux-source.tar.gz
