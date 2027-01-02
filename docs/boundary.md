@@ -163,6 +163,16 @@ this machine
   that and what the machine itself takes: 320 MB, a fiftieth of the box's memory and 640 threads more. A command with `--ask` may ask for more memory and
   processes while it runs, and the machine grows by what it is given. It can't be given more processors. A machine has four processors, or as many as `--cpus` says. `cardboard usage` counts what the machine
   takes too, so a box can be shown to use more than it may have. `--timeout` counts from when the machine is up.
+- **Many commands one after the other are quicker while the machine stands,** which it does for as long as anything runs in the box. So start
+  something that only waits, and stop it before the box is taped, forked, diffed or unpacked:
+
+  ```console
+  $ cardboard start fix --name stays -- sleep infinity
+  $ cardboard exec fix -- npm test   # and as many more as you like
+  $ cardboard stop fix
+  ```
+
+  On the development machine twenty commands in turn took 7.5 to 7.7 s, each with a machine of its own, and 0.6 to 0.8 s while one stood (three rounds by turns).
 - **Many at once:** forty of them, started at one moment on a hosted runner with 4 processors, were up after 11.7 and 11.3 s, took some 95 MB each, and next to
   nothing of the processors while they waited; [`measured.md`](measured.md#many-boxes-at-once-with-a-kernel-of-their-own-and-without) has all of it.
 - **It gives memory back.** What programs in it let go is this machine's again within some seconds. What they read of files stays in the
