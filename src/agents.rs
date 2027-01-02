@@ -129,13 +129,25 @@ impl Agent {
         self.keys.iter().find(here).filter(|key| !self.has_a_key(options) && !given(key)).map(String::as_str)
     }
 
+    /// Whether a value among these options is for the host that the agent's own keys are for, or, where nobody says which that is,
+    /// for any that its file opens.
     fn has_a_key(&self, options: &[String]) -> bool {
+        use crate::sandbox::proxy::{Allow, host_of};
+        let of_a_rule = |rule: &str| rule.split_whitespace().nth(1)?.split('/').next().map(host_of);
+        let opens = |two: &[String]| match two[0].as_str() {
+            "--allow" => Some(host_of(&two[1])),
+            "--request" => of_a_rule(&two[1]),
+            _ => None,
+        };
+        let its_own: Vec<String> = match self.keys.is_empty() {
+            true => self.with.windows(2).filter_map(opens).collect(),
+            false => self.keys.iter().filter_map(|key| key.split_once('@')).map(|(_, host)| host_of(host)).collect(),
+        };
         let for_it = |two: &[String]| {
             let hosts: Vec<String> =
                 two[1].split_once('@').map_or("", |(_, hosts)| hosts).split(',').map(String::from).collect();
-            let hosts = crate::sandbox::proxy::Allow::read(&hosts).unwrap_or_default();
-            let talks_to = |two: &[String]| two[0] == "--allow" && hosts.names(&crate::sandbox::proxy::host_of(&two[1]));
-            ["--secret", "--secret-only"].contains(&two[0].as_str()) && self.with.windows(2).any(talks_to)
+            let hosts = Allow::read(&hosts).unwrap_or_default();
+            ["--secret", "--secret-only"].contains(&two[0].as_str()) && its_own.iter().any(|host| hosts.names(host))
         };
         options.windows(2).any(for_it)
     }
@@ -227,6 +239,18 @@ mod tests {
         for given in ["--secret KEY@api.anthropic.com", "--ask --secret-only KEY@other.example,API.Anthropic.com:443"] {
             assert!(agent.signs_in(&options(given)).is_empty(), "{given}");
             assert_eq!(agent.could_have(&options(given), |_| true), None, "{given}");
+        }
+        let of_a_project =
+            |file: &str| Agent { with: [agent.with.clone(), options(file)].concat(), ..read("claude").unwrap() };
+        assert!(!of_a_project("--allow api.github.com").signs_in(&options("--secret GH@api.github.com")).is_empty());
+        let of_nobody = |file: &[&str]| Agent {
+            with: file.iter().map(|word| word.to_string()).collect(),
+            keys: vec![],
+            ..read("claude").unwrap()
+        };
+        for opens in [&["--allow", "api.other.example"][..], &["--request", "POST api.other.example/v1/*"]] {
+            assert!(of_nobody(opens).signs_in(&options("--secret KEY@api.other.example")).is_empty(), "{opens:?}");
+            assert!(!of_nobody(opens).signs_in(&options("--secret KEY@api.github.com")).is_empty(), "{opens:?}");
         }
         let key = agent.could_have(&options("--memory 4"), |name| name == "ANTHROPIC_API_KEY");
         assert_eq!(key, Some("ANTHROPIC_API_KEY@api.anthropic.com"));

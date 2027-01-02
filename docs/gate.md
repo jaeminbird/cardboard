@@ -1,7 +1,7 @@
 # The gate
 
 A box has no way out to the network unless you give it one, and what you give it is held outside the box, where
-nothing that runs in the box can change it. There are four ways to give one, from the widest to the narrowest:
+nothing that runs in the box can change it. There are five ways to give one, from the widest to the narrowest:
 
 | | A command in the box can |
 |---|---|
@@ -226,14 +226,14 @@ $ cardboard exec a1 --secret-only ANTHROPIC_API_KEY@api.anthropic.com -- agent "
   reason, and you are told when the command ends. One that says nothing of who is asking is answered with 401, as the host would, which is what
   git waits for before it says who it is. More than one value may be for a host, each in its own line.
 - **What is taken for a key** is any line of a request, and any part of the address after the `?`, whose name ends in a word that says so:
-  `authorization`, `auth`, `key`, `token`, `secret`, `session`, `cookie`, `password`, `credential`, `signature`, `bearer` or `jwt`, such as `X-Api-Key` or
+  `authorization`, `auth`, `key`, `token`, `secret`, `session`, `cookie`, `password`, `credential`, `signature`, `bearer`, `jwt` and others like them, such as `X-Api-Key` or
   `access_token`, and `sig` or an access key's `id`, as an address that was signed beforehand has them. What is known to be none is let through: a
   page's token, one against forged requests, an `Idempotency-Key`. Each has to hold the value and nothing else, but for the word before it
   (`Bearer`, `token`, `ApiKey` and others that are known), and a name beside it that says nothing, as `x-access-token` does. So a host's cookies are
   refused too, and so is your own name beside a password: write `x-access-token` where the host takes that, and use `--secret` where it wants your
   name. The number of a session, as in `X-Session-Id`, is let through.
 - **Nothing else of the host is open:** no other port of it, no connection that is not encrypted, no other protocol on a connection, and no
-  asking opens more. `*`, and `*.com` or another `*` below a single word, with `--allow` or `--policy`, does not go
+  asking opens more, but for one more request where the host is under `--request` too. `*`, and `*.com` or another `*` below a single word, with `--allow` or `--policy`, does not go
   together with it, since anybody may have a name there. A `*.co.uk` is no better and is not held back.
 - **What it does not hold.** A host that takes a key in the path or in the body of a request, or in a line whose name does not say so, can
   be given another there. Nor is it seen whether the host takes notice of the line that the value is in. Another host on your list that

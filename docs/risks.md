@@ -20,7 +20,7 @@ How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.m
 |---|---|---|
 | An agent deletes or breaks files by mistake | Held: your folder is not written to until you say so | Held: it works on a copy |
 | A package's install script reads your keys, your browser's files or your other projects | Held: they are not there | Held: they can't be opened. That they exist, how large they are and when they changed can be asked |
-| An agent was talked into sending your code somewhere | Held to the hosts and requests you name, and with `--secret-only` to your own account there. With `--network` nothing is held | Held: it has no network |
+| An agent was talked into sending your code somewhere | Held to the hosts and requests you name. With `--secret-only` a host takes your key alone, [as far as a key can be told](gate.md#a-host-for-your-account-alone). With `--network` nothing is held | Held: it has no network |
 | An agent was talked into using your credential for something else | Held with `--secret` to the hosts, and with `--request` to the requests. The credential itself is never in the box | It is given none |
 | A package that the agent runs takes the agent's own sign-in | **Not held for a sign-in made in the box:** that is a file in its home folder, which everything in the box can read, and use at the hosts it may reach. Held where the agent's key or token [stays outside](agents.md#an-agents-key-that-stays-outside) | It has no network to sign in by |
 | A program takes all memory or processes | Held to 1,024 MB and 256 processes unless you say otherwise | The same |
