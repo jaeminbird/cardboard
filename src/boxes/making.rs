@@ -14,26 +14,38 @@ pub(super) fn copied(from: &Path, to: &Path) -> Result<(), String> {
 /// neither, and nothing vanished: so the folder is gone over again as well where one of its folders was changed since it was read.
 fn copied_but(from: &Path, to: &Path, but: &BTreeSet<PathBuf>) -> Result<(), String> {
     const TIMES: usize = 20;
-    let mut all_there = false;
+    let mut was_whole = false;
     for _ in 0..TIMES {
         let mut read = vec![];
-        all_there = copied_of(from, from, to, but, &mut read)?;
+        let all_there = copied_of(from, from, to, but, &mut read)?;
         if all_there && read.iter().all(|(folder, was)| was.is_some() && *was == last_changed(folder)) {
             return Ok(());
         }
+        was_whole |= all_there;
         std::thread::sleep(TICK);
     }
-    let changes =
-        || format!("{} keeps changing while it is copied; ask again once whatever changes it is done", from.display());
-    all_there.then_some(()).ok_or_else(changes)
+    let from = crate::record::safe(&from.display().to_string());
+    match was_whole {
+        true => {
+            eprintln!("{from} changed all the while it was copied, so what moved in it meanwhile may be missing in the copy")
+        }
+        false => {
+            return Err(format!("{from} keeps changing while it is copied; ask again once whatever changes it is done"));
+        }
+    }
+    Ok(())
 }
 
 /// Changes of a folder that are less than this apart may have one time.
 const TICK: std::time::Duration = std::time::Duration::from_millis(20);
 
-/// When a folder was last changed, where that is so long ago that another change now would have another time.
+/// When a folder was last changed, by the time that no program sets, where that is so long ago that another change now would have
+/// another time.
 fn last_changed(folder: &Path) -> Option<std::time::SystemTime> {
-    let changed = folder.symlink_metadata().and_then(|is| is.modified()).ok()?;
+    use std::os::unix::fs::MetadataExt;
+    let is = folder.symlink_metadata().ok()?;
+    let since = std::time::Duration::new(is.ctime().try_into().ok()?, is.ctime_nsec().try_into().ok()?);
+    let changed = std::time::UNIX_EPOCH + since;
     changed.elapsed().map_or(true, |ago| ago > TICK).then_some(changed)
 }
 

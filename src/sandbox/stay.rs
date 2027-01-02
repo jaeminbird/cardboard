@@ -752,7 +752,7 @@ fn until_the_next_look(left: u64, took: Duration) -> Duration {
 
 /// With more than this left, all of it is gone over only so often, unless the disk has less free by all that is left.
 const FAR_FROM_IT: u64 = 1 << 30;
-const GOES_OVER_ALL: Duration = Duration::from_secs(30);
+const GOES_OVER_ALL: Duration = Duration::from_secs(10);
 
 /// What a sandbox was found to hold on disk, when all of it was gone over last.
 struct Found {
@@ -765,7 +765,7 @@ struct Found {
 
 impl Found {
     /// How long after this all of it is to be gone over again, where the disk has so much free by now. A sandbox can't have
-    /// added more than the disk has less.
+    /// added more than the disk has less, unless somebody else made room meanwhile, for which all of it is gone over all the same.
     fn holds_for(&self, free: Option<u64>) -> Duration {
         let less = self.free.zip(free).map(|(then, now)| then.saturating_sub(now));
         match self.left > FAR_FROM_IT && less.is_some_and(|less| less < self.left - FAR_FROM_IT) {

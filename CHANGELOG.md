@@ -34,7 +34,7 @@
   box has in its place. What was hidden once is hidden from that box for good, and what a link leads to is hidden with it. A box for an agent names the files at the
   top of its folder that look like ones to hide.
 - A box for Claude Code may hold 20,480 MB on disk, unless you say otherwise. What watches that looks when the limit could first be reached,
-  four times a second only near it, and goes over the files of a box that is far from it twice a minute, unless the disk has less free by what is left: an idle box with
+  four times a second only near it, and goes over the files of a box that is far from it every ten seconds, unless the disk has less free by what is left: an idle box with
   many files cost a processor something all the time.
 - **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
   git runs. They leave out and name the settings of editors and agents too, `.vscode`, `.idea`, `.claude`, `.mcp.json` and others, dev

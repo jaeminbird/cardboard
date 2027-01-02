@@ -313,10 +313,11 @@ fn serves(mut line: File) {
     let tells = |kind: Kind, bytes: &[u8]| say(&mut *out.lock().unwrap_or_else(|e| e.into_inner()), kind, bytes);
     let ends = |end: &End| _ = tells(Kind::End, &serde_json::to_vec(end).unwrap_or_default());
     let begun = Group::new().map_err(|e| (format!("a group for the command: {e}"), 125)).and_then(|group| {
+        let (is_over, over) = std::io::pipe().map_err(|e| (format!("a pipe for the command's end: {e}"), 125))?;
         let (pid, held, waits) = starts(&plan, &group)?;
-        Ok((group, pid, held, waits))
+        Ok((group, pid, held, waits, Arc::new(is_over), over))
     });
-    let (group, pid, held, waits) = match begun {
+    let (group, pid, held, waits, is_over, over) = match begun {
         Ok(begun) => begun,
         Err((why, code)) => {
             let _ = tells(Kind::Errors, format!("{why}\n").as_bytes());
@@ -325,8 +326,6 @@ fn serves(mut line: File) {
     };
     let refused = || Group(PathBuf::from(COMMANDS)).count("pids.events", "max ");
     let refused_before = refused();
-    let Ok((is_over, over)) = std::io::pipe() else { return ends(&End { code: 125, ..End::default() }) };
-    let is_over = Arc::new(is_over);
     let passes: Vec<_> = held
         .outputs
         .into_iter()
@@ -427,6 +426,7 @@ fn passes_output(from: &OwnedFd, kind: Kind, out: &Mutex<File>, over: &std::io::
             // SAFETY: asks how much there is to read, with room for the answer.
             unsafe { libc::ioctl(from.as_raw_fd(), libc::FIONREAD, &raw mut there) };
             left = Some(there.max(0) as usize);
+            continue;
         }
         if left == Some(0) || left.is_some() && either[0].revents == 0 {
             return;
