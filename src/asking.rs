@@ -625,7 +625,7 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
             has => has,
         },
         Wanted::Value(_) => None,
-        Wanted::Request(_, rule) if rule.names().iter().any(|name| (held.alone)(name)) => None,
+        Wanted::Request(_, rule) if rule.names().iter().any(|name| (held.alone)(name) && !(held.ruled)(name)) => None,
         Wanted::Request(written, rule) if held.rules.has(rule) => {
             return (0, format!("{written} may be made already"));
         }
@@ -667,7 +667,10 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         };
         return (1, why);
     }
-    let of_rule = |rule: &Rules| rule.names().into_iter().find(|name| (held.alone)(name));
+    let of_rule = |rule: &Rules| {
+        let other_port = !held.listed.now().covers(&rule.hosts());
+        rule.names().into_iter().find(|name| (held.alone)(name) && (other_port || !(held.ruled)(name)))
+    };
     let one_alone = match wanted {
         Wanted::Host(host, _) => Some(crate::sandbox::proxy::host_of(host)).filter(|name| (held.alone)(name)),
         Wanted::Request(_, rule) => of_rule(rule),
@@ -1184,13 +1187,20 @@ mod tests {
         assert!(code == 1 && text.contains("is not opened as a whole"), "{text}");
         let began = Instant::now();
         let briefly = || began.elapsed() < Duration::from_secs(2);
-        for place in ["tried.example", "tried.example", "closed.example", "closed.example:8443", "ruled.example:8443"] {
+        for place in [
+            "tried.example",
+            "tried.example",
+            "closed.example",
+            "closed.example:8443",
+            "ruled.example:8443",
+            "alone.example:8443",
+        ] {
             tried(&held, place, &briefly);
         }
         tried(&held, "localhost:8080", &briefly);
         let on = |place: &str| listed.now().covers(&Allow::read(&words(&[place])).unwrap());
         assert!(on("open.example") && on("tried.example") && !on("closed.example") && !on("closed.example:8443"));
-        assert!(!on("ruled.example:8443") && !on("localhost:8080"));
+        assert!(!on("ruled.example:8443") && !on("localhost:8080") && !on("alone.example:8443"));
         assert!(waiting(&dir).is_empty() && said.lock().unwrap().is_empty() && began.elapsed() < Duration::from_secs(2));
         let lines: Vec<Value> =
             record::kept(&record::file(&dir)).unwrap().iter().map(|line| serde_json::from_str(line).unwrap()).collect();
@@ -1457,6 +1467,13 @@ mod tests {
             "GET other.example/v1/* \"no\" \"rule\"",
         ];
         assert_eq!(last, want);
+        for what in [["request", "POST alone.example/x"], ["host", "alone.example:8443"]] {
+            let (code, text) = ask(&what);
+            assert!(
+                code == 1 && text.contains("alone.example takes every request that has this box's own value in it"),
+                "{text}"
+            );
+        }
         for n in [14, 15] {
             let answerer = answers(n, false);
             assert_eq!(ask(&["request", "DELETE twice.example/v1/items"]).0, 1);

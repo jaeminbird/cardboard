@@ -230,30 +230,29 @@ fn a_host_that_is_for_one_value_alone_takes_no_request_with_another_key() {
     assert!(said.starts_with("200\n200\n200\n200\n200\n"), "{said}");
 }
 
-/// Who has a key for an agent in the shell is told how the agent uses it without holding it.
+/// A file in a project says nothing of where a key may go, and a box whose agent has one goes without what a sign-in needs.
 #[test]
-fn a_key_that_an_agent_could_have_is_named_when_its_box_is_created() {
+fn a_file_that_describes_an_agent_sends_no_key_anywhere() {
     let dir = base("agents-key");
     let linux = dir.join("linux");
     assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
     let file = dir.join("agent.json");
-    let agent = r#"{"image": "small", "with": ["--allow", "api.example.com"], "signs_in_at": ["sign.example.com"],
-                    "keys": ["THEIR_KEY@api.example.com"]}"#;
-    fs::write(&file, agent).unwrap();
-    let creates = |name: &str, more: &[&str], key: &str| {
+    let creates = |name: &str, keys: &str, more: &[&str]| {
+        let agent = r#"{"image": "small", "with": ["--allow", "api.example.com"], "signs_in_at": ["sign.example.com"]KEYS}"#;
+        fs::write(&file, agent.replace("KEYS", keys)).unwrap();
         let mut c = Command::new(&built().0);
         c.args(["create", name, "--boundary", "namespaces", "--agent", file.to_str().unwrap()]).args(more);
-        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("THEIR_KEY", key);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("THEIR_KEY", "the real value");
         let o = c.output().unwrap();
-        assert!(o.status.success(), "{}", err(&o));
-        (err(&o), out(&cardboard(&dir, &["config", name])))
+        (err(&o), o.status.code())
     };
-    let (told, with) = creates("a", &[], "the real value");
-    assert!(told.contains("--secret-only THEIR_KEY@api.example.com") && !told.contains("the real value"), "{told}");
-    assert!(with.contains("--allow sign.example.com"), "{with}");
-    let (told, with) = creates("b", &["--secret-only", "THEIR_KEY@api.example.com"], "the real value");
-    assert!(!told.contains("your shell has a key") && !with.contains("sign.example.com"), "{told} {with}");
-    assert!(!creates("c", &[], "").0.contains("your shell has a key"));
+    let (told, code) = creates("a", r#", "keys": ["THEIR_KEY@api.example.com"]"#, &[]);
+    assert!(code == Some(4) && told.contains("says where a key of yours may go") && !told.contains("THEIR_KEY"), "{told}");
+    let with = |name: &str| out(&cardboard(&dir, &["config", name]));
+    assert_eq!(creates("b", "", &[]).1, Some(0));
+    assert!(with("b").contains("--allow sign.example.com"), "{}", with("b"));
+    assert_eq!(creates("c", "", &["--secret-only", "THEIR_KEY@api.example.com"]).1, Some(0));
+    assert!(!with("c").contains("sign.example.com"), "{}", with("c"));
 }
 
 /// A program that opens a connection it then has no use for, as npm does, took the certificate where requests came on others.

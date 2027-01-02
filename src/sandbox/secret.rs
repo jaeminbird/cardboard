@@ -533,12 +533,13 @@ fn names_a_credential(name: &str) -> bool {
     ];
     const WHOLE: [&str; 4] = ["sig", "sign", "hmac", "pass"];
     const IDS: [&str; 2] = ["keyid", "accessid"];
-    const NONE: [&str; 12] = [
+    const NONE: [&str; 13] = [
         "idempotencykey",
         "partitionkey",
         "cachekey",
         "pagetoken",
         "nextpagetoken",
+        "paginationtoken",
         "continuationtoken",
         "nexttoken",
         "synctoken",

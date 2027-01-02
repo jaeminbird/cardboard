@@ -68,7 +68,7 @@ $ cardboard exec fix -- claude -p 'fix the failing test'
 With `--secret-only` the agent's host takes no other key either, so what runs in the box can't use
 [somebody else's account there](gate.md#a-host-for-your-account-alone) by a line of a request or its address, and the hosts that only a sign-in needs, such as `claude.ai`, are not
 opened. Where your shell has such a
-variable and the box is created without it, cardboard says so. The box keeps the option and not the value, so each command takes it from your variables. A program in the box can still make requests with it
+variable and a box for an agent that cardboard knows is created without it, it says so. The box keeps the option and not the value, so each command takes it from your variables. A program in the box can still make requests with it
 for as long as a command runs, and `cardboard audit fix` has each of them. This was tried on 2027-01-02 with values that are nobody's:
 `claude -p` sent the stand-in for either variable in every request it made, the value was put in, none was held back, and the host refused it as an
 invalid one. With a real one, and in the agent's own full screen, it was not tried.
@@ -108,7 +108,7 @@ $ cardboard create fix --agent ./cardboard.json --dir .
 ```
 
 Hosts that the agent talks to for a sign-in alone are named apart, with `"signs_in_at": ["example.com"]`: a box that is given a key for the agent
-goes without them. `"keys": ["EXAMPLE_API_KEY@api.example.com"]` names the variables that it takes a key from. The box has what both install and the options of both. The image is the first file's unless the second
+goes without them. The box has what both install and the options of both. The image is the first file's unless the second
 names one, and so is the line that says how to start the agent. What each installs is kept by itself, so that a
 second project on Claude Code installs its own part alone.
 

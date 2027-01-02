@@ -155,8 +155,11 @@ lets it ask. These installed packages so, on a hosted runner on 2027-01-02, one 
 | gem | `rubygems.org`, `index.rubygems.org` |
 
 `npm publish` with a token of somebody else's was answered with 403 by cardboard and never reached the registry. Debian's and Ubuntu's `apt` asks
-without encryption, which can't be held against a rule: it takes `--allow deb.debian.org`, where nobody publishes. What a program asks for is still
-told to the registry by its name, and a name can carry a few words.
+without encryption, which can't be held against a rule: it takes `--allow deb.debian.org`, where nobody publishes.
+
+What it does not stop: the name of a package is asked for as the program writes it, and a name can carry words. A registry keeps them to itself,
+but Go's fetches a module that it does not know from the host it is named for, so there words get to whoever has that host. With `--cache` and
+no host at all nothing is asked for.
 
 ## A value the box uses and never holds
 
@@ -199,7 +202,7 @@ the memory of anything that runs there.
   cargo, pip, the AWS tools and Deno ask. Every other host on the list is passed on as it comes, unread.
 - **A program that brings its own list of authorities** and asks no variable (a Java program with its own key store,
   a program with certificates built in or pinned) does not take the certificate and sends nothing. cardboard says
-  so when the command ends, and `/run/authorities.pem` is the list to give such a program.
+  so when the command ends, unless it only closed the connection and another program's requests to that host came, and `/run/authorities.pem` is the list to give such a program.
 - **HTTP/1.1.** The requests are read line by line, so the connection is offered in that version alone. A program
   that speaks only HTTP/2 to such a host, as gRPC does, does not get through. A request that could be read in two
   ways (two lengths, a line that servers read differently) is refused, since a second request could hide in it.
@@ -230,7 +233,8 @@ $ cardboard exec a1 --secret-only ANTHROPIC_API_KEY@api.anthropic.com -- agent "
   refused too, and so is your own name beside a password: write `x-access-token` where the host takes that, and use `--secret` where it wants your
   name. The number of a session, as in `X-Session-Id`, is let through.
 - **Nothing else of the host is open:** no other port of it, no connection that is not encrypted, no other protocol on a connection, and no
-  asking opens more. A `*` for names that anybody may register, with `--allow` or `--policy`, does not go together with it.
+  asking opens more. `*`, and `*.com` or another `*` below a single word, with `--allow` or `--policy`, does not go
+  together with it, since anybody may have a name there. A `*.co.uk` is no better and is not held back.
 - **What it does not hold.** A host that takes a key in the path or in the body of a request, or in a line whose name does not say so, can
   be given another there. Nor is it seen whether the host takes notice of the line that the value is in. Another host on your list that
   serves this one too, as a large front end may for all who are behind it, is another way there. What your own account does with what it is
