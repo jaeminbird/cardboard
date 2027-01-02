@@ -187,7 +187,8 @@ pub fn strongest<'a>(name: &str, boundary: Option<&'a str>, enters: &[String]) -
         return boundary;
     }
     let can = match not_for_a_vm(name, enters.iter().map(String::as_str)) {
-        Ok(()) => sandbox::starts_anywhere()
+        Ok(()) => sandbox::vm::was_tried()
+            .and_then(|()| sandbox::starts_anywhere())
             .and_then(|()| sandbox::vm::there_or_fetched(&|line| eprintln!("{name}: {line}")).map(|_| ())),
         Err(_) => {
             Err("a box with one of its own has no --network yet, in place of which --allow '*' opens every host".into())

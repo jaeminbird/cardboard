@@ -195,7 +195,8 @@ says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for an
 - **A record the box can't change.** `cardboard audit` reads every command, host, request, answer and mark.
 
 **A box for an agent has a kernel of its own where your machine can give it one,** since an agent runs code that nobody has read: what it
-wrote, and what it installed. Any other box has one with `cardboard create BOX --boundary vm`, after `cardboard vm pull` once.
+wrote, and what it installed. Any other box has one with `cardboard create BOX --boundary vm`, after `cardboard vm pull` once, and every box that you or an
+agent of yours creates from a shell has one where it can, with `export CARDBOARD_BOUNDARY=strongest` in its profile.
 Its commands run in a small virtual machine, and that machine runs in a box like any other. It takes a processor that runs virtual
 machines and about a third of a second a command. Without it a box shares your machine's kernel. No wall is proof, and nobody outside
 this project has reviewed this one: [`docs/risks.md`](docs/risks.md#which-box-for-which-risk) says what each kind holds. To report a weakness, see [`SECURITY.md`](SECURITY.md); please do
@@ -213,7 +214,7 @@ not open an issue for one.
 | Platform | Status |
 |---|---|
 | Linux on x86-64 | Tested with every change, on Ubuntu 26.04 |
-| Linux on ARM64 | Built and tested by the release workflow |
+| Linux on ARM64 | Built and tested by the release workflow, but for a box with a kernel of its own, which nobody has run there yet: an agent's box shares your kernel unless you ask for one |
 | Ubuntu 24.04, whose bubblewrap is too old | A release carries a bubblewrap of its own; tested by the release workflow |
 | Inside a container, or wherever user namespaces are forbidden | `--boundary landlock`: files and processes are held, and there is no network yet |
 | GitHub Actions | `- uses: JaeMinBird/cardboard@main` installs the latest release on a Linux runner and makes the runner ready, for boxes with a kernel of their own too |
@@ -268,5 +269,7 @@ that breaks one is told what to do about it.
 MIT, see [`LICENSE`](LICENSE). A released program carries [bubblewrap](https://github.com/containers/bubblewrap),
 unchanged, which is under the LGPL, version 2 or later, and which cardboard starts as a program of its own. Its
 source is beside each release as `...-bubblewrap-source.tar.gz`, with that of the two libraries in it, and
-[`packaging/bwrap.sh`](packaging/bwrap.sh) builds it. The folder `licenses` in the release file has the licenses of
+[`packaging/bwrap.sh`](packaging/bwrap.sh) builds it. So it is with [virtiofsd](https://gitlab.com/virtio-fs/virtiofsd), which serves a box with
+a kernel of its own its files, and with that kernel, which is Linux, under the GPL, version 2, and is fetched by `cardboard vm pull`:
+[`packaging/virtiofsd.sh`](packaging/virtiofsd.sh) and [`packaging/kernel.sh`](packaging/kernel.sh). The folder `licenses` in the release file has the licenses of
 bubblewrap, of those libraries and of every Rust package in the program.

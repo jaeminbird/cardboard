@@ -165,5 +165,5 @@ that covers hosts, values and limits alike, and one open list of everything a bo
 ## What is not decided
 
 - When shaketable takes cardboard from this repository. It carries a copy of the crate as it was on 2026-12-28.
-- When the repository is made public, and whether the crate goes to crates.io. Both are the owner's to say.
+- Whether the crate goes to crates.io. It is the owner's to say.
 - The fleet across several machines, which is what Agent Substrate is. One machine first.

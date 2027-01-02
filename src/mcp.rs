@@ -29,7 +29,7 @@ fn of_their_kernel() -> (String, Option<&'static str>) {
     if let Some(set) = std::env::var_os(crate::boxes::BOUNDARY).filter(|set| !set.is_empty()) {
         return (format!("Boxes are created with the boundary `{}`, unless another is named.", set.display()), None);
     }
-    match crate::sandbox::vm::there() {
+    match crate::sandbox::vm::was_tried().and_then(|()| crate::sandbox::vm::there()) {
         Ok(_) => {
             let says = "A box has a kernel of its own, in a virtual machine, unless box_create is given another boundary or \
                         box_run the whole network. Such a box takes no `network`: `allow` with `*` opens every host by its \

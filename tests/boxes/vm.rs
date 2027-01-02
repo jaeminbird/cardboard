@@ -111,8 +111,10 @@ fn the_machine_ends_with_its_box_however_that_ends_and_holds_it_to_its_limits() 
     let began = Instant::now();
     assert_eq!(sh(&dir, &["--timeout", "1"], "sleep 30").1, Some(124));
     assert!(began.elapsed() < Duration::from_secs(10));
-    let (said, code) = sh(&dir, &["--memory", "100"], "python3 -c 'x = bytearray(300 << 20)'");
-    assert!(code == Some(137) && said.contains("went over its 100 MB of memory"), "{said} {code:?}");
+    for (mb, more) in [("100", 300), ("1131", 1300)] {
+        let (said, code) = sh(&dir, &["--memory", mb], &format!("python3 -c 'x = bytearray({more} << 20)'"));
+        assert!(code == Some(137) && said.contains(&format!("went over its {mb} MB of memory")), "{said} {code:?}");
+    }
     // All of it is there from the first moment, though the machine is given most of it while it starts.
     let all = "python3 -c 'print(len(bytearray(2700 << 20)) >> 20)'; grep -c . /proc/cpuinfo > /dev/null";
     assert_eq!(sh(&dir, &["--memory", "3000"], all), ("2700".into(), Some(0)));
@@ -142,6 +144,12 @@ fn a_command_in_a_machine_ends_as_one_in_any_box_does() {
     let names = "cat /dev/stdin > /dev/stdout; echo err > /dev/stderr; echo more > /proc/self/fd/1";
     let o = fed(&dir, "v", &["sh", "-c", names], b"in\n");
     assert_eq!((out(&o), err(&o), o.status.code()), ("in\nmore\n".into(), "err\n".into(), Some(0)));
+    // It listens where a program listens that means every address, on a kernel that was built for a release.
+    if sh(&dir, &[], "test -e /proc/net/if_inet6").1 == Some(0) {
+        let listens = "import socket\ns = socket.create_server(('::', 0), family=socket.AF_INET6, dualstack_ipv6=True)\n\
+                       for to in ('::1', '127.0.0.1'): socket.create_connection((to, s.getsockname()[1])); print(to)";
+        assert_eq!(inside(&dir, "v", &[], &["python3", "-c", listens]), ("::1\n127.0.0.1".into(), Some(0)));
+    }
     // It knows of more files than a shell may have open.
     let many = "mkdir many; cd many; seq 3000 | xargs touch; ls -l | wc -l; pwd; echo $PWD";
     let o = Command::new("bash")

@@ -32,8 +32,23 @@ jobs:
           target/release/cardboard create first --dir "$RUNNER_TEMP/boxed"
           test "$(target/release/cardboard exec first -- cat /work/said)" = here
           target/release/cardboard rm first
+  # The kernel that a release is built with, built anew only when what it is built from has changed.
+  kernel:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: kernel.gz, key: "kernel-${{ hashFiles('packaging/kernel*') }}" }
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: sh packaging/kernel.sh "$RUNNER_TEMP/kernel" && cp "$RUNNER_TEMP/kernel/kernel.gz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: kernel, path: kernel.gz, if-no-files-found: error, retention-days: 1 }
   # Every test of boxes once more, on boxes with a kernel of their own. The runner's processor runs virtual machines.
   vm:
+    needs: kernel
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     strategy: { fail-fast: false, matrix: { part: [0, 1, 2] } }
@@ -60,6 +75,16 @@ jobs:
           for n in 1 2 3 4 5; do /usr/bin/time -f "a command in %e s" $cardboard exec first -- true; done
           $cardboard rm first
           mkdir "$RUNNER_TEMP/parts" && cp ~/.local/share/cardboard/vm/*/* "$RUNNER_TEMP/server/virtiofsd" "$RUNNER_TEMP/parts/"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: kernel, path: "${{ runner.temp }}/ours" }
+      - name: The kernel of a release has what it was built for
+        run: |
+          gunzip -c "$RUNNER_TEMP/ours/kernel.gz" > "$RUNNER_TEMP/parts/kernel"
+          cardboard=target/x86_64-unknown-linux-musl/release/cardboard; export CARDBOARD_VM="$RUNNER_TEMP/parts"
+          $cardboard create kernel --boundary vm
+          $cardboard exec kernel -- cat /proc/net/if_inet6 /sys/kernel/security/lsm 2>&1 | tee said; grep -q lo said
+          $cardboard exec kernel -- python3 -c 'import ctypes; n = ctypes.CDLL(None).syscall(444, None, 0, 1); print("Landlock in its version", n); assert n > 0'
+          $cardboard rm kernel
       - name: Every third test of boxes, in machines
         run: |
           cargo test --locked --test boxes -- --list | sed -n 's/: test$//p' | awk "NR % 3 == $PART" > "$RUNNER_TEMP/part"

@@ -1,0 +1,79 @@
+What is changed in Cloud Hypervisor's settings for the kernel of a box, each with why. A line that begins with + is switched on, and one
+with - off; any other line says something.
+
+Programs listen on [::] and look for ::1, and the settings have no such network at all.
++IPV6
+-IPV6_SIT
+
+Code that gets the better of this kernel is one wall further. These make that harder, and cost little. Landlock is there for a program in the
+box that locks itself in.
++SECURITY
++SECURITY_LANDLOCK
++SLAB_FREELIST_RANDOM
++SLAB_FREELIST_HARDENED
++INIT_ON_ALLOC_DEFAULT_ON
++FORTIFY_SOURCE
++HARDENED_USERCOPY
++STRICT_KERNEL_RWX
++VMAP_STACK
+
+A box has its files from one server, its network through one line, and no device besides. What drives others, and what a program could ask
+a kernel for and a box may not have, is not there to be attacked, and takes no time when the machine starts.
+-MODULES
+-KVM
+-HYPERV
+-BLK_DEV_NVME
+-NVME_CORE
+-ZRAM
+-MD
+-BLK_DEV_NULL_BLK
+-BLK_DEV_RAM
+-BLK_DEV_LOOP
+-VIRTIO_BLK
+-VIRTIO_NET
+-SCSI
+-ATA
+-TUN
+-HID
+-HID_SUPPORT
+-INPUT_MOUSE
+-INPUT_KEYBOARD
+-USB_SUPPORT
+-SOUND
+-WIRELESS
+-HOTPLUG_PCI
+-STAGING
+-CHROME_PLATFORMS
+-FB
+-DRM
+-VFIO
+-IOMMUFD
+-HIBERNATION
+-X86_MSR
+-X86_CPUID
+-HANGCHECK_TIMER
+-WATCHDOG
+-SERIAL_8250
+-CONNECTOR
+-NET_KEY
+-TLS
+-XFRM_USER
+-XFRM_ALGO
+-BPF_SYSCALL
+-KPROBES
+-FTRACE
+-DEBUG_FS
+-KEXEC
+-KEXEC_FILE
+-CRASH_DUMP
+-MAGIC_SYSRQ
+-SWAP
+-EXT4_FS
+-XFS_FS
+-BTRFS_FS
+-SQUASHFS
+-VFAT_FS
+-ISO9660_FS
+-NFS_FS
+-NTFS3_FS
+-CIFS

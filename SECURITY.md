@@ -1,8 +1,9 @@
 # Security
 
-A box shares this machine's kernel. It limits the damage of mistakes, and of an agent that was talked into
-something by what it read. It is not a safe place for code you believe was written to break out: for that, run
-cardboard itself inside a virtual machine, until a box can have a kernel of its own.
+A box limits the damage of mistakes, and of an agent that was talked into something by what it read. One that shares this
+machine's kernel is not a safe place for code you believe was written to break out. For that there is a box with a kernel
+of its own, `cardboard create BOX --boundary vm`, which a box for an agent is by itself where the machine can give it one. No wall is
+proof, and nobody outside this project has looked at this one: [docs/risks.md](docs/risks.md) says which box is for which risk.
 
 What holds a box is in [docs/boundary.md](docs/boundary.md): namespaces, no rights in the kernel, a filter on calls,
 and limits. What it may reach is in [docs/gate.md](docs/gate.md). In short:

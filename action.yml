@@ -38,8 +38,8 @@ runs:
         if test "$KERNEL" = true && test -e /dev/kvm && "$CARDBOARD_BIN/cardboard" help vm > /dev/null 2>&1; then
           if ! test -w /dev/kvm; then
             # By a rule, since the system sets the rights of a device anew whenever somebody logs in.
-            echo "KERNEL==\"kvm\", OWNER=\"$(id -un)\", GROUP=\"kvm\", MODE=\"0660\"" | sudo tee /etc/udev/rules.d/99-cardboard-kvm.rules > /dev/null
-            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm && sudo udevadm settle || true
+            echo "KERNEL==\"kvm\", OWNER=\"$(id -un)\", GROUP=\"kvm\", MODE=\"0660\"" | sudo tee /etc/udev/rules.d/99-cardboard-kvm.rules > /dev/null &&
+              sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm && sudo udevadm settle || true
             test -w /dev/kvm || sudo chown "$(id -un)" /dev/kvm || true
           fi
           "$CARDBOARD_BIN/cardboard" vm pull || echo "::warning::boxes share this runner's kernel: what runs a virtual machine is not here"

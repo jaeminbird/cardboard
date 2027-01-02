@@ -6,13 +6,42 @@ permissions: { contents: read }
 env:
   GH_TOKEN: ${{ github.token }}
 jobs:
-  build:
+  # The kernel of a box with a kernel of its own. `cardboard vm pull` fetches it from the release, and the program of the same release
+  # knows its checksum.
+  kernel:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { on: ubuntu-26.04, target: x86_64-unknown-linux-musl }
-          - { on: ubuntu-26.04-arm, target: aarch64-unknown-linux-musl }
+          - { on: ubuntu-26.04, processor: x86_64 }
+          - { on: ubuntu-26.04-arm, processor: aarch64 }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          version=v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          sh packaging/kernel.sh "$RUNNER_TEMP/kernel"
+          mkdir dist && cp "$RUNNER_TEMP/kernel/kernel.gz" "dist/cardboard-$version-${{ matrix.processor }}-kernel.gz"
+          # Whoever hands on a kernel offers its source at the same place: the GPL asks for it. It is one for both processors.
+          tar -tzf "$RUNNER_TEMP/kernel/linux-source.tar.gz" > "$RUNNER_TEMP/source.txt"
+          for part in linux.tar.gz kernel-settings kernel.sh kernel-inside.sh README; do
+            grep -qx "linux-source/$part" "$RUNNER_TEMP/source.txt" || { echo "the source lacks $part"; exit 1; }
+          done
+          test ${{ matrix.processor }} != x86_64 || cp "$RUNNER_TEMP/kernel/linux-source.tar.gz" "dist/cardboard-$version-linux-source.tar.gz"
+          cd dist && for file in *.gz; do sha256sum "$file" > "$file.sha256"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "kernel-${{ matrix.processor }}", path: dist/, if-no-files-found: error, retention-days: 7 }
+
+  build:
+    needs: kernel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-26.04, target: x86_64-unknown-linux-musl, processor: x86_64 }
+          - { on: ubuntu-26.04-arm, target: aarch64-unknown-linux-musl, processor: aarch64 }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     env:
@@ -39,6 +68,9 @@ jobs:
           sh packaging/bwrap.sh "$RUNNER_TEMP/carried"
           file "$RUNNER_TEMP/carried/bwrap"
           echo "CARDBOARD_BWRAP=$RUNNER_TEMP/carried/bwrap" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: "kernel-${{ matrix.processor }}", path: "${{ runner.temp }}/kernel" }
+      - run: echo "CARDBOARD_KERNEL_SUM=sha256:$(sha256sum "$RUNNER_TEMP"/kernel/*-kernel.gz | cut -d' ' -f1)" >> "$GITHUB_ENV"
       # The whole test suite on this architecture: pull requests run it on x86-64 only.
       - run: rustup target add "$TARGET" && cargo test --locked
       # Static, so that it starts in a box on any image, whatever libc the image has.
@@ -97,7 +129,7 @@ jobs:
         with: { cosign-release: v3.1.7 }
       - run: |
           mkdir signed
-          for file in dist/*.tar.gz; do
+          for file in dist/*.gz; do
             name=$(basename "$file")
             cosign sign-blob --yes --bundle "signed/$name.sigstore.json" "$file" > /dev/null
             cosign verify-blob --bundle "signed/$name.sigstore.json" "$file" \
@@ -158,7 +190,7 @@ jobs:
           - { on: ubuntu-24.04, target: x86_64-unknown-linux-musl }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 10
-    permissions: { contents: write } # a draft is shown only to those who may write
+    permissions: { contents: write, actions: read } # a draft is shown only to those who may write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -185,6 +217,21 @@ jobs:
           cardboard create first --dir "$RUNNER_TEMP/boxed"
           test "$(cardboard exec first -- cat /work/said)" = here
           cardboard rm first
+      # The kernel is put where `cardboard vm pull` puts it, since nobody can fetch it before the release is there for all.
+      - name: The installed program has a box with the kernel of this release
+        if: matrix.on == 'ubuntu-26.04'
+        run: |
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          if test "$GITHUB_REF_TYPE" = tag; then gh release download "$GITHUB_REF_NAME" --dir kernel --pattern '*-x86_64-kernel.gz'
+          else gh run download "$GITHUB_RUN_ID" --dir kernel --name kernel-x86_64; fi
+          sudo chmod 666 /dev/kvm
+          cardboard vm pull || true
+          parts=$(echo ~/.local/share/cardboard/vm/*); test -x "$parts/cloud-hypervisor"
+          gunzip -c kernel/*-x86_64-kernel.gz > "$parts/kernel"
+          cardboard create machine --boundary vm
+          test "$(cardboard exec machine -- uname -r)" != "$(uname -r)"
+          cardboard exec machine -- test -e /proc/net/if_inet6
+          cardboard rm machine
       # Another Linux than the runner's Ubuntu: Alpine, whose libc is musl and not glibc, by its name from a
       # registry: Google's copy of Docker's library, or Amazon's when Google's does not answer. Root installs
       # in it, a mark seals that, and a fork stands on the mark.
@@ -215,3 +262,13 @@ jobs:
     permissions: { contents: write }
     steps:
       - run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+      # Only now can anybody fetch the kernel, this job too.
+      - name: The published program has a box with the kernel that was published with it
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/install.sh" | CARDBOARD_VERSION="$GITHUB_REF_NAME" CARDBOARD_BIN="$RUNNER_TEMP/bin" sh
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo loginctl enable-linger "$(id -un)"; sudo chmod 666 /dev/kvm
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          cardboard vm pull && cardboard create first --boundary vm
+          test "$(cardboard exec first -- uname -r)" != "$(uname -r)"
+          cardboard exec first -- test -e /proc/net/if_inet6
