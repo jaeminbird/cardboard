@@ -29,6 +29,33 @@ struct Published {
     sum: &'static str,
 }
 
+/// The kernel that was built for this release of cardboard, by its checksum: `packaging/kernel.sh` makes it, and a build that is
+/// no release's takes the one that Cloud Hypervisor publishes, which knows no IPv6.
+const OURS: Option<&str> = option_env!("CARDBOARD_KERNEL_SUM");
+
+macro_rules! of_this_release {
+    ($processor:literal) => {
+        concat!(
+            "https://github.com/jaeminbird/cardboard/releases/download/v",
+            env!("CARGO_PKG_VERSION"),
+            "/cardboard-v",
+            env!("CARGO_PKG_VERSION"),
+            "-",
+            $processor,
+            "-kernel.gz"
+        )
+    };
+}
+
+/// The kernel of this release, or another one where there is none.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const fn kernel(ours: &'static str, at: &'static str, sum: &'static str) -> Published {
+    match OURS {
+        Some(sum) => Published { name: KERNEL, at: ours, sum },
+        None => Published { name: KERNEL, at, sum },
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 const PUBLISHED: [Published; 2] = [
     Published {
@@ -36,11 +63,11 @@ const PUBLISHED: [Published; 2] = [
         at: "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v55.0/cloud-hypervisor-static",
         sum: "sha256:ce7133bf535ed5a4e2a63ea1f26025445a5b1241f73ddfb81ff2fbcb2e803a59",
     },
-    Published {
-        name: KERNEL,
-        at: "https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261223/bzImage-x86_64",
-        sum: "sha256:e9ddc7a90e57e9b193b8b00c9ab2d4df979f161277db9a912104f2e4c6330cdf",
-    },
+    kernel(
+        of_this_release!("x86_64"),
+        "https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261223/bzImage-x86_64",
+        "sha256:e9ddc7a90e57e9b193b8b00c9ab2d4df979f161277db9a912104f2e4c6330cdf",
+    ),
 ];
 
 #[cfg(target_arch = "aarch64")]
@@ -50,11 +77,11 @@ const PUBLISHED: [Published; 2] = [
         at: "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v55.0/cloud-hypervisor-static-aarch64",
         sum: "sha256:446de7552dacc83bc86d1137e7ffa7c2d204cdda4850eac4f2d2666d63c0f697",
     },
-    Published {
-        name: KERNEL,
-        at: "https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261223/Image-arm64.gz",
-        sum: "sha256:51add7531f96006c048d0f7e22d481831216430a1f580fb7114af5b1d2013bcb",
-    },
+    kernel(
+        of_this_release!("aarch64"),
+        "https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261223/Image-arm64.gz",
+        "sha256:51add7531f96006c048d0f7e22d481831216430a1f580fb7114af5b1d2013bcb",
+    ),
 ];
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]

@@ -7,6 +7,7 @@
   Images, root, marks, forks, `unpack`, limits, the list of hosts, values that stay outside, requests, asking and the audit are as in
   every box; there is no `--network` for it, and `--allow '*'`, or `'*:*'` for every port, takes its place. It takes a processor that runs virtual machines, and
   `cardboard vm pull` once, which fetches what runs the machine and its kernel. `CARDBOARD_BOUNDARY=vm` creates every box so.
+  The kernel is Cloud Hypervisor's Linux, built with a release of cardboard: with IPv6, and without what a box has no use for.
   A cardboard up to 0.1.2 does not know such boxes and would run their commands without the machine: use none on a store that has one.
 - **A box for an agent has a kernel of its own by itself,** where the machine can give it one: `create --agent`, and what an agent
   creates through `cardboard mcp`. An agent may write or install bad code without meaning to. What it takes is fetched with the first box

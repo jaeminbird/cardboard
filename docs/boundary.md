@@ -135,7 +135,8 @@ that joins, and can't be taken off from inside.
 `cardboard create BOX --boundary vm` is for code that may be hostile. An agent may write or install such code without meaning to,
 so a box with an `--agent` is created with `--boundary strongest` unless you say otherwise: this boundary where the machine can have it, and
 namespaces where not, which cardboard says. So is one that an agent creates by `cardboard mcp`, which fetches nothing for that: run
-`cardboard vm pull` once. The box's commands run in a small virtual machine, and the
+`cardboard vm pull` once. An agent that runs outside and calls `cardboard run` or `create` from a shell gets what anybody gets there:
+`export CARDBOARD_BOUNDARY=strongest` in the shell's profile makes that the strongest too. The box's commands run in a small virtual machine, and the
 machine runs in the sandbox of a box as this page has described it so far:
 
 ```
@@ -148,8 +149,10 @@ this machine
 
 - **A box that is there can be given one:** `cardboard config BOX --boundary vm`, between two commands. It keeps its work, its marks, its home
   folder with the sign-ins in it, and its options, and `--boundary namespaces` takes the kernel back.
-- **What it has.** `cardboard vm pull` fetches Cloud Hypervisor and its Linux from the project that publishes both, once, and holds each
-  against a checksum that is written in cardboard. The released cardboard carries virtiofsd. `CARDBOARD_VM` names a folder with
+- **What it has.** `cardboard vm pull` fetches Cloud Hypervisor from the project that publishes it and the kernel from cardboard's own release, once, and
+  holds each against a checksum that is written in cardboard. The kernel is Cloud Hypervisor's Linux with IPv6 switched on and with what
+  drives other devices, or what no box may ask for, switched off; [`packaging/kernel-settings`](../packaging/kernel-settings) says what and why, and its source lies
+  beside it. A cardboard that you build yourself takes the kernel that Cloud Hypervisor publishes, which has no IPv6: a program that listens on `[::]` stops there. The released cardboard carries virtiofsd. `CARDBOARD_VM` names a folder with
   parts of your own, called `cloud-hypervisor`, `virtiofsd` and `kernel`. It takes `/dev/kvm`, which the group `kvm` may open.
 - **Its files** are the box's layers, mounted out here as in every box, so that marks, forks, `status`, `diff` and `unpack` are the same.
   The machine sees that one folder. The sandbox around it holds nothing else of yours, and the parts are there to be read alone.

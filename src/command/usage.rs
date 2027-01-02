@@ -51,7 +51,8 @@ BOXES
                       that itself runs in a box like any other. Everything else is as in other boxes, but
                       for --network, in place of which --allow '*' opens every host. It takes a processor that
                       runs virtual machines, as `cardboard doctor` says, and `cardboard vm pull` once. With
-                      CARDBOARD_BOUNDARY=vm set, every box that names no boundary is created so
+                      CARDBOARD_BOUNDARY=vm set, every box that names no boundary is created so, and with
+                      CARDBOARD_BOUNDARY=strongest where it can be
     --boundary strongest  a kernel of its own where this machine can give the box one, for which the parts
                       are fetched if they are not here, and namespaces where not, which is said. A box with
                       an --agent is created so, and one that an agent creates by `cardboard mcp` where the

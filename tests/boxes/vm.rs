@@ -142,6 +142,12 @@ fn a_command_in_a_machine_ends_as_one_in_any_box_does() {
     let names = "cat /dev/stdin > /dev/stdout; echo err > /dev/stderr; echo more > /proc/self/fd/1";
     let o = fed(&dir, "v", &["sh", "-c", names], b"in\n");
     assert_eq!((out(&o), err(&o), o.status.code()), ("in\nmore\n".into(), "err\n".into(), Some(0)));
+    // It listens where a program listens that means every address, on a kernel that was built for a release.
+    if sh(&dir, &[], "test -e /proc/net/if_inet6").1 == Some(0) {
+        let listens = "import socket\ns = socket.create_server(('::', 0), family=socket.AF_INET6, dualstack_ipv6=True)\n\
+                       for to in ('::1', '127.0.0.1'): socket.create_connection((to, s.getsockname()[1])); print(to)";
+        assert_eq!(inside(&dir, "v", &[], &["python3", "-c", listens]), ("::1\n127.0.0.1".into(), Some(0)));
+    }
     // It knows of more files than a shell may have open.
     let many = "mkdir many; cd many; seq 3000 | xargs touch; ls -l | wc -l; pwd; echo $PWD";
     let o = Command::new("bash")
