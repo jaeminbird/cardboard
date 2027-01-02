@@ -14,6 +14,10 @@ pub struct Changes {
     pub work_at: PathBuf,
     pub system: Vec<crate::changed::Change>,
     pub work: Vec<crate::changed::Change>,
+    /// What is hidden from the box of the folder it works on, and the box has one of its own of or took away: no change of its.
+    pub hidden: Vec<PathBuf>,
+    /// All that is hidden from it, or was.
+    pub(super) hides: BTreeSet<PathBuf>,
     /// The box's own folder of what is kept of it.
     pub(super) dir: PathBuf,
     /// The copy of the folder that the box stands on, where it stands on one.
@@ -61,6 +65,7 @@ impl Changes {
             let gave = Agreed::of(&self.dir).map(|agreed| agreed.gave).unwrap_or_default();
             let mut work = self.work.clone();
             work.extend(crate::changed::put_back(&gave, &self.work, copy, folder));
+            without_the_hidden(&mut work, &self.hides);
             return Ok(Some(work));
         }
         match &self.record {
@@ -329,6 +334,8 @@ pub fn changes<T>(
             work_at,
             system: vec![],
             work,
+            hidden: vec![],
+            hides: BTreeSet::new(),
             dir,
             frozen: None,
             stood,
@@ -375,6 +382,8 @@ pub fn changes<T>(
     });
     let mut work = crate::changed::between(&work_upper, &work_lower);
     work.extend(crate::changed::folders(&work_upper, &work_lower));
+    let hides = hidden_from(&found.dir, made);
+    let hidden = without_the_hidden(&mut work, &hides);
     let log = crate::changed::Stack::of(&work_lower).find(Path::new(LOG));
     let own = made.of.as_ref().map(|of| of.join(LOG));
     let stood = log.filter(|(at, _)| Some(at) != own.as_ref()).and_then(|(at, _)| crate::changed::stood_at(&at));
@@ -389,6 +398,8 @@ pub fn changes<T>(
         work_at,
         system,
         work,
+        hidden,
+        hides,
         dir,
         frozen,
         stood,

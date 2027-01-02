@@ -101,7 +101,9 @@ fn next(typed: &[String]) -> Vec<String> {
             }
             "--boundary" => these(&[boxes::STRONGEST, boxes::VM, boxes::NAMESPACES, boxes::LANDLOCK]),
             "--agent" if !now.contains(['/', '.']) => these(&agents::KNOWN.map(|(name, _)| name)),
-            "--agent" | "--dir" | "--to" | "--tool" | "--from" | "--file" | "--records" | "--signed-by" => these(&[FILES]),
+            "--agent" | "--dir" | "--to" | "--tool" | "--hide" | "--from" | "--file" | "--records" | "--signed-by" => {
+                these(&[FILES])
+            }
             _ => vec![],
         };
     }

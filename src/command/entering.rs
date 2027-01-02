@@ -3,7 +3,7 @@
 use super::*;
 
 /// The options of `cardboard exec` that take a value, and those that take none.
-pub const WITH_A_VALUE: [&str; 12] = [
+pub const WITH_A_VALUE: [&str; 13] = [
     "--timeout",
     "--secret",
     "--offer",
@@ -11,6 +11,7 @@ pub const WITH_A_VALUE: [&str; 12] = [
     "--disk",
     "--cpus",
     "--tool",
+    "--hide",
     "--allow",
     "--memory",
     "--processes",
@@ -66,6 +67,13 @@ pub fn entered(read: &mut Entered, words: &[String], verb: &str) -> Result<(), S
                 room.asks.pop();
                 room.asks.push(format!("{w} {}", folder.display()));
                 room.tools.push(folder);
+            }
+            "--hide" => {
+                let v = value(&mut before, w)?;
+                let path = boxes::hidden(v)?;
+                room.asks.pop();
+                room.asks.push(format!("{w} {}", path.display()));
+                room.hides.push(path);
             }
             "--as-root" => room.as_root = true,
             "--ask" => room.ask = true,

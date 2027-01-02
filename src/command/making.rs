@@ -201,11 +201,39 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
         installed.push(agent);
     }
     boxes::create(name, Some(boxes::On { image: &on, signed_by: None }), folder, flags, boundary, (&with, &caches))?;
+    says_what_it_can_read(name, folder, &with);
     drop(standing);
     for agent in installed.iter().rev() {
         image::supersedes(agent)?;
     }
     Ok(Created { name: name.clone(), then: agent.then, take, also })
+}
+
+/// Says which files at the top of an agent's folder look like they hold what is nobody else's, and are not hidden from it.
+fn says_what_it_can_read(name: &str, folder: Option<&Path>, with: &[String]) {
+    const NAMES: [&str; 9] =
+        [".env", ".netrc", ".pypirc", "credentials.json", "id_rsa", "id_ed25519", "id_ecdsa", "secrets.json", "secrets.yml"];
+    const PLAIN: [&str; 5] = [".example", ".sample", ".template", ".dist", ".defaults"];
+    let secret = |file: &str| {
+        let of_settings = file.starts_with(".env.") && !PLAIN.iter().any(|end| file.ends_with(end));
+        NAMES.contains(&file) || of_settings || file.ends_with(".pem") || file.ends_with(".key")
+    };
+    let hidden = |file: &str| {
+        with.windows(2).any(|two| two[0] == "--hide" && boxes::hidden(&two[1]).is_ok_and(|path| path == Path::new(file)))
+    };
+    let all = folder.and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten();
+    let mut seen: Vec<String> = all.filter_map(|entry| entry.file_name().into_string().ok()).collect();
+    seen.retain(|file| secret(file) && !hidden(file));
+    seen.sort();
+    if let Some(first) = seen.first() {
+        let options: Vec<String> = seen.iter().flat_map(|file| ["--hide".to_string(), file.clone()]).collect();
+        let (files, is) = (cardboard::record::as_typed(&seen), if seen.len() == 1 { first.as_str() } else { "them" });
+        eprintln!(
+            "{name}: every command in the box can read {files}. To keep {} out, create the box with {}",
+            cardboard::record::safe(is),
+            cardboard::record::as_typed(&options)
+        );
+    }
 }
 
 /// The image an agent is installed in, held so that it stays: the one that is here from the last time it was

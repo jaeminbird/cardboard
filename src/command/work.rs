@@ -38,7 +38,8 @@ pub fn status(words: &[String]) -> Result<i32, String> {
                 false => cardboard::record::safe(&format!("{how:<7}  {path}")),
             });
         };
-        if changes.system.is_empty() && changes.work.is_empty() && !json {
+        says_what_is_hidden(if json { &[] } else { &changes.hidden });
+        if changes.system.is_empty() && changes.work.is_empty() && changes.hidden.is_empty() && !json {
             eprintln!("nothing was changed");
         }
         changes.system.iter().for_each(|change| line(Path::new("/"), change));
@@ -66,6 +67,7 @@ pub fn diff(words: &[String]) -> Result<i32, String> {
             })?;
         }
         let _ = cardboard::plainly::Plainly::of_files().write(&out, true);
+        says_what_is_hidden(&changes.hidden);
         if changes.work.is_empty() {
             eprintln!("nothing was changed in the work");
         }
@@ -113,6 +115,13 @@ pub fn unpack(words: &[String]) -> Result<i32, String> {
     let files = cardboard::count::of(written, "file");
     say(&format!("unpacked {name} into {}: {files} written, {deleted} deleted", into.display()));
     Ok(0)
+}
+
+/// Says what of a folder stays as it is, whatever a box has in its place.
+fn says_what_is_hidden(hidden: &[PathBuf]) {
+    if !hidden.is_empty() {
+        eprintln!("not told and not written over, since it was hidden from the box: {}", named(hidden));
+    }
 }
 
 /// What is written into a folder only where it was asked for.
@@ -225,6 +234,7 @@ pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, als
                 named(&cardboard::changed::told_as(&others))
             );
         }
+        says_what_is_hidden(&changes.hidden);
         for change in &work {
             let is = change.after.as_ref().and_then(|after| after.symlink_metadata().ok());
             if is.is_some_and(|is| !is.is_file() && !is.is_dir() && !is.file_type().is_symlink()) {

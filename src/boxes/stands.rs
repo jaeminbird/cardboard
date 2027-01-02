@@ -20,6 +20,80 @@ pub(super) struct Stands {
     pub(super) home: Vec<PathBuf>,
 }
 
+/// The layer in a box's folder that lies right over the folder it works on, and says of what is hidden that it is not there.
+const HIDDEN: &str = "hidden";
+
+/// The paths that were ever hidden from a box, one in a line of JSON.
+const HIDES: &str = "hides.json";
+
+/// What is hidden from a box of its folder, and was for a command before: none of it is ever told or written over.
+pub(super) fn hidden_from(dir: &Path, made: &Made) -> std::collections::BTreeSet<PathBuf> {
+    let before = fs::read(dir.join(HIDES)).ok().and_then(|text| serde_json::from_slice::<Vec<String>>(&text).ok());
+    let before = before.unwrap_or_default().into_iter().filter_map(|path| hidden(&path).ok());
+    before.chain(hides(&made.enters)).collect()
+}
+
+/// Makes that layer anew for a command, where something is hidden from it. A path in a folder that is not there hides nothing.
+pub(super) fn hide(dir: &Path, made: &Made, paths: &[PathBuf]) -> Result<Option<PathBuf>, String> {
+    let at = dir.join(HIDDEN);
+    store::remove(&at);
+    let Some(folder) = folder(made)?.filter(|_| !paths.is_empty()) else { return Ok(None) };
+    let ever: Vec<String> = hidden_from(dir, made).iter().chain(paths).map(|path| path.display().to_string()).collect();
+    let text = serde_json::to_vec(&ever).map_err(|e| e.to_string())?;
+    fs::write(dir.join(HIDES), text).map_err(|e| format!("{}: {e}", dir.join(HIDES).display()))?;
+    let wrong = |at: &Path| {
+        let at = at.display().to_string();
+        move |e: std::io::Error| format!("{at}: {e}")
+    };
+    let mut made_folders = vec![PathBuf::new()];
+    fs::create_dir(&at).map_err(wrong(&at))?;
+    for path in paths {
+        let above: Vec<&Path> = path.ancestors().skip(1).filter(|above| !above.as_os_str().is_empty()).collect();
+        let is = |above: &&&Path| folder.join(above).symlink_metadata().ok().map(|is| is.file_type());
+        if let Some(link) = above.iter().find(|above| is(above).is_some_and(|is| is.is_symlink())) {
+            return Err(format!("--hide {}: {} is a link, so name what it leads to", path.display(), link.display()));
+        }
+        if !above.iter().all(|above| is(&above).is_some_and(|is| is.is_dir())) {
+            continue;
+        }
+        let covered = |above: &&Path| paths.iter().any(|other| other == above);
+        if above.iter().any(covered) {
+            continue;
+        }
+        for above in above.iter().rev().filter(|above| !at.join(above).exists()) {
+            fs::create_dir(at.join(above)).map_err(wrong(&at))?;
+            made_folders.push(above.to_path_buf());
+        }
+        store::remove(&at.join(path));
+        made_folders.retain(|one| !one.starts_with(path));
+        if at.join(path).symlink_metadata().is_err() {
+            crate::together::deletes(&at.join(path)).map_err(wrong(&at.join(path)))?;
+        }
+    }
+    for one in made_folders.iter().rev() {
+        let is = fs::metadata(folder.join(one)).map_err(wrong(&folder.join(one)))?;
+        let times = fs::File::open(at.join(one)).and_then(|made| made.set_modified(is.modified()?));
+        times.and_then(|()| fs::set_permissions(at.join(one), is.permissions())).map_err(wrong(&at.join(one)))?;
+    }
+    Ok(Some(at))
+}
+
+/// Takes what is hidden from a box out of what it changed, with the folders that hidden ones lie in where it took those away: it
+/// knows nothing of what is there. Gives what of it was changed.
+pub(super) fn without_the_hidden(
+    work: &mut Vec<crate::changed::Change>,
+    hidden: &std::collections::BTreeSet<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut touched = std::collections::BTreeSet::new();
+    work.retain(|change| {
+        let of = hidden.iter().find(|path| change.path.starts_with(path));
+        let holds = hidden.iter().find(|path| change.folder && change.after.is_none() && path.starts_with(&change.path));
+        touched.extend(of.or(holds).cloned());
+        of.is_none() && holds.is_none()
+    });
+    touched.into_iter().collect()
+}
+
 /// What a box's work lies over: its folder, or the copy of it that was taken when the box was created.
 pub(super) fn folder(made: &Made) -> Result<Option<PathBuf>, String> {
     match &made.frozen {
@@ -71,6 +145,8 @@ pub(super) fn fits(found: &Found, more: usize) -> Result<bool, String> {
             }
         }
     }
+    let over_the_folder = (!hides(&found.made.enters).is_empty()).then(|| found.dir.join(HIDDEN));
+    let work: Vec<PathBuf> = work.into_iter().chain(over_the_folder).collect();
     Ok(fit(&system, "system/top", "system/work") && fit(&work, "files", "work") && fit(&home, "home", "home-work"))
 }
 

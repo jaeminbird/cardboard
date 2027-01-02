@@ -75,6 +75,9 @@ The work of a box is written by programs you do not trust, and taking it out is 
 - **Held by Landlock:** more, see
   [`boundary.md`](boundary.md#what-such-a-box-sees-that-a-box-in-namespaces-does-not).
 
+- **All of the folder it works on,** and what it may reach it can tell of that: a `.env`, a key, the history of the repository. `--hide PATH` keeps a file or
+  a folder of it out of the box.
+
 ## What was looked at, and what was not
 
 - **Nobody outside this project has reviewed it.** Two ways by which a box could reach outside

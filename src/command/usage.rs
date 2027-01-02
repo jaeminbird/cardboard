@@ -123,6 +123,9 @@ COMMANDS IN A BOX
     --timeout SECONDS  how long the command may take. It is told to end then and has ten seconds to, and
                       cardboard ends with 124 whatever the command ended with
     --env KEY=VALUE   a variable for the command. It sees no other of this shell's
+    --hide PATH       what is in the box's folder and not to be seen in the box, such as .env: a file or a
+                      folder by its path from there. To the box it is not there, and it stays as it is in
+                      your folder, whatever the box has in its place
     --tool DIR        a folder of this machine, shown at the same path and read-only, with its bin on the PATH
     --ask             a command in the box may ask for what it was not given, and waits for your answer:
                       in the box, `cardboard ask host HOST[:PORT] --why WORDS`, `cardboard ask request

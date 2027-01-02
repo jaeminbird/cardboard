@@ -269,6 +269,9 @@ pub fn askable(
         }
     };
     beside_each_other(caches, shown.as_deref())?;
+    if of.is_none() && !hides(enters).is_empty() {
+        return Err(nothing_to_hide());
+    }
     let store = store::home()?;
     let store = fs::canonicalize(&store).unwrap_or(store);
     match &of {

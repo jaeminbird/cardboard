@@ -22,6 +22,8 @@ pub struct Room {
     pub env: Vec<(String, String)>,
     /// Folders of this machine that the command sees at the same path, read-only.
     pub tools: Vec<PathBuf>,
+    /// What is in the box's folder and not to be seen in the box, by its path from there.
+    pub hides: Vec<PathBuf>,
     /// The options that were given and that shape the sandbox, each with its value.
     pub asks: Vec<String>,
     /// All of them that hold for the command, with what the box is entered with by itself.
@@ -535,6 +537,9 @@ pub fn takes_it(name: &str, room: &Room) -> Result<(), String> {
     if made.vm() {
         not_for_a_vm(name, room.asks.iter().map(|asks| option(asks)))?;
     }
+    if !room.hides.is_empty() && made.of.is_none() {
+        return Err(nothing_to_hide());
+    }
     let work = made.work();
     if let Some(tool) = room.tools.iter().find(|tool| tool.starts_with(work) || work.starts_with(tool)) {
         return Err(format!(
@@ -906,8 +911,10 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
     let given = serde_json::to_vec(&of_no_shell).map_err(|e| e.to_string())?;
     fs::write(dir.join(GIVEN), given).map_err(|e| format!("{}: {e}", dir.join(GIVEN).display()))?;
     let (allow, ready) = (way_out(room)?, Ready::of(name, dir, room, command)?);
-    let (system, layers, command) =
-        (ready.system(dir, room)?, ready.stands.work.iter().collect::<Vec<_>>(), &ready.command[..]);
+    let (system, command) = (ready.system(dir, room)?, &ready.command[..]);
+    let hides = hide(dir, &ready.made, &room.hides)?;
+    let mut layers: Vec<&PathBuf> = ready.stands.work.iter().collect();
+    hides.iter().for_each(|over_the_folder| layers.insert(1, over_the_folder));
     let vm = ready.made.vm().then(sandbox::vm::there).transpose().map_err(|why| lacking(format!("{name}: {why}")))?;
     let place = Place {
         layers: &layers,

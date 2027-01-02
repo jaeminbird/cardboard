@@ -72,7 +72,8 @@ fn not_alone(name: &str, what: &str) -> String {
 
 /// What takes a network of the box's own, a gate, or a system of its own, none of which a box that is held by
 /// Landlock has yet.
-const NOT_ALONE: [&str; 8] = ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask", "--policy"];
+const NOT_ALONE: [&str; 9] =
+    ["--as-root", "--network", "--allow", "--secret", "--request", "--offer", "--ask", "--policy", "--hide"];
 
 /// Refuses options that a box held by Landlock can't be entered with, where a box is to keep them.
 fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {
@@ -83,6 +84,27 @@ fn not_for_a_box_alone(name: &str, enters: &[String]) -> Result<(), String> {
         )),
         None => Ok(()),
     }
+}
+
+/// A path in the folder of a box, as `--hide` takes it: from the top of the folder, and not out of it.
+pub fn hidden(path: &str) -> Result<PathBuf, String> {
+    use std::path::Component::{CurDir, Normal};
+    let parts: Vec<_> = Path::new(path).components().filter(|part| *part != CurDir).collect();
+    match !parts.is_empty() && parts.iter().all(|part| matches!(part, Normal(_))) {
+        true => Ok(parts.iter().collect()),
+        false => {
+            Err(format!("--hide {path}: name a file or a folder that is in the folder of the box, by its path from there"))
+        }
+    }
+}
+
+/// What the options that a box is entered with hide of its folder.
+fn hides(enters: &[String]) -> Vec<PathBuf> {
+    enters.windows(2).filter(|two| two[0] == "--hide").filter_map(|two| hidden(&two[1]).ok()).collect()
+}
+
+fn nothing_to_hide() -> String {
+    "--hide names what is in the folder of a box and not to be seen in it: name the folder with --dir".to_string()
 }
 
 /// `cardboard config BOX`: the options a box is entered with by every command.
@@ -106,6 +128,9 @@ pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) 
     }
     if made.alone() {
         not_for_a_box_alone(name, &made.enters)?;
+    }
+    if made.of.is_none() && !hides(&made.enters).is_empty() {
+        return Err(nothing_to_hide());
     }
     let now = if made.vm() { VM } else { NAMESPACES };
     let kind = strongest(name, Some(boundary.unwrap_or(now)), &made.enters);

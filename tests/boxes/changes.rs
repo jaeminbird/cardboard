@@ -1249,3 +1249,67 @@ fn what_a_box_wrote_has_no_say_over_the_terminal_it_is_read_on() {
     assert!(raw.windows(4).any(|four| four == b"\x1b[2K"));
     assert!(cardboard(&dir, &["logs", "a"]).stdout.starts_with(b"\x1b[31mred"));
 }
+
+/// A file of the folder that the box is not to see is not there for it, is never written over, and is told to nobody.
+#[test]
+fn what_is_hidden_of_a_folder_is_not_in_the_box_and_stays_as_it_is_outside() {
+    let dir = base("hidden");
+    for (name, kind) in [("lies", &[][..]), ("frozen", &["--frozen"]), ("own", &["--same-path"])] {
+        let folder = dir.join(name);
+        fs::create_dir_all(folder.join("sub/deep")).unwrap();
+        Command::new("chmod").args(["750"]).arg(folder.join("sub")).status().unwrap();
+        for (file, holds) in [(".env", "KEY=topsecret\n"), ("sub/deep/.env", "KEY=topsecret\n"), ("sub/plain", "plain\n")] {
+            fs::write(folder.join(file), holds).unwrap();
+        }
+        fs::create_dir(folder.join("keys")).unwrap();
+        fs::write(folder.join("keys/one"), "KEY=topsecret\n").unwrap();
+        let hides =
+            ["--hide", ".env", "--hide", "sub/deep/.env", "--hide", "./not/there", "--hide", "keys/", "--hide", "keys/one"];
+        let of = ["create", name, "--dir", folder.to_str().unwrap()];
+        let o = cardboard(&dir, &[&of[..], kind, &hides].concat());
+        assert!(o.status.success(), "{}", err(&o));
+        let does = |line: &str| inside(&dir, name, &[], &["sh", "-c", line]);
+        let looks = "ls -A; ls -A sub/deep; cat .env sub/deep/.env; find . -name .env; grep -rl topsecret . /proc/self/environ; stat -c %a sub";
+        let (said, _) = does(looks);
+        assert!(!said.contains("topsecret") && said.contains("cat: .env: No such file"), "{name}: {said}");
+        assert!(said.starts_with("sub\n750\n"), "{name}: {said}");
+        let quiet = cardboard(&dir, &["status", name]);
+        assert!(out(&quiet).is_empty(), "{name}: {}", out(&quiet));
+        // The box may have one of its own, and take away the folder that the hidden one is in.
+        assert_eq!(does("echo mine > .env; rm -r sub; echo new > new; cat .env"), ("mine".into(), Some(0)), "{name}");
+        assert_eq!(does("cat .env").0, "mine", "{name}");
+        let o = cardboard(&dir, &["diff", name]);
+        assert!(out(&o).contains("+new") && !format!("{}{}", out(&o), err(&o)).contains("topsecret"), "{name}: {}", out(&o));
+        let o = cardboard(&dir, &["unpack", name]);
+        assert!(o.status.success() && err(&o).contains("hidden from the box"), "{name}: {}", err(&o));
+        let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
+        assert_eq!(
+            (holds(".env").as_str(), holds("sub/deep/.env").as_str()),
+            ("KEY=topsecret\n", "KEY=topsecret\n"),
+            "{name}"
+        );
+        assert_eq!((holds("new").as_str(), holds("sub/plain").as_str()), ("new\n", ""), "{name}");
+        assert_eq!(holds("keys/one"), "KEY=topsecret\n", "{name}");
+        let o = cardboard(&dir, &["unpack", name, "--settings"]);
+        assert!(o.status.success() && holds(".env") == "KEY=topsecret\n", "{name}: {}", err(&o));
+        // A mark and a fork know it too.
+        assert_eq!(out(&cardboard(&dir, &["tape", name])), format!("{name}@1\n"));
+        let fork = format!("{name}-fork");
+        assert!(cardboard(&dir, &["fork", name, &fork]).status.success());
+        let (said, _) = inside(&dir, &fork, &[], &["sh", "-c", "cat .env; rm .env; cat .env"]);
+        assert!(said.starts_with("mine\n") && !said.contains("topsecret"), "{name}: {said}");
+        let o = cardboard(&dir, &["unpack", &fork]);
+        assert!(o.status.success() && holds(".env") == "KEY=topsecret\n", "{name}: {}", err(&o));
+    }
+    let refused = |words: &[&str], why: &str| {
+        let o = cardboard(&dir, words);
+        assert!(o.status.code() == Some(4) && err(&o).contains(why), "{words:?}: {}", err(&o));
+    };
+    let repo = dir.join("repo");
+    let repo = repo.to_str().unwrap();
+    refused(&["create", "x", "--hide", ".env"], "--dir");
+    refused(&["create", "x", "--dir", repo, "--hide", "../other"], "in the folder");
+    refused(&["create", "x", "--dir", repo, "--hide", "/etc/passwd"], "in the folder");
+    refused(&["create", "x", "--dir", repo, "--hide", "."], "in the folder");
+    refused(&["create", "x", "--dir", repo, "--hide", ".env", "--boundary", "landlock"], "--hide");
+}

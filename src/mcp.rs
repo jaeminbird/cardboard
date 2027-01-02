@@ -111,6 +111,12 @@ macro_rules! runs {
 
 const REQUEST: Takes = Takes("request", "integer", "The number of the request, as box_requests gives it.");
 
+const HIDE: Takes = Takes(
+    "hide",
+    "strings",
+    "Files or folders in the folder that the box is not to see, by their paths from there, such as .env. They stay as they are outside.",
+);
+
 static TOOLS: [Tool; 25] = [
     Tool {
         name: "box_create",
@@ -132,6 +138,7 @@ static TOOLS: [Tool; 25] = [
                 "boolean",
                 "Stand on a copy of the folder as it is now: what changes in the folder later is not seen.",
             ),
+            HIDE,
             Takes(
                 "options",
                 "strings",
@@ -186,6 +193,7 @@ static TOOLS: [Tool; 25] = [
             SIGNED_BY,
             Takes("folder", "string", "A folder of this machine to work on, where the command starts."),
             Takes("same_path", "boolean", "Show the folder at the path it has on this machine, in place of /work."),
+            HIDE,
             Takes("unpack", "boolean", "Write what the command changed into the folder, if it ended with 0. Needs `folder`.");
             Takes("input", "string", "What the command reads on its standard input."),
             Takes("timeout", "integer", "How long it may take before it is told to end. 600 unless given.")
@@ -485,6 +493,9 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
             for cache in list("caches")? {
                 words.extend(["--cache".to_string(), cache]);
             }
+            for path in list("hide")? {
+                words.extend(["--hide".to_string(), path]);
+            }
             words.extend(list("options")?);
         }
         "box_exec" | "box_start" | "box_run" | "box_race" => {
@@ -534,6 +545,7 @@ fn words(tool: &Tool, given: &Map<String, Value>) -> Result<Words, String> {
                 ("secrets", "--secret"),
                 ("offers", "--offer"),
                 ("policy", "--policy"),
+                ("hide", "--hide"),
             ];
             for (name, option) in lists {
                 for value in list(name)? {

@@ -316,6 +316,16 @@ fn a_box_for_an_agent_has_a_kernel_of_its_own_where_one_can_be_had_and_says_wher
     };
     let said = creates(&["a", "--agent", agent], None);
     assert_eq!((has_its_own("a"), said.contains("a shares this machine's kernel: ")), (there, !there), "{said}");
+    // What looks like it is nobody else's is named, unless it is hidden.
+    let folder = dir.join("repo");
+    for file in [".env", ".env.local", ".env.example", "server.pem", "plain"] {
+        fs::write(folder.join(file), "x").unwrap();
+    }
+    let said = creates(&["g", "--agent", agent, "--dir", folder.to_str().unwrap(), "--hide", "server.pem"], None);
+    assert!(
+        said.contains("can read .env .env.local. To keep them out, create the box with --hide .env --hide .env.local"),
+        "{said}"
+    );
     // Without the parts of a machine it is a box all the same, and says so.
     let said = creates(&["b", "--agent", agent], Some(&nowhere));
     assert!(said.contains("b shares this machine's kernel: ") && !has_its_own("b"), "{said}");

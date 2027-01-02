@@ -28,6 +28,10 @@ which is Claude Code.
   says so, and the box shares your kernel. `--boundary namespaces` asks for that. An agent's box from before is given a kernel by `cardboard
   config BOX --boundary vm`, and keeps the sign-in.
 - **The image** is the one the agent needs, unless you name another with `--image`.
+- **Your folder is there with all that is in it,** a `.env` with your keys too, and a package that the agent installs can read what the agent can.
+  `--hide .env` keeps a file or a folder out: to the box it is not there, in every kind of box but one held by Landlock. It stays as it is in your folder,
+  also where the box makes one of its own by that name, which `status`, `diff` and `unpack` then leave out and say so. Files at the top of the folder that look
+  like such are named when an agent's box is created. What git keeps of a file is in `.git`, and is not hidden with it.
 - **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
   Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
   and the two variables that switch off its updates and what it sends that it does not need to. What you give

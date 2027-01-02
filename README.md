@@ -189,6 +189,8 @@ says what holds a box, [`docs/risks.md`](docs/risks.md) which risks it is for an
   Where namespaces are forbidden, such as inside another container, a box is held by Landlock instead.
 - **No network by default.** A box is given all of the network, the hosts you name with `--allow`, or the single
   requests you name with `--request`, and nothing else leaves it.
+- **What is not the box's to see is not there.** `--hide .env` keeps a file of your folder out of the box, and a box for an agent says which
+  files at the top of it look like ones to hide.
 - **Credentials stay outside.** With `--secret NAME@HOST` the box holds a stand-in, and the real value is put
   into its requests on their way to that host alone.
 - **Limits.** Memory, processes and processor time, kept by a cgroup where there is one, and disk, which cardboard counts.
