@@ -163,6 +163,10 @@ this machine
   that and what the machine itself takes: 320 MB, a fiftieth of the box's memory and 640 threads more. A command with `--ask` may ask for more memory and
   processes while it runs, and the machine grows by what it is given. It can't be given more processors. A machine has four processors, or as many as `--cpus` says. `cardboard usage` counts what the machine
   takes too, so a box can be shown to use more than it may have. `--timeout` counts from when the machine is up.
+- **It gives memory back.** What programs in it let go is this machine's again within some seconds. What they read of files stays in the
+  machine's memory to be read again, until its commands have only waited for half a minute: then that is given back too, so that an agent
+  that waits for you does not hold what its last build read. On the development machine (Windows with WSL 2, kernel 6.18, 2027-01-02, one machine with
+  4 GB, one round) reading 10,000 files of 6 kB again took 1.31 to 1.33 s, and 1.40 and 1.43 s after such a rest.
 - **It ends with the box.** The first program of the sandbox is the parent of all of it, and the kernel here ends it whole. Before that
   it has the machine end what still runs there. Where a box is ended at once, for going over `--disk` or after the ten seconds of a
   stop, what a program had written by way of mapped memory and not yet closed is lost, which in other boxes it is not.

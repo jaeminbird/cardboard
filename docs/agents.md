@@ -46,11 +46,31 @@ which is Claude Code.
   the image from before is removed with that if no box stands on it. `cardboard restore BOX 0` brings a box back to having the
   agent and nothing more.
 - **You sign in yourself,** in the box, the first time you start the agent. What it is given lies in the box's
-  home folder, which is the box's own and goes with its marks and forks.
+  home folder, which is the box's own and goes with its marks and forks. Whatever runs in the box can read it there; see
+  [below](#an-agents-key-that-stays-outside) for a way in which it is not in the box at all.
 - **Who you are to git is not in the box unless you say so.** An agent that commits needs a name and an address,
   and `--git-author` gives the box yours: the two that git has for you in the folder, as variables for every
   command, and nothing else of what git is set up with. No key, no token and no other setting goes with them.
   Without it the box knows nothing of who you are, and an agent makes something up or fails to commit.
+
+### An agent's key that stays outside
+
+An agent runs what packages bring along, as itself. What it signed in with in the box is a file that they can read too. A key or a
+token that you give with `--secret` is not in the box: the agent holds a stand-in for it, and the real one is put into its requests on
+their way to that host and no other.
+
+```console
+$ read -rs CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN   # what `claude setup-token` gave you, or ANTHROPIC_API_KEY
+$ cardboard create fix --agent claude --dir ~/code/app --secret CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com
+$ cardboard exec fix -- claude -p 'fix the failing test'
+```
+
+The box keeps the option and not the value, so each command takes it from your variables. A program in the box can still make requests with it
+for as long as a command runs, and `cardboard audit fix` has each of them. This was tried on 2027-01-02 with values that are nobody's:
+Claude Code sent the stand-in for either variable, the value was put in, and the host refused it as an invalid one. With a real one, and
+in the agent's own full screen, it was not tried.
+
+### An agent of your own
 
 Another agent is described by a file, and `--agent ./mine.json` takes it:
 

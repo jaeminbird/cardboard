@@ -70,6 +70,7 @@ fn begins() -> Result<(), String> {
     shows_its_limits()?;
     let _ = fs::set_permissions(GROUPS, fs::Permissions::from_mode(0o700));
     std::thread::spawn(lets_go_of_what_ends);
+    std::thread::spawn(gives_back_when_it_rests);
     let _ = fs::write("/proc/sys/vm/overcommit_memory", "1");
     let on_the_line = |e: std::io::Error| format!("the line to this machine's host: {e}");
     super::lines::mirrors().map_err(|e| format!("the network: {e}"))?;
@@ -79,6 +80,39 @@ fn begins() -> Result<(), String> {
     loop {
         std::thread::park();
     }
+}
+
+/// How often the machine looks at what it had to do, and after how many looks at next to nothing it rests.
+const LOOKS: Duration = Duration::from_secs(10);
+const RESTS_AFTER: u32 = 3;
+
+/// Lets go of what was read of files each time the machine has come to rest. The machine outside has those files, and can't
+/// take the memory that they fill in here for anything else.
+fn gives_back_when_it_rests() {
+    let read = |file: &str| fs::read_to_string(file).unwrap_or_default();
+    let (mut before, mut quiet) = (busy(&read("/proc/stat")), 0);
+    loop {
+        std::thread::sleep(LOOKS);
+        let now = busy(&read("/proc/stat"));
+        quiet = if next_to_nothing(now.saturating_sub(before)) { quiet + 1 } else { 0 };
+        before = now;
+        if quiet == RESTS_AFTER {
+            let _ = fs::write("/proc/sys/vm/drop_caches", "1");
+            quiet = 0;
+        }
+    }
+}
+
+/// How much its processors did since the machine began, in hundredths of a second, as `/proc/stat` has it.
+fn busy(stat: &str) -> u64 {
+    let all = stat.lines().next().unwrap_or_default();
+    let of: Vec<u64> = all.split_whitespace().skip(1).map_while(|number| number.parse().ok()).collect();
+    [0, 1, 2, 5, 6].iter().filter_map(|kind| of.get(*kind)).sum()
+}
+
+/// Whether so much between two looks is what a program does that waits: less than a twentieth of one processor.
+fn next_to_nothing(busy: u64) -> bool {
+    busy * 20 < LOOKS.as_secs() * 100
 }
 
 /// Takes connections from outside at a port of the line, and serves each in a thread of its own.
@@ -514,4 +548,19 @@ fn on_a_terminal(c: &mut Command, user: u32, (rows, columns): (u16, u16)) -> std
     c.stdin(Stdio::from(theirs.try_clone()?)).stdout(Stdio::from(theirs.try_clone()?)).stderr(Stdio::from(theirs));
     let terminal = Some(ours.as_raw_fd());
     Ok(Ends { input: ours.try_clone()?, outputs: vec![(Kind::Output, ours)], terminal })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_whose_programs_only_wait_has_next_to_nothing_to_do() {
+        let stat = |user: u64, idle: u64| format!("cpu  {user} 2 30 {idle} 500 1 4 900 0 0\ncpu0 9 9 9 9 9 9 9 9 0 0\n");
+        assert_eq!(busy(&stat(1000, 5000)), 1037);
+        let did = |more: u64| busy(&stat(1000 + more, 9000)) - busy(&stat(1000, 5000));
+        assert!(next_to_nothing(did(0)) && next_to_nothing(did(49)));
+        assert!(!next_to_nothing(did(50)) && !next_to_nothing(did(4000)));
+        assert_eq!(busy(""), 0);
+    }
 }
