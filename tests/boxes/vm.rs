@@ -465,3 +465,33 @@ fn a_machine_that_runs_is_given_more_when_its_box_asks_and_that_is_allowed() {
     assert!(code == Some(5) && said.contains("not here") && !said.contains("1300"), "{said} {code:?}");
     assert!(said.contains("went over its 1000 MB of memory"), "{said}");
 }
+
+/// What a machine read of files is memory that this one is without, and it gives that back once its commands only wait.
+#[test]
+fn a_machine_that_rests_gives_back_what_it_read() {
+    let dir = base("vm-rests");
+    if !there(&dir) {
+        return;
+    }
+    let folder = dir.join("repo");
+    fs::File::create(folder.join("large")).unwrap().set_len(700 << 20).unwrap();
+    let of = folder.to_str().unwrap();
+    assert!(cardboard(&dir, &["create", "v", "--dir", of, "--boundary", "vm", "--memory", "2048"]).status.success());
+    let mut waits = started(&dir, "v", &[], &["sh", "-c", "cat large > /dev/null; echo read > read; exec sleep 300"]);
+    let own = dir.join("data/cardboard/boxes/v");
+    until("the file to be read", || own.join("files/read").exists());
+    let group = PathBuf::from(fs::read_to_string(own.join("cgroup")).unwrap().trim());
+    let holds_mb = || {
+        let all = fs::read_to_string(group.join("memory.stat")).unwrap();
+        all.lines().find_map(|line| line.strip_prefix("shmem ")?.parse::<u64>().ok()).unwrap() >> 20
+    };
+    let held = holds_mb();
+    assert!(held > 700, "{held}");
+    let began = Instant::now();
+    while holds_mb() > held - 600 {
+        assert!(began.elapsed() < Duration::from_secs(100), "{held} MB, and {} MB after a while", holds_mb());
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert!(cardboard(&dir, &["stop", "v"]).status.success());
+    waits.wait().unwrap();
+}
