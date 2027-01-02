@@ -418,3 +418,40 @@ fn a_box_that_is_there_can_be_given_a_kernel_of_its_own_and_keeps_all_it_has() {
     let (said, code) = config(&["--boundary", "landlock"]);
     assert!(code == Some(4) && said.contains("a copy of its folder"), "{said}");
 }
+
+#[test]
+fn a_machine_that_runs_is_given_more_when_its_box_asks_and_that_is_allowed() {
+    let dir = base("vm-more");
+    if !there(&dir) {
+        return;
+    }
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    let has = ["--ask", "--memory", "600", "--processes", "60", "--cpus", "1"];
+    let allowed = ["--policy", "yes memory 2000", "--policy", "yes processes 300", "--policy", "no"];
+    let holds = |mb: u32| format!("python3 -c 'print(len(bytearray({mb} << 20)) >> 20)'");
+    let many = "for i in $(seq 150); do sleep 1 & done; echo many; wait";
+    let asks = format!(
+        "cardboard ask memory 1900; {}; cardboard ask processes 250; {many}; cardboard ask memory 1000; cardboard ask memory 4000000; \
+         cardboard ask cpus 999; cat /sys/fs/cgroup/memory.max",
+        holds(1700)
+    );
+    let (said, code) = sh(&dir, &[&has[..], &allowed].concat(), &asks);
+    let all = (1900u64 << 20).to_string();
+    for line in ["1700", "many", "this box has 1900 MB of memory already", &all] {
+        assert!(said.lines().any(|one| one == line), "{line}: {said}");
+    }
+    for begins in [
+        "given: this box has 1900 MB of memory",
+        "given: this box has 250 processes",
+        "this machine has no more than ",
+        "a box with a kernel of its own has the processors it began with, and may use the time of 1 processor",
+    ] {
+        assert!(said.lines().any(|one| one.starts_with(begins)), "{begins}: {said}");
+    }
+    assert!(said.lines().count() == 8 && code == Some(0), "{said} {code:?}");
+    // The new limit is the box's: what goes over it is ended for that.
+    let over = format!("cardboard ask memory 1000 > /dev/null; {}; echo not here", holds(1300));
+    let (said, code) = sh(&dir, &[&has[..], &allowed].concat(), &format!("{over}; exit 5"));
+    assert!(code == Some(5) && said.contains("not here") && !said.contains("1300"), "{said} {code:?}");
+    assert!(said.contains("went over its 1000 MB of memory"), "{said}");
+}

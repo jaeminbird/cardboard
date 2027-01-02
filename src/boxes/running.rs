@@ -957,8 +957,16 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
             more_disk.fetch_max(to, std::sync::atomic::Ordering::Relaxed);
             return Ok(());
         }
-        sandbox::raise(&note, of, to)?;
         let mut raised = raised.lock().unwrap_or_else(|e| e.into_inner());
+        match of {
+            sandbox::Bound::Memory if in_vm => {
+                sandbox::raise_a_machine(&note, of, (room.limits.memory_mb, to, raised.1))?;
+            }
+            sandbox::Bound::Processes if in_vm => {
+                sandbox::raise_a_machine(&note, of, (room.limits.memory_mb, raised.0, to))?;
+            }
+            _ => sandbox::raise(&note, of, to)?,
+        }
         match of {
             sandbox::Bound::Memory => raised.0 = to,
             sandbox::Bound::Processes => raised.1 = to,
@@ -977,6 +985,11 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         let _one = keeping.lock().unwrap_or_else(|e| e.into_inner());
         entered_with_more(dir, name, words, room.fits)
     };
+    let most = |of: sandbox::Bound| match of {
+        sandbox::Bound::Memory if in_vm => Some(sandbox::vm::most_mb().max(room.limits.memory_mb)),
+        sandbox::Bound::Cpus if in_vm => Some(sandbox::vm::Shape::of(&room.limits, room.cpus, true, false).processors),
+        _ => None,
+    };
     let held = desk.as_ref().zip(listed.as_ref()).map(|(desk, listed)| asking::Held {
         desk,
         of_box: dir,
@@ -993,7 +1006,7 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         notice: &notice,
         keep: &keep_more,
         answers: &room.answers,
-        as_it_began: in_vm,
+        most: &most,
     });
     let answers = |words: &[String], waits: &dyn Fn() -> bool| match &held {
         Some(held) => asking::serve(held, words, waits),

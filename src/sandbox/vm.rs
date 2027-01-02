@@ -27,6 +27,7 @@ const HERE: &str = "/run/vm";
 const FILES: &str = "/run/vm/files";
 const TALK: &str = "/run/vm/talk";
 const LOG: &str = "/run/vm/log";
+const API: &str = "/run/vm/api";
 /// There where the box's commands are root in it: around the machine nobody is.
 const ROOT: &str = "/run/vm/as-root";
 pub const BOX: &str = "/box";
@@ -50,16 +51,64 @@ fn for_memory(memory_mb: u64) -> u64 {
 const AT_FIRST_MB: u64 = 1152;
 const BLOCK_MB: u64 = 128;
 
-/// What Cloud Hypervisor is told of a machine's memory, which is so much and no more: what is around the machine is held to
-/// that. Its kernel writes down every page that it begins with, one after the other, and is much quicker with those that
-/// are added while it starts.
-fn memory(all_mb: u64) -> String {
-    let rest = all_mb.saturating_sub(AT_FIRST_MB) / BLOCK_MB * BLOCK_MB;
-    match (all_mb - rest, rest) {
-        (first, 0) => format!("size={first}M,shared=on"),
-        (first, _) => {
-            format!("size={first}M,shared=on,hotplug_method=virtio-mem,hotplug_size={rest}M,hotplugged_size={rest}M")
-        }
+/// The steps in which a machine that runs can be given more.
+const STEP_MB: u64 = 2;
+
+/// What a machine has in all for a box that may have so much.
+fn all_of(memory_mb: u64) -> u64 {
+    memory_mb + for_memory(memory_mb) + KERNELS_MB
+}
+
+/// What Cloud Hypervisor is told of a machine's memory, which is so much and no more, until it is given more up to `most_mb`:
+/// what is around the machine is held to that. Its kernel writes down every page that it begins with, one after the other, and
+/// is much quicker with those that are added while it starts.
+fn memory(all_mb: u64, most_mb: u64) -> String {
+    let in_blocks = |mb: u64| mb / BLOCK_MB * BLOCK_MB;
+    let rest = in_blocks(all_mb.saturating_sub(AT_FIRST_MB));
+    let first = all_mb - rest;
+    let room = in_blocks(most_mb.saturating_sub(first)).max(rest);
+    let added = if rest > 0 { format!(",hotplugged_size={rest}M") } else { String::new() };
+    match room {
+        0 => format!("size={first}M,shared=on"),
+        _ => format!("size={first}M,shared=on,hotplug_method=virtio-mem,hotplug_size={room}M{added}"),
+    }
+}
+
+/// Gives the box of a machine that runs more memory and processes, for a process that is outside of the sandbox whose first
+/// process this is. The machine is to grow for that where it says for how much memory it began.
+pub fn gives(sandbox: u32, began_mb: Option<u64>, memory_mb: u64, processes: u64) -> Result<(), String> {
+    let there = |path: &str| format!("/proc/{sandbox}/root{path}");
+    if let Some(began_mb) = began_mb {
+        let odd = all_of(began_mb) % STEP_MB;
+        resizes(Path::new(&there(API)), (all_of(memory_mb) - odd).next_multiple_of(STEP_MB) + odd)?;
+    }
+    let may = serde_json::to_vec(&May { memory_mb, processes, low_ports: false }).map_err(during("what it may have"))?;
+    let mut guest = reaches(Path::new(&there(TALK)), talk::COMMANDS, Some(GROWS_WITHIN)).map_err(during("reaching it"))?;
+    say(&mut guest, Kind::More, &may).map_err(during("reaching it"))?;
+    match hear(&mut guest) {
+        Some((Kind::More, _)) => Ok(()),
+        _ => Err("the box's virtual machine did not take in what it was given".to_string()),
+    }
+}
+
+/// How long a machine has to become larger.
+const GROWS_WITHIN: Duration = Duration::from_secs(10);
+
+/// Tells the program that runs a machine how much memory that is to have.
+fn resizes(api: &Path, all_mb: u64) -> Result<(), String> {
+    let what = format!("{{\"desired_ram\":{}}}", all_mb << 20);
+    let asks = format!(
+        "PUT /api/v1/vm.resize HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{what}",
+        what.len()
+    );
+    let mut there = UnixStream::connect(api).map_err(during("what runs the box's virtual machine"))?;
+    there.set_read_timeout(Some(GROWS_WITHIN)).map_err(during("what runs it"))?;
+    there.write_all(asks.as_bytes()).map_err(during("what runs it"))?;
+    let mut answer = String::new();
+    BufReader::new(there).read_line(&mut answer).map_err(during("what runs it"))?;
+    match answer.split(' ').nth(1).is_some_and(|code| code.starts_with('2')) {
+        true => Ok(()),
+        false => Err(format!("what runs the box's virtual machine gives it no more memory: {}", answer.trim())),
     }
 }
 
@@ -82,6 +131,8 @@ pub struct Shape {
     pub asks: bool,
     /// Its programs may listen on the ports below 1024 though they are not root's.
     pub low_ports: bool,
+    /// The memory that the box may come to have while it runs.
+    pub most_mb: u64,
 }
 
 impl Shape {
@@ -97,11 +148,12 @@ impl Shape {
             gate: false,
             asks,
             low_ports,
+            most_mb: if asks { most_mb().max(limits.memory_mb) } else { limits.memory_mb },
         }
     }
 
     fn words(&self) -> String {
-        [self.memory_mb, self.processes, self.processors, self.asks.into(), self.low_ports.into()]
+        [self.memory_mb, self.processes, self.processors, self.asks.into(), self.low_ports.into(), self.most_mb]
             .map(|n| n.to_string())
             .join(",")
     }
@@ -109,9 +161,18 @@ impl Shape {
     /// The same as the first program in the sandbox is told it.
     pub fn read(words: &str, as_root: bool, gate: bool) -> Option<Shape> {
         let numbers: Vec<u64> = words.split(',').map(str::parse).collect::<Result<_, _>>().ok()?;
-        let [memory_mb, processes, processors, asks, low_ports] = numbers.try_into().ok()?;
-        Some(Shape { memory_mb, processes, processors, as_root, gate, asks: asks == 1, low_ports: gate || low_ports == 1 })
+        let [memory_mb, processes, processors, asks, low_ports, most_mb] = numbers.try_into().ok()?;
+        let low_ports = gate || low_ports == 1;
+        Some(Shape { memory_mb, processes, processors, as_root, gate, asks: asks == 1, low_ports, most_mb })
     }
+}
+
+/// The most memory that a box can come to have here: what this machine has, less what the box's own takes besides.
+pub fn most_mb() -> u64 {
+    let text = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let all = text.lines().find_map(|line| line.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+    let all = all.unwrap_or_default() >> 10;
+    all.saturating_sub(for_memory(all) + BESIDES_MB)
 }
 
 /// The parts of a virtual machine, where they are here and this machine may run one.
@@ -336,7 +397,8 @@ impl Machine {
         let mut c = Command::new(format!("{HERE}/{RUNS}"));
         c.arg("--kernel").arg(format!("{HERE}/{KERNEL}"));
         c.arg("--cpus").arg(format!("boot={}", self.shape.processors));
-        c.arg("--memory").arg(memory(self.shape.memory_mb + for_memory(self.shape.memory_mb) + KERNELS_MB));
+        c.arg("--memory").arg(memory(all_of(self.shape.memory_mb), all_of(self.shape.most_mb)));
+        c.arg("--api-socket").arg(format!("path={API}"));
         c.arg("--fs").arg(format!("tag=box,socket={FILES},num_queues=1,queue_size=1024"));
         c.arg("--vsock").arg(format!("cid=3,socket={TALK}"));
         c.args(["--balloon", "size=0,free_page_reporting=on", "--console", "off", "--serial", "off"]);
@@ -744,17 +806,22 @@ mod tests {
 
     #[test]
     fn a_machine_has_all_its_memory_and_begins_with_enough_of_it() {
-        assert_eq!(memory(300), "size=300M,shared=on");
-        assert_eq!(memory(1172), "size=1172M,shared=on");
+        assert_eq!(memory(300, 300), "size=300M,shared=on");
+        assert_eq!(memory(1172, 1172), "size=1172M,shared=on");
         let more = ",hotplug_method=virtio-mem,hotplug_size=";
-        assert_eq!(memory(4306), format!("size=1234M,shared=on{more}3072M,hotplugged_size=3072M"));
+        assert_eq!(memory(4306, 4306), format!("size=1234M,shared=on{more}3072M,hotplugged_size=3072M"));
+        assert_eq!(memory(1172, 9000), format!("size=1172M,shared=on{more}7808M"));
         for all in [512, 1172, 1280, 1281, 4306, 16000] {
-            let said = memory(all);
-            let number = |key: &str| {
-                said.split(',').find_map(|part| part.strip_prefix(key)?.strip_suffix('M')?.parse::<u64>().ok()).unwrap_or(0)
-            };
-            assert_eq!(number("size=") + number("hotplugged_size="), all, "{said}");
-            assert_eq!(number("hotplug_size=") % BLOCK_MB, 0);
+            for most in [all, all + 1, 20000] {
+                let said = memory(all, most);
+                let number = |key: &str| {
+                    let part = |part: &str| part.strip_prefix(key)?.strip_suffix('M')?.parse::<u64>().ok();
+                    said.split(',').find_map(part).unwrap_or(0)
+                };
+                assert_eq!(number("size=") + number("hotplugged_size="), all, "{said}");
+                assert_eq!(number("hotplug_size=") % BLOCK_MB, 0);
+                assert!(number("size=") + number("hotplug_size=") <= most, "{said}");
+            }
         }
     }
 }

@@ -475,8 +475,8 @@ pub struct Held<'a> {
     /// What the box has of a limit now, where that can be said, and how the limit is raised.
     pub has: &'a (dyn Fn(Bound) -> Option<u64> + Sync),
     pub raise: &'a (dyn Fn(Bound, u64) -> Result<(), String> + Sync),
-    /// The memory, the processes and the processors are what they were when the box began, as in a virtual machine.
-    pub as_it_began: bool,
+    /// The most that a box can be given of a limit while it runs, where that is less than anybody may ask for.
+    pub most: &'a (dyn Fn(Bound) -> Option<u64> + Sync),
     /// A value that was offered to the box, by its name: the hosts it is for, and whether it is put in already.
     pub offer: &'a Offer<'a>,
     pub give: &'a (dyn Fn(&str) -> Option<Allow> + Sync),
@@ -614,15 +614,17 @@ pub fn serve(held: &Held, words: &[String], waits: &dyn Fn() -> bool) -> (i32, S
         }
         Wanted::More(of, amount) => match (held.has)(*of) {
             Some(has) if has >= *amount => return (0, format!("this box has {} already", so_much(*of, has))),
-            _ if held.as_it_began && *of != Bound::Disk => {
-                return (
-                    1,
-                    format!(
-                        "a box with a kernel of its own keeps the {} it began with: whoever started this command can give the \
-                         next one more",
-                        if *of == Bound::Cpus { "processors" } else { word(*of) }
+            _ if (held.most)(*of).is_some_and(|most| *amount > most) => {
+                let most = (held.most)(*of).unwrap_or_default();
+                let why = match of {
+                    Bound::Memory => format!("this machine has no more than {} for a box", so_much(*of, most)),
+                    _ => format!(
+                        "a box with a kernel of its own has the processors it began with, and may use {} at most: whoever started \
+                         this command can give the next one more",
+                        so_much(*of, most)
                     ),
-                );
+                };
+                return (1, why);
             }
             has => has,
         },
@@ -915,7 +917,7 @@ mod tests {
             reads: true,
             has: &|_: Bound| None,
             raise: &|_: Bound, _: u64| Ok(()),
-            as_it_began: false,
+            most: &|_: Bound| None,
             offer: &|_: &str| None,
             give: &|_: &str| None,
             notice: &notice,
@@ -1130,7 +1132,7 @@ mod tests {
             reads: true,
             has: &|_: Bound| Some(*memory.lock().unwrap()),
             raise: &raise,
-            as_it_began: false,
+            most: &|_: Bound| None,
             offer: &|_: &str| None,
             give: &|_: &str| None,
             notice: &notice,
@@ -1239,7 +1241,7 @@ mod tests {
             reads: true,
             has: &has,
             raise: &raise,
-            as_it_began: false,
+            most: &|_: Bound| None,
             offer: &offer,
             give: &give,
             notice: &notice,

@@ -237,10 +237,14 @@ pub fn bound(note: &Path, of: Bound) -> Option<u64> {
 
 /// Raises what a running sandbox may have of something, to so much.
 pub fn raise(note: &Path, of: Bound, to: u64) -> Result<(), String> {
-    let group = noted(note)?;
     if bound(note, of).is_some_and(|has| has >= to) {
         return Ok(());
     }
+    put(note, of, to)
+}
+
+fn put(note: &Path, of: Bound, to: u64) -> Result<(), String> {
+    let group = noted(note)?;
     let put = |file: &str, value: String| fs::write(group.join(file), value).map_err(|e| format!("{file}: {e}"));
     match of {
         Bound::Memory => {
@@ -256,6 +260,24 @@ pub fn raise(note: &Path, of: Bound, to: u64) -> Result<(), String> {
         }
         Bound::Disk => Err("what a sandbox holds on disk is counted by the program that started it".to_string()),
     }
+}
+
+/// Raises the same of the sandbox around a machine, which is for a box that may have so much, and then has the machine give that to
+/// its box. Where it does not, the sandbox has no more than before.
+pub fn raise_a_machine(note: &Path, of: Bound, (began_mb, memory_mb, processes): (u64, u64, u64)) -> Result<(), String> {
+    let around = super::vm::around(&Limits { memory_mb, processes, seconds: 0 });
+    let (to, began_mb) = match of {
+        Bound::Memory => (around.memory_mb, Some(began_mb)),
+        _ => (around.processes, None),
+    };
+    let before = bound(note, of);
+    raise(note, of, to)?;
+    let given = super::join::ready_process(&noted(note)?)
+        .and_then(|sandbox| super::vm::gives(sandbox, began_mb, memory_mb, processes));
+    if given.is_err() {
+        before.into_iter().for_each(|before| _ = put(note, of, before));
+    }
+    given
 }
 
 pub(super) struct Cgroup(pub(super) PathBuf);

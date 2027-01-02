@@ -19,7 +19,9 @@ pub mod tty;
 pub mod vm;
 
 pub use bwrap::{Root, check, find, maker, starts_anywhere};
-pub use cgroup::{Bound, CGROUP, Cgroups, NO_LIMIT, OVER_TIME, Stand, bound, free_mb, raise, sleep, uses, wake, words};
+pub use cgroup::{
+    Bound, CGROUP, Cgroups, NO_LIMIT, OVER_TIME, Stand, bound, free_mb, raise, raise_a_machine, sleep, uses, wake, words,
+};
 pub use join::{Joined, NotJoined, forward, join};
 pub use proxy::{Allow, Listed};
 pub use stay::*;
