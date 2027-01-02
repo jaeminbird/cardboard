@@ -21,6 +21,8 @@
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
   installed could take as long.
 - A folder in `/tmp` that a command had closed to reading was still there for the next one, which is to find nothing in `/tmp`.
+- In a box held by Landlock, what `unpack BOX MARK` had written into the folder stayed there when the box removed it afterwards and was
+  unpacked again. After a commit was amended, that left a branch in the folder at the older commit.
 - A command that went over its `--timeout` while others ran beside it in the box ended with 124 and did not say why. It says so.
 
 ## 0.1.2, 2026-12-30

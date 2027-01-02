@@ -1009,3 +1009,34 @@ fn what_other_programs_run_by_themselves_is_not_taken_out_of_a_box_unasked() {
     assert_eq!(once(&[], "one"), ("bad\n".into(), "one\n".into()));
     assert_eq!(once(&["--settings"], "two"), ("two\n".into(), "two\n".into()));
 }
+
+/// What a take from a mark wrote into the folder is the box's to take back, in every kind of box.
+#[test]
+fn what_was_taken_from_a_mark_and_then_removed_in_the_box_goes_from_the_folder_too() {
+    let dir = base("taken-from-a-mark");
+    for (name, kind) in [("lies", &[][..]), ("frozen", &["--frozen"]), ("alone", &["--boundary", "landlock"])] {
+        let folder = dir.join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("old"), "old\n").unwrap();
+        fs::write(folder.join("stays"), "yours\n").unwrap();
+        let of = ["create", name, "--dir", folder.to_str().unwrap()];
+        assert!(cardboard(&dir, &[&of[..], kind].concat()).status.success());
+        let does =
+            |line: &str| assert_eq!(inside(&dir, name, &[], &["sh", "-ec", line]), (String::new(), Some(0)), "{name}");
+        does("echo one > one");
+        assert_eq!(out(&cardboard(&dir, &["tape", name])), format!("{name}@1\n"));
+        does("mkdir -p new/below; echo new > new/below/file; echo more >> old; rm stays");
+        assert!(cardboard(&dir, &["unpack", name, "1"]).status.success(), "{name}");
+        let holds = |path: &str| fs::read_to_string(folder.join(path)).ok();
+        assert_eq!((holds("new/below/file"), holds("one"), holds("stays")), (Some("new\n".into()), None, None), "{name}");
+        does("rm -r new; echo old > old");
+        let o = cardboard(&dir, &["unpack", name]);
+        assert!(o.status.success(), "{name}: {}", err(&o));
+        assert_eq!(holds("new/below/file"), None, "{name}: what the box removed is still there");
+        assert_eq!(
+            (holds("one"), holds("old"), holds("stays")),
+            (Some("one\n".into()), Some("old\n".into()), None),
+            "{name}"
+        );
+    }
+}

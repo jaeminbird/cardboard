@@ -110,12 +110,14 @@ impl Changes {
             }
             agreed.keep(&self.dir)?;
         }
-        let Some(told) = self.record.as_ref().filter(|told| told.whole) else { return Ok(()) };
-        let stays = |was: &crate::changed::Was| left.contains(&was.path());
+        let Some(told) = &self.record else { return Ok(()) };
+        let given: BTreeSet<&Path> = work.iter().flat_map(|change| change.path.ancestors()).collect();
+        let stays = |path: &Path| left.contains(path) || !told.whole && !given.contains(path);
+        let record = self.dir.join(BEGAN);
         let mut now = crate::changed::began(&told.copy)?;
-        now.retain(|was| !stays(was));
-        now.extend(crate::changed::kept(&told.record)?.into_iter().filter(stays));
-        crate::changed::keep(&now, &told.record)
+        now.retain(|was| !stays(&was.path()));
+        now.extend(crate::changed::kept(&record)?.into_iter().filter(|was| stays(&was.path())));
+        crate::changed::keep(&now, &record)
     }
 }
 
