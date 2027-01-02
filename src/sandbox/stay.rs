@@ -179,9 +179,9 @@ fn answers_one(asker: &UnixStream, asked: &Asked, over: &calls::Over) {
 /// The address at which a sandbox with a network finds a resolver: pasta passes questions on to this machine's.
 const RESOLVER: &str = "169.254.1.1";
 
-/// Sends a signal to the command of a sandbox, by its number where that is known already, and else once it is there, unless
-/// it is `over` by then. Whether it was sent.
-fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signal: libc::c_int, over: &dyn Fn() -> bool) -> bool {
+/// Sends signals to the command of a sandbox, by its number where that is known already, and else once it is there, unless
+/// it is `over` by then. Whether the first was sent.
+fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signals: &[libc::c_int], over: &dyn Fn() -> bool) -> bool {
     let began = Instant::now();
     let command = loop {
         match started.load(Ordering::Relaxed) {
@@ -194,7 +194,8 @@ fn tell(group: &Cgroup, started: &std::sync::atomic::AtomicU32, signal: libc::c_
         }
     };
     // SAFETY: a signal to a process of this user's own, by its number.
-    !over() && unsafe { libc::kill(command as libc::pid_t, signal) } == 0
+    let sent = |signal: &libc::c_int| !over() && unsafe { libc::kill(command as libc::pid_t, *signal) } == 0;
+    signals.iter().map(sent).fold(None, |first, sent| first.or(Some(sent))).unwrap_or(false)
 }
 
 /// What a stop is passed on by, for one sandbox that stays.
@@ -207,6 +208,8 @@ struct Stops<'a> {
     started: &'a std::sync::atomic::AtomicU32,
     /// The command has ended, and others go on.
     parted: &'a AtomicBool,
+    /// The sandbox is over.
+    ended: &'a AtomicBool,
 }
 
 impl Stops<'_> {
@@ -230,7 +233,7 @@ impl Stops<'_> {
 
     fn to_the_command(&self) -> Option<u8> {
         let first = STOPPED_BY.load(Ordering::Relaxed);
-        let over = || self.parted.load(Ordering::Relaxed);
+        let over = || self.parted.load(Ordering::Relaxed) || self.ended.load(Ordering::Relaxed);
         for signal in [first, libc::SIGKILL] {
             if over() {
                 return self.next(-1);
@@ -239,7 +242,7 @@ impl Stops<'_> {
                 continue;
             }
             let has =
-                if tell(self.group, self.started, signal, &over) && signal != libc::SIGKILL { TO_END } else { TO_KILL };
+                if tell(self.group, self.started, &[signal], &over) && signal != libc::SIGKILL { TO_END } else { TO_KILL };
             let told = Instant::now();
             while !over() && told.elapsed() < has {
                 match self.next(50) {
@@ -257,7 +260,8 @@ impl Stops<'_> {
     }
 
     fn to_all(&self) -> Option<u8> {
-        let (joined, over) = (parting::joined(self.keep), || self.parted.load(Ordering::Relaxed));
+        let over = || self.parted.load(Ordering::Relaxed) || self.ended.load(Ordering::Relaxed);
+        let joined = parting::joined(self.keep);
         let mut holds_up = if joined.is_empty() { None } else { parting::holds_up(self.keep) };
         for one in joined {
             // SAFETY: two signals to a program that was written down as having joined, and was just seen to be that one. The
@@ -267,9 +271,7 @@ impl Stops<'_> {
                 libc::kill(one as libc::pid_t, libc::SIGCONT);
             }
         }
-        if tell(self.group, self.started, STOPPED_BY.load(Ordering::Relaxed), &over) {
-            tell(self.group, self.started, libc::SIGCONT, &over);
-        }
+        tell(self.group, self.started, &[STOPPED_BY.load(Ordering::Relaxed), libc::SIGCONT], &over);
         let told = Instant::now();
         while told.elapsed() < TO_END {
             match self.next(if holds_up.is_some() { 20 } else { 500 }) {
@@ -726,7 +728,7 @@ impl Time<'_> {
         self.over_time.store(true, Ordering::Relaxed);
         let over = || self.parted.load(Ordering::Relaxed) || self.ended.load(Ordering::Relaxed);
         for (signal, has) in [(libc::SIGTERM, TO_END), (libc::SIGKILL, TO_KILL)] {
-            let has = if tell(self.group, self.started, signal, &over) { has } else { TO_KILL };
+            let has = if tell(self.group, self.started, &[signal], &over) { has } else { TO_KILL };
             if over() || !runs_on(has) {
                 return;
             }
@@ -947,7 +949,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
             });
         }
         if let Some((hears, _)) = &told {
-            let stops = Stops { hears, group: &group, keep, started: &started, parted: &parted };
+            let stops = Stops { hears, group: &group, keep, started: &started, parted: &parted, ended: &ended };
             scope.spawn(move || stops.pass_on());
         }
         if let Some(seconds) = means.seconds {

@@ -335,3 +335,40 @@ fn the_time_of_the_first_command_is_not_the_others() {
         }
     });
 }
+
+/// A command that ends at once when it is told to is not looked for once more: that took three seconds, for some of many boxes
+/// that are stopped at one moment.
+#[test]
+fn boxes_whose_commands_end_when_they_are_told_to_are_stopped_at_once() {
+    const BOXES: usize = 30;
+    let dir = base("stops-at-once");
+    let all_up = std::sync::Barrier::new(BOXES);
+    let took: Vec<f64> = std::thread::scope(|all| {
+        let boxes: Vec<_> = (0..BOXES)
+            .map(|n| {
+                let (dir, all_up) = (&dir, &all_up);
+                all.spawn(move || {
+                    let name = format!("b{n}");
+                    let made = cardboard(dir, &["create", &name]).status.success();
+                    let up = dir.join(format!("data/cardboard/boxes/{name}/files/up"));
+                    let mut runs = started(dir, &name, &[], &["sh", "-c", "echo up > up; exec sleep 300"]);
+                    let began = std::time::Instant::now();
+                    while !up.exists() && began.elapsed() < std::time::Duration::from_secs(20) {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    let is_up = up.exists();
+                    all_up.wait();
+                    let began = std::time::Instant::now();
+                    let stopped = cardboard(dir, &["stop", &name]).status.success();
+                    let took = began.elapsed().as_secs_f64();
+                    runs.wait().unwrap();
+                    assert!(made && is_up && stopped, "{name}: {made} {is_up} {stopped}");
+                    took
+                })
+            })
+            .collect();
+        boxes.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    let late: Vec<_> = took.iter().filter(|took| **took > 2.9).collect();
+    assert!(late.len() < 2, "{} of {BOXES} stops were late: {late:?}", late.len());
+}
