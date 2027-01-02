@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**What an agent runs is held further apart from your machine.** A box may have a kernel of its own, and one for an agent has it by itself. A file of
+your project can be kept out of a box, and a host opened for your key alone. What would run by itself does not come out of a box unasked.
+
+A kernel of its own:
+
 - **A box may have a kernel of its own,** for code that may be hostile: `cardboard create BOX --boundary vm`. Its commands run in a
   small virtual machine, and that machine runs in a box like any other, so what gets out of the one is still in the other.
   Images, root, marks, forks, `unpack`, limits, the list of hosts, values that stay outside, requests, asking and the audit are as in
@@ -15,27 +20,25 @@
   `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
 - **A box that is there can be given a kernel of its own,** or have it taken back: `cardboard config BOX --boundary vm`, and `namespaces`. It
   keeps its work, its marks, its home folder and its options.
-- **A copy of a folder could lack a file that was moved in it meanwhile,** as `git gc` moves what it packs: `--frozen`, a box held by Landlock and its marks and forks.
-  It was found in neither place, and nothing was said. The folder is gone over again now where any of it was changed.
-- `cardboard stop` took three seconds now and then where the command ended as soon as it was told to, most often with many boxes stopped at once.
-- Where a program opened a connection and had no use for it, as npm does, cardboard said that it did not take the certificate and that its requests were not sent, though
-  others had gone. It says so only where none came.
-- The documents say how a box reads packages from a registry and can publish none there, with what was tried for npm, pnpm, pip, cargo, go and gem.
-- The documents say how Claude Code works with a key or a token that is not in its box, and that a sign-in made in the box can be read by whatever runs there.
-- Boxes with a kernel of their own take next to nothing of the processors while their commands wait, also many of them.
-- A box with a kernel of its own gives back what it read of files once its commands have only waited for half a minute. An agent that waited for you held all that
-  its last build had read, up to all the memory it may have.
 - **The GitHub Action makes a runner ready for boxes with a kernel of their own** where it can run virtual machines, as GitHub's for x86-64 can.
   `kernel: false` leaves that out.
-- **`--secret-only NAME@HOST` opens a host for your account alone.** It is `--secret`, and no request goes to that host without the value or with another
-  key beside it. A package that an agent ran could have sent your code to its own author's account at the host the agent needs. A box for
-  an agent that is given such a value, or one with `--secret`, goes without the hosts that only a sign-in needs.
+- A box with a kernel of its own gives back what it read of files once its commands have only waited for half a minute. An agent that waited for you held all that
+  its last build had read, up to all the memory it may have.
+- Boxes with a kernel of their own take next to nothing of the processors while their commands wait, also many of them.
+
+What a box sees, and where it may send it:
+
 - **`--hide PATH` keeps a file or a folder of your project out of a box,** such as `.env`: to the box it is not there, and it stays as it is outside, whatever the
   box has in its place. What was hidden once is hidden from that box for good, and what a link leads to is hidden with it. A box for an agent names the files at the
   top of its folder that look like ones to hide.
-- A box for Claude Code may hold 20,480 MB on disk, unless you say otherwise. What watches that looks when the limit could first be reached,
-  four times a second only near it, and goes over the files of a box that is far from it every ten seconds, unless the disk has less free by what is left: an idle box with
-  many files cost a processor something all the time.
+- **`--secret-only NAME@HOST` opens a host for your account alone.** It is `--secret`, and no request goes to that host without the value or with another
+  key beside it. A package that an agent ran could have sent your code to its own author's account at the host the agent needs. A box for
+  an agent that is given such a value, or one with `--secret`, goes without the hosts that only a sign-in needs.
+- The documents say how Claude Code works with a key or a token that is not in its box, and that a sign-in made in the box can be read by whatever runs there.
+- The documents say how a box reads packages from a registry and can publish none there, with what was tried for npm, pnpm, pip, cargo, go and gem.
+
+What comes out of a box:
+
 - **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
   git runs. They leave out and name the settings of editors and agents too, `.vscode`, `.idea`, `.claude`, `.mcp.json` and others, dev
   containers, the settings of a bare repository, and hooks that lie in the work, such as `.husky` and wherever `core.hooksPath` leads.
@@ -43,18 +46,29 @@
   once, and `cardboard diff` names them. `run --unpack` keeps the box where something was left out.
 - **A file can't hide what is in it from whoever reads `cardboard diff` on a terminal.** Control characters, and those that turn the direction of a
   line round, are written out as text, in `diff` and in `logs`, which keeps its colours. In a pipe or a file both are as they were.
-- Commands that run beside each other in a box ask beside each other: the second asking was not shown until the first was answered. Of two limits that are answered for good, the higher is kept.
-- A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
-  a quarter of a second after the yes.
-- With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
-  installed could take as long.
-- A folder in `/tmp` that a command had closed to reading was still there for the next one, which is to find nothing in `/tmp`.
 - **`unpack` could drop a stash of yours from the list of stashes,** in a box held by Landlock or on a `--frozen` copy: where you stashed something and the box,
   which did not know of it, had stashed something too and then ran `git gc`. And where the box had moved a branch and `git gc` had packed it away, a commit of yours on
   that branch hid the box's from you without a word. Both are refused now, as any other branch that went two ways.
+- **A copy of a folder could lack a file that was moved in it meanwhile,** as `git gc` moves what it packs: `--frozen`, a box held by Landlock and its marks and forks.
+  It was found in neither place, and nothing was said. The folder is gone over again now where any of it was changed.
 - In a box held by Landlock, what `unpack BOX MARK` had written into the folder stayed there when the box removed it afterwards and was
   unpacked again. After a commit was amended, that left a branch in the folder at the older commit.
+
+Commands, limits and asking:
+
+- A box for Claude Code may hold 20,480 MB on disk, unless you say otherwise. What watches that looks when the limit could first be reached,
+  four times a second only near it, and goes over the files of a box that is far from it every ten seconds, unless the disk has less free by what is left: an idle box with
+  many files cost a processor something all the time.
+- With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
+  installed could take as long.
+- `cardboard stop` took three seconds now and then where the command ended as soon as it was told to, most often with many boxes stopped at once.
+- Commands that run beside each other in a box ask beside each other: the second asking was not shown until the first was answered. Of two limits that are answered for good, the higher is kept.
+- A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
+  a quarter of a second after the yes.
+- Where a program opened a connection and had no use for it, as npm does, cardboard said that it did not take the certificate and that its requests were not sent, though
+  others had gone. It says so only where none came.
 - A command that went over its `--timeout` while others ran beside it in the box ended with 124 and did not say why. It says so.
+- A folder in `/tmp` that a command had closed to reading was still there for the next one, which is to find nothing in `/tmp`.
 
 ## 0.1.2, 2026-12-30
 
