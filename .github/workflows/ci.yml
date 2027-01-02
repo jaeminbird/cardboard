@@ -62,10 +62,9 @@ jobs:
           mkdir "$RUNNER_TEMP/parts" && cp ~/.local/share/cardboard/vm/*/* "$RUNNER_TEMP/server/virtiofsd" "$RUNNER_TEMP/parts/"
       - name: Every third test of boxes, in machines
         run: |
-          tests=$(cargo test --locked --test boxes --no-run 2>&1 | sed -n 's/.*(\(target.*\))$/\1/p')
-          "$tests" --list | sed -n 's/: test$//p' | awk "NR % 3 == $PART" > "$RUNNER_TEMP/part"
+          cargo test --locked --test boxes -- --list | sed -n 's/: test$//p' | awk "NR % 3 == $PART" > "$RUNNER_TEMP/part"
           test "$(wc -l < "$RUNNER_TEMP/part")" -gt 20
-          "$tests" --test-threads 3 --exact $(cat "$RUNNER_TEMP/part")
+          cargo test --locked --test boxes -- --test-threads 3 --exact $(cat "$RUNNER_TEMP/part")
         env: { CARDBOARD_BOUNDARY: vm, CARDBOARD_VM: "${{ runner.temp }}/parts", PART: "${{ matrix.part }}" }
   # What cardboard is for, on real images from real registries: a package manager as root in a box an ordinary user
   # created, and from a name to a command beside Docker. No test does this: the tests reach no network.
