@@ -40,6 +40,12 @@ pub const BOUNDARY: &str = "CARDBOARD_BOUNDARY";
 /// The boundary that gives a box a kernel of its own, as it is named.
 pub const VM: &str = "vm";
 
+/// What is written for the boundary that holds the most of those this machine has.
+pub const STRONGEST: &str = "strongest";
+
+/// The same for the one that every box has where nothing else is said.
+pub const NAMESPACES: &str = "namespaces";
+
 /// Refuses what a box with a kernel of its own can't be entered with yet.
 fn not_for_a_vm<'a>(name: &str, mut options: impl Iterator<Item = &'a str>) -> Result<(), String> {
     match options.any(|option| option == "--network") {

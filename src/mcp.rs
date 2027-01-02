@@ -23,6 +23,25 @@ const INSTRUCTIONS: &str = "Boxes for coding agents. For one command, box_run cr
     write its work into the folder with box_unpack, and remove it with box_rm. A box has no network unless box_exec \
     is given one, and what a box writes never reaches the folder until it is unpacked.";
 
+/// What a client is told of the kernel that boxes have here, and the boundary for those that are created without one: what an
+/// agent runs is to have one of its own where that can be had.
+fn of_their_kernel() -> (String, Option<&'static str>) {
+    if let Some(set) = std::env::var_os(crate::boxes::BOUNDARY).filter(|set| !set.is_empty()) {
+        return (format!("Boxes are created with the boundary `{}`, unless another is named.", set.display()), None);
+    }
+    match crate::sandbox::vm::there() {
+        Ok(_) => {
+            let says = "A box has a kernel of its own, in a virtual machine, unless box_create is given another boundary or \
+                        box_run the whole network. Such a box takes no `network`: `allow` with `*` opens every host by its \
+                        name, and a box that needs more is created with the boundary `namespaces`.";
+            (says.into(), Some(crate::boxes::STRONGEST))
+        }
+        Err(why) => {
+            (format!("Boxes share this machine's kernel: {why}. So run no code in them that is known to be hostile."), None)
+        }
+    }
+}
+
 /// No more of what a command wrote is handed back than this, from its end, for each of its two outputs.
 const MOST: usize = 100 << 10;
 
@@ -132,7 +151,7 @@ static TOOLS: [Tool; 25] = [
             Takes(
                 "boundary",
                 "string",
-                "`vm` for code that may be hostile: a kernel of its own, in a virtual machine. `landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image and no network. A mark of it is a whole copy.",
+                "`vm`: a kernel of its own, in a virtual machine, which a box has without this where the instructions of this server say so. It takes no `network`, and `allow` with `*` in its place. `namespaces`: it shares this machine's kernel, starts sooner and may be given the whole network. `landlock` for a machine that forbids namespaces: a box on this machine's programs and a whole copy of the folder, with no image and no network. A mark of it is a whole copy.",
             ),
         ],
         needs: &["name"],
@@ -648,6 +667,8 @@ fn end_of(bytes: &[u8]) -> String {
 struct Running {
     started: Mutex<BTreeMap<String, u32>>,
     taken_back: Mutex<BTreeSet<String>>,
+    /// The boundary of a box that is created without one.
+    boundary: Option<&'static str>,
 }
 
 fn stop(process: u32) {
@@ -699,6 +720,7 @@ fn started(
 ) -> Result<(Vec<u8>, Vec<u8>, i32, bool), String> {
     let mut c = Command::new(exe);
     c.args(&call.words).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c.envs(running.boundary.map(|boundary| (crate::boxes::BOUNDARY, boundary)));
     c.stdin(if call.input.is_some() { Stdio::piped() } else { Stdio::null() });
     let mut child = c.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
     running.started.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_string(), child.id());
@@ -890,7 +912,9 @@ pub fn serve() -> i32 {
         let _ = writeln!(out, "{message}");
         let _ = out.flush();
     };
-    let running = Arc::new(Running::default());
+    let (of_kernel, boundary) = of_their_kernel();
+    let instructions = format!("{INSTRUCTIONS} {of_kernel}");
+    let running = Arc::new(Running { boundary, ..Running::default() });
     let server = json!({"name": "cardboard", "title": "cardboard", "version": env!("CARGO_PKG_VERSION")});
     let (mut shaken, mut calls) = (false, vec![]);
     for line in std::io::stdin().lock().lines() {
@@ -933,7 +957,7 @@ pub fn serve() -> i32 {
                 say(
                     &out,
                     &answer(
-                        json!({"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": server, "instructions": INSTRUCTIONS}),
+                        json!({"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": server, "instructions": instructions}),
                     ),
                 );
             }
@@ -945,7 +969,7 @@ pub fn serve() -> i32 {
                         &out,
                         &answer(
                             json!({"resultType": "complete", "supportedVersions": supported, "capabilities": {"tools": {}},
-                        "instructions": INSTRUCTIONS, "_meta": {SERVER: server}, "ttlMs": 3_600_000, "cacheScope": "public"}),
+                        "instructions": instructions, "_meta": {SERVER: server}, "ttlMs": 3_600_000, "cacheScope": "public"}),
                         ),
                     );
                 }

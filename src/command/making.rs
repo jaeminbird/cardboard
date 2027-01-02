@@ -143,7 +143,14 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
         with.extend(author(folder)?);
     }
     let by_itself = std::env::var(boxes::BOUNDARY).ok().filter(|kind| !kind.is_empty());
-    let (flags, boundary) = ((same_path, frozen), boundary.or(by_itself.as_ref()).map(String::as_str));
+    let for_an_agent = agent.as_ref().map(|_| boxes::STRONGEST);
+    let boundary = boundary.or(by_itself.as_ref()).map(String::as_str).or(for_an_agent);
+    let of_agent = agent.iter().flat_map(|agent| agent.with.iter().cloned());
+    let (flags, enters) = ((same_path, frozen), of_agent.chain(with.iter().cloned()).collect::<Vec<_>>());
+    if boundary == Some(boxes::STRONGEST) {
+        boxes::askable(name, image.map(String::as_str), folder, flags, Some(boxes::NAMESPACES), (&enters, &caches))?;
+    }
+    let boundary = boxes::strongest(name, boundary, &enters);
     let Some(agent) = agent else {
         if fresh {
             return Err("--fresh installs an agent anew: name it with --agent".into());

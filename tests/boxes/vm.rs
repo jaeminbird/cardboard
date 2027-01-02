@@ -201,3 +201,164 @@ fn the_gate_stands_outside_the_machine() {
     let got = fs::read_to_string(dir.join("data/cardboard/boxes/v/home/got")).unwrap();
     assert!(ended.success() && got.ends_with("as its command runs\nthere"), "{ended} {got}");
 }
+
+/// What runs the machine of a box, once it does.
+fn runs_the_machine(kept: &Path) -> Option<String> {
+    let group = fs::read_to_string(kept.join("cgroup")).ok()?;
+    let all = fs::read_to_string(Path::new(group.trim()).join("cgroup.procs")).ok()?;
+    let is = |pid: &&str| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.starts_with("cloud-hyp"));
+    all.lines().find(is).map(String::from)
+}
+
+#[test]
+fn a_command_that_comes_while_the_machine_starts_has_all_of_its_time() {
+    let dir = base("vm-comes-early");
+    if !there(&dir) {
+        return;
+    }
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    let kept = dir.join("data/cardboard/boxes/v");
+    // The machine comes up late, or not at all, or the command for which it was started is told to end before that, or is killed
+    // while the machine hangs for good.
+    for case in ["late", "never", "stopped", "killed"] {
+        let mut first = started(&dir, "v", &[], &["sleep", "60"]);
+        until("the machine to start", || runs_the_machine(&kept).is_some());
+        let machine = runs_the_machine(&kept).unwrap();
+        let tells = |signal: &str, whom: &str| {
+            assert!(Command::new("kill").args([signal, whom]).status().unwrap().success(), "{case}");
+        };
+        tells("-STOP", &machine);
+        let began = Instant::now();
+        let second = std::thread::scope(|at_once| {
+            let second = at_once.spawn(|| sh(&dir, &["--timeout", "1"], "echo here"));
+            std::thread::sleep(Duration::from_secs(3));
+            if case == "stopped" {
+                tells("-INT", &first.id().to_string());
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            match case {
+                "killed" => tells("-KILL", &first.id().to_string()),
+                "never" => tells("-KILL", &machine),
+                _ => tells("-CONT", &machine),
+            }
+            second.join().unwrap()
+        });
+        assert_eq!(second, ("here".into(), Some(0)), "{case}");
+        assert!(began.elapsed() < Duration::from_secs(20), "{case}: after {:?}", began.elapsed());
+        let _ = cardboard(&dir, &["stop", "v"]);
+        first.wait().unwrap();
+        until("the box to be idle", || !kept.join("cgroup").exists());
+    }
+}
+
+#[test]
+fn a_command_that_comes_while_the_machine_ends_has_one_of_its_own() {
+    let dir = base("vm-comes-late");
+    if !there(&dir) {
+        return;
+    }
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    let kept = dir.join("data/cardboard/boxes/v");
+    let waits = "touch ~/one; until test -e ~/two; do sleep 0.01; done; rm ~/one ~/two";
+    let leaves = "sleep 60 > /dev/null 2>&1 & touch ~/two; while test -e ~/one; do sleep 0.01; done; sleep 0.2";
+    // The first ends before the second, and the machine with the second. It is held still in the moment before it is gone.
+    let caught = (0..20).filter(|round| {
+        let mut first = started(&dir, "v", &[], &["sh", "-c", waits]);
+        until("the first to run", || kept.join("home/one").exists());
+        let machine = runs_the_machine(&kept).unwrap();
+        assert_eq!(sh(&dir, &[], leaves), (String::new(), Some(0)), "round {round}");
+        let held = Command::new("kill").args(["-STOP", &machine]).output().unwrap().status.success();
+        assert_eq!(sh(&dir, &[], "sleep 0.1; echo here"), ("here".into(), Some(0)), "round {round}, held: {held}");
+        first.wait().unwrap();
+        held
+    });
+    assert_eq!(caught.take(2).count(), 2, "the machine was always gone too soon to be held");
+}
+
+#[test]
+fn a_box_for_an_agent_has_a_kernel_of_its_own_where_one_can_be_had_and_says_where_not() {
+    let dir = base("vm-agent");
+    let there = there(&dir);
+    let linux = dir.join("linux");
+    assert!(cardboard(&dir, &["image", "add", "small", "--from", linux.to_str().unwrap()]).status.success());
+    let agent = dir.join("agent.json");
+    fs::write(&agent, r#"{"image": "small", "with": ["--memory", "512"], "steps": [], "then": ""}"#).unwrap();
+    let (agent, nowhere) = (agent.to_str().unwrap(), dir.join("nowhere"));
+    fs::create_dir(&nowhere).unwrap();
+    // Nobody says which boundary: what is set for all boxes is not set here.
+    let creates = |words: &[&str], parts: Option<&Path>| {
+        let mut c = Command::new(&built().0);
+        c.arg("create").args(words).env_remove("CARDBOARD_BOUNDARY");
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        c.envs(parts.map(|parts| ("CARDBOARD_VM", parts)));
+        let o = c.output().unwrap();
+        assert_eq!(out(&o), format!("created: {}\n", words[0]), "{}", err(&o));
+        err(&o)
+    };
+    let has_its_own = |name: &str| {
+        let list = out(&cardboard(&dir, &["list"]));
+        list.lines().find(|line| line.starts_with(name)).unwrap().contains("with a kernel of its own")
+    };
+    let said = creates(&["a", "--agent", agent], None);
+    assert_eq!((has_its_own("a"), said.contains("a shares this machine's kernel: ")), (there, !there), "{said}");
+    // Without the parts of a machine it is a box all the same, and says so.
+    let said = creates(&["b", "--agent", agent], Some(&nowhere));
+    assert!(said.contains("b shares this machine's kernel: ") && !has_its_own("b"), "{said}");
+    let said = creates(&["c", "--agent", agent, "--network"], None);
+    assert!(said.contains("c shares this machine's kernel: ") && !has_its_own("c"), "{said}");
+    // Whoever means it is told nothing, and a box that is for no agent is what it was.
+    let said = creates(&["d", "--agent", agent, "--boundary", "namespaces"], None);
+    assert!(!said.contains("kernel") && !has_its_own("d"), "{said}");
+    let said = creates(&["e", "--image", "small"], None);
+    assert!(!said.contains("kernel") && !has_its_own("e"), "{said}");
+    creates(&["f", "--image", "small", "--boundary", "strongest"], None);
+    assert_eq!(has_its_own("f"), there);
+    // What can't be done is said before anything is fetched or said for it.
+    let o = cardboard(&dir, &["create", "a", "--agent", agent, "--boundary", "strongest", "--network"]);
+    assert!(o.status.code() == Some(4) && err(&o).contains("there is a box called a already"), "{}", err(&o));
+    assert!(!err(&o).contains("kernel"), "{}", err(&o));
+}
+
+#[test]
+fn what_an_agent_creates_by_the_tools_has_a_kernel_of_its_own_where_one_can_be_had() {
+    use serde_json::{Value, json};
+    use std::io::Write;
+    let dir = base("vm-tools");
+    let there = there(&dir);
+    let mut c = Command::new(&built().0);
+    c.arg("mcp").env_remove("CARDBOARD_BOUNDARY");
+    c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+    let mut server = c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params":
+        {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "a test", "version": "0"}}});
+    let call = |id: u32, name: &str, with: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": with}});
+    let mut to = server.stdin.take().unwrap();
+    let command = json!({"command": ["uname", "-r"]});
+    for message in [
+        hello,
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        call(2, "box_create", json!({"name": "a"})),
+        call(3, "box_create", json!({"name": "b", "boundary": "namespaces"})),
+        call(4, "box_run", command),
+    ] {
+        writeln!(to, "{message}").unwrap();
+    }
+    let lines = std::io::BufRead::lines(std::io::BufReader::new(server.stdout.take().unwrap()));
+    let answers: Vec<Value> = lines.take(4).map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect();
+    drop(to);
+    assert!(server.wait().unwrap().success());
+    let answer = |id: u64| &answers.iter().find(|answer| answer["id"] == id).unwrap()["result"];
+    let told = answer(1)["instructions"].as_str().unwrap();
+    assert_eq!(
+        (told.contains("a kernel of its own"), told.contains("share this machine's kernel: ")),
+        (there, !there),
+        "{told}"
+    );
+    let list = out(&cardboard(&dir, &["list"]));
+    let has_its_own =
+        |name: &str| list.lines().any(|line| line.starts_with(name) && line.contains("with a kernel of its own"));
+    assert_eq!((has_its_own("a"), has_its_own("b")), (there, false), "{list}");
+    let (kernel, ran) = (fs::read_to_string("/proc/sys/kernel/osrelease").unwrap(), &answer(4)["structuredContent"]);
+    assert_eq!((ran["code"].as_i64(), ran["err"].as_str()), (Some(0), Some("")), "{ran}");
+    assert_eq!(ran["out"].as_str().unwrap() != kernel, there, "{ran}");
+}

@@ -30,7 +30,9 @@ Where a machine has no cgroup to give, as without systemd and in most containers
 times a second](boundary.md#where-no-cgroup-is-to-be-had) and not held by the kernel: that stops a mistake, and not a
 program that means to take all there is.
 
-**For the last line there is a box with a kernel of its own,** `cardboard create BOX --boundary vm`. Its programs speak to the kernel
+**For the last line there is a box with a kernel of its own,** `cardboard create BOX --boundary vm`. Nobody has to mean harm for that line
+to matter: an agent that installs the wrong package runs what its author wrote. So a box for an agent has such a kernel without your
+asking, where the machine can give it one, and where not cardboard says that it has none. Its programs speak to the kernel
 of a small virtual machine and never to this machine's. Whoever means to get out has to get the better of that kernel, then of the
 program that runs the machine or the one that serves it files, or of the part of this machine's kernel that runs virtual machines
 (KVM). The first two of those lead into a box in namespaces, with all that the table says of one. KVM is the kernel itself, and a

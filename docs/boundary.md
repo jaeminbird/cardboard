@@ -132,7 +132,10 @@ that joins, and can't be taken off from inside.
 
 ## A box with a kernel of its own
 
-`cardboard create BOX --boundary vm` is for code that may be hostile. The box's commands run in a small virtual machine, and the
+`cardboard create BOX --boundary vm` is for code that may be hostile. An agent may write or install such code without meaning to,
+so a box with an `--agent` is created with `--boundary strongest` unless you say otherwise: this boundary where the machine can have it, and
+namespaces where not, which cardboard says. So is one that an agent creates by `cardboard mcp`, which fetches nothing for that: run
+`cardboard vm pull` once. The box's commands run in a small virtual machine, and the
 machine runs in the sandbox of a box as this page has described it so far:
 
 ```

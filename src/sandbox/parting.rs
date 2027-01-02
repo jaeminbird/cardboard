@@ -161,10 +161,11 @@ pub fn goes_with_its_parent() {
 pub const READY: &std::ffi::CStr = c"box";
 
 /// The side of the first program in a sandbox: it starts the command and stays until that has ended, and until all that
-/// joined have. Hands back what the command ended with. `beside` starts what is there for as long as the sandbox is.
-pub fn stays(command: impl FnOnce() -> i32, beside: impl FnOnce()) -> i32 {
+/// joined have. Hands back what the command ended with. `beside` starts what is there for as long as the sandbox is, `over`
+/// hears that the command has ended, and `last` ends the rest, when nobody can join any more.
+pub fn stays(command: impl FnOnce() -> i32, beside: impl FnOnce(), over: impl FnOnce(), last: impl FnOnce()) -> i32 {
     let at = Path::new(INSIDE);
-    let files = File::open(at.join(BESIDE)).ok().zip(fs::OpenOptions::new().write(true).open(at.join(OVER)).ok());
+    let mut files = File::open(at.join(BESIDE)).ok().zip(fs::OpenOptions::new().write(true).open(at.join(OVER)).ok());
     for file in [BESIDE, OVER] {
         let _ = fs::remove_file(at.join(file));
     }
@@ -197,8 +198,9 @@ pub fn stays(command: impl FnOnce() -> i32, beside: impl FnOnce()) -> i32 {
         }
     }
     let code = ended(first);
-    if let Some((beside, mut over)) = files
-        && !alone(&beside, false)
+    over();
+    if let Some((beside, over)) = &mut files
+        && !alone(beside, false)
     {
         ends_the_session(first as u32, &|| {
             let all = fs::read_dir("/proc").into_iter().flatten().flatten();
@@ -210,8 +212,10 @@ pub fn stays(command: impl FnOnce() -> i32, beside: impl FnOnce()) -> i32 {
             while libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) > 0 {}
         }
         let _ = over.write_all(&code.to_ne_bytes());
-        alone(&beside, true);
+        alone(beside, true);
     }
+    last();
+    std::mem::forget(files);
     code
 }
 

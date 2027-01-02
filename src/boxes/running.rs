@@ -552,7 +552,7 @@ const GOES_SOON: std::time::Duration = std::time::Duration::from_secs(1);
 const LOOKS_AGAIN: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// How many times a command tries to join a box that is ending what it ran.
-const JOINS_MOST: u32 = 150;
+const JOINS_MOST: u32 = 300;
 
 /// What came of trying to join what a box runs.
 enum Joining {
@@ -692,6 +692,9 @@ fn joins(
         }
     }
     let command = &what_runs(&settings, command)[..];
+    if made.vm() && !sandbox::vm::comes_up(&dir.join("ask"), &|| !cgroup.exists()) {
+        return Ok(Joining::Again);
+    }
     let begun = begins(dir, name, room, None, command, true, false)?;
     let joined = match made.alone() {
         false => {
@@ -1002,7 +1005,9 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
         }
     };
     let begun = std::sync::Mutex::new(begun);
-    let parted = |code: i32| {
+    let late = std::sync::Mutex::new(None);
+    let parted = |code: i32, over_time: bool| {
+        *late.lock().unwrap_or_else(|e| e.into_inner()) = over_its_time(name, room, over_time);
         begun.lock().unwrap_or_else(|e| e.into_inner()).ended(code.into());
         if [STARTED, CALLED].iter().any(|by| std::env::var_os(by).is_some()) {
             sandbox::parting::lets_go_of_its_ends();
@@ -1041,7 +1046,8 @@ fn begin(name: &str, dir: &Path, cg: &Cgroups, room: &Room, command: &[String]) 
             done.code
         );
     }
-    if let Some(ended) = over_its_time(name, room, done.over_time) {
+    let late = late.into_inner().unwrap_or_else(|e| e.into_inner());
+    if let Some(ended) = late.or_else(|| over_its_time(name, room, done.over_time)) {
         return Ok(ended);
     }
     Ok(Ended { code: done.code, over: done.over_memory || done.over_processes || done.over_disk })

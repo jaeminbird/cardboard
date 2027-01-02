@@ -22,6 +22,10 @@ $ cardboard exec fix -- claude
 `--agent` creates a box for an agent that cardboard knows, with the agent in it. One is known so far: `claude`,
 which is Claude Code.
 
+- **It has a kernel of its own** where this machine can give it one, since an agent may write or install bad code without
+  meaning to: it runs in a small virtual machine, [inside a box like any other](boundary.md#a-box-with-a-kernel-of-its-own). What
+  that takes is fetched with the first such box. Where it can't be had, as where there is no `/dev/kvm`, or with `--network`, cardboard
+  says so, and the box shares your kernel. `--boundary namespaces` asks for that.
 - **The image** is the one the agent needs, unless you name another with `--image`.
 - **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
   Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
@@ -538,6 +542,9 @@ of it as of any such server, and its agent then works in boxes of its own making
 
 - **A tool is the command.** Each call starts cardboard again with the words you would type, so a tool does what
   the command does and nothing more, and the record of a box has it as it has any command.
+- **What a client creates has a kernel of its own** where this machine can give it one and `cardboard vm pull` was run, and the
+  instructions that the client is given when it connects say whether that is so. `boundary` names another, and `CARDBOARD_BOUNDARY` in
+  the server's surroundings another for all.
 - **`box_run` is for one command and `box_exec` for several.** The first creates a box, runs the command and removes the
   box, with `unpack` for all that it changed or none. The second goes on in a box from `box_create`.
 - **Both give what the command wrote and how it ended:** as text, and as `code`, `out`, `err` and

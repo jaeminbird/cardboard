@@ -102,6 +102,16 @@ pub fn here() -> Result<Parts, String> {
     Ok(Parts { runs: whole(folder.join(RUNS))?, serves: whole(serves)?, kernel: whole(folder.join(KERNEL))? })
 }
 
+/// The parts, and those that are published are fetched first where only they are missing.
+pub fn here_or_fetched(says: &dyn Fn(&str)) -> Result<Parts, String> {
+    let named = std::env::var_os(FOLDER).is_some_and(|named| !named.is_empty());
+    let serves = !CARRIED.is_empty() || kept()?.join(SERVES).is_file();
+    match here() {
+        Err(_) if !named && serves => pull(says).and_then(|_| here()),
+        known => known,
+    }
+}
+
 /// Fetches the parts that are not here yet, holds each against its checksum, and says where they lie.
 pub fn pull(says: &dyn Fn(&str)) -> Result<PathBuf, String> {
     if PUBLISHED.is_empty() {
@@ -131,7 +141,8 @@ fn fetches(part: &Published, into: &Path) -> Result<(), String> {
     let o = c.arg("-o").arg(into).arg("--url").arg(part.at).stdin(Stdio::null()).output();
     let o = o.map_err(|e| format!("curl, which fetches: {e}"))?;
     if !o.status.success() {
-        return Err(format!("{} could not be fetched: {}", part.at, String::from_utf8_lossy(&o.stderr).trim()));
+        let said = String::from_utf8_lossy(&o.stderr).trim().to_string();
+        return Err(format!("{} could not be fetched: {}", part.at, said.lines().last().unwrap_or("curl said nothing")));
     }
     match fetch::checksum(into)? {
         sum if sum == part.sum => Ok(()),

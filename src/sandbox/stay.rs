@@ -46,7 +46,7 @@ const TO_KILL: Duration = Duration::from_secs(2);
 
 /// How many looks in a row may find a folder that can't be read, as one is that is being installed, before what a sandbox
 /// holds on disk is taken to be hidden.
-const UNREAD_MOST: u32 = 4;
+const UNREAD_MOST: u32 = 12;
 
 extern "C" fn end(signal: libc::c_int) {
     STOPPED.store(true, Ordering::Relaxed);
@@ -107,7 +107,7 @@ pub struct Means<'a> {
     /// Nobody uses what the sandbox wrote once its command is over, so that it is ended and not waited for.
     pub passing: bool,
     /// Told what the command ended with, when others that joined it still run and the sandbox goes on for them.
-    pub parted: Option<&'a (dyn Fn(i32) + Sync + 'a)>,
+    pub parted: Option<&'a (dyn Fn(i32, bool) + Sync + 'a)>,
     /// Who is told of each request to a host whose requests are read: a host a value is for, or one under rules.
     pub each: Option<&'a std::sync::Arc<secret::Each>>,
 }
@@ -791,7 +791,7 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
     parting::on_a_stop(end);
     let outside = parting::Outside::ready(keep, &ask, which)?;
     let (home, tmp) = (keep.join("home"), keep.join("tmp"));
-    let _ = fs::remove_dir_all(&tmp);
+    crate::store::remove(&tmp);
     for d in [&home, &tmp] {
         fs::create_dir_all(d).map_err(during(d.display()))?;
     }
@@ -1007,7 +1007,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 parted.store(true, Ordering::Relaxed);
                 drop(terminal);
                 if let Some(told) = means.parted {
-                    told(if over_time.load(Ordering::Relaxed) { cgroup::OVER_TIME } else { code });
+                    let late = over_time.load(Ordering::Relaxed);
+                    told(if late { cgroup::OVER_TIME } else { code }, late);
                 }
             };
             let first = match &terminal {

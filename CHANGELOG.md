@@ -8,8 +8,16 @@
   every box; `--network` is not there yet, and `--allow '*'` takes its place. It takes a processor that runs virtual machines, and
   `cardboard vm pull` once, which fetches what runs the machine and its kernel. `CARDBOARD_BOUNDARY=vm` creates every box so.
   A cardboard up to 0.1.2 does not know such boxes and would run their commands without the machine: use none on a store that has one.
+- **A box for an agent has a kernel of its own by itself,** where the machine can give it one: `create --agent`, and what an agent
+  creates through `cardboard mcp`. An agent may write or install bad code without meaning to. What it takes is fetched with the first box
+  for an agent, and for `cardboard mcp` by `cardboard vm pull`. Where it can't be had the box is created as before, and cardboard says that it shares your kernel, and why.
+  `--boundary strongest` asks for the same for any box, and `--boundary namespaces` for a box that shares your kernel.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
+- With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being
+  installed could take as long.
+- A folder in `/tmp` that a command had closed to reading was still there for the next one, which is to find nothing in `/tmp`.
+- A command that went over its `--timeout` while others ran beside it in the box ended with 124 and did not say why. It says so.
 
 ## 0.1.2, 2026-12-30
 
