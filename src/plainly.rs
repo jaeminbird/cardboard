@@ -55,13 +55,13 @@ impl Plainly {
 
     fn adds(&self, mut rest: &str, shown: &mut String) {
         while let Some(c) = rest.chars().next() {
-            let colour = if self.printed && c == '\x1b' { colour(rest) } else { None };
+            if let Some(colour) = (self.printed && c == '\x1b').then_some(rest).and_then(colour) {
+                shown.push_str(colour);
+                rest = &rest[colour.len()..];
+                continue;
+            }
             let after = &rest[c.len_utf8()..];
             let took = match c {
-                _ if let Some(colour) = colour => {
-                    shown.push_str(colour);
-                    colour.len()
-                }
                 '\n' | '\t' => {
                     shown.push(c);
                     1
