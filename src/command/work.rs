@@ -74,7 +74,7 @@ pub fn diff(words: &[String]) -> Result<i32, String> {
         }
         let others = cardboard::changed::run_by_others(&changes.work, changes.of.as_deref());
         if !others.is_empty() {
-            let named = named(&cardboard::changed::told_by_their_folder(&others));
+            let named = named(&cardboard::changed::told_as(&others));
             eprintln!("look at this before you apply the patch, since it may be run by another program unasked: {named}");
         }
         if of_git > 0 {
@@ -103,6 +103,7 @@ pub fn unpack(words: &[String]) -> Result<i32, String> {
             "--to" => to = Some(PathBuf::from(value(&mut words, w)?)),
             "--git-settings" => also.git = true,
             "--settings" => also.others = true,
+            "--left-out" => also = Also { git: true, others: true, alone: true },
             _ if !w.starts_with('-') => plain.push(w),
             _ => return Err(does_not_know(w, "unpack")),
         }
@@ -121,6 +122,8 @@ pub struct Also {
     pub git: bool,
     /// What other programs run by themselves.
     pub others: bool,
+    /// That alone, and nothing else of the box's work.
+    pub alone: bool,
 }
 
 /// What came of writing a box's work into a folder.
@@ -155,9 +158,15 @@ pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, als
             let going = changes.as_they_go(&into)?;
             let (mut left, mut kept, mut work) = (vec![], vec![], vec![]);
             let all = going.as_ref().unwrap_or(&changes.work);
-            let others = if also.others { Default::default() } else { cardboard::changed::run_by_others(all, Some(&into)) };
+            let others = match also.others && !also.alone {
+                true => Default::default(),
+                false => cardboard::changed::run_by_others(all, Some(&into)),
+            };
             for (change, of) in cardboard::changed::of_git(all, &changes.goes(&into)) {
+                let held = of == OfGit::Left || of == OfGit::Taken && others.contains_key(&change.path);
                 match of {
+                    _ if also.alone && held => work.push(change.clone()),
+                    _ if also.alone => {}
                     OfGit::Torn(why) if !also.git => {
                         let path = cardboard::record::as_typed(&[change.path.display().to_string()]);
                         return Err(format!(
@@ -169,11 +178,11 @@ pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, als
                     }
                     OfGit::Kept => kept.push(change.path.clone()),
                     OfGit::Left if !also.git => left.push(change.path.clone()),
-                    _ if others.contains(&change.path) => {}
+                    OfGit::Taken if held => {}
                     _ => work.push(change.clone()),
                 }
             }
-            Ok((left, kept, work, others))
+            Ok((left, kept, work, if also.alone { Default::default() } else { others }))
         };
         let (left, kept, work, others) = sorted()?;
         let still = || {
@@ -191,13 +200,16 @@ pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, als
         if !told.is_empty() {
             of_git = true;
             let told = named(&told.into_iter().collect::<Vec<_>>());
-            eprintln!("left out, since git may run it or be set by it: {told}. --git-settings unpacks it too");
+            eprintln!(
+                "left out, since git may run it or be set by it: {told}. --git-settings unpacks it too, and --left-out what was left out and nothing else"
+            );
         }
         if !others.is_empty() {
             eprintln!(
                 "left out, since an editor, an agent or a hook may run it as soon as the folder is opened: {}. Look at it in the \
-                 box, and --settings unpacks it too. Where it was committed there, git shows it as changed here",
-                named(&cardboard::changed::told_by_their_folder(&others))
+                 box: then `cardboard unpack {name} --left-out` writes what was left out and nothing else. Where it was \
+                 committed there, git shows it as changed here",
+                named(&cardboard::changed::told_as(&others))
             );
         }
         for change in &work {
@@ -207,8 +219,9 @@ pub fn unpacked(name: &str, from: u32, till: Option<u32>, to: Option<&Path>, als
                 eprintln!("{path} is neither a file nor a link, and was left in the box");
             }
         }
-        let also_left = Also { git: of_git, others: !others.is_empty() };
-        changes.taken(&into, &work, &left.into_iter().chain(kept).chain(others).collect())?;
+        let also_left = Also { git: of_git, others: !others.is_empty(), alone: false };
+        let not_written = left.into_iter().chain(kept).chain(others.into_keys()).collect();
+        changes.taken(&into, &work, &not_written, !also.alone)?;
         Ok(Unpacked { into, written, deleted, left: also_left })
     })
 }

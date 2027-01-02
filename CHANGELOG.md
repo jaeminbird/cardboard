@@ -15,7 +15,8 @@
 - **What a program of yours would run by itself does not come out of a box unasked.** `cardboard unpack` and `run --unpack` left out what
   git runs. They leave out and name the settings of editors and agents too, `.vscode`, `.idea`, `.claude`, `.mcp.json` and others, dev
   containers, the settings of a bare repository, and hooks that lie in the work, such as `.husky` and wherever `core.hooksPath` leads.
-  `--settings` brings them, and `cardboard diff` names them.
+  Once you have looked at them, `cardboard unpack BOX --left-out` writes what was left out and nothing else; `--settings` brings them at
+  once, and `cardboard diff` names them. `run --unpack` keeps the box where something was left out.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being

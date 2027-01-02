@@ -67,10 +67,8 @@ pub fn once(words: &[String]) -> Result<i32, String> {
                 apart(kept);
                 return Ok(0);
             }
-            let options = [(left.git, " --git-settings"), (left.others, " --settings")];
-            let options: String = options.iter().filter(|(left, _)| *left).map(|(_, option)| *option).collect();
             eprintln!(
-                "what was left out is kept in the box {kept}: `cardboard unpack {kept}{options}` writes it into the folder, and \
+                "what was left out is kept in the box {kept}: `cardboard unpack {kept} --left-out` writes it into the folder, and \
                  `cardboard rm {kept}` throws it away"
             );
             return Ok(0);
@@ -158,14 +156,15 @@ fn create_as(words: &[String], once: Option<String>) -> Result<Created, String> 
     let boundary = boundary.or(by_itself.as_ref()).map(String::as_str).or(for_an_agent);
     let of_agent = agent.iter().flat_map(|agent| agent.with.iter().cloned());
     let (flags, enters) = ((same_path, frozen), of_agent.chain(with.iter().cloned()).collect::<Vec<_>>());
+    if fresh && agent.is_none() {
+        return Err("--fresh installs an agent anew: name it with --agent".into());
+    }
     if boundary == Some(boxes::STRONGEST) {
+        kept(&enters, verb)?;
         boxes::askable(name, image.map(String::as_str), folder, flags, Some(boxes::NAMESPACES), (&enters, &caches))?;
     }
     let boundary = boxes::strongest(name, boundary, &enters);
     let Some(agent) = agent else {
-        if fresh {
-            return Err("--fresh installs an agent anew: name it with --agent".into());
-        }
         let with = kept(&with, verb)?;
         let on = image.map(|image| boxes::On { image, signed_by: signed_by.as_ref() });
         boxes::create(name, on, folder, flags, boundary, (&with, &caches))?;

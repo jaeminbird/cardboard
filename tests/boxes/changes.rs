@@ -343,7 +343,11 @@ fn what_git_would_run_is_not_taken_out_of_a_box_unasked() {
         let before = fs::read_to_string(repo.join(".git/config")).unwrap();
         let o = cardboard(&dir, &["unpack", name]);
         assert!(o.status.success(), "{}", err(&o));
-        assert!(err(&o).contains(".git/config, .git/hooks/post-checkout. --git-settings unpacks it too"), "{}", err(&o));
+        assert!(
+            err(&o).contains(".git/config, .git/hooks/post-checkout. --git-settings unpacks it too, and"),
+            "{}",
+            err(&o)
+        );
         assert_eq!(git(&["log", "--format=%s"]), "second\nfirst");
         assert_eq!((git(&["status", "--short"]), git(&["checkout", "-q", "other"])), (String::new(), String::new()));
         git(&["checkout", "-q", "main"]);
@@ -983,7 +987,7 @@ fn what_other_programs_run_by_themselves_is_not_taken_out_of_a_box_unasked() {
     let o = cardboard(&dir, &["diff", "a"]);
     assert!(err(&o).contains("may be run by another program"), "{}", err(&o));
     let o = cardboard(&dir, &["unpack", "a"]);
-    assert!(o.status.success() && err(&o).contains("left out") && err(&o).contains("--settings"), "{}", err(&o));
+    assert!(o.status.success() && err(&o).contains("left out") && err(&o).contains("--left-out"), "{}", err(&o));
     for path in bad {
         assert_ne!(holds(path), "bad\n", "{path} was written");
     }
@@ -1010,8 +1014,9 @@ fn what_other_programs_run_by_themselves_is_not_taken_out_of_a_box_unasked() {
     // What was left out is not gone with the box: it is kept, and named.
     let list = out(&cardboard(&dir, &["list"]));
     let kept = list.lines().filter_map(|line| line.split_whitespace().next()).find(|name| name.starts_with("kept-"));
-    assert!(cardboard(&dir, &["unpack", kept.expect("the box is kept"), "--settings"]).status.success());
-    assert_eq!(holds(".mcp.json"), "one\n");
+    fs::write(repo.join("plain"), "yours\n").unwrap();
+    assert!(cardboard(&dir, &["unpack", kept.expect("the box is kept"), "--left-out"]).status.success());
+    assert_eq!((holds(".mcp.json"), holds("plain")), ("one\n".into(), "yours\n".into()));
     assert_eq!(once(&["--settings"], "two"), ("two\n".into(), "two\n".into()));
     assert_eq!(out(&cardboard(&dir, &["list"])).matches("kept-").count(), 1, "nothing was left out, so nothing is kept");
 }
@@ -1029,10 +1034,14 @@ fn what_other_programs_run_is_left_out_however_it_comes_to_lie_there() {
             assert!(o.status.success(), "{line}: {}", err(&o));
             out(&o)
         };
-        // Hooks of a repository below the top, a link whose place is not there yet, and both by way of a folder.
+        // Hooks of repositories below the top, one by way of two links and one of them beside what is changed; a link whose place is
+        // not there yet; settings that are there; and source in a folder that is only called as one for hooks elsewhere is.
         git("git init -q . && git config core.hooksPath tools/hooks; mkdir -p tools/hooks; echo fine > tools/hooks/pre-commit
-             mkdir below; git init -q below; git -C below config core.hooksPath githooks; ln -s later/conf .vscode
-             mkdir half; echo fine > half/config");
+             for one in below chain app up; do mkdir $one; git init -q $one; done; git -C below config core.hooksPath githooks
+             git -C chain config core.hooksPath githooks; mkdir chain/v1; ln -s v1 chain/current; ln -s current chain/githooks
+             git -C app config core.hooksPath ../shared/hooks; mkdir -p shared/hooks; git -C up config core.hooksPath ../hooks
+             ln -s later/conf .vscode; mkdir half; echo fine > half/config
+             mkdir .claude .husky; echo mine > .claude/settings.local.json; echo mine > .husky/pre-commit");
         assert!(
             cardboard(&dir, &[&["create", name, "--dir", folder.to_str().unwrap()][..], kind].concat()).status.success()
         );
@@ -1041,27 +1050,61 @@ fn what_other_programs_run_is_left_out_however_it_comes_to_lie_there() {
         does(
             "rm -r tools; mkdir -p other/hooks; echo bad > other/hooks/pre-commit; ln -s other tools
               mkdir below/githooks later later/conf; echo bad > below/githooks/pre-commit; echo bad > later/conf/tasks.json
+              mkdir chain/v2; echo bad > chain/v2/pre-commit; rm chain/current; ln -s v2 chain/current
+              echo bad > shared/hooks/pre-commit; mkdir up/hooks; echo fine > up/hooks/use.js
               mkdir -p half/objects half/refs/heads; echo x > half/objects/x; echo x > half/refs/heads/x
+              mv .claude conf; echo bad > conf/settings.json; ln -s conf .claude
+              mv .husky/pre-commit .husky/pre-push; echo bad > .husky/pre-push
               echo 'ref: refs/heads/main' > half/HEAD; mkdir .cursor; echo bad > .cursor/index; echo fine > plain",
         );
         let o = cardboard(&dir, &["unpack", name]);
         assert!(o.status.success() && err(&o).contains("left out"), "{name}: {}", err(&o));
         let holds = |path: &str| fs::read_to_string(folder.join(path)).unwrap_or_default();
-        assert_eq!(holds("plain"), "fine\n", "{name}");
-        for path in ["tools/hooks/pre-commit", "below/githooks/pre-commit", ".vscode/tasks.json", ".cursor/index"] {
+        let bad = [
+            "tools/hooks/pre-commit",
+            "below/githooks/pre-commit",
+            "chain/githooks/pre-commit",
+            "shared/hooks/pre-commit",
+            ".vscode/tasks.json",
+            ".cursor/index",
+            ".claude/settings.json",
+            ".husky/pre-push",
+        ];
+        for path in bad {
             assert_ne!(holds(path), "bad\n", "{name}: {path} was written");
         }
+        assert_eq!((holds("plain"), holds("up/hooks/use.js")), ("fine\n".into(), "fine\n".into()), "{name}");
+        // What it would have taken the place of is there as it was.
+        for path in [".claude/settings.local.json", ".husky/pre-commit"] {
+            assert_eq!(holds(path), "mine\n", "{name}: {path} is gone");
+        }
+        assert_eq!(holds("tools/hooks/pre-commit"), "fine\n", "{name}");
         let taken_for_one = git("git -C half -c safe.bareRepository=all rev-parse --git-dir");
         assert_ne!(taken_for_one.trim(), ".", "{name}: a repository was finished around settings that are there");
-        for path in ["tools", ".cursor", "below/githooks/pre-commit", "later/conf/tasks.json"] {
+        for path in [
+            "tools",
+            ".cursor",
+            "below/githooks",
+            "later/conf",
+            "chain/current",
+            "shared/hooks",
+            ".claude",
+            ".husky",
+            "half",
+        ] {
             assert!(err(&o).contains(path), "{name}: {path} is not named: {}", err(&o));
         }
-        // What is left out stays a change of the box, and is none any more once the folder has it.
+        assert!(err(&o).contains(&format!("`cardboard unpack {name} --left-out`")), "{name}: {}", err(&o));
+        // What is left out stays a change of the box. It can be had alone, and what you did since stays yours.
         let status = out(&cardboard(&dir, &["status", name]));
         assert!(status.contains(".cursor/index"), "{name}: {status}");
-        let o = cardboard(&dir, &["unpack", name, "--settings"]);
+        fs::write(folder.join("plain"), "yours\n").unwrap();
+        let o = cardboard(&dir, &["unpack", name, "--left-out"]);
         assert!(o.status.success() && !err(&o).contains("left out"), "{name}: {}", err(&o));
-        assert_eq!((holds("tools/hooks/pre-commit"), holds(".cursor/index")), ("bad\n".into(), "bad\n".into()), "{name}");
+        for path in bad {
+            assert_eq!(holds(path), "bad\n", "{name}: {path}");
+        }
+        assert_eq!((holds("plain"), holds(".husky/pre-commit")), ("yours\n".into(), String::new()), "{name}");
         let o = cardboard(&dir, &["unpack", name]);
         assert!(o.status.success() && !err(&o).contains("left out"), "{name}: {}", err(&o));
     }

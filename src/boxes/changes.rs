@@ -91,12 +91,19 @@ impl Changes {
     }
 
     /// Called once `work` was written into `into`: when that is the box's own folder, the copy as it is now is what
-    /// the folder was given, so it is written down anew, but for the paths in `left`, which were not written.
-    pub fn taken(&self, into: &Path, work: &[crate::changed::Change], left: &BTreeSet<PathBuf>) -> Result<(), String> {
+    /// the folder was given, so it is written down anew, but for the paths in `left`, which were not written, and for all but
+    /// `work` where that was not `all` there was to write.
+    pub fn taken(
+        &self,
+        into: &Path,
+        work: &[crate::changed::Change],
+        left: &BTreeSet<PathBuf>,
+        all: bool,
+    ) -> Result<(), String> {
         if !self.is_own(into) {
             return Ok(());
         }
-        let sees_the_folder = self.live && self.till_now && self.record.is_none();
+        let sees_the_folder = all && self.live && self.till_now && self.record.is_none();
         {
             let mut agreed = Agreed::of(&self.dir).unwrap_or_default();
             if let Some(begun) = self.begun.filter(|_| {
@@ -114,7 +121,7 @@ impl Changes {
         }
         let Some(told) = &self.record else { return Ok(()) };
         let given: BTreeSet<&Path> = work.iter().flat_map(|change| change.path.ancestors()).collect();
-        let stays = |path: &Path| left.contains(path) || !told.whole && !given.contains(path);
+        let stays = |path: &Path| left.contains(path) || !(all && told.whole) && !given.contains(path);
         let record = self.dir.join(BEGAN);
         let mut now = crate::changed::began(&told.copy)?;
         now.retain(|was| !stays(&was.path()));
