@@ -36,6 +36,7 @@ jobs:
   vm:
     runs-on: ubuntu-26.04
     timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { part: [0, 1, 2] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -59,8 +60,13 @@ jobs:
           for n in 1 2 3 4 5; do /usr/bin/time -f "a command in %e s" $cardboard exec first -- true; done
           $cardboard rm first
           mkdir "$RUNNER_TEMP/parts" && cp ~/.local/share/cardboard/vm/*/* "$RUNNER_TEMP/server/virtiofsd" "$RUNNER_TEMP/parts/"
-      - run: cargo test --locked --test boxes -- --test-threads 3
-        env: { CARDBOARD_BOUNDARY: vm, CARDBOARD_VM: "${{ runner.temp }}/parts" }
+      - name: Every third test of boxes, in machines
+        run: |
+          tests=$(cargo test --locked --test boxes --no-run 2>&1 | sed -n 's/.*(\(target.*\))$/\1/p')
+          "$tests" --list | sed -n 's/: test$//p' | awk "NR % 3 == $PART" > "$RUNNER_TEMP/part"
+          test "$(wc -l < "$RUNNER_TEMP/part")" -gt 20
+          "$tests" --test-threads 3 --exact $(cat "$RUNNER_TEMP/part")
+        env: { CARDBOARD_BOUNDARY: vm, CARDBOARD_VM: "${{ runner.temp }}/parts", PART: "${{ matrix.part }}" }
   # What cardboard is for, on real images from real registries: a package manager as root in a box an ordinary user
   # created, and from a name to a command beside Docker. No test does this: the tests reach no network.
   box:
