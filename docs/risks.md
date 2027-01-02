@@ -57,7 +57,10 @@ The work of a box is written by programs you do not trust, and taking it out is 
   beside what the box changed and in the three highest levels of the folder. A program that
   is not on this list is not held, nor what such a setting of your own leads to, as a script that your `.vscode` starts.
   `.envrc` comes along: direnv runs one that was changed only after you allow it again.
-- **What a box prints** goes to your terminal as it is when its command runs there. What cardboard itself says of a
+- **What a box prints** goes to your terminal as it is when its command runs there. Read later, by `cardboard logs`, it has its colours
+  and nothing else that a terminal acts on, and `cardboard diff` shows what is in a file as text, so that a file can't hide a line from who
+  reads it: a control character, and one that turns the direction of a line round, is written out, as `\u{1b}`. In a file or a pipe both are
+  what they are. What cardboard itself says of a
   box's names and words has nothing in it that a terminal acts on.
 - **The use of a value is still use.** A program that may make a request with your credential can make as many as it
   likes, and what the host answers is the program's to read.

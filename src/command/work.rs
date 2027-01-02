@@ -65,7 +65,7 @@ pub fn diff(words: &[String]) -> Result<i32, String> {
                 eprintln!("{}", cardboard::record::safe(&aside))
             })?;
         }
-        let _ = std::io::stdout().lock().write_all(&out);
+        let _ = cardboard::plainly::Plainly::of_files().write(&out, true);
         if changes.work.is_empty() {
             eprintln!("nothing was changed in the work");
         }

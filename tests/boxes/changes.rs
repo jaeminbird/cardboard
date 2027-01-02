@@ -1145,3 +1145,33 @@ fn what_was_taken_from_a_mark_and_then_removed_in_the_box_goes_from_the_folder_t
         );
     }
 }
+
+/// Whoever reads a box's work on a terminal reads what is in it, and not what it has the terminal show.
+#[test]
+fn what_a_box_wrote_has_no_say_over_the_terminal_it_is_read_on() {
+    let dir = base("read-on-a-terminal");
+    assert!(cardboard(&dir, &["create", "a", "--dir", dir.join("repo").to_str().unwrap()]).status.success());
+    let hides =
+        r"printf 'rm -rf ~\033[2K\033[1Gharmless\rharmless \342\200\256txet\033]52;c;eA==\007\n' > x; printf 'dos\r\n' > y";
+    assert_eq!(inside(&dir, "a", &[], &["sh", "-c", hides]), (String::new(), Some(0)));
+    let prints = r"printf '\033[31mred\033[0m \033[8mhidden\033]0;title\007 10%%\r20%%\n'";
+    assert!(cardboard(&dir, &["start", "a", "--", "sh", "-c", prints]).status.success());
+    let kept = dir.join("data/cardboard/boxes/a");
+    until("the command to end", || !kept.join("cgroup").exists());
+    let on_a_terminal = |words: &[&str]| {
+        let mut c = Command::new("python3");
+        c.args(["-c", "import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) >> 8)"]).arg(&built().0).args(words);
+        c.env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache"));
+        let o = c.stdin(std::process::Stdio::null()).output().unwrap();
+        out(&o).replace("\r\n", "\n")
+    };
+    let shown = on_a_terminal(&["diff", "a"]);
+    assert!(shown.contains(r"+rm -rf ~\u{1b}[2K\u{1b}[1Gharmless\rharmless \u{202e}txet\u{1b}]52;c;eA==\u{7}"), "{shown}");
+    assert!(shown.contains("+dos\n") && !shown.contains(['\x1b', '\x07', '\u{202e}']), "{shown}");
+    let shown = on_a_terminal(&["logs", "a"]);
+    assert!(shown.contains("\x1b[31mred\x1b[0m \\u{1b}[8mhidden\\u{1b}]0;title\\u{7} 10%\n20%\n"), "{shown:?}");
+    // A file or a pipe is given it as it is.
+    let raw = cardboard(&dir, &["diff", "a"]).stdout;
+    assert!(raw.windows(4).any(|four| four == b"\x1b[2K"));
+    assert!(cardboard(&dir, &["logs", "a"]).stdout.starts_with(b"\x1b[31mred"));
+}

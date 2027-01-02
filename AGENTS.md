@@ -38,6 +38,7 @@ src/changed.rs     what a box changed: layers read as an overlay reads them, the
                    and the same written into a folder
 src/changed/git.rs what of a box's work is git's: taken, left out, kept as the folder has it, or refused
 src/changed/others.rs  what of it editors, agents and hooks run by themselves, which is left out unless it is asked for
+src/plainly.rs     what a box wrote, shown on a terminal with nothing in it that the terminal acts on
 src/mcp.rs         `cardboard mcp`: the commands as tools, in both eras of the Model Context Protocol
 src/asking.rs      asking from inside: what a box asks for, the desk it waits on, the answer and what it changes
 src/image.rs       images: taken in from a folder or an archive, or fetched; the parts kept by checksum, what a

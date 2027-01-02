@@ -19,6 +19,8 @@
   containers, the settings of a bare repository, and hooks that lie in the work, such as `.husky` and wherever `core.hooksPath` leads.
   Once you have looked at them, `cardboard unpack BOX --left-out` writes what was left out and nothing else; `--settings` brings them at
   once, and `cardboard diff` names them. `run --unpack` keeps the box where something was left out.
+- **A file can't hide what is in it from whoever reads `cardboard diff` on a terminal.** Control characters, and those that turn the direction of a
+  line round, are written out as text, in `diff` and in `logs`, which keeps its colours. In a pipe or a file both are as they were.
 - A host that a box asked for and was given is there at once. A program that went to it without the proxy could be refused for up to
   a quarter of a second after the yes.
 - With `--disk`, a folder that can't be read ends a command after three seconds and not after one: on a slow machine a package that was being

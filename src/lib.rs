@@ -19,6 +19,7 @@ pub mod image;
 pub(crate) mod kept;
 pub mod mcp;
 pub mod near;
+pub mod plainly;
 pub mod record;
 pub mod renamed;
 pub mod sandbox;

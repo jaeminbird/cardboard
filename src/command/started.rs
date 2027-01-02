@@ -27,7 +27,7 @@ pub fn start(words: &[String]) -> Result<i32, String> {
         }
         Some(code) => {
             let said = boxes::logs(name, called).and_then(|said| std::fs::read(&said).map_err(|e| e.to_string()))?;
-            let _ = std::io::stderr().write_all(&said);
+            let _ = cardboard::plainly::Plainly::on_errors().write(&said, true);
             if code == 0 {
                 eprintln!("the command in {name} is over already");
             }
@@ -65,8 +65,8 @@ pub fn logs(words: &[String]) -> Result<i32, String> {
         }
         None => 0,
     };
-    let mut out = std::io::stdout();
-    let _ = out.write_all(&said[from..]).and_then(|()| out.flush());
+    let mut out = cardboard::plainly::Plainly::of_a_command();
+    let _ = out.write(&said[from..], !follow);
     let mut nothing = said.is_empty();
     if follow {
         loop {
@@ -85,7 +85,8 @@ pub fn logs(words: &[String]) -> Result<i32, String> {
                 let _ = more.read_to_end(&mut some);
             }
             nothing &= some.is_empty();
-            if out.write_all(&some).and_then(|()| out.flush()).is_err() || (some.is_empty() && !running) {
+            let over = some.is_empty() && !running;
+            if out.write(&some, over).is_err() || over {
                 break;
             }
             if some.is_empty() {
