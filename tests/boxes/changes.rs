@@ -1446,4 +1446,19 @@ fn what_was_hidden_once_is_hidden_for_good_and_what_can_not_be_is_refused() {
     std::os::unix::fs::symlink("moved", folder.join("config")).unwrap();
     let (told, _) = inside(&dir, "d", &[], &["sh", "-c", "cat config/dev moved/dev; echo went on"]);
     assert!(!told.contains("topsecret") && told.contains("went on"), "{told}");
+    assert!(told.contains("config/dev leads to moved/dev, which is hidden with it"), "{told}");
+    // What the box has of its own by then can't be, which is said, and the command runs.
+    fs::write(folder.join("had"), secret).unwrap();
+    assert_eq!(inside(&dir, "d", &[], &["sh", "-c", "echo mine > had"]).1, Some(0));
+    fs::remove_file(folder.join("config")).unwrap();
+    fs::create_dir(folder.join("config")).unwrap();
+    std::os::unix::fs::symlink("../had", folder.join("config/dev")).unwrap();
+    let (told, code) = inside(&dir, "d", &[], &["cat", "had"]);
+    assert!(
+        code == Some(0) && told.starts_with("mine") && told.contains("config/dev leads to had now, which the box has"),
+        "{told}"
+    );
+    // Options that are refused hide nothing.
+    assert_eq!(said(&["config", "d", "--boundary", "vm", "--hide", "touched", "--network"]).1, Some(4));
+    assert!(inside(&dir, "d", &[], &["cat", "touched"]).0.starts_with("KEY=topsecret"));
 }

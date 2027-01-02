@@ -115,7 +115,6 @@ pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) 
     match folder(&made)? {
         Some(folder) => {
             can_hide(&folder, &to_hide, Some((&found.dir, &before)), made.on_a_copy())?;
-            remembers(&found.dir, &before, &with_what_they_lead_to(&folder, &to_hide))?;
             says_of_the_hidden(name, &folder, &to_hide.difference(&hidden_before).cloned().collect());
             let still: Vec<String> = hidden_before.difference(&to_hide).map(|path| path.display().to_string()).collect();
             if enters.is_some() && !still.is_empty() {
@@ -134,6 +133,9 @@ pub fn configure(name: &str, boundary: Option<&str>, enters: Option<&[String]>) 
     }
     if boundary.is_some() {
         made.boundary = kind.filter(|kind| *kind == VM).map(String::from);
+    }
+    if let Some(folder) = folder(&made)? {
+        remembers(&found.dir, &before, &with_what_they_lead_to(&folder, &to_hide))?;
     }
     save(&found.dir, &made)?;
     if boundary.is_some() {

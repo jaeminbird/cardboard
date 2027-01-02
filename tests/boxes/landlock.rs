@@ -613,4 +613,16 @@ fn what_is_hidden_is_not_in_the_copy_of_a_box_held_by_landlock() {
     assert_eq!(inside(&dir, "a", &["--hide", ".env"], &["cat", ".env"]), ("mine".into(), Some(0)));
     assert_eq!(said(&["unpack", "a"]).1, Some(0));
     assert_eq!(holds(".env"), "KEY=topsecret\n");
+    // Another folder is not written over either, and a link that is hidden for one command takes along what it leads to.
+    let other = dir.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join(".env"), "other\n").unwrap();
+    let (told, code) = said(&["unpack", "b", "--to", other.to_str().unwrap()]);
+    assert!(code == Some(0) && fs::read_to_string(other.join("new")).unwrap() == "new\n", "{told}");
+    assert_eq!(fs::read_to_string(other.join(".env")).unwrap(), "other\n");
+    fs::write(folder.join("target"), "KEY=topsecret\n").unwrap();
+    std::os::unix::fs::symlink("target", folder.join("second")).unwrap();
+    assert_eq!(inside(&dir, "a", &["--hide", "second"], &["sh", "-c", "echo mine > target"]).1, Some(0));
+    let (told, _) = said(&["diff", "a"]);
+    assert!(!told.contains("topsecret") && !told.contains("mine"), "{told}");
 }

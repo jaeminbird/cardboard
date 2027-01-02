@@ -70,7 +70,9 @@ impl Changes {
         }
         match &self.record {
             Some(told) if told.into && !self.is_own(folder) => {
-                work_of_a_copy(&told.record, Some(folder), &told.copy).map(Some)
+                let mut work = work_of_a_copy(&told.record, Some(folder), &told.copy)?;
+                without_the_hidden(&mut work, &self.hides);
+                Ok(Some(work))
             }
             _ => Ok(None),
         }

@@ -77,10 +77,12 @@ pub(super) fn with_what_they_lead_to(folder: &Path, paths: &BTreeSet<PathBuf>) -
     paths.iter().cloned().chain(all).collect()
 }
 
-/// Whether the disk of a folder takes a name for the same whether it is written in capitals or not, by what is in the folder.
-fn takes_capitals_for_the_same(top: &Path) -> bool {
-    fs::read_dir(top).into_iter().flatten().flatten().any(|entry| {
-        let name = entry.file_name().to_string_lossy().into_owned();
+/// Whether the disk of a folder takes a name for the same whether it is written in capitals or not, by what is in the folder and by
+/// these paths in it.
+fn takes_capitals_for_the_same(top: &Path, paths: &BTreeSet<PathBuf>) -> bool {
+    let there = fs::read_dir(top).into_iter().flatten().flatten().map(|entry| PathBuf::from(entry.file_name()));
+    there.chain(paths.iter().cloned()).any(|path| {
+        let name = path.to_string_lossy().into_owned();
         let turned = |c: char| if c.is_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() };
         let other: String = name.chars().map(turned).collect();
         let which = |name: &str| top.join(name).symlink_metadata().ok().map(|is| (is.dev(), is.ino()));
@@ -105,9 +107,11 @@ pub(super) fn can_hide(
     of: Option<(&Path, &Made)>,
     copied: bool,
 ) -> Result<(), String> {
+    let hidden_already = of.map(|(dir, made)| hidden_from(dir, made)).transpose()?.unwrap_or_default();
+    let paths: &BTreeSet<PathBuf> = &paths.iter().filter(|path| !lies_in(path, &hidden_already)).cloned().collect();
     let Some(first) = paths.first() else { return Ok(()) };
-    let takes_any = takes_capitals_for_the_same(folder);
-    if let Some(path) = paths.iter().find(|path| takes_any && !is_written_so(folder, path)) {
+    let (all, takes_any) = (with_what_they_lead_to(folder, paths), takes_capitals_for_the_same(folder, paths));
+    if let Some(path) = all.iter().find(|path| takes_any && !is_written_so(folder, path)) {
         return Err(format!(
             "--hide {}: in your folder that is written with other capitals: write it as it is there",
             path.display()
@@ -121,17 +125,8 @@ pub(super) fn can_hide(
         ));
     }
     let Some((dir, made)) = of else { return Ok(()) };
-    let hidden_already = hidden_from(dir, made)?;
-    let of_marks = made.marks.iter().map(|mark| layer(&mark.layer)).collect::<Result<Vec<_>, _>>()?;
-    for path in with_what_they_lead_to(folder, paths) {
-        if path.ancestors().any(|above| hidden_already.contains(above)) {
-            continue;
-        }
-        let has = |work: &Path| {
-            let is = work.join(&path).symlink_metadata();
-            is.is_ok_and(|is| !(is.file_type().is_char_device() && is.rdev() == 0))
-        };
-        if has(&dir.join("files")) || of_marks.iter().any(|mark| has(&mark.join("work"))) {
+    for path in all.iter().filter(|path| !lies_in(path, &hidden_already)) {
+        if has_its_own(dir, made, path)? {
             return Err(format!(
                 "--hide {}: the box has one of its own there from before, which may be a copy of yours: hide it from a new box",
                 path.display()
@@ -139,6 +134,46 @@ pub(super) fn can_hide(
         }
     }
     Ok(())
+}
+
+/// Whether a path is one of these or lies in one.
+fn lies_in(path: &Path, these: &BTreeSet<PathBuf>) -> bool {
+    path.ancestors().any(|above| these.contains(above))
+}
+
+/// Whether a box wrote something at a path of its work, now or in a mark of it.
+fn has_its_own(dir: &Path, made: &Made, path: &Path) -> Result<bool, String> {
+    let has = |work: &Path| {
+        let is = work.join(path).symlink_metadata();
+        is.is_ok_and(|is| !(is.file_type().is_char_device() && is.rdev() == 0))
+    };
+    let of_marks = made.marks.iter().map(|mark| layer(&mark.layer)).collect::<Result<Vec<_>, _>>()?;
+    Ok(has(&dir.join("files")) || of_marks.iter().any(|mark| has(&mark.join("work"))))
+}
+
+/// What links that were hidden before lead to by now, where that is hidden too from here on, which is said. What the box has
+/// of its own there is no secret to it any more.
+fn led_to_since(dir: &Path, made: &Made, folder: &Path, before: &BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>, String> {
+    let name = record::safe(&dir.file_name().unwrap_or_default().to_string_lossy());
+    let typed = |path: &Path| record::as_typed(&[path.display().to_string()]);
+    let mut more = BTreeSet::new();
+    for path in before {
+        for to in with_what_they_lead_to(folder, &BTreeSet::from([path.clone()])) {
+            if lies_in(&to, before) {
+                continue;
+            }
+            let (path, shown) = (typed(path), typed(&to));
+            if has_its_own(dir, made, &to)? {
+                eprintln!(
+                    "{name}: {path} leads to {shown} now, which the box has one of its own of already, so that is not hidden"
+                );
+            } else {
+                eprintln!("{name}: {path} leads to {shown}, which is hidden with it from here on");
+                more.insert(to);
+            }
+        }
+    }
+    Ok(more)
 }
 
 /// Says of these what whoever hides them may not think of: that one is not there, and that git keeps one.
@@ -173,19 +208,20 @@ pub(super) fn hide(dir: &Path, made: &Made, more: &[PathBuf]) -> Result<Option<P
     let more: BTreeSet<PathBuf> = more.iter().cloned().collect();
     let Some(folder) = folder(made)? else { return Ok(None) };
     let before = hidden_from(dir, made)?;
-    let all: BTreeSet<PathBuf> = before.union(&more).cloned().collect();
-    if all.is_empty() {
+    if before.is_empty() && more.is_empty() {
         return Ok(None);
     }
     let new: BTreeSet<PathBuf> = more.difference(&before).cloned().collect();
-    can_hide(&folder, if made.alone() { &new } else { &all }, Some((dir, made)), made.on_a_copy())?;
+    can_hide(&folder, &new, Some((dir, made)), made.on_a_copy())?;
     if let Some(of) = &made.of {
         says_of_the_hidden(&record::safe(&dir.file_name().unwrap_or_default().to_string_lossy()), of, &new);
     }
+    let new = with_what_they_lead_to(&folder, &new);
     if made.alone() {
         return remembers(dir, made, &new).map(|_| None);
     }
-    let paths = remembers(dir, made, &with_what_they_lead_to(&folder, &all))?;
+    let since = led_to_since(dir, made, &folder, &before)?;
+    let paths = remembers(dir, made, &new.union(&since).cloned().collect())?;
     let wrong = |at: &Path| {
         let at = at.display().to_string();
         move |e: std::io::Error| format!("{at}: {e}")
