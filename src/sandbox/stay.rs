@@ -107,7 +107,7 @@ pub struct Means<'a> {
     /// Nobody uses what the sandbox wrote once its command is over, so that it is ended and not waited for.
     pub passing: bool,
     /// Told what the command ended with, when others that joined it still run and the sandbox goes on for them.
-    pub parted: Option<&'a (dyn Fn(i32) + Sync + 'a)>,
+    pub parted: Option<&'a (dyn Fn(i32, bool) + Sync + 'a)>,
     /// Who is told of each request to a host whose requests are read: a host a value is for, or one under rules.
     pub each: Option<&'a std::sync::Arc<secret::Each>>,
 }
@@ -1007,7 +1007,8 @@ pub fn stay(cg: &Cgroups, place: &Place, keep: &Path, means: &Means, command: &[
                 parted.store(true, Ordering::Relaxed);
                 drop(terminal);
                 if let Some(told) = means.parted {
-                    told(if over_time.load(Ordering::Relaxed) { cgroup::OVER_TIME } else { code });
+                    let late = over_time.load(Ordering::Relaxed);
+                    told(if late { cgroup::OVER_TIME } else { code }, late);
                 }
             };
             let first = match &terminal {

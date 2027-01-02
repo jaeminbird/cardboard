@@ -320,6 +320,10 @@ impl Machine {
 
     /// Waits until the guest is up and runs the box's first command in it.
     pub fn begins(&self, command: &[String]) -> i32 {
+        let hears = match signals() {
+            Ok(hears) => hears,
+            Err(why) => return did_not_start(&why),
+        };
         // SAFETY: closes the ends that are for others, in the process that is to hear when those are gone.
         unsafe {
             self.lives.iter().for_each(|(_, holds)| _ = libc::close(*holds));
@@ -336,13 +340,11 @@ impl Machine {
         // SAFETY: three entries, as said.
         while unsafe { libc::poll(either.as_mut_ptr(), 3, UP_WITHIN as libc::c_int) } < 0 {}
         if either[0].revents == 0 {
-            eprintln!("the box's virtual machine did not start: {}", failed(None));
-            return 125;
+            return did_not_start(&failed(None));
         }
         let why = self.up.accept().ok().and_then(|(guest, _)| BufReader::new(guest).lines().next()?.ok());
         if why.as_deref() != Some("") {
-            eprintln!("the box's virtual machine did not start: {}", failed(why));
-            return 125;
+            return did_not_start(&failed(why));
         }
         std::thread::spawn(move || {
             let mut either = ends.map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
@@ -356,7 +358,7 @@ impl Machine {
         let _ = File::create(Path::new(WENT_OVER).join(IS_UP));
         // SAFETY: calls on this process's own terminal. It is the command's end out here and nothing else.
         unsafe { super::tty::take() };
-        runs(command, &self.from, Some(&self.shape), None)
+        says_how_it_ended(asks_for(command, &self.from, Some(&self.shape), None, hears))
     }
 
     /// Has the guest end all that runs in it, before the machine is ended from out here: what a program wrote by way of its
@@ -366,6 +368,13 @@ impl Machine {
         let _ = there.set_read_timeout(Some(ENDS_WITHIN)).and_then(|()| say(&mut there, Kind::End, &[]));
         let _ = hear(&mut there);
     }
+}
+
+/// Says why a machine never came up, to whoever waits for that too, and gives the exit code for it.
+fn did_not_start(why: &str) -> i32 {
+    let _ = File::create(Path::new(WENT_OVER).join(IS_NOT_UP));
+    eprintln!("the box's virtual machine did not start: {why}");
+    125
 }
 
 /// How long a guest has to end what runs in it.
@@ -393,10 +402,14 @@ fn stays_open(file: RawFd) -> std::io::Result<()> {
 }
 
 /// Asks the machine of the sandbox this process is in to run a command, and is that command to whoever started this process:
-/// its input, its outputs, the signals it is sent and what it ends with. `first` is given for a box's first command.
-/// `joins` for any other: whether it ends with all it started, and where it says that it went over its memory.
-pub fn runs(command: &[String], from: &str, first: Option<&Shape>, joins: Option<(bool, &str)>) -> i32 {
-    match asks_for(command, from, first, joins) {
+/// its input, its outputs, the signals it is sent and what it ends with. `joins` says whether it ends with all it started,
+/// and where it says that it went over its memory.
+pub fn runs(command: &[String], from: &str, joins: (bool, &str)) -> i32 {
+    says_how_it_ended(signals().and_then(|hears| asks_for(command, from, None, Some(joins), hears)))
+}
+
+fn says_how_it_ended(end: Result<i32, String>) -> i32 {
+    match end {
         Ok(end) => end,
         Err(why) => {
             eprintln!("the box's virtual machine is gone: {why}");
@@ -433,9 +446,16 @@ fn reaches_for_a_command() -> std::io::Result<UnixStream> {
     }
 }
 
-fn asks_for(command: &[String], from: &str, first: Option<&Shape>, joins: Option<(bool, &str)>) -> Result<i32, String> {
+/// The same, where `first` is given for a box's first command and `joins` for any other. What is sent to this process comes
+/// out of `hears`.
+fn asks_for(
+    command: &[String],
+    from: &str,
+    first: Option<&Shape>,
+    joins: Option<(bool, &str)>,
+    hears: OwnedFd,
+) -> Result<i32, String> {
     let there = reaches_for_a_command().map_err(during("reaching it"))?;
-    let hears = signals()?;
     let terminal = Raw::on();
     // SAFETY: these only read numbers and can't fail.
     let own = unsafe { (libc::getuid(), libc::getgid()) };
@@ -525,6 +545,22 @@ pub fn joined_over(note: &str) -> bool {
 
 /// The name of the note by which the machine of a box says that it is up.
 const IS_UP: &str = "is-up";
+
+/// The name of the one by which it says that it will not be.
+const IS_NOT_UP: &str = "is-not-up";
+
+/// Waits until the machine of a box is up, for whoever is to join it, unless it never will be or `is_over` says that the box
+/// has ended.
+pub fn comes_up(asks: &Path, is_over: &dyn Fn() -> bool) -> bool {
+    let began = std::time::Instant::now();
+    while !asks.join(IS_UP).exists() {
+        if is_over() || asks.join(IS_NOT_UP).exists() || began.elapsed() > Duration::from_millis(UP_WITHIN) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
 
 /// Where that note comes to lie.
 pub fn says_that_it_is_up(asks: &Path) -> std::path::PathBuf {

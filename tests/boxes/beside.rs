@@ -240,12 +240,16 @@ fn whoever_reads_what_the_first_command_says_hears_of_its_end() {
         c.envs(cgroup.map(|cgroup| ("CARDBOARD_CGROUP", cgroup))).stdin(Stdio::null());
         let first = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         until("the first to run", || runs(&dir, name));
-        let second =
-            sh(&dir, *cgroup, name, "until test -e ~/up; do sleep 0.01; done; rm ~/up; touch ~/go; sleep 1.5; echo whole");
-        until("the second to run", || !dir.join("data/cardboard/boxes").join(name).join("home/up").exists());
+        // The second goes on until the end of the first was heard of, or for far longer than that takes.
+        let goes_on = "until test -e ~/up; do sleep 0.01; done; rm ~/up; touch ~/go; n=0; \
+                       until test -e ~/heard || test $n = 1500; do n=$((n + 1)); sleep 0.01; done; rm ~/heard; echo whole";
+        let second = sh(&dir, *cgroup, name, goes_on);
+        let home = dir.join("data/cardboard/boxes").join(name).join("home");
+        until("the second to run", || !home.join("up").exists());
         let began = Instant::now();
         assert_eq!(said(first.wait_with_output().unwrap()), (String::new(), String::new(), Some(3)), "{name} {given_:?}");
-        assert!(in_a_vm() || began.elapsed() < Duration::from_millis(1100), "{name} {given_:?}: {:?}", began.elapsed());
+        assert!(began.elapsed() < Duration::from_secs(12), "{name} {given_:?}: {:?}", began.elapsed());
+        std::fs::write(home.join("heard"), "").unwrap();
         assert_eq!(
             said(second.wait_with_output().unwrap()),
             ("whole\n".into(), String::new(), Some(0)),
@@ -310,12 +314,16 @@ fn the_time_of_the_first_command_is_not_the_others() {
         until("the first to run", || runs(dir, name));
         // The second is there for longer than the first had to end once it was told to.
         let second = sh(dir, cgroup, name, "sleep 12; echo whole");
-        assert_eq!(said(first.wait_with_output().unwrap()).2, Some(124), "{name}");
+        let why = format!("{name} went over its 1 second\n");
+        assert_eq!(said(first.wait_with_output().unwrap()), (String::new(), why, Some(124)), "{name}");
         assert_eq!(said(second.wait_with_output().unwrap()), ("whole\n".into(), String::new(), Some(0)), "{name}");
-        // And one that is over before its time does not end what goes on when that time comes.
-        let first = given(dir, cgroup, &["exec", name, "--timeout", "1", "--", "sleep", "0.3"]).spawn().unwrap();
+        until("the box to be idle", || !runs(dir, name));
+        // And one that is over before its time does not end what goes on when that time comes. In a machine that is itself in
+        // one, with others beside it, a command takes its time to begin and to end.
+        let (most, longer) = if in_a_vm() { ("4", "sleep 4.5; echo whole") } else { ("1", "sleep 1.5; echo whole") };
+        let first = given(dir, cgroup, &["exec", name, "--timeout", most, "--", "sleep", "0.3"]).spawn().unwrap();
         until("the first to run", || runs(dir, name));
-        let second = sh(dir, cgroup, name, "sleep 1.5; echo whole");
+        let second = sh(dir, cgroup, name, longer);
         assert_eq!(said(first.wait_with_output().unwrap()).2, Some(0), "{name}");
         assert_eq!(said(second.wait_with_output().unwrap()), ("whole\n".into(), String::new(), Some(0)), "{name}");
         until("the box to be idle", || !runs(dir, name));

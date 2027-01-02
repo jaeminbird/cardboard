@@ -201,3 +201,71 @@ fn the_gate_stands_outside_the_machine() {
     let got = fs::read_to_string(dir.join("data/cardboard/boxes/v/home/got")).unwrap();
     assert!(ended.success() && got.ends_with("as its command runs\nthere"), "{ended} {got}");
 }
+
+/// What runs the machine of a box, once it does.
+fn runs_the_machine(kept: &Path) -> Option<String> {
+    let group = fs::read_to_string(kept.join("cgroup")).ok()?;
+    let all = fs::read_to_string(Path::new(group.trim()).join("cgroup.procs")).ok()?;
+    let is = |pid: &&str| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.starts_with("cloud-hyp"));
+    all.lines().find(is).map(String::from)
+}
+
+#[test]
+fn a_command_that_comes_while_the_machine_starts_has_all_of_its_time() {
+    let dir = base("vm-comes-early");
+    if !there(&dir) {
+        return;
+    }
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    let kept = dir.join("data/cardboard/boxes/v");
+    // The machine comes up late, or not at all, or the command for which it was started is told to end before that.
+    for case in ["late", "never", "stopped"] {
+        let mut first = started(&dir, "v", &[], &["sleep", "60"]);
+        until("the machine to start", || runs_the_machine(&kept).is_some());
+        let machine = runs_the_machine(&kept).unwrap();
+        let tells = |signal: &str, whom: &str| {
+            assert!(Command::new("kill").args([signal, whom]).status().unwrap().success(), "{case}");
+        };
+        tells("-STOP", &machine);
+        let began = Instant::now();
+        let second = std::thread::scope(|at_once| {
+            let second = at_once.spawn(|| sh(&dir, &["--timeout", "1"], "echo here"));
+            std::thread::sleep(Duration::from_secs(3));
+            if case == "stopped" {
+                tells("-INT", &first.id().to_string());
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            tells(if case == "never" { "-KILL" } else { "-CONT" }, &machine);
+            second.join().unwrap()
+        });
+        assert_eq!(second, ("here".into(), Some(0)), "{case}");
+        assert!(began.elapsed() < Duration::from_secs(20), "{case}: after {:?}", began.elapsed());
+        let _ = cardboard(&dir, &["stop", "v"]);
+        first.wait().unwrap();
+        until("the box to be idle", || !kept.join("cgroup").exists());
+    }
+}
+
+#[test]
+fn a_command_that_comes_while_the_machine_ends_has_one_of_its_own() {
+    let dir = base("vm-comes-late");
+    if !there(&dir) {
+        return;
+    }
+    assert!(cardboard(&dir, &["create", "v", "--boundary", "vm"]).status.success());
+    let kept = dir.join("data/cardboard/boxes/v");
+    let waits = "touch ~/one; until test -e ~/two; do sleep 0.01; done; rm ~/one ~/two";
+    let leaves = "sleep 60 > /dev/null 2>&1 & touch ~/two; while test -e ~/one; do sleep 0.01; done; sleep 0.2";
+    // The first ends before the second, and the machine with the second. It is held still in the moment before it is gone.
+    let caught = (0..20).filter(|round| {
+        let mut first = started(&dir, "v", &[], &["sh", "-c", waits]);
+        until("the first to run", || kept.join("home/one").exists());
+        let machine = runs_the_machine(&kept).unwrap();
+        assert_eq!(sh(&dir, &[], leaves), (String::new(), Some(0)), "round {round}");
+        let held = Command::new("kill").args(["-STOP", &machine]).output().unwrap().status.success();
+        assert_eq!(sh(&dir, &[], "sleep 0.1; echo here"), ("here".into(), Some(0)), "round {round}, held: {held}");
+        first.wait().unwrap();
+        held
+    });
+    assert_eq!(caught.take(2).count(), 2, "the machine was always gone too soon to be held");
+}
