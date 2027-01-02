@@ -7,6 +7,7 @@
     "--allow", "platform.claude.com",
     "--memory", "4096",
     "--processes", "1024",
+    "--disk", "20480",
     "--env", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
     "--env", "DISABLE_AUTOUPDATER=1"
   ],

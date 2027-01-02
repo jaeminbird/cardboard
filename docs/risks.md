@@ -23,7 +23,7 @@ How each thing is held is in [`boundary.md`](boundary.md) and [`gate.md`](gate.m
 | An agent was talked into sending your code somewhere | Held to the hosts and requests you name. With `--network` nothing is held | Held: it has no network |
 | An agent was talked into using your credential for something else | Held with `--secret` to the hosts, and with `--request` to the requests. The credential itself is never in the box | It is given none |
 | A program takes all memory or processes | Held to 1,024 MB and 256 processes unless you say otherwise | The same |
-| A program fills the disk | Held only with `--disk` | Held only with `--disk` |
+| A program fills the disk | Held only with `--disk`, which a box for Claude Code has: 20,480 MB | Held only with `--disk` |
 | Somebody wrote code to break out of just such a box | **Not what it is for.** It shares this machine's kernel, and one fault in it that the filter does not cover is a way out. `--boundary vm` is, see below | **Not what it is for,** and it holds less apart |
 
 Where a machine has no cgroup to give, as without systemd and in most containers, memory and processes are [looked at four

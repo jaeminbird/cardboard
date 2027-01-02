@@ -735,6 +735,19 @@ impl Time<'_> {
     }
 }
 
+/// How often what a sandbox holds on disk is looked at, at least where it may soon be too much, and at least in any case; and
+/// more in a second than any program writes.
+const LOOKS_AT_LEAST: Duration = Duration::from_millis(250);
+const LOOKS_IN_ANY_CASE: Duration = Duration::from_secs(10);
+const WRITTEN_IN_A_SECOND: u64 = 8 << 30;
+
+/// When to look again, with so much left and after a look that took so long: no sooner than all of it could be written, and looking
+/// takes a twentieth of the time at most.
+fn until_the_next_look(left: u64, took: Duration) -> Duration {
+    let soonest = Duration::from_secs_f64(left as f64 / WRITTEN_IN_A_SECOND as f64).min(LOOKS_IN_ANY_CASE);
+    soonest.max(took * 20).max(LOOKS_AT_LEAST)
+}
+
 /// Holds a sandbox to what it may keep on disk, by looking.
 struct Disk<'a> {
     folders: Vec<PathBuf>,
@@ -771,7 +784,7 @@ impl<'a> Disk<'a> {
 
     /// Looks until the sandbox is over, and ends it where it has too much or hides what it has.
     fn holds(mut self, over: &std::sync::mpsc::Receiver<()>) {
-        let (mut pause, mut unread) = (Duration::from_millis(250), 0);
+        let (mut pause, mut unread) = (LOOKS_AT_LEAST, 0);
         while over.recv_timeout(pause) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
             let began = Instant::now();
             let said = takes(&self.called).0;
@@ -786,8 +799,8 @@ impl<'a> Disk<'a> {
                 let _ = self.group.put("cgroup.kill", "1");
                 return;
             }
-            let rest = if whole { began.elapsed() * 20 } else { Duration::ZERO };
-            pause = rest.max(Duration::from_millis(250));
+            let left = (most << 20).saturating_sub(bytes + said.saturating_sub(self.before));
+            pause = if whole { until_the_next_look(left, began.elapsed()) } else { LOOKS_AT_LEAST };
         }
     }
 }
@@ -1123,6 +1136,16 @@ fn own_ends() -> std::io::Result<[OwnedFd; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_box_that_is_far_from_its_limit_is_looked_at_seldom_and_one_that_is_near_often() {
+        let (gb, quick) = (1u64 << 30, Duration::from_millis(2));
+        assert_eq!(until_the_next_look(10 << 20, quick), LOOKS_AT_LEAST);
+        assert_eq!(until_the_next_look(0, quick), LOOKS_AT_LEAST);
+        assert_eq!(until_the_next_look(16 * gb, quick), Duration::from_secs(2));
+        assert_eq!(until_the_next_look(4000 * gb, quick), LOOKS_IN_ANY_CASE);
+        assert_eq!(until_the_next_look(10 << 20, Duration::from_secs(1)), Duration::from_secs(20));
+    }
 
     /// The command's end waits for this thread, so every command of a box that may ask would take that much longer.
     #[test]

@@ -33,7 +33,7 @@ which is Claude Code.
   also where the box makes one of its own by that name, which `status`, `diff` and `unpack` then leave out and say so. Files at the top of the folder that look
   like such are named when an agent's box is created. What git keeps of a file is in `.git`, and is not hidden with it.
 - **The options the box keeps** are the hosts the agent talks to and no other, and the room it needs. For
-  Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes,
+  Claude Code: `api.anthropic.com`, `claude.ai`, `claude.com` and `platform.claude.com`, 4,096 MB, 1,024 processes, 20,480 MB of disk,
   and the two variables that switch off its updates and what it sends that it does not need to. What you give
   besides comes on top, and `cardboard config BOX` shows or sets all of it afterwards.
 - **What is installed** is fetched from the hosts it comes from and no other, each thing by a command of its own.
